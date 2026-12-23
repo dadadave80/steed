@@ -540,5 +540,5 @@ export function fixture({
       return { entries, latestLedger: mutation === "stale" ? 49 : 55 };
     },
   };
-  return { bundle, reader, transaction, action, row, head, plan, confirmed };
+  return { bundle, reader, transaction, action, row, before, head, plan, confirmed };
 }

@@ -10,6 +10,7 @@ import {
   paymentPolicyRoot,
 } from "@steed/prover";
 import { exampleMission, examplePayments } from "@steed/prover/fixtures";
+import { agreementActions } from "@steed/sdk";
 import { archiveReceipt, checkArchive } from "@steed/sdk/check";
 import { testnetRpc } from "@steed/sdk/rpc";
 import { fixture, pin } from "../../packages/sdk/test/fixture";
@@ -23,7 +24,9 @@ test("a fresh process verifies a real mission proof offline and refuses a change
     evidenceRoot: missionEvidenceRoot(w.samples, w.evidenceSalt),
   };
   const adapter = await proofAdapter(pin);
-  const claimProof = await adapter.prove(w, fixture(roots).bundle.context);
+  const initial = fixture(roots);
+  const state = agreementActions(pin, initial.plan).at(initial.before, 300);
+  const { bundle: claimProof } = await state.proveClaim(adapter.policy(state.registration), w);
   const f = fixture({ ...roots, claimProof });
   const r = f.bundle;
   expect(
