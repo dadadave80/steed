@@ -3,7 +3,7 @@ import type { Account } from "@steed/accounts";
 import { createServiceClient, type PublicSession } from "@steed/api/client";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { accessDescription, accessOptions, changeNotice, OwnerList } from "./navigation";
+import { accessDescription, accessOptions, changeNotice, OwnerList, PendingAccess } from "./navigation";
 import { fundingSession, sessionChanged } from "./workspace";
 
 const guest: PublicSession = {
@@ -128,4 +128,36 @@ test("a cancelled final sign-in describes the change already confirmed and the n
   expect(changeNotice(added, true)).toContain("before removing the old passkey");
   expect(changeNotice(added, true, true)).toContain("pending removal");
   expect(changeNotice({ type: "remove", ruleId: 0 }, true)).toContain("Owner 0 was removed");
+});
+
+test("pending owner changes offer scoped reauthentication or a status check, never repeat enrollment", () => {
+  const base = {
+    owner: "C-original",
+    principal: null,
+    available: true,
+    passkeys: true,
+    busy: false,
+    check: () => {
+      throw Error("No action during render");
+    },
+  };
+  const page = (props: Partial<Parameters<typeof PendingAccess>[0]>) =>
+    renderToStaticMarkup(createElement(PendingAccess, { ...base, ...props }));
+  for (const html of [page({}), page({ principal: "C-original" }), page({ active: "C-original" })]) {
+    expect(html).toContain("Sign in and check change");
+    expect(html).toContain("remaining owner passkey");
+    expect(html).not.toMatch(/disabled=|C-original|Check pending change|Add backup|guest|Create/);
+  }
+  const available = page({ active: "C-original", principal: "C-original" });
+  expect(available).toContain("Check pending change");
+  expect(available).not.toContain("Sign in");
+  const different = page({ principal: "C-another" });
+  expect(different).toContain("Disconnect before continuing");
+  expect(different).not.toMatch(/<button|C-original|C-another/);
+  for (const disabled of [page({ busy: true }), page({ available: false }), page({ passkeys: false })]) {
+    expect(disabled).toContain("disabled=");
+  }
+  const initial = page({ owner: null, passkeys: false });
+  expect(initial).toContain("Check pending change");
+  expect(initial).not.toMatch(/Sign in|disabled=/);
 });
