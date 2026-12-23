@@ -89,6 +89,8 @@ export function Navigation() {
               className="account-toggle"
               type="button"
               aria-label="Account and access"
+              aria-haspopup="dialog"
+              aria-expanded={w.accessOpen}
               onClick={w.manage}
             >
               {who ? shorten(who, 4) : "Guest"}
@@ -98,6 +100,8 @@ export function Navigation() {
           <button
             className="icon-btn compact-menu"
             aria-label="Open navigation"
+            aria-haspopup="dialog"
+            aria-expanded={show}
             type="button"
             onClick={() => setShow(true)}
           >

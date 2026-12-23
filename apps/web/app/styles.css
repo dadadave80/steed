@@ -77,7 +77,8 @@ summary {
   cursor: pointer;
   text-underline-offset: 0.21em;
 }
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.52;
 }
@@ -89,9 +90,11 @@ a {
     border-color 0.18s,
     transform 0.24s var(--ease);
 }
-button:enabled:active,
-.btn:active {
-  transform: scale(0.982);
+@media (prefers-reduced-motion: no-preference) {
+  button:enabled:active,
+  .btn:active {
+    transform: scale(0.982);
+  }
 }
 a:focus-visible,
 button:focus-visible,
@@ -263,6 +266,13 @@ a.btn.primary:hover {
   text-align: left;
   overflow-wrap: anywhere;
   user-select: text;
+}
+input.copy-btn {
+  border: 1px solid var(--line);
+  width: 100%;
+  min-width: 0;
+  padding: 0.2em 0.4em;
+  font-size: 1rem;
 }
 .copy-btn:hover {
   color: var(--accent, var(--lime));
@@ -493,6 +503,7 @@ a.btn.primary:hover {
 .drawer-content {
   padding: 26px 28px 40px;
   overflow-y: auto;
+  scroll-padding-block: 12px;
   overscroll-behavior: contain;
 }
 .drawer-content h3 {

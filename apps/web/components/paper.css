@@ -271,7 +271,7 @@ body:has(.paper) .net {
 .paper .details > div:last-child {
   border-bottom: 1px solid var(--line);
 }
-.paper .copy-btn {
+.paper button.copy-btn {
   font-size: 0.89em;
   font-weight: 500;
 }
@@ -411,7 +411,7 @@ body:has(.paper) .net {
   background: var(--night);
   padding: 12px;
   width: 100%;
-  font: 500 0.875rem / 1.55 var(--mono);
+  font: 500 1rem / 1.55 var(--mono);
 }
 
 @media (max-width: 980px) {
@@ -517,7 +517,7 @@ body:has(.paper) .net {
   .paper .details dd {
     line-height: 1.35;
   }
-  .paper .copy-btn {
+  .paper button.copy-btn {
     font-size: 0.85em;
   }
   .technical h2 {

@@ -3,7 +3,7 @@ import type { PaymentProgress } from "@steed/api/client";
 import type { PaymentView } from "@steed/engine/desk";
 import { shorten } from "@steed/schema";
 import { Check, CornerRightUp, FileWarning, Rows3, Workflow } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { activityLabel, visibleTransfers } from "../lib/progress";
 import { CopyValue, Transaction } from "./parts";
 
@@ -23,6 +23,7 @@ export function PaymentGraph({
 }) {
   const [view, setView] = useState<"graph" | "list">("graph");
   const [row, setRow] = useState(3);
+  const detailId = useId();
   const confirmed = visibleTransfers(payment, progress);
   const n = preview ? (corrected ? 4 : 3) : confirmed.size;
   const updating = progress?.action === "repair" && confirmed.has(3);
@@ -39,6 +40,12 @@ export function PaymentGraph({
     selected === undefined ? null : payment?.transfers.find((item) => item.index === selected);
   const repeated = (i: number) => duplicate && i === 3;
   const source = preview ? "Example payments" : "Recorded payments";
+  const rowLabel = (i: number) => {
+    const match = billed[i];
+    if (match === undefined)
+      return `Recipient ${names[i]}, ${confirmed.has(i) ? "10 XLM paid" : "pending"}, invoice pending`;
+    return `Invoice row ${names[i]}, payment ${names[match]}, ${repeated(i) ? "duplicate, 0 XLM" : "1 XLM"} fee`;
+  };
   return (
     <section className="payment-graph" aria-label="Compare invoice lines and confirmed payments">
       <div className="graph-toggle">
@@ -83,12 +90,8 @@ export function PaymentGraph({
                     (repeated(i) ? "repeat " : "") +
                     (billed[i] === selected && billed.length ? "linked" : "")
                   }
-                  aria-label={
-                    "Invoice row " +
-                    name +
-                    (billed.length ? ", payment " + names[billed[i]!] : "") +
-                    (repeated(i) ? ", duplicate" : "")
-                  }
+                  aria-controls={detailId}
+                  aria-label={rowLabel(i)}
                 >
                   {name}
                 </button>
@@ -124,8 +127,13 @@ export function PaymentGraph({
                     key={name}
                     disabled={!billed.length}
                     aria-label={
-                      (billed.length ? "Inspect transfer " : "Confirmed transfer ") + name + ", 10 XLM"
+                      (billed.length ? "Inspect transfer " : "Confirmed transfer ") +
+                      name +
+                      ", 10 XLM" +
+                      (duplicate && i === 2 ? ", linked to rows 03 and 04" : "")
                     }
+                    aria-pressed={selected === i}
+                    aria-controls={detailId}
                     className={selected === i ? "linked" : ""}
                     onClick={() => setRow(i)}
                   >
@@ -138,7 +146,10 @@ export function PaymentGraph({
                 ) : (
                   <div className="absent" key={name}>
                     <i />
-                    <span>{billed.length && n === 3 && !progress ? "Unpaid" : "Pending"}</span>
+                    <span>
+                      <span className="sr-only">Recipient {name}, </span>
+                      {billed.length && n === 3 && !progress ? "Unpaid" : "Pending"}
+                    </span>
                   </div>
                 ),
               )}
@@ -159,6 +170,8 @@ export function PaymentGraph({
               onClick={() => setRow(i)}
               disabled={!billed.length}
               aria-pressed={!!billed.length && row === i}
+              aria-controls={detailId}
+              aria-label={rowLabel(i)}
               className={repeated(i) ? "repeat" : ""}
             >
               <span>{name}</span>
@@ -171,10 +184,10 @@ export function PaymentGraph({
           ))}
         </div>
       )}
-      <div className="graph-inspector" aria-live="polite">
+      <div id={detailId} className="graph-inspector">
         <div className={"inspect-copy" + (duplicate && selected === 2 ? " exception" : "")}>
           {duplicate && selected === 2 ? <FileWarning /> : <Workflow />}
-          <div>
+          <div aria-live="polite" aria-atomic="true">
             {progress ? (
               <>
                 <h3>{activityLabel(progress, n)}</h3>
@@ -199,7 +212,10 @@ export function PaymentGraph({
               </>
             ) : duplicate && selected === 2 ? (
               <>
-                <h3>Rows 03 and 04 point to payment 03</h3>
+                <h3>
+                  <span className="sr-only">Selected row {names[row]}. </span>
+                  Rows 03 and 04 point to payment 03
+                </h3>
                 <p>Recipient 04 is still owed 10 XLM. The provider earns one fee for payment 03.</p>
               </>
             ) : (

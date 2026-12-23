@@ -29,7 +29,7 @@ export function LoadingCase({ run, error }: { run?: DeskRun; error?: unknown }) 
       <h1>{message ? "Case unavailable" : "Opening case"}</h1>
       {message ? (
         <>
-          <p>{message}</p>
+          <p role="alert">{message}</p>
           <div className="row">
             <Link className="btn primary" href="/app">
               <ArrowLeft />
@@ -61,11 +61,13 @@ export function Deadline({ state, now }: { state: DeskState; now: number }) {
     (state.stage === "provable" && state.payment?.transfers.length === 4);
   const cutoff = stopWork ? a.claimEnd : a.workEnd;
   const label = now >= a.claimEnd ? "Refund due" : stopWork ? "Claim deadline" : "Work ends";
+  const date = mediumDate(cutoff);
   return (
-    <span className="cutoff" title={mediumDate(cutoff)}>
+    <span className="cutoff" title={date}>
       <Clock3 size={15} />
       {label}
       {now && cutoff > now ? " in " + mmss(cutoff - now) : ""}
+      <span className="sr-only">. Deadline {date}.</span>
     </span>
   );
 }
@@ -73,7 +75,7 @@ export function CaseFooter({
   state,
   primaryReceipt = false,
 }: {
-  state: DeskState | undefined;
+  state: Pick<DeskState, "receipts" | "stage" | "evidence" | "fees"> | undefined;
   primaryReceipt?: boolean;
 }) {
   const current = state?.receipts.at(-1);
@@ -81,15 +83,18 @@ export function CaseFooter({
     !!current && state?.stage !== "provable" && !!state?.receipts.some((r) => r.action === "claim");
   return (
     <div className="case-steps">
-      <ol>
+      <ol aria-label="Settlement progress" aria-live="polite" aria-atomic="true">
         {[
           ["Evidence checked", !!state?.evidence],
           ["Proof verified", proofDone],
           ["Fee paid", proofDone && state?.fees.paid !== "0"],
         ].map(([step, done], index) => (
           <li key={String(step)} data-done={done === true}>
-            <span className="step-dot">{done ? <Check size={15} /> : index + 1}</span>
+            <span className="step-dot" aria-hidden="true">
+              {done ? <Check size={15} /> : index + 1}
+            </span>
             {step}
+            <span className="sr-only">, {done ? "complete" : "incomplete"}</span>
           </li>
         ))}
       </ol>
@@ -121,7 +126,10 @@ export function CaseRecords({ s }: { s: DeskState }) {
           ["Network", a.network === "local" ? "Local Soroban rehearsal" : "Stellar Testnet"],
           ["Core", <CopyValue key="core" label="Core" value={a.core} />],
           ["Agreement ID", <CopyValue key="id" label="Agreement ID" value={a.id} />],
-          ["Policy commitment", <CopyValue key="policy" value={a.policyRoot} />],
+          [
+            "Policy commitment",
+            <CopyValue key="policy" label="policy commitment" value={a.policyRoot} />,
+          ],
           ["Work ends", mediumDate(a.workEnd)],
           ["Claims close", mediumDate(a.claimEnd)],
           ["Fee paid", xlm(s.fees.paid) + " XLM"],
@@ -225,7 +233,7 @@ export function RuleButton({
   const [open, set] = useState(false);
   return (
     <>
-      <button type="button" className="text-btn" onClick={() => set(true)}>
+      <button type="button" className="text-btn" aria-haspopup="dialog" onClick={() => set(true)}>
         {text}
       </button>
       <Drawer title={title} open={open} onClose={() => set(false)}>

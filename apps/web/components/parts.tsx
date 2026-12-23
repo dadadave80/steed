@@ -2,7 +2,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { shorten } from "@steed/schema";
 import { ArrowUpRight, Check, Copy, LoaderCircle, X } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Actions } from "./workspace";
 
 export function Mark() {
@@ -70,28 +70,57 @@ export function CopyValue({
   full?: boolean;
 }) {
   const [state, set] = useState<"copied" | "manual" | "ready">("ready");
+  const manual = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (state === "manual") {
+      manual.current?.focus();
+      manual.current?.select();
+    }
+    if (state === "copied") {
+      const timer = setTimeout(() => set("ready"), 2400);
+      return () => clearTimeout(timer);
+    }
+  }, [state]);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(value);
       set("copied");
-      setTimeout(() => set("ready"), 2400);
     } catch {
       set("manual");
     }
   };
   return (
-    <button
-      className="copy-btn"
-      title={value}
-      type="button"
-      aria-label={"Copy " + (label ?? value)}
-      onClick={copy}
-    >
-      <span>
-        {state === "copied" ? "Copied" : full || state === "manual" ? value : shorten(value, 7)}
+    <>
+      {state === "manual" ? (
+        <input
+          className="copy-btn"
+          type="text"
+          readOnly
+          ref={manual}
+          value={value}
+          aria-label={`Copy ${label ?? "value"} manually`}
+          onBlur={() => set("ready")}
+        />
+      ) : (
+        <button
+          className="copy-btn"
+          title={value}
+          type="button"
+          aria-label={"Copy " + (label ?? value)}
+          onClick={copy}
+        >
+          <span>{state === "copied" ? "Copied" : full ? value : shorten(value, 7)}</span>
+          {state === "copied" ? <Check size={14} /> : <Copy size={14} />}
+        </button>
+      )}
+      <span className="sr-only" role="status">
+        {state === "copied"
+          ? `${label ?? "Value"} copied.`
+          : state === "manual"
+            ? "Copy the selected value manually."
+            : ""}
       </span>
-      {state === "copied" ? <Check size={14} /> : <Copy size={14} />}
-    </button>
+    </>
   );
 }
 export function Transaction({ hash, label }: { hash: string; label?: string }) {
@@ -103,6 +132,7 @@ export function Transaction({ hash, label }: { hash: string; label?: string }) {
       rel="noreferrer"
     >
       {label ?? shorten(hash, 6)}
+      <span className="sr-only"> on Stellar Expert, opens a new tab</span>
       <ArrowUpRight size={15} />
     </a>
   );

@@ -343,6 +343,10 @@
 .sample-table button {
   min-height: 29px;
 }
+.sample-table button[aria-pressed="true"] {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
 .sample-table [data-active="true"] {
   background: #ffffff12;
 }
@@ -432,7 +436,7 @@
     left: 0;
     bottom: var(--bar);
     width: 100%;
-    max-height: unset;
+    max-height: calc(100% - var(--bar) - 64px);
     border-radius: 13px 13px 0 0;
     padding: 13px 16px 9px;
     background: #101213;

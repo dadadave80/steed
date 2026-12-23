@@ -30,6 +30,8 @@ export interface BaySceneProps {
   camera?: Camera;
   zoom?: number;
   onSeek?: (progress: number) => void;
+  /** Latest recorded fraction on a flight still in progress. */
+  availableProgress?: number;
   /** A directory on this origin containing ortho.jpg and relief.png. */
   assetBase?: string;
   className?: string;
@@ -81,6 +83,7 @@ export function BayScene({
   reducedMotion = false,
   compact = false,
   onSeek,
+  availableProgress = 1,
 }: BaySceneProps) {
   const wrap = useRef<HTMLElement>(null);
   const terrainHost = useRef<HTMLDivElement>(null);
@@ -374,6 +377,8 @@ export function BayScene({
                   key={log[i]!.index}
                   type="button"
                   className="sb-target"
+                  disabled={i / (log.length - 1) > availableProgress}
+                  aria-haspopup="dialog"
                   style={position(p)}
                   onClick={() => onSeek(i / (log.length - 1))}
                   aria-label={`Inspect point ${i + 1}, ${log[i]!.t} seconds`}
@@ -387,6 +392,8 @@ export function BayScene({
                 style={labelStyle}
                 type="button"
                 className="sb-callout"
+                disabled={EXCEPTION_PROGRESS > availableProgress}
+                aria-haspopup="dialog"
                 onClick={inspect}
                 aria-label="Inspect point 11, 75 metres from reference, outside corridor"
               >
@@ -419,6 +426,7 @@ export function BayScene({
           flat={flat}
           onFlat={setFlat}
           state={mode}
+          availableProgress={availableProgress}
           onSeek={onSeek}
         />
       )}
