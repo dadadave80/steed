@@ -12,10 +12,11 @@ import { releaseKeys } from "@steed/engine";
 import type { DeskState, NetworkStatus } from "@steed/engine/desk";
 import { validBundle } from "@steed/prover";
 import { prove, verifyProof } from "@steed/prover/engine";
-import { defaultDirectory, deploymentPin, RPC_URL } from "@steed/provision";
+import { defaultDirectory, deploymentPin, RPC_URL, testnetServer } from "@steed/provision";
 import { deployment, type Receipt, xlm } from "@steed/schema";
 import { archiveReceipt, checkArchive } from "@steed/sdk";
-import { testnetRpc } from "@steed/sdk/rpc";
+import { gatewayFundingEffects, planFor, testnetRpc } from "@steed/sdk/rpc";
+import { fundingGateway } from "../apps/runtime/src/config";
 import { localSettings } from "../apps/runtime/src/loopback";
 
 class Failure extends Error {}
@@ -40,7 +41,17 @@ async function main() {
     scenario && Object.hasOwn(cases, scenario) && run && /^[a-z][a-z0-9-]{0,35}$/.test(run),
     "Use clean, offroute, x402 or mpp, then a unique lowercase run name and --confirm-testnet-writes",
   );
-  const { writing, apiPort, origin } = localSettings(flags, process.env);
+  const pause = flags.includes("--pause-after-claim");
+  ensure(
+    !pause || scenario === "x402" || scenario === "mpp",
+    "Only a payment journey can pause for correction",
+  );
+  const { writing, apiPort, origin } = localSettings(
+    flags.filter((flag) => flag !== "--pause-after-claim"),
+    process.env,
+  );
+  // A resumed agreement keeps the policy the sponsor originally signed.
+  const original = fundingGateway(process.env.STEED_FUNDING_GATEWAY);
   ensure(
     writing,
     "This synthetic journey needs --confirm-testnet-writes and the loopback Testnet service",
@@ -173,6 +184,30 @@ async function main() {
         continue;
       }
       if (last !== s.stage) {
+        if (!last) {
+          const funding = s.history.find((entry) => entry.method === "fund")?.confirmed;
+          ensure(funding, "Missing funding record");
+          log("funding", funding.hash, "ledger", funding.ledger);
+          if (original) {
+            const [job, tx] = await Promise.all([
+              network.readJob(s.agreement.id),
+              testnetServer().getTransaction(funding.hash),
+            ]);
+            const effects = gatewayFundingEffects(
+              tx,
+              pin,
+              { method: "fund", plan: planFor(pin, s.agreement.id, job) },
+              original,
+            );
+            ensure(
+              effects.hash === funding.hash &&
+                effects.ledger === funding.ledger &&
+                effects.closedAt === funding.closedAt,
+              "Funding record mismatch",
+            );
+            log("verified sponsor policy", original.policyHash);
+          }
+        }
         last = s.stage;
         log(
           s.stage,
@@ -233,6 +268,10 @@ async function main() {
             s.payment.transfers.length === 3,
           "Unexpected initial disbursements",
         );
+        if (pause) {
+          log("Paused after revision 1. Resume the same journey without --pause-after-claim.");
+          break;
+        }
         await ready(await api.command(id, "repair", key("repair")));
         continue;
       }

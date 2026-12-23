@@ -85,6 +85,7 @@ function read(path: string) {
 }
 
 function write(dir: string, name: string, data: string) {
+  check(/^[a-z0-9][a-z0-9.-]*$/.test(name), "PRIVATE_PATH");
   const dest = join(dir, name);
   const temp = join(dir, `.save-${crypto.randomUUID()}`);
   const fd = openSync(temp, "wx", 0o600);
@@ -107,6 +108,8 @@ function write(dir: string, name: string, data: string) {
   }
 }
 
+export { read as readPrivateFile, write as writePrivateFile };
+
 export interface JournalStore {
   get(): Journal | undefined;
   save(value: Journal): void;
@@ -117,7 +120,10 @@ export interface JournalStore {
  * An OS-released SQLite lock serializes provisioning across processes.
  * The journal is committed separately before every external effect.
  */
-export async function withDirectory<T>(path: string, action: (store: JournalStore) => Promise<T>) {
+export async function withDirectory<T>(
+  path: string,
+  action: (store: JournalStore, dir: string) => Promise<T>,
+) {
   const dir = directory(path, true);
   const lock = join(dir, "provision.lock");
   const file = openSync(lock, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
@@ -137,21 +143,24 @@ export async function withDirectory<T>(path: string, action: (store: JournalStor
     } catch {
       throw new ProvisionError("BUSY");
     }
-    return await action({
-      get: () => {
-        const state = join(dir, STATE);
-        if (!existsSync(state)) {
-          check(!existsSync(join(dir, PUBLIC)) && !existsSync(join(dir, PIN)), "CONFIG");
-          return;
-        }
-        return journal.parse(JSON.parse(read(state)));
+    return await action(
+      {
+        get: () => {
+          const state = join(dir, STATE);
+          if (!existsSync(state)) {
+            check(!existsSync(join(dir, PUBLIC)) && !existsSync(join(dir, PIN)), "CONFIG");
+            return;
+          }
+          return journal.parse(JSON.parse(read(state)));
+        },
+        save: (value) => write(dir, STATE, JSON.stringify(journal.parse(value))),
+        publish: (release) => {
+          write(dir, PUBLIC, JSON.stringify(release.deployment, null, 2));
+          write(dir, PIN, release.pin);
+        },
       },
-      save: (value) => write(dir, STATE, JSON.stringify(journal.parse(value))),
-      publish: (release) => {
-        write(dir, PUBLIC, JSON.stringify(release.deployment, null, 2));
-        write(dir, PIN, release.pin);
-      },
-    });
+      dir,
+    );
   } catch (error) {
     throw safeError(error, "CONFIG");
   } finally {

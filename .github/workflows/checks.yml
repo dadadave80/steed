@@ -55,8 +55,10 @@ jobs:
           cargo fmt --all -- --check
       - run: bun install --frozen-lockfile
       - run: cargo test --locked --workspace
-      - name: Build both contracts, check their ABIs and rehearse on the Rust host
-        run: bun run test:host
+      - name: Build the contracts, check their ABIs and rehearse on the Rust host
+        run: |
+          bun run test:host
+          bun run testnet:gateway inspect
       - name: Exercise the compiled Wasm with the committed proof vectors
         run: cargo test --frozen --workspace -- --ignored
       - name: Replay 20 isolated journeys, including deadline recovery

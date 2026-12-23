@@ -3,6 +3,7 @@ import { openStore } from "@steed/db";
 import { derive } from "@steed/engine";
 import { defaultDirectory, loadTestnet } from "@steed/provision";
 import { SQL } from "bun";
+import { fundingGateway } from "./config";
 import { testnetRuntime } from "./live";
 
 export function localSettings(args: string[], env: NodeJS.ProcessEnv) {
@@ -59,6 +60,7 @@ async function main() {
         writing,
         port,
         origin,
+        fundingGateway: fundingGateway(process.env.STEED_FUNDING_GATEWAY),
         localModel: process.env.STEED_OLLAMA_MODEL,
         apple: process.env.STEED_APPLE_PLANNER === "1",
         databaseKey,

@@ -30,6 +30,7 @@
     "test:host": "bun scripts/local.ts check",
     "stage": "bun run proofs:build && bun scripts/stage.ts",
     "testnet:provision": "bun packages/provision/src/cli.ts",
+    "testnet:gateway": "bun --no-env-file packages/provision/src/gateway-cli.ts",
     "testnet:serve": "bun apps/runtime/src/testnet.ts",
     "test:postgres": "bun infrastructure/services/test-postgres.ts",
     "verify": "bun examples/verify-receipt/index.ts",

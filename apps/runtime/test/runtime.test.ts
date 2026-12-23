@@ -33,6 +33,31 @@ const config = {
   STEED_WORKER_SECRET: "02".repeat(32),
 };
 
+test("the optional sponsor pin cannot be partially set or confused with the model gateway", () => {
+  const address = "CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2";
+  const wasmHash = "0a".repeat(32);
+  const policyHash = "ab".repeat(32);
+  const pin = [address, wasmHash, policyHash].join(":");
+  expect(runtimeConfig(config).fundingGateway).toBeUndefined();
+  const selected = runtimeConfig({ ...config, STEED_FUNDING_GATEWAY: pin });
+  expect(selected.fundingGateway).toEqual({ address, wasmHash, policyHash });
+  expect(selected.gateway).toBeUndefined();
+  for (const value of [
+    "",
+    address,
+    address + ":" + wasmHash,
+    pin + ":extra",
+    pin.replace(policyHash, wasmHash),
+    pin.replace(wasmHash, "0".repeat(64)),
+    pin.replace(/^C/, "G"),
+    pin.replace(policyHash, policyHash.toUpperCase()),
+  ]) {
+    expect(() => runtimeConfig({ ...config, STEED_FUNDING_GATEWAY: value })).toThrow(
+      "STEED_FUNDING_GATEWAY",
+    );
+  }
+});
+
 test("Testnet is read only until enabled, secrets are hidden and hosted roles require pins and private delivery", () => {
   const combined = runtimeConfig(config);
   expect(combined.writing).toBe(false);

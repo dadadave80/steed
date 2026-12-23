@@ -32,6 +32,7 @@ export function testnetRuntime(
     relayer: accounts.relayPayer,
     rpcUrl: RPC_URL,
     maxFeeStroops: 1_000_000n,
+    gateway: config.fundingGateway,
     onSimulation,
   });
   const health = healthGuard(async () => {

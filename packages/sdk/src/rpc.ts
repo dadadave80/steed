@@ -36,6 +36,8 @@ export {
   testnetPin,
 } from "./pins";
 
+export { planFor } from "./storage";
+
 export type LedgerReader = Pick<rpc.Server, "getNetwork" | "getLedgerEntries" | "getTransaction">;
 export type ConfirmedSettlement = { confirmed: Confirmation; job: ChainJob; row: ChainRow };
 

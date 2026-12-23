@@ -10,6 +10,10 @@ const reasons = {
   MISSING:
     "A previously confirmed account or contract is missing. Check Testnet reset and TTL before issuing a fresh epoch.",
   MISMATCH: "The live code, owner, verification key or immutable settings differ from this release.",
+  EARLY:
+    "The gateway delay has not elapsed on the ledger. Check status for the earliest execution time.",
+  PROPOSAL: "The policy hash or proposal number does not match the current gateway state.",
+  DROPPED: "The transaction is absent for its full time window. Check gateway status before retrying.",
   NATIVE: "The native Testnet XLM asset contract is unavailable.",
   QUOTA: "This action exceeds the provisioning fee or reserve budget.",
   FRIEND_PENDING:

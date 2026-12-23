@@ -1,4 +1,5 @@
 import { inspect } from "node:util";
+import type { FundingGateway } from "@steed/testnet";
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type RuntimeConfig = {
@@ -12,11 +13,29 @@ export type RuntimeConfig = {
   databaseKey: Uint8Array;
   deliveryKey: Uint8Array;
   gateway?: { model: string; key: string; limit: number };
+  fundingGateway?: FundingGateway;
   localModel?: string;
   apple?: boolean;
 };
 function missing(field: string): never {
   throw new Error("Missing or invalid Steed setting " + field);
+}
+/** This pin is supplied by the sponsor operator, never by a receipt, agent or RPC. */
+export function fundingGateway(input: string | undefined): FundingGateway | undefined {
+  if (input === undefined) return;
+  const fields = input.split(":");
+  const [address, wasmHash, policyHash] = fields;
+  if (
+    fields.length !== 3 ||
+    !address ||
+    !/^C[A-Z2-7]{55}$/.test(address) ||
+    !wasmHash ||
+    !policyHash ||
+    wasmHash === policyHash ||
+    ![wasmHash, policyHash].every((hash) => /^[0-9a-f]{64}$/.test(hash) && !/^0+$/.test(hash))
+  )
+    missing("STEED_FUNDING_GATEWAY");
+  return { address, wasmHash, policyHash };
 }
 function url(input: string | undefined, field: string) {
   try {
@@ -111,6 +130,7 @@ export function runtimeConfig(env: Env): RuntimeConfig {
     postgresUrl: database.href,
     databaseKey,
     deliveryKey,
+    fundingGateway: fundingGateway(env.STEED_FUNDING_GATEWAY),
     gateway,
     localModel,
     apple,

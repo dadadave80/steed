@@ -9,7 +9,8 @@ Third-party materials retain their own notices and terms.
 Apache License, Version 2.0 (SPDX Apache-2.0)
 ------------------------------------------------
 
-* contracts/settlement, contracts/verifier and tools/host
+* contracts/settlement, contracts/verifier, contracts/gateway,
+  contracts/admission, contracts/admission-v2 and tools/host
 * packages/accounts, packages/auth-service, packages/chain, packages/db,
   packages/paid-service, packages/payment-agent, packages/relay,
   packages/schema, packages/sdk and packages/telemetry
