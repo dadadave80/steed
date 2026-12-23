@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { noticeFiles } from "../runtime";
+import { writeSourceIndex } from "./source";
 
 // Explicit reviewed inputs. An extra TS module, sample or image is not a preview input
 // until reviewed. Only the public network sample is trusted here.
@@ -26,7 +27,10 @@ const workspaces = [
   ),
 ];
 const relocate = new Map<string, string>([
-  ...["Dockerfile", "vercel.json", "web.sh"].map((name) => [`infra/archive/${name}`, name] as const),
+  ["infra/archive/source-route.ts", "apps/web/app/licenses/steed-source.tar.gz/route.ts"],
+  ...["Dockerfile", "vercel.json", "web.sh", "README.md"].map(
+    (name) => [`infra/archive/${name}`, name] as const,
+  ),
   ...noticeFiles.map((name) => [name, `apps/web/public/licenses/${name}`] as const),
   ...["ortho.jpg", "relief.png"].map(
     (name) => [`packages/bay-scene/assets/${name}`, `apps/web/public/bay/${name}`] as const,
@@ -40,6 +44,8 @@ export const previewFiles = [
   "package.json",
   "tsconfig.base.json",
   "infra/archive/stage.ts",
+  "infra/archive/assemble.ts",
+  "infra/archive/source.ts",
   ...relocate.keys(),
   ...workspaces.map((dir) => `${dir}/package.json`),
   ...names("apps/web/", "tsconfig.json next.config.ts postcss.config.mjs"),
@@ -50,12 +56,12 @@ export const previewFiles = [
   ).map((page) => `${page}/page.tsx`),
   ...names(
     "apps/web/components/",
-    "cases exhibit-viewer exhibits flight-replay guide-tools mission navigation parts payment-graph payments receipt-checks receipt-index receipt verify workspace",
+    "cases diagnostics exhibit-viewer exhibits flight-replay guide-tools mission navigation parts payment-graph payments receipt-checks receipt-index receipt verify workspace",
   ).map((name) => `${name}.tsx`),
   ...names("apps/web/components/", "exhibit-viewer exhibits mission paper payments receipt-index").map(
     (name) => `${name}.css`,
   ),
-  ...names("apps/web/lib/", "mode.ts progress.ts receipts.ts release.ts samples.ts"),
+  ...names("apps/web/lib/", "diagnostics.ts mode.ts progress.ts receipts.ts release.ts samples.ts"),
   ...Object.keys(sampleHashes).map((name) => `apps/web/lib/samples/${name}.json`),
   ...names("apps/web/public/exhibits/", "dispatch.glb dispatch.webp disbursement.glb disbursement.webp"),
   // The web project imports a browser transport, its wire types and read-only desk types.
@@ -102,7 +108,10 @@ export function preparePacket(root: string) {
     delete pkg.scripts;
     // React declarations are shared with the Bay rendering workspace.
     if (!dir) pkg.devDependencies = { "@types/react": pkg.devDependencies["@types/react"] };
-    if (dir === "apps/web") pkg.scripts = { build: "bun --bun next build" };
+    if (dir === "apps/web")
+      pkg.scripts = {
+        build: "bun --bun next build && bun --no-install ../../infra/archive/assemble.ts",
+      };
     if (dir === "apps/api") {
       pkg.exports = { "./client": "./src/client.ts" };
       pkg.dependencies = { "@steed/db": "workspace:*" };
@@ -124,7 +133,10 @@ export function preparePacket(root: string) {
   }
   // The packet is freshly produced. A later Docker build still gets an explicit context.
   const entries = previewFiles.map((path) => relocate.get(path) ?? path).sort();
-  writeFileSync(join(root, ".dockerignore"), dockerContext(entries));
+  writeFileSync(
+    join(root, ".dockerignore"),
+    dockerContext([...entries, "infra/archive/source-index.json"]),
+  );
   writeFileSync(
     join(root, ".vercelignore"),
     [
@@ -140,7 +152,7 @@ export function preparePacket(root: string) {
       "",
     ].join("\n"),
   );
-  return [...entries, ".dockerignore", ".vercelignore"].sort();
+  return writeSourceIndex(root, [...entries, ".dockerignore", ".vercelignore"]);
 }
 
 // Traverse each parent explicitly so Docker can walk literal Next.js [name]

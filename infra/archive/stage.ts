@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { RELEASE_SHA256 } from "../../packages/prover/scripts/paths";
 import {
@@ -8,12 +8,14 @@ import {
   type ProofRelease,
   sha256,
 } from "../../packages/prover/src/artifacts";
+import { archiveSource } from "./source";
 
 assert.equal(process.env.STEED_ARCHIVE_ONLY, "1");
 assert.equal(process.env.STEED_HOSTED, "1");
 const source = resolve("circuits/release");
 const output = resolve("apps/web/public/proofs");
-mkdirSync(output);
+writeFileSync("apps/web/steed-source.tar.gz", archiveSource("."));
+mkdirSync(output, { recursive: true });
 const raw = await Bun.file(resolve(source, "manifest.json")).bytes();
 assert.equal(await sha256(raw), RELEASE_SHA256);
 const release: ProofRelease = JSON.parse(new TextDecoder().decode(raw));

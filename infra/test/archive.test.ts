@@ -1,8 +1,18 @@
 import { expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { localDiagnostics } from "../../apps/web/lib/diagnostics";
 import { preparePacket, previewFiles } from "../archive/inputs";
+import { archiveSource } from "../archive/source";
 import { contextMatcher } from "./context";
 
 const root = resolve(import.meta.dir, "../..");
@@ -26,7 +36,7 @@ test("only the web container is routed, and archive mode is set before compilati
   expect(read("vercel.json")).not.toBe(read("infra/archive/vercel.json"));
 });
 
-test("archive packet allows reviewed files and dynamic page directories only", () => {
+test("archive packet allows reviewed files and dynamic page directories only", async () => {
   const dir = mkdtempSync(join(tmpdir(), "steed-archive-test-"));
   try {
     expect(new Set(previewFiles).size).toBe(previewFiles.length);
@@ -70,14 +80,56 @@ test("archive packet allows reviewed files and dynamic page directories only", (
     for (const path of list.filter((file) => file.endsWith("package.json"))) {
       const pkg = JSON.parse(readFileSync(join(dir, path), "utf8"));
       expect(pkg.scripts).toEqual(
-        path === "apps/web/package.json" ? { build: "bun --bun next build" } : undefined,
+        path === "apps/web/package.json"
+          ? { build: "bun --bun next build && bun --no-install ../../infra/archive/assemble.ts" }
+          : undefined,
       );
     }
+    const original = archiveSource(dir);
+    const members = await new Bun.Archive(original).files();
+    expect([...members.keys()].sort()).toEqual(list);
+    for (const [name, member] of members) {
+      const bytes = Buffer.from(await member.arrayBuffer());
+      expect(bytes.equals(readFileSync(join(dir, name))), name).toBe(true);
+    }
+    expect(members.has("README.md")).toBe(true);
+    expect(members.has("apps/web/public/licenses/LICENSE")).toBe(true);
+    expect(members.has("apps/web/public/licenses/LICENSES/GPL-3.0-only.txt")).toBe(true);
+    expect(members.has("apps/web/steed-source.tar.gz")).toBe(false);
+    // Reproduce the container context. Control files may be consumed by the host.
+    for (const control of ["vercel.json", "Dockerfile", ".vercelignore", ".dockerignore"])
+      rmSync(join(dir, control));
+    writeFileSync(join(dir, "apps/web/steed-source.tar.gz"), original);
+    writeFileSync(join(dir, ".env"), "never included");
+    expect(archiveSource(dir).equals(original)).toBe(true);
+    const entry = join(dir, "infra/archive/source-index.json");
+    const index = JSON.parse(readFileSync(entry, "utf8"));
+    for (const path of [
+      "../outside",
+      "/absolute",
+      ".env",
+      "apps/web/steed-source.tar.gz",
+      "node_modules/tool/index.js",
+    ]) {
+      writeFileSync(entry, JSON.stringify({ ...index, files: [path, ...list].sort() }));
+      expect(() => archiveSource(dir)).toThrow();
+    }
+    writeFileSync(entry, JSON.stringify(index));
+    rmSync(join(dir, "README.md"));
+    symlinkSync(".env", join(dir, "README.md"));
+    expect(() => archiveSource(dir)).toThrow();
     writeFileSync(join(dir, "apps/web/lib/samples/payments.json"), "{}");
     expect(() => preparePacket(dir)).toThrow("Unreviewed public fixture: payments");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("diagnostics stay disabled on hosted and archive pages even when requested", () => {
+  expect(previewFiles).toContain("apps/web/components/diagnostics.tsx");
+  expect(previewFiles).toContain("apps/web/lib/diagnostics.ts");
+  for (const key of ["STEED_HOSTED", "STEED_ARCHIVE_ONLY", "VERCEL"])
+    expect(localDiagnostics({ [key]: "1", STEED_LOCAL_DIAGNOSTICS: "1" })).toBe(false);
 });
 
 test("archive launcher clears service, deployment and sponsor settings", () => {
@@ -97,6 +149,8 @@ test("archive launcher clears service, deployment and sponsor settings", () => {
           STEED_TESTNET_WRITES: "sentinel",
           STEED_TESTNET_PIN: "sentinel",
           STEED_DATABASE_KEY: "sentinel",
+          STEED_LOCAL_DIAGNOSTICS: "sentinel",
+          NEXT_PUBLIC_STEED_LOCAL_DIAGNOSTICS: "sentinel",
           STEED_GATEWAY_KEY: "sentinel",
         },
       });
