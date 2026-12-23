@@ -1,0 +1,195 @@
+import { asField, asHex, type ChainJob, type ChainRow } from "@steed/chain";
+import {
+  type Confirmation,
+  type Deployment,
+  deployment,
+  digest,
+  type Receipt,
+  sourceTag,
+  TESTNET,
+} from "@steed/schema";
+import { rpc, type xdr } from "@stellar/stellar-sdk";
+import { parseReceipt, type SettlementCheck, trusted } from "./check";
+import { invocationEffects, type SettlementAction, verifySettled } from "./effects";
+import { LedgerError, requireMatch, testnetPin } from "./pins";
+import { checkedSnapshot, dataKey, decode, jobKey, planFor, releaseKeys, rowKey } from "./storage";
+
+export {
+  type InvocationEffects,
+  invocationEffects,
+  type SettlementAction,
+  settlementEvent,
+  transferEffect,
+  transferIndex,
+} from "./effects";
+export { LedgerError, type LedgerErrorCode, testnetPin } from "./pins";
+
+export type LedgerReader = Pick<rpc.Server, "getNetwork" | "getLedgerEntries" | "getTransaction">;
+export type ConfirmedSettlement = { confirmed: Confirmation; job: ChainJob; row: ChainRow };
+
+function connection(source: string | LedgerReader): LedgerReader {
+  if (typeof source !== "string") return source;
+  const url = new URL(source);
+  requireMatch(
+    url.protocol === "https:" && !url.username && !url.password && !url.hash,
+    "INVALID_INPUT",
+  );
+  return new rpc.Server(url.href, { allowHttp: false, timeout: 12_000 });
+}
+
+async function read<T>(request: () => Promise<T>): Promise<T> {
+  try {
+    return await request();
+  } catch {
+    // Do not return provider URLs, headers or request payloads in public error messages.
+    throw new LedgerError("RPC_UNAVAILABLE");
+  }
+}
+function validId(id: string) {
+  requireMatch(digest.safeParse(id).success, "INVALID_INPUT");
+}
+function validRevision(revision: number) {
+  requireMatch(Number.isSafeInteger(revision) && revision >= 1 && revision <= 5, "INVALID_INPUT");
+}
+
+function checkHead(head: ChainJob, settled: ChainJob) {
+  requireMatch(
+    head.revision >= settled.revision &&
+      asHex(head.terms) === asHex(settled.terms) &&
+      head.opened === settled.opened &&
+      head.paid >= settled.paid &&
+      head.count >= settled.count &&
+      (head.mask & settled.mask) === settled.mask &&
+      head.observed >= settled.observed &&
+      (!settled.revoked || head.revoked) &&
+      (!settled.closed || (head.revision === settled.revision && head.count === settled.count)),
+  );
+  // Evidence can grow after a partial settlement without another receipt being issued yet.
+  if (head.count === settled.count)
+    requireMatch(
+      asHex(head.root) === asHex(settled.root) && asHex(head.attestation) === asHex(settled.attestation),
+    );
+  if (head.revision === settled.revision) {
+    requireMatch(
+      head.paid === settled.paid && head.returned === settled.returned && head.closed === settled.closed,
+    );
+  } else requireMatch(head.paid > settled.paid || head.returned > 0n);
+}
+
+function compareReceipt(r: Receipt, { row, job, confirmed }: ConfirmedSettlement) {
+  const { agreement: a, confirmed: tx, principal } = r;
+  requireMatch(
+    tx &&
+      tx.hash === confirmed.hash &&
+      tx.ledger === confirmed.ledger &&
+      tx.eventIndex === confirmed.eventIndex &&
+      tx.closedAt === confirmed.closedAt &&
+      job.plan.source === sourceTag[a.source] &&
+      asHex(job.terms) === a.termsHash &&
+      asField(job.plan.policy) === a.policyRoot &&
+      job.opened === BigInt(a.openedAt) &&
+      job.work_end === BigInt(a.workEnd) &&
+      job.claim_end === BigInt(a.claimEnd) &&
+      row.revision === r.revision &&
+      asHex(row.context) === r.context &&
+      row.outcome === (r.outcome ?? 0) &&
+      row.delta === BigInt(r.delta) &&
+      row.paid === BigInt(r.fees.paid) &&
+      row.refunded === BigInt(r.fees.refunded) &&
+      row.closed === (r.fees.held === "0") &&
+      row.principal === BigInt(principal?.paid ?? 0) &&
+      row.principal_back === BigInt(principal?.refunded ?? 0),
+  );
+  if (r.evidence) {
+    requireMatch(row.count === r.evidence.count && asField(row.root) === r.evidence.root);
+  }
+}
+
+/** A read-only RPC client. The caller selects the endpoint and supplies a trusted deployment
+ * independently. No receipt field can select a server, code release, account or signer. */
+export function testnetRpc(source: string | LedgerReader, deploymentPin: Deployment) {
+  const pin = testnetPin(deploymentPin);
+  const server = connection(source);
+  const network = async () => {
+    const { passphrase } = await read(() => server.getNetwork());
+    requireMatch(passphrase === TESTNET, "WRONG_NETWORK");
+  };
+  const snapshot = async (...slots: xdr.ScVal[]) => {
+    const keys = [...releaseKeys(pin), ...slots.map((slot) => dataKey(pin.core, slot))];
+    const response = await read(() => server.getLedgerEntries(...keys));
+    return checkedSnapshot(response, keys, pin);
+  };
+  const verifyDeployment = async (): Promise<void> => {
+    await network();
+    await snapshot();
+  };
+  const loadJob = (id: string, state: Awaited<ReturnType<typeof snapshot>>) => {
+    const j = decode<ChainJob>(state.read(jobKey(id)), "Job");
+    planFor(pin, id, j);
+    return j;
+  };
+  const readJob = async (id: string): Promise<ChainJob> => {
+    validId(id);
+    await network();
+    return loadJob(id, await snapshot(jobKey(id)));
+  };
+  const readReceipt = async (id: string, revision: number): Promise<ChainRow> => {
+    validId(id);
+    validRevision(revision);
+    await network();
+    const key = rowKey(id, revision);
+    const state = await snapshot(jobKey(id), key);
+    const row = decode<ChainRow>(state.read(key), "ResultRow");
+    const head = loadJob(id, state);
+    requireMatch(row.revision === revision && head.revision >= revision);
+    return row;
+  };
+  const confirmSettlement = async (
+    hash: string,
+    action: SettlementAction,
+  ): Promise<ConfirmedSettlement> => {
+    validId(hash);
+    validId(action.id);
+    await network();
+    const tx = await read(() => server.getTransaction(hash));
+    requireMatch(tx.txHash === hash);
+    const effects = invocationEffects(tx, pin, action);
+    // Read the revision returned by this exact invocation, including permissionless closes.
+    const { revision } = decode<ChainRow>(effects.returnValue, "ResultRow");
+    validRevision(revision);
+    const key = rowKey(action.id, revision);
+    const state = await snapshot(jobKey(action.id), key);
+    requireMatch(state.latestLedger >= effects.ledger, "HISTORY_UNAVAILABLE");
+    const row = decode<ChainRow>(state.read(key), "ResultRow");
+    const job = loadJob(action.id, state);
+    const { job: settled, confirmed } = verifySettled(effects, pin, action, row);
+    checkHead(job, settled);
+    return { job, row, confirmed };
+  };
+  const settlement: SettlementCheck = async (input, expected) => {
+    try {
+      const r = parseReceipt(input);
+      requireMatch(
+        JSON.stringify(deployment.parse(expected)) === JSON.stringify(pin) &&
+          trusted(r, pin) &&
+          r.confirmed,
+      );
+      const id = r.agreement.id;
+      const action: SettlementAction =
+        r.action === "close"
+          ? { method: "close", id }
+          : { method: "claim", id, prior: r.revision - 1, bundle: r.proof! };
+      const result = await confirmSettlement(r.confirmed.hash, action);
+      compareReceipt(r, result);
+      return { result: "confirmed", latest: result.job.revision };
+    } catch (error) {
+      if (
+        error instanceof LedgerError &&
+        (error.code === "HISTORY_UNAVAILABLE" || error.code === "RPC_UNAVAILABLE")
+      )
+        return { result: "unavailable" };
+      return { result: "mismatch" };
+    }
+  };
+  return { verifyDeployment, readJob, readReceipt, confirmSettlement, settlement };
+}
