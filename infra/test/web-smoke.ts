@@ -49,9 +49,10 @@ try {
       STEED_GATEWAY_KEY: "test-sentinel",
     },
   });
-  const request = (path: string) =>
+  const request = (path: string, method = "GET") =>
     fetch(`http://127.0.0.1:${port}${path}`, {
       signal: AbortSignal.timeout(9000),
+      method,
       redirect: "manual",
       proxy: false,
     });
@@ -124,6 +125,8 @@ try {
     ...(archive
       ? [
           "/r/not-a-receipt",
+          "/examples/unknown",
+          "/api/v1",
           "/missions/not-a-run",
           "/payments/not-a-run",
           "/api/v1/guest-sessions",
