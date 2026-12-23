@@ -57,11 +57,20 @@ async function run(bin: string) {
         { env },
       );
       if (ready.success) {
-        const tests = Bun.spawn([process.execPath, "test", "packages/db", "apps/api/test/api.test.ts"], {
-          env: { ...env, STEED_DISPOSABLE_PG_SOCKET: dir },
-          stdout: "inherit",
-          stderr: "inherit",
-        });
+        const tests = Bun.spawn(
+          [
+            process.execPath,
+            "test",
+            "packages/db",
+            "apps/api/test/api.test.ts",
+            "packages/paid-service/test/quarantine.test.ts",
+          ],
+          {
+            env: { ...env, STEED_DISPOSABLE_PG_SOCKET: dir },
+            stdout: "inherit",
+            stderr: "inherit",
+          },
+        );
         return await tests.exited;
       }
       await Bun.sleep(100);

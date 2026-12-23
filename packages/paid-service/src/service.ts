@@ -49,7 +49,7 @@ const confirmedReceipt = z.strictObject({
 type Confirmed = z.infer<typeof confirmedReceipt>;
 
 export interface PaidServiceOptions {
-  store: Pick<Store, "cas" | "epoch" | "network">;
+  store: Pick<Store, "cas" | "epoch" | "network"> & Partial<Pick<Store, "resolveQuarantinedReport">>;
   /** A dedicated machine-payment identity. Never reuse the principal or provider fee account. */
   buyer: Keypair;
   seller: string;
@@ -173,7 +173,11 @@ export function createPaidService(options: PaidServiceOptions) {
           ? x402Authorization(charge.credential, url(opaque), parties, window)
           : mppAuthorization(charge.credential, url(opaque), parties, host.host, window);
       requirePayment(authorization.authHash === charge.authHash);
-      return { ...charge, signatureExpirationLedger: authorization.expires };
+      return {
+        ...charge,
+        started: charge.expires - TTL,
+        signatureExpirationLedger: authorization.expires,
+      };
     } catch {
       throw new ServiceError("NOT_AUTHORIZED");
     }
@@ -397,7 +401,7 @@ export function createPaidService(options: PaidServiceOptions) {
         rail: attempt.rail,
         authHash: attempt.authHash,
         hash: receipt.hash,
-        started: attempt.expires - TTL,
+        started: attempt.started,
       });
       requirePayment(verified.ledger === receipt.ledger);
       await effects.settle(effect, "confirmed", receipt);
@@ -452,9 +456,27 @@ export function createPaidService(options: PaidServiceOptions) {
       const accepted = await cases.get(opaque);
       const buyer = await buyers.get(opaque);
       if (buyer && accepted) sameAuthorization(accepted, buyer);
-      const original = accepted ?? buyer;
-      if (!original) throw new ServiceError("NOT_FOUND");
-      return confirm(opaque, original, hash);
+      const prior = accepted ?? buyer;
+      if (!prior) throw new ServiceError("NOT_FOUND");
+      // A confirmed receipt is durable before cleanup. A crash between these writes can
+      // retry the same hash even after the ledger has fallen out of the RPC history.
+      const receipt = confirmedReceipt.parse(await confirm(opaque, prior, hash));
+      requirePayment(receipt.rail === prior.rail && receipt.hash === hash);
+      await store.resolveQuarantinedReport?.({
+        runId: caseId,
+        effect: effectFor(opaque),
+        reference: `report:${prior.authHash}`,
+        verify(saved, record) {
+          const charge = original(opaque, saved);
+          sameAuthorization(charge, prior);
+          requirePayment(
+            charge.signatureExpirationLedger === record.signatureExpirationLedger &&
+              charge.started === prior.started,
+          );
+          return receipt;
+        },
+      });
+      return receipt;
     },
   };
 }
