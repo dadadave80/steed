@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { noticeFiles } from "../runtime";
 import { inventory, runtimeSmoke } from "./runtime-smoke";
 
 const root = resolve(process.argv[2] ?? ".");
@@ -63,8 +64,24 @@ try {
     await Bun.sleep(100);
   }
   assert(ready, "The isolated Next.js bundle did not start");
-  const pages = ["/", "/app", "/missions", "/payments", "/verify", "/receipts", "/r/sample"];
-  if (existsSync(join(app, "app/docs/page.tsx"))) pages.push("/docs");
+  const examples = new Map<string, string>();
+  for (const name of ["clean", "delivery", "payments"]) {
+    const { receipt, history } = await Bun.file(join(app, "lib/samples", `${name}.json`)).json();
+    examples.set(`/examples/${name}`, receipt.publicId);
+    for (const older of history)
+      examples.set(`/examples/${name}?revision=${older.revision}`, older.publicId);
+  }
+  const pages = [
+    "/",
+    "/app",
+    "/missions",
+    "/payments",
+    "/verify",
+    "/receipts",
+    "/r/sample",
+    "/docs",
+    ...examples.keys(),
+  ];
   for (const path of pages) {
     const response = await request(path);
     assert.equal(response.status, 200, path);
@@ -73,6 +90,13 @@ try {
     assert(page.includes("Steed"));
     assert.equal(response.headers.get("x-content-type-options"), "nosniff");
     assert.match(response.headers.get("content-security-policy") ?? "", /worker-src 'self'/);
+    if (path === "/docs") {
+      for (const route of examples.keys()) assert(page.includes(`href="${route}"`), route);
+      const deployment = await Bun.file(join(app, "lib/samples/deployment.json")).json();
+      assert(page.includes(deployment.core), "Missing Testnet example pin");
+    }
+    const id = examples.get(path);
+    if (id) assert(page.includes(id), path);
     if (publicEnv && path === "/verify")
       assert(
         page.includes(JSON.parse(publicEnv.STEED_PUBLIC_DEPLOYMENT).core),
@@ -90,6 +114,13 @@ try {
     const response = await request(path);
     assert.equal(response.status, 404, path);
     await response.body?.cancel();
+  }
+  for (const name of noticeFiles) {
+    const response = await request(`/licenses/${name}`);
+    assert.equal(response.status, 200, name);
+    const data = Buffer.from(await response.bytes());
+    assert(data.length && data.equals(await Bun.file(join(root, name)).bytes()), name);
+    if (process.argv[3]) assert(data.equals(await Bun.file(join(process.argv[3], name)).bytes()), name);
   }
   for (const path of [
     "bay/ortho.jpg",

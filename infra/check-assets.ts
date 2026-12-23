@@ -6,6 +6,7 @@ import { parseArchive, trusted } from "@steed/sdk";
 import { testnetPin } from "@steed/sdk/rpc";
 import { checkAsset, checkRelease, type SiteManifest } from "../packages/prover/src/artifacts";
 import { assetParts } from "../packages/prover-worker/src/parts";
+import { noticeFiles } from "./runtime";
 
 const publicRoot = resolve("apps/web/public");
 const proofs = resolve(publicRoot, "proofs");
@@ -33,6 +34,14 @@ for (const name of [
   "exhibits/disbursement.webp",
 ]) {
   assert(Bun.file(resolve(publicRoot, name)).size > 0, `Missing ${name}`);
+}
+for (const file of noticeFiles) {
+  const data = await Bun.file(file).bytes();
+  assert(
+    data.length &&
+      Buffer.from(data).equals(await Bun.file(resolve(publicRoot, "licenses", file)).bytes()),
+    file,
+  );
 }
 const samples = resolve("apps/web/lib/samples");
 {

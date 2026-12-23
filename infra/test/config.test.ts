@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { dependencyFile, workspaceFile } from "../runtime";
+import { dependencyFile, noticeFiles, workspaceFile } from "../runtime";
 import { included } from "./context";
 
 const root = resolve(import.meta.dir, "../..");
@@ -64,6 +64,7 @@ test("three independent targets share one immutable Bun compiler and install", (
 
 test("repository build context contains all runtime source files, public art and authenticated proof assets", () => {
   const paths = [
+    ...noticeFiles,
     ".bun-version",
     "bunfig.toml",
     "bun.lock",
@@ -105,6 +106,8 @@ test("repository build context contains all runtime source files, public art and
 test("no credentials, build outputs, environment files or local databases enter either image", () => {
   for (const file of [
     ".git/config",
+    "LICENSES/unverified.txt",
+    "apps/web/lib/samples/journal.json",
     ".stellar/identity/owner.toml",
     ".steed/rehearsal.secret",
     "apps/runtime/.env",
@@ -119,6 +122,7 @@ test("no credentials, build outputs, environment files or local databases enter 
     "circuits/artifacts/local/site/worker.js",
     "infra/.work/temp/package.json",
     "infra/test/web-smoke.ts",
+    "scripts/notices.ts",
     "server.env",
     "journal.json",
     "backup/steed.sqlite-wal",

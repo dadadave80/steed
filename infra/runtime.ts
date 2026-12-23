@@ -11,6 +11,17 @@ import {
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
+export const noticeFiles = [
+  "LICENSE",
+  "THIRD_PARTY_NOTICES.md",
+  "LICENSES/Apache-2.0.txt",
+  "LICENSES/GPL-3.0-only.txt",
+  "LICENSES/DM-Sans.txt",
+  "LICENSES/Newsreader.txt",
+  "LICENSES/IBM-Plex-Mono.txt",
+  "LICENSES/Dependencies.txt",
+] as const;
+
 const source = realpathSync(".");
 const output = join(source, ".runtime");
 const visited = new Set<string>();
@@ -103,6 +114,7 @@ if (import.meta.main) {
   assert.equal(Bun.version, readFileSync(".bun-version", "utf8").trim());
   assert(!existsSync(output), "Build from a clean source directory");
   mkdirSync(output);
+  for (const name of noticeFiles) copy(name);
   for (const name of ["manifest.json", "mission.vk.json", "payments.vk.json"])
     copy(`circuits/release/${name}`);
   visit("apps/runtime");

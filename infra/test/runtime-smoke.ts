@@ -44,7 +44,15 @@ export async function runtimeSmoke(path: string) {
   const root = realpathSync(path);
   const file = (name: string) => join(root, name);
   inventory(root, "Shared API and worker");
-  assert.deepEqual(readdirSync(root).sort(), ["apps", "circuits", "node_modules", "packages"]);
+  assert.deepEqual(readdirSync(root).sort(), [
+    "LICENSE",
+    "LICENSES",
+    "THIRD_PARTY_NOTICES.md",
+    "apps",
+    "circuits",
+    "node_modules",
+    "packages",
+  ]);
   assert.deepEqual(readdirSync(file("apps")).sort(), ["api", "runtime", "worker"]);
   assert.deepEqual(readdirSync(file("circuits/release")).sort(), [
     "manifest.json",

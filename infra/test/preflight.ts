@@ -46,11 +46,16 @@ try {
   const ref = git(["rev-parse", "HEAD"]).trim();
   assert.equal(Bun.version, git(["show", `${ref}:.bun-version`]).trim());
   const include = contextMatcher(git(["show", `${ref}:.dockerignore`]));
-  const files = git(["ls-tree", "-rz", "--name-only", ref])
-    .split("\x00")
-    .filter((path) => path && include(path));
+  const files: string[] = [];
+  for (const entry of git(["ls-tree", "-rz", ref]).split("\x00")) {
+    const path = entry.slice(entry.indexOf("\t") + 1);
+    if (!path || !include(path)) continue;
+    assert(/^100(?:644|755) blob /.test(entry), `Build inputs must be regular files: ${path}`);
+    files.push(path);
+  }
+  assert(files.length > 0, "Refusing an unfiltered archive");
   const archive = join(dir, "input.tar");
-  git(["archive", "--format=tar", `--output=${archive}`, ref, "--", ...files]);
+  git(["--literal-pathspecs", "archive", "--format=tar", `--output=${archive}`, ref, "--", ...files]);
   console.info(`Building ${files.length} tracked inputs from ${ref.slice(0, 12)}`);
   const run = (argv: string[], cwd = build, extra: Record<string, string> = {}) => {
     const result = Bun.spawnSync(argv, {
@@ -73,10 +78,12 @@ try {
   run(["bun", "infra/runtime.ts"]);
   renameSync(join(build, ".runtime"), runtime);
   // Use the same harness from the archive revision, outside both application trees.
-  const checks = ["infra/test/web-smoke.ts", "infra/test/runtime-smoke.ts"];
+  const checks = ["infra/runtime.ts", "infra/test/web-smoke.ts", "infra/test/runtime-smoke.ts"];
   git(["archive", "--format=tar", `--output=${archive}`, ref, "--", ...checks]);
   run([Bun.which("tar")!, "-xf", archive], dir);
-  run(["bun", "--no-install", "--no-env-file", "infra/test/web-smoke.ts", build, runtime], dir);
+  run(["bun", "--no-install", "--no-env-file", "infra/test/web-smoke.ts", build, runtime], dir, {
+    NODE_ENV: "production",
+  });
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
