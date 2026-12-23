@@ -97,6 +97,9 @@ export async function runtimeSmoke(path: string) {
     const { testnetRuntime } = (await import(
       file("apps/runtime/src/live.ts")
     )) as typeof import("../../apps/runtime/src/live");
+    const { prepareAccountSchema } = (await import(
+      file("packages/auth-service/src/index.ts")
+    )) as typeof import("../../packages/auth-service/src/index");
     const { openStore } = (await import(
       file("packages/db/src/index.ts")
     )) as typeof import("../../packages/db/src/index");
@@ -151,6 +154,7 @@ export async function runtimeSmoke(path: string) {
       });
       const accountSql = role === "api" ? new SQL("sqlite://:memory:") : undefined;
       try {
+        if (accountSql) await prepareAccountSchema(accountSql);
         const { app, worker } = testnetRuntime(config, release, store, accountSql);
         assert.equal(worker === undefined, role === "paid");
         const get = async (path: string, status: number, method = "GET") => {
@@ -177,7 +181,11 @@ export async function runtimeSmoke(path: string) {
           assert.equal(JSON.parse(await get(path, 503, "POST")).error.code, "SPONSOR_PAUSED");
         const report = `/api/v1/paid/v1/reports/${"a".repeat(64)}`;
         await get(report, 503);
-        if (role !== "api") {
+        if (role === "api") {
+          const active = testnetRuntime({ ...config, writing: true }, release, store, accountSql);
+          assert.equal((await active.app.request(report)).status, 404);
+          assert.equal((await active.app.request("/jobs", { method: "POST" })).status, 404);
+        } else {
           const active = testnetRuntime({ ...config, writing: true }, release, store);
           assert.equal((await active.app.request(report)).status, role === "paid" ? 403 : 404);
           if (role === "paid") {
