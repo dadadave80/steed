@@ -10,7 +10,9 @@ import manifest from "../../../circuits/release/manifest.json";
 import { buildPlan, initial } from "../../../packages/engine/src/jobs";
 import { measurePayments } from "./payments";
 
-export type PaymentScenario = "partial" | "unfiled" | "external-close";
+export type PaymentScenario = "partial" | "unfiled" | "external-close" | "external-after-claim";
+export const separateClose = (scenario: Scenario) =>
+  scenario === "external-close" || scenario === "external-after-claim";
 export type FlightScenario = "late-dock" | "missing-dock";
 export type Scenario = PaymentScenario | FlightScenario;
 export const flightWindows = { work: 50, filing: 90 } as const;
@@ -108,7 +110,7 @@ export async function openCase(store: Store, release: TestnetRelease, flags: Fla
   });
   // Only the synthetic guest's initial window differs. No client can set a custom deadline.
   const execute: Execute<SavedState, Receipt> = async (context) => {
-    if (scenario === "external-close") {
+    if (separateClose(scenario)) {
       check(
         adoption === (context.kind === "close"),
         "Unexpected worker action in the external-close case",

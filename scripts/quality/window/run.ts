@@ -1,27 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-only
+import { isDeepStrictEqual } from "node:util";
 import { type ClaimInput, ServiceError, type Store } from "@steed/db";
 import { checkClaimReplay } from "@steed/engine";
 import { validBundle } from "@steed/prover";
 import { prove, verifyProof } from "@steed/prover/engine";
 import { type TestnetRelease, testnetServer } from "@steed/provision";
 import { archiveReceipt, checkArchive } from "@steed/sdk";
-import { CheckFailure, check, type Flags, openCase, type PaymentScenario, windows } from "./case";
+import {
+  CheckFailure,
+  check,
+  type Flags,
+  openCase,
+  type PaymentScenario,
+  separateClose,
+  windows,
+} from "./case";
+import { type ClaimReader, recoverClaim, type Unlanded } from "./claim";
 import { closeSeparately, externalRecord, watchAdoption } from "./external";
 import { visits } from "./payments";
 
-export function expected(scenario: PaymentScenario) {
+export function expected(scenario: PaymentScenario, unlanded = false) {
+  check(!unlanded || scenario === "external-close", "Expected the original three-fee path");
   return {
-    paid: "30000000",
-    returned: "10000000",
+    paid: unlanded ? "0" : "30000000",
+    returned: unlanded ? "40000000" : "10000000",
     principal: scenario !== "unfiled" ? "300000000" : "400000000",
     unspent: scenario !== "unfiled" ? "100000000" : "0",
   };
 }
-export async function exercise(store: Store, release: TestnetRelease, flags: Flags) {
+export async function exercise(
+  store: Store,
+  release: TestnetRelease,
+  flags: Flags,
+  inspect: ClaimReader,
+) {
   const { scenario } = flags;
-  const independent = scenario === "external-close";
+  const independent = separateClose(scenario);
   check(scenario === "partial" || scenario === "unfiled" || independent, "Expected a payment case");
   const record = independent ? await externalRecord(store).get("only") : null;
+  const revision = record?.unlanded ? 1 : 2;
+  check(!record?.unlanded || scenario === "external-close", "Wrong recovery case");
   const { deployment: pin, keys } = release;
   const {
     worker,
@@ -42,6 +60,17 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
   const verify = record ? await watchAdoption(store, release, rpc, runId, record) : null;
   const proofBox = store.cas<ClaimInput>("window.claim");
   const repeats = store.cas<Awaited<ReturnType<typeof checkClaimReplay>>>("window.replay");
+  const claimKey = `${key.key}.claim`;
+  if (record?.unlanded) {
+    const previous = await inspect(store, {
+      actor,
+      runId,
+      jobId: record.id,
+      key: claimKey,
+      input: await proofBox.get("claim"),
+    });
+    check(isDeepStrictEqual(previous?.unlanded, record.unlanded), "Original relay decision is missing");
+  }
   let seen = "";
   while (store.now() < deadline) {
     const s = await read();
@@ -65,18 +94,19 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
     seen = phase;
     if (independent) {
       check(
-        p.rail === "x402" && (!record || (record.id === a.id && s.revision > 0)),
+        p.rail === "x402" &&
+          (!record || (record.id === a.id && (s.revision === revision - 1 || s.revision === revision))),
         "Wrong case after restart",
       );
     }
     if (s.stage === "returned") {
-      const e = expected(scenario);
+      const e = expected(scenario, !!record?.unlanded);
       check(
         s.fees.paid === e.paid &&
           s.fees.refunded === e.returned &&
           s.principal?.paid === e.principal &&
           s.principal.refunded === e.unspent &&
-          s.revision === 2,
+          s.revision === revision,
         "Unexpected refund",
       );
       const r = s.receipts.at(-1)!;
@@ -116,7 +146,13 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
       let adoption: Awaited<ReturnType<NonNullable<typeof verify>>> | undefined;
       if (independent) {
         check(
-          verify && archive.history.length === 1 && report.rail === "x402",
+          verify &&
+            archive.history.length === revision - 1 &&
+            report.rail === "x402" &&
+            (!record?.unlanded ||
+              (archive.receipt.proof === null &&
+                archive.receipt.previous === null &&
+                result.proof === "not-required")),
           "Missing separate closing evidence",
         );
         check(
@@ -127,7 +163,7 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
         adoption = await verify(await read(), archive.history[0], archive.receipt);
       }
       const current = await reader.readJob(a.id);
-      check(current.closed && current.revision === 2, "Unexpected extra settlement");
+      check(current.closed && current.revision === revision, "Unexpected extra settlement");
       return {
         archive,
         summary: {
@@ -135,7 +171,7 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
           scenario,
           windows,
           funding: first,
-          proof: s.receipts[0]?.confirmed,
+          proof: record?.unlanded ? null : s.receipts[0]?.confirmed,
           close: r.confirmed,
           adoption,
           fees: s.fees,
@@ -150,7 +186,26 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
         },
       };
     }
-    if (s.revision === 0 && s.stage === "provable" && store.now() < a.claimEnd) {
+    let unlanded: Unlanded | null = null;
+    if (independent && !record && s.revision === 0 && s.stage === "provable") {
+      const status = await recoverClaim(
+        inspect,
+        store,
+        {
+          actor,
+          runId,
+          jobId: a.id,
+          key: claimKey,
+          input: await proofBox.get("claim"),
+        },
+        worker.runOnce,
+        a.claimEnd,
+        scenario === "external-close",
+      );
+      if (status === "resuming") continue;
+      unlanded = status;
+    }
+    if (!record && !unlanded && s.revision === 0 && s.stage === "provable" && store.now() < a.claimEnd) {
       check(s.request && p.transfers.length === 3, "Initial evidence mismatch");
       let input = await proofBox.get("claim");
       if (!input) {
@@ -158,9 +213,9 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
         input = { revision: 0, proof: { ...proof, curve: "bn128", protocol: "groth16" }, publicSignals };
         await proofBox.put("claim", input);
       }
-      await waitFor(
-        await store.enqueue(actor, { kind: "claims", runId, key: key.key + ".claim", input }),
-      );
+      check(store.now() < a.claimEnd, "Filing expired before the proof was ready");
+      const claim = await store.enqueue(actor, { kind: "claims", runId, key: claimKey, input });
+      if (!independent) await waitFor(claim);
       continue;
     }
     if (!record && s.stage === "held" && s.revision === 1 && store.now() < a.claimEnd) {
@@ -183,9 +238,11 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
         continue;
       }
     }
-    if (independent && !record && s.stage === "held" && s.revision === 1) {
+    if (independent && !record && (unlanded || (s.stage === "held" && s.revision === 1))) {
       check(
-        p.transfers.length === 3 && s.receipts.length === 1 && p.report?.rail === "x402",
+        p.transfers.length === 3 &&
+          s.receipts.length === (unlanded ? 0 : 1) &&
+          p.report?.rail === "x402",
         "Missing the paid partial case",
       );
       // Keep the ordinary scheduler completely idle while the independent payer closes.
@@ -195,7 +252,7 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
           release,
           testnetServer(),
           runId,
-          await fetchReceipt(s.receipts[0]!.publicId),
+          unlanded ? { state: s, unlanded } : await fetchReceipt(s.receipts[0]!.publicId),
         ).catch((error) => {
           // Only reconcile the exact journaled hash while the RPC result is pending.
           if (error instanceof ServiceError && error.code === "PENDING_CHAIN") return null;
