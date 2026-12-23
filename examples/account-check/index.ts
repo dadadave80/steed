@@ -139,7 +139,7 @@ async function lifecycle({ send, log }: Options, core: string, journal: Journal)
       headers.set("Origin", ORIGIN);
       if (token) {
         check(tokenPattern.test(token), "COOKIE");
-        headers.set("Cookie", `steed_local=${token}`);
+        headers.set("Cookie", `steed_testnet=${token}`);
       }
       if (path === "/auth/relay") {
         const { challengeId } = JSON.parse(String(init.body));
@@ -150,8 +150,8 @@ async function lifecycle({ send, log }: Options, core: string, journal: Journal)
       const response = await send(API + path, { ...init, headers, redirect: "error" });
       check(!response.redirected, "REDIRECT");
       for (const set of response.headers.getSetCookie()) {
-        if (!set.startsWith("steed_local=")) continue;
-        token = set.slice("steed_local=".length).split(";")[0]!;
+        if (!set.startsWith("steed_testnet=")) continue;
+        token = set.slice("steed_testnet=".length).split(";")[0]!;
         check(!token || tokenPattern.test(token), "COOKIE");
       }
       if (path === "/auth/relay") {

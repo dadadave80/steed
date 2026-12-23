@@ -67,7 +67,7 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
         ...(input ? { body: JSON.stringify(input) } : {}),
         credentials: path.startsWith("/public/") ? "omit" : "same-origin",
         headers,
-        signal: signal ?? AbortSignal.timeout(16_000),
+        signal: signal ?? AbortSignal.timeout(input ? 195_000 : 16_000),
         cache: "no-store",
         redirect: "error",
       });
@@ -111,6 +111,7 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
       csrf = undefined;
     },
     draft: <T = unknown>(input: Omit<StartInput, "approval">) => post<T>("/draft", input),
+    findStart: (key: string) => post<{ operation: Operation | null }>("/runs/lookup", {}, key),
     start: (input: StartInput, key?: string) => post<Operation>("/runs", input, key),
     command: (runId: string, kind: Action, key?: string) =>
       post<Operation>(`/runs/${id(runId)}/${kind}`, {}, key),
@@ -120,6 +121,7 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
       post<Operation>(`/runs/${id(runId)}/claims`, input, key),
     operation: (operationId: string, signal?: AbortSignal) =>
       request<Operation>(`/operations/${id(operationId)}`, undefined, undefined, signal),
+    resume: (runId: string) => post<{ operation: Operation | null }>(`/runs/${id(runId)}/resume`, {}),
     run: (runId: string) => request<Run<State>>(`/runs/${id(runId)}`),
     runs: async () => (await request<{ runs: Run<State>[] }>("/runs")).runs,
     events: (runId: string, after = 0) =>

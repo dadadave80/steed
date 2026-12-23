@@ -271,3 +271,75 @@ test("HTTPS uses host-only Secure session cookies", async () => {
     await store.close();
   }
 });
+
+test("A new tab can locate its interrupted funding by request key and wake only its own due work", async () => {
+  let time = 1800000000;
+  const store = await openStore({ sqlitePath: ":memory:", clock: () => time });
+  const runs: string[] = [];
+  const scheduled: Execute = ({ kind }) => {
+    runs.push(kind);
+    if (kind === "start") return { state: { kind }, finishAt: time + 5, closeAt: time + 50 };
+    if (kind === "finish") return { state: { kind }, finishAt: null };
+    if (kind !== "close") throw Error("Unexpected work");
+    return { state: { kind }, terminal: true };
+  };
+  try {
+    const app = createApi({ store, execute: scheduled });
+    const first = browser(app),
+      other = browser(app);
+    await first.client.guest();
+    await other.client.guest();
+    const key = crypto.randomUUID();
+    const op = await first.client.start({ kind: "mission" }, key);
+    const tab = createServiceClient({ fetch: first.fetch });
+    expect((await tab.findStart(key)).operation).toEqual(op);
+    expect((await other.client.findStart(key)).operation).toBeNull();
+    expect((await tab.run(op.runId)).kind).toBe("mission");
+    expect((await tab.resume(op.runId)).operation).toBeNull();
+    const next = await other.client.start({ kind: "payments" });
+    time += 5;
+    await expect(other.client.resume(op.runId)).rejects.toMatchObject({ status: 404 });
+    const concurrent = await Promise.all([tab.resume(op.runId), first.client.resume(op.runId)]);
+    expect(concurrent.some((r) => r.operation?.status === "succeeded")).toBe(true);
+    expect((await other.client.run(next.runId)).state).toEqual({ kind: "start" });
+    expect((await tab.resume(op.runId)).operation).toBeNull();
+    time += 45;
+    expect((await tab.resume(op.runId)).operation?.status).toBe("succeeded");
+    expect((await tab.run(op.runId)).terminal).toBe(true);
+    expect((await tab.resume(op.runId)).operation).toBeNull();
+    expect(runs).toEqual(["start", "start", "finish", "close"]);
+  } finally {
+    await store.close();
+  }
+});
+test("A suspended delivery can be re-sent without initiating another funding intent", async () => {
+  const store = await openStore({
+    sqlitePath: ":memory:",
+    network: "testnet",
+    epoch: "testnet-test",
+    encryptionKey: new Uint8Array(32).fill(33),
+  });
+  const sent: string[] = [];
+  const app = createApi({
+    store,
+    onEnqueued: async (operation) => {
+      sent.push(operation);
+    },
+  });
+  const a = browser(app);
+  try {
+    await a.client.guest();
+    expect(a.cookie()).toStartWith("steed_testnet=");
+    const intent = await a.client.start({ kind: "payments", rail: "mpp" });
+    expect(intent.status).toBe("queued");
+    const resumed = await a.client.resume(intent.runId);
+    expect(resumed.operation).toEqual(intent);
+    expect(sent).toEqual([intent.operationId, intent.operationId]);
+    const pending = await store.take(intent.operationId);
+    expect(pending?.context.kind).toBe("start");
+    expect(await a.client.resume(intent.runId)).toEqual({ operation: null });
+    expect((await a.client.runs()).length).toBe(1);
+  } finally {
+    await store.close();
+  }
+});

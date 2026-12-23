@@ -81,7 +81,8 @@ async function checkCapacity(scope: Scope, q: Query, workspaceId: string) {
   }
 }
 
-export async function scheduleDue(scope: Scope, q: Query, time: number) {
+export async function scheduleDue(scope: Scope, q: Query, time: number, runId?: string) {
+  const target = runId ? sql`AND r.id = ${runId}` : sql.empty();
   const { epoch } = scope;
   const [run] = await q<{
     id: string;
@@ -89,7 +90,7 @@ export async function scheduleDue(scope: Scope, q: Query, time: number) {
     revision: number;
     action: "close" | "finish";
   }>(sql`SELECT id, workspace_id, revision, CASE WHEN close_at <= ${time} THEN 'close' ELSE 'finish' END AS action
-    FROM steed_run r WHERE epoch = ${epoch} AND terminal = 0 AND (close_at <= ${time} OR finish_at <= ${time})
+    FROM steed_run r WHERE epoch = ${epoch} ${target} AND terminal = 0 AND (close_at <= ${time} OR finish_at <= ${time})
     AND NOT EXISTS (SELECT id FROM steed_operation o WHERE o.epoch = r.epoch AND o.run_id = r.id
       AND o.status IN ('queued','running','pending'))
     ORDER BY CASE WHEN close_at <= ${time} THEN 0 ELSE 1 END, close_at, finish_at, id LIMIT 1`);
@@ -190,6 +191,36 @@ export function commandMethods(scope: Scope) {
       });
     },
 
+    async findStart(actor: Actor, requestKey: string): Promise<Operation | null> {
+      if (!isRequestKey(requestKey)) throw new ServiceError("BAD_REQUEST");
+      return db.read(async (q) => {
+        await scope.authorize(q, actor);
+        const [row] =
+          await q<OperationRow>(sql`SELECT o.id, o.run_id, o.status, o.revision, o.error_code, o.request_digest FROM steed_operation o
+       JOIN steed_run r ON o.epoch=r.epoch AND o.run_id=r.id
+       WHERE o.epoch=${epoch} AND o.workspace_id=${actor.workspaceId} AND o.command_key=${digest(requestKey)} AND o.kind='start' AND r.purged_at IS NULL`);
+        return row ? view(row) : null;
+      });
+    },
+
+    /** A signed delivery may be retried only for an existing intent, a scheduled finish or a due close. */
+    async readyOperation(actor: Actor, runId: string): Promise<string | null> {
+      if (!runId) throw new ServiceError("NOT_FOUND");
+      return scope.write(async (q) => {
+        await scope.authorize(q, actor);
+        const [run] = await q(
+          sql`SELECT id FROM steed_run WHERE epoch=${epoch} AND id=${runId} AND workspace_id=${actor.workspaceId} AND purged_at IS NULL`,
+        );
+        if (!run) throw new ServiceError("NOT_FOUND");
+        const time = now();
+        await scheduleDue(scope, q, time, runId);
+        const [due] = await q<{ id: string }>(sql`SELECT o.id FROM steed_operation o JOIN steed_outbox b
+          ON o.epoch=b.epoch AND o.id=b.operation_id
+          WHERE o.epoch=${epoch} AND o.workspace_id=${actor.workspaceId} AND o.run_id=${runId} AND b.due_at<=${time}
+          ORDER BY b.due_at LIMIT 1`);
+        return due?.id ?? null;
+      });
+    },
     async getOperation(actor: Actor, id: string): Promise<Operation> {
       return db.read(async (q) => {
         await scope.authorize(q, actor);

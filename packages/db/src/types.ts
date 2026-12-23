@@ -77,6 +77,7 @@ export interface Operation {
 
 export interface Run<State = unknown> {
   runId: string;
+  kind: RunKind;
   revision: number;
   state: State | null;
   createdAt: number;

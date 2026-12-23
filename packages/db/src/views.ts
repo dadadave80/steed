@@ -1,10 +1,18 @@
 import { sql } from "drizzle-orm";
 import { digest } from "./private.ts";
 import type { Scope } from "./scope.ts";
-import { type Actor, type PrivateEvent, type Run, type RunEvent, ServiceError } from "./types.ts";
+import {
+  type Actor,
+  type PrivateEvent,
+  type Run,
+  type RunEvent,
+  type RunKind,
+  ServiceError,
+} from "./types.ts";
 
 type RunRow = {
   id: string;
+  kind: RunKind;
   revision: number;
   state_box: string | null;
   created_at: number | string;
@@ -25,6 +33,7 @@ export function viewMethods(scope: Scope) {
   function view<T>(row: RunRow): Run<T> {
     return {
       runId: row.id,
+      kind: row.kind,
       revision: row.revision,
       state: row.state_box ? vault.open<T>("run", row.id, row.state_box) : null,
       createdAt: Number(row.created_at),
@@ -38,7 +47,7 @@ export function viewMethods(scope: Scope) {
       return db.read(async (q) => {
         await scope.authorize(q, actor);
         const [row] = await q<RunRow>(
-          sql`SELECT id, revision, state_box, created_at, updated_at, terminal FROM steed_run
+          sql`SELECT id, kind, revision, state_box, created_at, updated_at, terminal FROM steed_run
           WHERE epoch = ${epoch} AND id = ${id} AND workspace_id = ${actor.workspaceId} AND purged_at IS NULL`,
         );
         if (!row) throw new ServiceError("NOT_FOUND");
@@ -50,7 +59,7 @@ export function viewMethods(scope: Scope) {
       return db.read(async (q) => {
         await scope.authorize(q, actor);
         const rows = await q<RunRow>(
-          sql`SELECT id, revision, state_box, created_at, updated_at, terminal FROM steed_run
+          sql`SELECT id, kind, revision, state_box, created_at, updated_at, terminal FROM steed_run
           WHERE epoch = ${epoch} AND workspace_id = ${actor.workspaceId} AND purged_at IS NULL
           ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 50`,
         );

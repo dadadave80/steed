@@ -80,7 +80,7 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
       throw new Error("Use exact HTTPS origins or only HTTP loopback origins");
     }
   }
-  const cookie = secure ? "__Host-steed" : "steed_local";
+  const cookie = secure ? "__Host-steed" : store.network === "testnet" ? "steed_testnet" : "steed_local";
   const cookieOptions = { secure, path: "/", httpOnly: true, sameSite: "Strict" as const };
   const worker = execute ? createWorker({ store, execute }) : null;
   const app = new Hono<ServiceEnv>().basePath("/api/v1");
@@ -227,6 +227,11 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
     if (!options.projectState || run.state === null) return run;
     return { ...run, state: await options.projectState(run.state) };
   }
+  app.post("/runs/lookup", async (c) => {
+    await parseBody(c, empty);
+    const operation = await store.findStart(c.get("actor"), c.req.header("idempotency-key") ?? "");
+    return c.json({ operation });
+  });
   app.get("/runs", async (c) => {
     const runs = await store.listRuns<State>(c.get("actor"));
     return json(c, { runs: await Promise.all(runs.map(project)) });
@@ -246,6 +251,15 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
       return submit(c, { kind, input: {} }, c.req.param("id"));
     });
   }
+  app.post("/runs/:id/resume", async (c) => {
+    await parseBody(c, empty);
+    const actor = c.get("actor");
+    const operationId = await store.readyOperation(actor, c.req.param("id"));
+    if (!operationId) return c.json({ operation: null });
+    if (worker) await worker.runOnce(operationId);
+    else if (onEnqueued) await onEnqueued(operationId).catch(() => {});
+    return c.json({ operation: await store.getOperation(actor, operationId) });
+  });
   app.post("/runs/:id/revoke", async (c) =>
     submit(c, { kind: "revoke", input: await parseBody(c, revoke) }, c.req.param("id")),
   );
