@@ -1,0 +1,387 @@
+.specimen-trigger {
+  position: absolute;
+  z-index: 2;
+  top: clamp(6px, 1.3vh, 16px);
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 9px;
+  color: #d3d7d7;
+  background: #0e1011cc;
+  font-size: 0.89rem;
+  font-weight: 610;
+  letter-spacing: -0.01em;
+}
+.specimen-cube {
+  color: var(--muted);
+  transition:
+    transform 0.32s var(--ease),
+    color 0.16s;
+}
+.specimen-trigger:hover,
+.specimen-trigger:focus-visible,
+.specimen-trigger[data-popup-open] {
+  background: #222629;
+  color: var(--text);
+}
+.specimen-trigger:is(:hover, :focus-visible, [data-popup-open]) .specimen-cube {
+  color: var(--lime);
+  transform: rotate(-12deg);
+}
+
+.specimen-backdrop {
+  background: rgb(3 5 6 / 0.77);
+}
+.specimen {
+  --inset: clamp(20px, 2.6vw, 38px);
+  position: fixed;
+  z-index: 91;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  width: min(1130px, calc(100vw - 64px));
+  max-height: calc(100dvh - 64px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--panel);
+  color: var(--text);
+  border-radius: 15px;
+  box-shadow: 0 24px 90px #0009;
+  transition:
+    opacity 0.24s,
+    transform 0.38s var(--ease);
+}
+.specimen[data-starting-style],
+.specimen[data-ending-style] {
+  opacity: 0;
+  transform: translateY(12px) scale(0.985);
+}
+.specimen-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  padding: 24px var(--inset);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.specimen-title h2 {
+  font-size: clamp(1.7rem, 2.3vw, 2.25rem);
+}
+.specimen-title p {
+  margin-top: 6px;
+  color: var(--muted);
+}
+.specimen-close,
+.specimen-tool {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 8px;
+}
+.specimen-close {
+  margin-right: -8px;
+}
+.specimen-close:hover,
+.specimen-tool:enabled:hover {
+  color: var(--lime);
+  background-color: #ffffff10;
+}
+.specimen-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(292px, 29vw, 365px);
+}
+.specimen-view {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: min(65dvh, 570px);
+  background: radial-gradient(ellipse at 48% 48%, #2b3034 0%, #141718 65%, #0e1011);
+}
+.specimen-stage {
+  position: relative;
+  flex: 1;
+  min-height: 270px;
+}
+.specimen-stage img,
+.specimen-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.specimen-canvas {
+  visibility: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+.specimen-canvas[data-ready="true"] {
+  visibility: visible;
+}
+.specimen-canvas:active {
+  cursor: grabbing;
+}
+.specimen-canvas:focus-visible {
+  outline-offset: -4px;
+}
+.specimen-tools {
+  display: flex;
+  gap: 12px;
+  min-height: 68px;
+  padding: 8px calc(var(--inset) - 10px) 16px var(--inset);
+  align-items: center;
+  justify-content: space-between;
+}
+.specimen-tools p {
+  color: var(--muted);
+  font-size: 0.885rem;
+  line-height: 1.4;
+}
+.specimen-tools p span {
+  display: block;
+}
+.specimen-controls {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.specimen-reset {
+  margin-left: 10px;
+}
+.specimen-tool svg {
+  width: 19px;
+  height: 19px;
+}
+.specimen-level {
+  min-width: 4.5ch;
+  text-align: center;
+}
+.specimen-notes {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 17px var(--inset) var(--inset);
+  gap: clamp(12px, 2.4vh, 30px);
+  border-left: 1px solid var(--line);
+}
+.specimen-shots {
+  min-width: 0;
+  margin-block: auto;
+}
+.specimen-shot:where(:disabled) {
+  cursor: progress;
+}
+.specimen-facts dt {
+  font-weight: 680;
+}
+.specimen-facts dd {
+  margin-top: 4px;
+  color: #c2c7c8;
+  font-size: 0.96rem;
+}
+.specimen-facts div {
+  padding-block: 14px;
+}
+.specimen-facts div + div {
+  border-top: 1px solid var(--line);
+}
+.specimen-shot {
+  --accent: var(--lime);
+  display: block;
+  width: 100%;
+  padding: clamp(17px, 2.55vh, 28px) 0;
+  text-align: left;
+}
+.specimen-shot:where(:not(:first-child)) {
+  border-top: 1px solid var(--line);
+}
+.specimen-label {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 1.125rem;
+  font-weight: 660;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+.specimen-focus {
+  color: var(--quiet);
+}
+.specimen-shot:last-child {
+  --accent: var(--amber);
+}
+.specimen-shot:is(:hover, [aria-pressed="true"]) .specimen-label,
+.specimen-shot:is(:hover, [aria-pressed="true"]) .specimen-focus {
+  color: var(--accent);
+}
+.specimen-detail,
+.specimen-summary {
+  display: block;
+  margin: 7px 0 0 29px;
+  font-size: 0.98rem;
+  line-height: 1.48;
+  color: #c2c7c8;
+}
+.specimen-summary {
+  display: none;
+}
+.specimen-notes .btn {
+  gap: 18px;
+}
+@media (max-width: 1000px) {
+  .specimen {
+    width: calc(100vw - 36px);
+    max-height: calc(100dvh - 36px);
+  }
+  .specimen-tools p span {
+    display: none;
+  }
+  .specimen-detail {
+    font-size: 0.94rem;
+  }
+  .specimen-shot {
+    padding: 16px 0;
+  }
+}
+@media (max-width: 780px) {
+  .specimen-trigger {
+    right: 0;
+    top: 0;
+    font-size: 0.84rem;
+    padding-inline: 9px;
+  }
+  .specimen {
+    --inset: 18px;
+    width: min(560px, 100vw - 20px);
+    max-height: calc(100dvh - 20px);
+  }
+  .specimen-title {
+    padding: 18px var(--inset) 15px;
+  }
+  .specimen-title h2 {
+    font-size: 1.55rem;
+  }
+  .specimen-title p {
+    font-size: 0.94rem;
+    margin-top: 4px;
+    line-height: 1.36;
+  }
+  .specimen-close {
+    margin-top: -7px;
+  }
+  .specimen-body {
+    display: block;
+  }
+  .specimen-view {
+    min-height: 0;
+  }
+  .specimen-stage {
+    min-height: 0;
+    flex: none;
+    height: clamp(210px, min(77vw, 44dvh), 370px);
+  }
+  .specimen-tools {
+    min-height: 52px;
+    padding-block: 0 8px;
+  }
+  .specimen-tools p {
+    font-size: 0.82rem;
+  }
+  .specimen-reset {
+    margin-left: 0;
+  }
+  .specimen-notes {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding: 0 var(--inset) var(--inset);
+    gap: 14px;
+  }
+  .specimen-shots {
+    display: flex;
+    align-items: stretch;
+    gap: 12px;
+    justify-content: space-between;
+    margin: 0;
+  }
+  .specimen-shot {
+    width: auto;
+    padding: 15px 0 12px;
+    min-height: 48px;
+    border: none;
+    position: relative;
+  }
+  .specimen-shots [aria-pressed="true"]::after {
+    position: absolute;
+    content: "";
+    inset: auto 0 0;
+    height: 2px;
+    background: var(--accent);
+  }
+  .specimen-label {
+    display: block;
+    font-size: 0.92rem;
+    text-align: center;
+    text-wrap: balance;
+  }
+  .specimen-focus,
+  .specimen-detail {
+    display: none;
+  }
+  .specimen-summary {
+    display: block;
+    margin: 0;
+    min-height: 4.35em;
+    font-size: 0.96rem;
+    line-height: 1.45;
+  }
+}
+@media (max-width: 390px) {
+  .specimen {
+    --inset: 14px;
+  }
+  .specimen-shots {
+    gap: 8px;
+  }
+  .specimen-label {
+    font-size: 0.87rem;
+  }
+  .specimen-tools {
+    gap: 6px;
+  }
+  .specimen-tool {
+    width: 40px;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .specimen-stage {
+    min-height: 220px;
+    height: 60dvh;
+  }
+  .specimen-title {
+    padding-block: 12px;
+  }
+  .specimen-title p {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .specimen,
+  .specimen-cube,
+  .specimen-backdrop {
+    transition: none;
+    transform: none;
+  }
+  .specimen-trigger:is(:hover, :focus-visible, [data-popup-open]) .specimen-cube {
+    transform: none;
+  }
+}
