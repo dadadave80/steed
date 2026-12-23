@@ -18,7 +18,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { archiveOnly } from "../lib/mode";
 import { CopyValue, Drawer, Mark, Spinner } from "./parts";
-import { errorMessage, useWorkspace } from "./workspace";
+import { errorMessage, UserNotice, useWorkspace } from "./workspace";
 
 const destinations = [
   ["/app", "Desk"],
@@ -235,6 +235,52 @@ export function OwnerList({
     </>
   );
 }
+type Pending = { id: string; owner: string | null; replacement: boolean };
+
+export function PendingAccess({
+  owner,
+  principal,
+  active,
+  busy,
+  available,
+  passkeys,
+  check,
+}: {
+  owner: string | null;
+  principal: string | null | undefined;
+  active?: string;
+  busy: boolean;
+  available: boolean;
+  passkeys: boolean;
+  check: (signIn: boolean) => void;
+}) {
+  const different = !!principal && owner !== principal;
+  const signIn = !!owner && (principal !== owner || active !== owner);
+  return (
+    <section className="stack">
+      <h3>Pending passkey change</h3>
+      <p className="muted">
+        {different
+          ? "This change belongs to another account. Disconnect before continuing."
+          : signIn
+            ? "Use a remaining owner passkey for the same account. Steed will check the original change without submitting it again."
+            : "Check the original submission before making another change. This check won’t submit it again."}
+      </p>
+      {!different && (
+        <button
+          type="button"
+          className="btn primary"
+          disabled={busy || !available || (signIn && !passkeys)}
+          onClick={() => check(signIn)}
+        >
+          {signIn ? <KeyRound /> : <RotateCcw />}
+          {signIn ? "Sign in and check change" : "Check pending change"}
+        </button>
+      )}
+    </section>
+  );
+}
+
 function Access() {
   const w = useWorkspace();
   const router = useRouter();
@@ -243,7 +289,7 @@ function Access() {
   const [error, setError] = useState("");
   const [request, setRequest] = useState<Task | null>(null);
   const [note, setNote] = useState("");
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<Pending | null>(null);
   const [consent, setConsent] = useState(false);
   const [address, setAddress] = useState("");
   const a = w.account;
@@ -276,7 +322,7 @@ function Access() {
   const enabled = available && supported && w.network?.passkeys;
   const enroll = enabled && !w.network?.paused;
   const wallet = available && w.network?.wallet;
-  const disabled = running || pending;
+  const disabled = running || !!pending;
   const context = accessDescription(w.network, w.offline, supported, name);
   const reset = () => {
     setRequest(null);
@@ -289,7 +335,10 @@ function Access() {
     reset();
     w.setAccessOpen(false);
   };
-  async function act(fn: (account: SteedAccounts) => Promise<unknown>, success: string) {
+  async function act(
+    fn: (account: SteedAccounts) => Promise<unknown>,
+    success: string | ((owner: SteedAccounts) => string),
+  ) {
     if (running) return;
     setRunning(true);
     setError("");
@@ -300,11 +349,11 @@ function Access() {
       await fn(owner);
       await w.syncAccount(owner);
       reset();
-      setNote(success);
+      setNote(typeof success === "string" ? success : success(owner));
     } catch (e) {
       const committed = changeNotice(
         owner?.confirmedChange,
-        request?.type === "replace",
+        pending?.replacement ?? request?.type === "replace",
         !!owner?.pendingOperationId,
       );
       if (committed) {
@@ -316,7 +365,15 @@ function Access() {
       await w.syncAccount(undefined, committed).catch(() => {});
     } finally {
       setRunning(false);
-      setPending(!!owner?.pendingOperationId);
+      if (owner?.pendingOperationId) {
+        setRequest(null);
+        setConsent(false);
+        setPending({
+          id: owner.pendingOperationId,
+          owner: owner.pendingOwnerAddress,
+          replacement: pending?.replacement ?? request?.type === "replace",
+        });
+      } else if (owner) setPending(null);
     }
   }
   async function chooseGuest() {
@@ -338,7 +395,7 @@ function Access() {
     try {
       await w.signOut();
       reset();
-      setPending(false);
+      if (!pending?.owner) setPending(null);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -439,7 +496,38 @@ function Access() {
               <CopyValue value={name} label="Stellar address" full />
             </div>
           )}
-          {a?.mode === "passkey" ? (
+          {pending ? (
+            <>
+              <PendingAccess
+                owner={pending.owner}
+                principal={w.savedSession?.principalId}
+                active={a?.address}
+                busy={running}
+                available={available}
+                passkeys={!!enabled}
+                check={(signIn) =>
+                  act(
+                    async (c) => {
+                      if (c.pendingOperationId !== pending.id)
+                        throw new UserNotice("Sign in again to check your owner list.");
+                      if (signIn) await c.signIn();
+                      await c.reconcile();
+                    },
+                    (c) => {
+                      if (c.account && c.confirmedChange?.type === "add" && pending.replacement)
+                        return "Replacement added. Review the owner list before removing the old passkey.";
+                      if (c.account) return "Change confirmed. Review your owner passkeys.";
+                      return (
+                        changeNotice(c.confirmedChange, pending.replacement) ??
+                        "Change checked. Sign in to confirm access."
+                      );
+                    },
+                  )
+                }
+              />
+              {(!available || (pending.owner && !a && !enabled)) && <p className="muted">{context}</p>}
+            </>
+          ) : a?.mode === "passkey" ? (
             <section className="stack">
               <h3>Owner passkeys</h3>
               <OwnerList account={a} disabled={!enroll || disabled} choose={setRequest} />
@@ -585,19 +673,6 @@ function Access() {
         <p className="feedback" role="status">
           {note}
         </p>
-      )}
-      {pending && (
-        <button
-          type="button"
-          className="btn secondary"
-          disabled={running}
-          onClick={() =>
-            act((c) => c.reconcile(), "Operation checked. Sign in again to confirm access.")
-          }
-        >
-          <RotateCcw />
-          Check pending change
-        </button>
       )}
     </Drawer>
   );

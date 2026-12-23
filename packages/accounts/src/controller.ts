@@ -1,5 +1,5 @@
 import { rpc } from "@stellar/stellar-sdk";
-import { type AccountTransport, SessionApi } from "./http";
+import { type AccountTransport, SessionApi, type SessionScope } from "./http";
 import { type BrowserPasskeys, browserPasskeys, Passkeys } from "./passkey";
 import {
   type Account,
@@ -67,6 +67,24 @@ function normalize(error: unknown) {
   return new AccountError("UNAVAILABLE");
 }
 
+type Change = { type: "create" } | { type: "add" | "remove"; address: string; ruleId: number };
+type PendingChange = { id: string; scope: SessionScope; change: Change };
+
+function matchesChange({ id, change }: PendingChange, result: ConfirmedChange) {
+  if (
+    result?.operationId !== id ||
+    result.type !== change.type ||
+    !Number.isSafeInteger(result.ruleId) ||
+    result.ruleId < 0
+  )
+    return false;
+  if (change.type === "create") return result.ruleId === 0;
+  return (
+    result.address === change.address &&
+    (change.type === "remove" ? result.ruleId === change.ruleId : result.ruleId !== change.ruleId)
+  );
+}
+
 export class SteedAccounts {
   private readonly origin: string;
   private readonly api: SessionApi;
@@ -75,7 +93,7 @@ export class SteedAccounts {
   private readonly core?: string;
   private current?: Account;
   private extension?: StellarWallet;
-  private pending?: string;
+  private pending?: PendingChange;
   private completed?: Pick<ConfirmedChange, "type" | "ruleId">;
   private busy = false;
 
@@ -98,7 +116,11 @@ export class SteedAccounts {
     return this.current ? structuredClone(this.current) : null;
   }
   get pendingOperationId() {
-    return this.pending ?? null;
+    return this.pending?.id ?? null;
+  }
+  get pendingOwnerAddress() {
+    const change = this.pending?.change;
+    return change && change.type !== "create" ? change.address : null;
   }
   /** A confirmed change survives a cancelled follow-up login during this operation. */
   get confirmedChange() {
@@ -115,6 +137,14 @@ export class SteedAccounts {
     await Promise.allSettled([this.passkeys.disconnect(), wallet?.disconnect()]);
   }
 
+  private async endSession() {
+    const wallet = this.extension;
+    this.extension = undefined;
+    await this.clearLocal();
+    // The extension may now belong to a different tab's connection.
+    if ((await this.api.logout()) && wallet) await Promise.allSettled([wallet.disconnect()]);
+  }
+
   private async perform<T>(fn: () => Promise<T>) {
     requireAccount(!this.busy, "BUSY");
     this.busy = true;
@@ -124,9 +154,11 @@ export class SteedAccounts {
     } catch (error) {
       const failure = normalize(error);
       if (["ACCOUNT_CHANGED", "WRONG_NETWORK", "REVOKED", "SIGN_IN"].includes(failure.code)) {
-        const hadAccess = this.current !== undefined;
-        await this.clearLocal();
-        if (hadAccess) await this.api.logout().catch(() => {});
+        if (this.current) await this.endSession().catch(() => {});
+        else {
+          await this.clearLocal();
+          this.api.forget();
+        }
       }
       throw failure;
     } finally {
@@ -142,21 +174,36 @@ export class SteedAccounts {
   }
 
   async signIn(options: SignInOptions = {}) {
-    return this.perform(() => this.login(options));
+    return this.perform(async () => {
+      if (!this.pending) return this.login(options);
+      const address = this.pendingOwnerAddress;
+      requireAccount(address, "PENDING");
+      requireAccount(options.address === undefined || options.address === address, "SCOPE");
+      // An owner change invalidates the old cookie. Authorize recovery for that
+      // account alone, retaining the original operation and workspace throughout.
+      await this.clearLocal();
+      this.api.forget();
+      return this.login({ ...options, address }, undefined, this.pending.scope);
+    });
   }
 
-  private async login({ address, ruleId }: SignInOptions, credentialId?: string) {
+  private async login(
+    { address, ruleId }: SignInOptions,
+    credentialId?: string,
+    recovery?: SessionScope,
+  ) {
     requireAccount(this.passkeys.browser.supported(), "UNSUPPORTED");
     this.options.onStep?.("sign-in");
-    const challenge = await this.api.challenge({ purpose: "login", address, ruleId });
+    const challenge = await this.api.challenge({ purpose: "login", address, ruleId }, recovery);
     requireAccount(challenge.purpose === "login", "SCOPE");
     const assertion = await this.passkeys.authenticate(challenge.authentication, credentialId);
-    const { account, binding } = await this.api.verify({
+    const { account, binding, session } = await this.api.verify({
       challengeId: challenge.challengeId,
       assertion,
     });
     requireAccount(
-      account.mode === "passkey" &&
+      (!recovery || recovery.workspaceId === session.workspaceId) &&
+        account.mode === "passkey" &&
         binding?.credentialId === assertion.id &&
         binding.address === account.address &&
         binding.ruleId === account.ruleId &&
@@ -184,21 +231,18 @@ export class SteedAccounts {
       requireAccount(challenge.purpose === "create", "SCOPE");
       this.options.onStep?.("enroll");
       const request = await this.passkeys.register(challenge);
-      const result = await this.relay(request);
-      requireAccount(result.type === "create" && result.ruleId === 0, "SCOPE");
+      const result = await this.relay(request, { type: "create" });
       return this.login({ address: result.address, ruleId: 0 }, request.registration?.id);
     });
   }
 
-  private async relay(request: RelayRequest) {
+  private async relay(request: RelayRequest, change: Change) {
     this.options.onStep?.("confirm");
-    this.pending = request.challengeId;
+    const pending = { id: request.challengeId, scope: this.api.scope, change };
+    this.pending = pending;
+    let result: ConfirmedChange;
     try {
-      const result = await this.api.relay(request);
-      requireAccount(result?.operationId === request.challengeId, "SCOPE");
-      this.pending = undefined;
-      this.completed = { type: result.type, ruleId: result.ruleId };
-      return result;
+      result = await this.api.relay(request);
     } catch (error) {
       if (error instanceof AccountError && error.code !== "PENDING" && error.code !== "UNAVAILABLE") {
         this.pending = undefined;
@@ -206,23 +250,46 @@ export class SteedAccounts {
       }
       throw new AccountError("PENDING");
     }
+    requireAccount(matchesChange(pending, result), "SCOPE");
+    this.pending = undefined;
+    this.completed = { type: result.type, ruleId: result.ruleId };
+    return result;
   }
 
   /** Check a delayed or interrupted transaction without resubmitting any action. */
-  async reconcile(operationId = this.pending) {
+  async reconcile(operationId = this.pending?.id) {
     return this.perform(async () => {
       requireAccount(operationId, "INVALID");
+      const pending = this.pending;
+      requireAccount(!pending || pending.id === operationId, "SCOPE");
+      if (this.pendingOwnerAddress) {
+        requireAccount(this.current?.address === this.pendingOwnerAddress, "SIGN_IN");
+      }
+      let result: ConfirmedChange;
       try {
-        const result = await this.api.reconcile(operationId);
-        requireAccount(result.operationId === operationId, "SCOPE");
-        this.pending = undefined;
-        await this.clearLocal();
-        return result;
+        result = await this.api.reconcile(operationId, pending?.scope);
       } catch (error) {
-        if (error instanceof AccountError && ["INVALID", "SCOPE"].includes(error.code))
-          this.pending = undefined;
+        if (error instanceof AccountError && error.code === "INVALID") this.pending = undefined;
         throw error;
       }
+      requireAccount(
+        pending ? matchesChange(pending, result) : result.operationId === operationId,
+        "SCOPE",
+      );
+      this.pending = undefined;
+      this.completed = { type: result.type, ruleId: result.ruleId };
+      // A login after a lost response already includes the change. If confirmation
+      // just occurred, discard the old owner list and require a fresh sign-in.
+      const listed = this.current?.owners.some((owner) => owner.ruleId === result.ruleId);
+      if (
+        this.current?.address !== result.address ||
+        result.type === "create" ||
+        listed !== (result.type === "add")
+      ) {
+        await this.clearLocal();
+        if (result.type !== "create") this.api.forget();
+      }
+      return result;
     });
   }
 
@@ -239,11 +306,7 @@ export class SteedAccounts {
     requireAccount(challenge.purpose === purpose, "SCOPE");
     this.options.onStep?.("enroll");
     const request = await this.passkeys.register(challenge);
-    const result = await this.relay(request);
-    requireAccount(
-      result.type === "add" && result.address === address && result.ruleId !== ruleId,
-      "SCOPE",
-    );
+    const result = await this.relay(request, { type: "add", address, ruleId });
     await this.clearLocal();
     this.api.forget();
     // Fresh session and fresh proof with the new credential, independent of the first one.
@@ -252,6 +315,7 @@ export class SteedAccounts {
 
   async replacePasskey(lostRuleId: number, consent: ConfirmOwnership) {
     return this.perform(async () => {
+      requireAccount(!this.pending, "PENDING");
       this.requireRemovable(lostRuleId);
       const replacement = await this.enrollOwner("replacement", consent);
       requireAccount(
@@ -283,17 +347,16 @@ export class SteedAccounts {
   }
 
   private async remove(targetRuleId: number) {
-    this.requireRemovable(targetRuleId);
     requireAccount(!this.pending, "PENDING");
+    this.requireRemovable(targetRuleId);
     const { address, ruleId, credentialId } = this.passkeys.active.owner;
     const challenge = await this.api.challenge({ purpose: "remove", address, ruleId, targetRuleId });
     requireAccount(challenge.purpose === "remove", "SCOPE");
     this.options.onStep?.("revoke");
     const payload = await this.passkeys.remove(targetRuleId);
-    const result = await this.relay({ challengeId: challenge.challengeId, payload });
-    requireAccount(
-      result.type === "remove" && result.address === address && result.ruleId === targetRuleId,
-      "SCOPE",
+    await this.relay(
+      { challengeId: challenge.challengeId, payload },
+      { type: "remove", address, ruleId: targetRuleId },
     );
     await this.clearLocal();
     this.api.forget();
@@ -313,6 +376,7 @@ export class SteedAccounts {
 
   async connectVarial(expectedAddress?: string) {
     return this.perform(async () => {
+      requireAccount(!this.pending, "PENDING");
       this.options.onStep?.("wallet");
       const wallet = this.options.wallet ?? (await varial());
       const address = await connectWallet(wallet);
@@ -357,6 +421,7 @@ export class SteedAccounts {
   }
 
   private async sign(intent: ApprovalIntent | RevocationIntent): Promise<RelayPayload> {
+    requireAccount(!this.pending, "PENDING");
     requireAccount(this.current && this.current.address === intent.owner, "SIGN_IN");
     requireAccount(this.core && intent.core === this.core, "SCOPE");
     await this.api.requirePrincipal(intent.owner);
@@ -377,10 +442,7 @@ export class SteedAccounts {
   }
 
   async disconnect() {
-    return this.perform(async () => {
-      await this.clearLocal();
-      await this.api.logout();
-    });
+    return this.perform(() => this.endSession());
   }
 }
 

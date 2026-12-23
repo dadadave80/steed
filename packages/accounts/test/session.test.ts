@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Keypair, Networks, StrKey } from "@stellar/stellar-sdk";
+import { hash, Keypair, Networks, StrKey } from "@stellar/stellar-sdk";
 import { SyntheticAuthenticator } from "../../auth-service/test/authenticator";
 import { authHarness, ORIGIN } from "../../auth-service/test/harness";
 import { simulatedRpc } from "../../auth-service/test/simulated-rpc";
@@ -37,7 +37,7 @@ function fixture() {
     latestLedger: async () => 730,
   });
   const revoke = () => controller.signRevocation({ core, owner: address, id: "11".repeat(32) });
-  return { controller, wallet, calls, address, profile, revoke };
+  return { controller, wallet, calls, address, profile, revoke, key };
 }
 
 test("checking a wallet is prompt-free and reconnect must match a restored session", async () => {
@@ -136,3 +136,211 @@ test.serial("confirmed Testnet changes remain visible after a cancelled follow-u
     rpc.stop();
   }
 });
+
+for (const sameOwner of [false, true]) {
+  test(
+    "a signed action interrupted by a new " +
+      (sameOwner ? "same-owner" : "different-owner") +
+      " session leaves the replacement intact",
+    async () => {
+      const { profile, controller, wallet, address, key, revoke } = fixture();
+      let disconnected = 0;
+      wallet.disconnect = async () => {
+        disconnected++;
+      };
+      await controller.connectVarial();
+      const original = profile.session()!;
+      const other = createSteedAccounts({
+        origin: ORIGIN,
+        wallet: sameOwner ? wallet : fixture().wallet,
+        fetch: profile.fetch,
+      });
+      wallet.signAuthEntry = async (preimage) => {
+        await other.connectVarial();
+        return {
+          signerAddress: address,
+          signedAuthEntry: Buffer.from(key.sign(hash(Buffer.from(preimage, "base64")))).toString(
+            "base64",
+          ),
+        };
+      };
+      await expect(revoke()).rejects.toThrow(PROBLEMS.SIGN_IN);
+      expect(controller.account).toBeNull();
+      expect(profile.session()?.principalId).toBe(other.account!.address);
+      expect(profile.session()?.csrfToken).not.toBe(original.csrfToken);
+      if (sameOwner) expect(profile.session()?.workspaceId).toBe(original.workspaceId);
+      expect(disconnected).toBe(0);
+      await other.disconnect();
+      expect(profile.session()).toBeUndefined();
+    },
+  );
+}
+
+test("disconnect from a stale tab drops only the stale signer", async () => {
+  const { profile, controller, wallet } = fixture();
+  let disconnected = 0;
+  wallet.disconnect = async () => {
+    disconnected++;
+  };
+  await controller.connectVarial();
+  const second = createSteedAccounts({ origin: ORIGIN, wallet, fetch: profile.fetch });
+  await second.connectVarial();
+  const next = profile.session()!;
+  await controller.disconnect();
+  expect(controller.account).toBeNull();
+  expect(disconnected).toBe(0);
+  expect(profile.session()).toEqual(next);
+  await second.disconnect();
+  expect(disconnected).toBe(1);
+  expect(profile.session()).toBeUndefined();
+});
+
+test.serial(
+  "lost add and remove replies recover only on the original account without resubmission",
+  async () => {
+    const rpc = simulatedRpc();
+    try {
+      const profile = authHarness({ sponsor: rpc.sponsor }).profile();
+      const passkeys = new SyntheticAuthenticator();
+      let drop = false;
+      let relays = 0;
+      let checks = 0;
+      const loginAddresses: string[] = [];
+      const controller = createSteedAccounts({
+        origin: ORIGIN,
+        passkeys,
+        fetch: async (url, init) => {
+          if (url.endsWith("/auth/challenges")) {
+            const body = JSON.parse(String(init.body));
+            if (body.purpose === "login") loginAddresses.push(body.address);
+          }
+          if (url.endsWith("/auth/reconcile")) checks++;
+          const response = await profile.fetch(url, init);
+          if (url.endsWith("/auth/relay")) {
+            relays++;
+            if (drop && response.ok) throw Error("Lost reply after commit");
+          }
+          return response;
+        },
+      });
+      const { address } = await controller.createPasskey();
+      const initial = passkeys.chosen;
+      const workspace = profile.session()!.workspaceId;
+      const consent = { acceptFullOwnership: true } as const;
+      drop = true;
+      await expect(controller.addBackup(consent)).rejects.toThrow(PROBLEMS.PENDING);
+      const operation = controller.pendingOperationId!;
+      expect(operation).toBeTruthy();
+      expect(controller.pendingOwnerAddress).toBe(address);
+      expect(profile.session()).toBeUndefined();
+      await expect(
+        controller.signIn({ address: StrKey.encodeContract(new Uint8Array(32)) }),
+      ).rejects.toThrow(PROBLEMS.SCOPE);
+      await expect(controller.reconcile(crypto.randomUUID())).rejects.toThrow(PROBLEMS.SCOPE);
+      await expect(controller.addBackup(consent)).rejects.toThrow(PROBLEMS.PENDING);
+      await expect(controller.createPasskey()).rejects.toThrow(PROBLEMS.PENDING);
+      await expect(controller.replacePasskey(0, consent)).rejects.toThrow(PROBLEMS.PENDING);
+      await expect(controller.revokePasskey(0)).rejects.toThrow(PROBLEMS.PENDING);
+      await expect(controller.connectVarial()).rejects.toThrow(PROBLEMS.PENDING);
+      await expect(
+        controller.signRevocation({ core: address, owner: address, id: "a".repeat(64) }),
+      ).rejects.toThrow(PROBLEMS.PENDING);
+      await expect(controller.reconcile()).rejects.toThrow(PROBLEMS.SIGN_IN);
+      expect(controller.pendingOperationId).toBe(operation);
+      expect(checks).toBe(0);
+      const other = createSteedAccounts({
+        origin: ORIGIN,
+        wallet: fixture().wallet,
+        fetch: profile.fetch,
+      });
+      await other.connectVarial();
+      const foreign = profile.session();
+      await expect(controller.signIn()).rejects.toThrow(PROBLEMS.SIGN_IN);
+      await controller.disconnect();
+      expect(profile.session()).toEqual(foreign);
+      expect(controller.pendingOperationId).toBe(operation);
+      await other.disconnect();
+      passkeys.cancel = true;
+      await expect(controller.signIn()).rejects.toThrow(PROBLEMS.CANCELLED);
+      expect(controller.pendingOperationId).toBe(operation);
+      passkeys.cancel = false;
+      const backup = passkeys.chosen;
+      expect((await controller.signIn()).ruleId).toBe(1);
+      expect(profile.session()?.workspaceId).toBe(workspace);
+      // Another tab rotates the cookie between recovery and the pending check.
+      await other.connectVarial();
+      const replacement = profile.session();
+      await expect(controller.reconcile()).rejects.toThrow(PROBLEMS.SIGN_IN);
+      expect(controller.pendingOperationId).toBe(operation);
+      expect(profile.session()).toEqual(replacement);
+      expect(checks).toBe(0);
+      await other.disconnect();
+      await controller.signIn();
+      await expect(controller.revokePasskey(0)).rejects.toThrow(PROBLEMS.PENDING);
+      expect(await controller.reconcile()).toMatchObject({
+        operationId: operation,
+        address,
+        type: "add",
+        ruleId: 1,
+      });
+      expect(controller.pendingOperationId).toBeNull();
+      expect(controller.account?.address).toBe(address);
+      expect(controller.account?.owners).toHaveLength(2);
+      expect(relays).toBe(2);
+      expect(checks).toBe(1);
+
+      await expect(controller.revokePasskey(0)).rejects.toThrow(PROBLEMS.PENDING);
+      const removal = controller.pendingOperationId;
+      expect(removal).not.toBe(operation);
+      expect(profile.session()).toBeUndefined();
+      passkeys.chosen = initial;
+      await expect(controller.signIn()).rejects.toThrow(PROBLEMS.SIGN_IN);
+      expect(controller.pendingOperationId).toBe(removal);
+      passkeys.chosen = backup;
+      await controller.signIn();
+      expect(await controller.reconcile()).toMatchObject({
+        operationId: removal,
+        address,
+        type: "remove",
+        ruleId: 0,
+      });
+      expect(controller.pendingOperationId).toBeNull();
+      expect(controller.account?.owners).toEqual([{ ruleId: 1, role: "backup", verified: true }]);
+      expect(loginAddresses.every((a) => a === address)).toBeTrue();
+      expect(profile.session()?.workspaceId).toBe(workspace);
+      expect(checks).toBe(2);
+      expect(relays).toBe(3);
+      expect(rpc.txs.size).toBe(3);
+    } finally {
+      rpc.stop();
+    }
+  },
+);
+
+test.serial(
+  "a delayed add closes the old session on reconciliation and accepts a fresh owner login",
+  async () => {
+    const rpc = simulatedRpc();
+    try {
+      const profile = authHarness({ sponsor: rpc.sponsor }).profile();
+      const passkeys = new SyntheticAuthenticator();
+      const controller = createSteedAccounts({ origin: ORIGIN, passkeys, fetch: profile.fetch });
+      const { address } = await controller.createPasskey();
+      rpc.state.delayed = true;
+      await expect(controller.addBackup({ acceptFullOwnership: true })).rejects.toThrow(
+        PROBLEMS.PENDING,
+      );
+      expect(profile.session()?.principalId).toBe(address);
+      await expect(controller.reconcile()).rejects.toThrow(PROBLEMS.PENDING);
+      rpc.state.delayed = false;
+      expect(await controller.reconcile()).toMatchObject({ address, type: "add", ruleId: 1 });
+      expect(controller.pendingOperationId).toBeNull();
+      expect(controller.account).toBeNull();
+      expect(profile.session()).toBeUndefined();
+      expect(await controller.signIn({ address })).toMatchObject({ address, ruleId: 1 });
+      expect(rpc.txs.size).toBe(2);
+    } finally {
+      rpc.stop();
+    }
+  },
+);
