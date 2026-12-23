@@ -13,7 +13,7 @@ import {
 } from "@steed/sdk/rpc";
 import { BASE_FEE, rpc } from "@stellar/stellar-sdk";
 import { checkpoint, verifyOperation } from "./confirmation.ts";
-import { checkGateway, gatewayFunding } from "./gateway.ts";
+import { checkGateway, gatewayFunding, queuedFunding } from "./gateway.ts";
 import {
   authorizeFresh,
   checkBatch,
@@ -69,7 +69,8 @@ function failure(error: unknown) {
 /** Testnet only. The application supplies private identities and a leased job's encrypted journal. */
 export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
   const { sponsor, worker, relayer, keys } = options;
-  const gateway = options.gateway === undefined ? undefined : Object.freeze({ ...options.gateway });
+  const configuredGateway =
+    options.gateway === undefined ? undefined : Object.freeze({ ...options.gateway });
   const maxFeeStroops = options.maxFeeStroops ?? 1_000_000n;
   const clock = options.clock ?? (() => Math.floor(Date.now() / 1000));
   const signers: Signers = { sponsor, worker, relayer };
@@ -101,7 +102,13 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
     }
   };
 
-  async function invoke(id: string, call: Call, context: Request["context"], approvedUntil?: number) {
+  async function invoke(
+    id: string,
+    call: Call,
+    context: Request["context"],
+    gateway?: FundingGateway,
+    approvedUntil?: number,
+  ) {
     const { action } = call;
     const job =
       action.method === "approve" || action.method === "fund" ? undefined : await client.readJob(id);
@@ -217,7 +224,12 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
           first?.method === "receipt" ? await client.readReceipt(id, first.revision) : undefined;
         return { job, row, history, effects };
       }
+      let gateway: FundingGateway | undefined;
+      let leased = context;
       if (first.method === "fund" || first.method === "approve") {
+        const route = queuedFunding(context, configuredGateway);
+        gateway = route.gateway;
+        if (route.journal !== context.effects) leased = { ...context, effects: route.journal };
         if (gateway) {
           gatewayFundingKeys(pin, gateway);
           const funding = calls.at(-1)?.action;
@@ -229,7 +241,7 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
       let job: ChainJob | undefined;
       let row: ChainRow | undefined;
       for (const call of calls) {
-        const result = await invoke(id, call, context, approvedUntil);
+        const result = await invoke(id, call, leased, gateway, approvedUntil);
         effects.push(result.effect);
         history.push({ ...toInvocation(call.action), at: result.at });
         job = result.job;

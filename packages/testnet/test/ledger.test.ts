@@ -286,6 +286,117 @@ test("gateway · recovery binds the original envelope across policy rotation and
   }
 });
 
+test("T20 · only a worker with the queued sponsorship settings may start funding", async () => {
+  await scenario(async (f) => {
+    const a = admission(f);
+    const { id, fund } = proposal(f, "contract");
+    expect(f.context().fundingRoute).toBeNull();
+    await expect(a.queued(id, fund)).rejects.toMatchObject({ code: "SPONSOR_PAUSED" });
+    f.swap(await f.start(gateway));
+    expect(f.context().fundingRoute).toEqual(gateway);
+    for (const perform of [
+      f.perform,
+      a.withPin(upgraded).queued,
+      a.withPin({ ...gateway, wasmHash: "ef".repeat(32) }).queued,
+    ]) {
+      await expect(perform(id, fund)).rejects.toMatchObject({ code: "SPONSOR_PAUSED" });
+    }
+    const other = await external(f);
+    await expect(f.perform(other.id, other.approve, other.fund)).rejects.toMatchObject({
+      code: "SPONSOR_PAUSED",
+    });
+    expect(await f.context().effects.progress!()).toEqual([]);
+    expect(f.controls.simulated).toBe(0);
+    expect(f.signed).toHaveLength(0);
+    expect(a.controls.reads).toBe(0);
+    await f.reclaim();
+    const authorized = await a.queued(id, fund);
+    expect(authorized.effects[0]?.confirmed?.hash).toBe(asHex(f.signed[0]!.hash()));
+    expect(f.signed).toHaveLength(1);
+  });
+});
+
+test("T20 · a changed sponsor can recover sent gateway work using only its original route", async () => {
+  for (const newPin of [undefined, upgraded, { ...gateway, wasmHash: "ef".repeat(32) }]) {
+    await scenario(async (f) => {
+      const a = admission(f);
+      f.swap(await f.start(gateway));
+      const { id, fund } = proposal(f, "simulator");
+      f.controls.hidden = true;
+      f.controls.drop = true;
+      await expect(a.queued(id, fund)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+      const hash = asHex(f.signed[0]!.hash());
+      await f.reclaim();
+      expect(f.context().fundingRoute).toEqual(gateway);
+      f.controls.hidden = false;
+      f.controls.now += 150;
+      a.controls.offline = true;
+      const resume = newPin ? a.withPin(newPin).queued : f.perform;
+      const result = await resume(id, fund);
+      expect(result.effects[0]?.confirmed?.hash).toBe(hash);
+      await f.reclaim();
+      // Crash after the confirmed checkpoint but before the job was committed.
+      expect(await resume(id, fund)).toEqual(result);
+      expect(f.controls.simulated).toBe(1);
+      expect(f.signed).toHaveLength(1);
+      expect(a.controls.reads).toBe(1);
+    });
+  }
+});
+
+test("T20 · a pinned worker can still reconcile a direct broadcast queued before opt-in", async () => {
+  await scenario(async (f) => {
+    const a = admission(f);
+    const { id, fund } = proposal(f, "contract");
+    f.controls.hidden = true;
+    await expect(f.perform(id, fund)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+    await f.reclaim();
+    f.controls.hidden = false;
+    a.controls.offline = true;
+    const result = await a.queued(id, fund);
+    expect(result.effects[0]?.confirmed?.hash).toBe(asHex(f.signed[0]!.hash()));
+    expect(f.signed).toHaveLength(1);
+    expect(a.controls.reads).toBe(0);
+  });
+});
+
+test("T20 · no funding after a recovered owner approval with different sponsorship settings", async () => {
+  await scenario(async (f) => {
+    const a = admission(f);
+    f.swap(await f.start(gateway));
+    const { id, approve, fund } = await external(f);
+    f.controls.hidden = true;
+    await expect(a.queued(id, approve, fund)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+    await f.reclaim();
+    f.controls.hidden = false;
+    await expect(f.perform(id, approve, fund)).rejects.toMatchObject({ code: "SPONSOR_PAUSED" });
+    expect(await f.context().effects.progress!()).toMatchObject([
+      { name: `core.${id}.approve`, phase: "confirmed" },
+    ]);
+    expect(f.signed).toHaveLength(1);
+    expect(f.controls.simulated).toBe(1);
+  });
+});
+
+test("T20 · a queued preparation is never sent on a downgraded or rotated worker", async () => {
+  await scenario(async (f) => {
+    const a = admission(f);
+    const original = await f.start(gateway);
+    f.swap({ ...original, effects: { ...original.effects, beginBroadcast: async () => false } });
+    const { id, fund } = proposal(f, "contract");
+    await expect(a.queued(id, fund)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+    await f.reclaim();
+    for (const perform of [f.perform, a.withPin(upgraded).queued]) {
+      await expect(perform(id, fund)).rejects.toMatchObject({ code: "SPONSOR_PAUSED" });
+    }
+    expect(await f.context().effects.progress!()).toMatchObject([{ phase: "prepared" }]);
+    expect(f.signed).toHaveLength(0);
+    await a.queued(id, fund);
+    expect(f.signed).toHaveLength(1);
+    expect(f.controls.simulated).toBe(1);
+  });
+});
+
 test("gateway · a damaged journal or changed gateway cannot redirect an already sent effect", async () => {
   await scenario(async (f) => {
     const a = admission(f);

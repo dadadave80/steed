@@ -1,6 +1,7 @@
 import { hostInvocation } from "@steed/accounts/protocol";
 import { type Action, asHex } from "@steed/chain";
 import { type Effect, type EffectJournal, type EffectState, ServiceError } from "@steed/db";
+import type { Request } from "@steed/engine";
 import type { RelayCall } from "@steed/relay";
 import { type Deployment, rawDigest, TESTNET } from "@steed/schema";
 import {
@@ -61,6 +62,47 @@ export async function checkGateway(server: LedgerReader, pin: Deployment, gatewa
       );
     }
   }
+}
+
+/**
+ * Queued starts carry the original server-selected route. A worker with a different
+ * configuration may read a committed result or reconcile an earlier broadcast, but
+ * may never prepare or submit on either route. Standalone callers use the current pin.
+ */
+export function queuedFunding(context: Request["context"], configured?: FundingGateway) {
+  const { fundingRoute, effects, operationId } = context;
+  if (
+    fundingRoute === undefined ||
+    (fundingRoute === null && !configured) ||
+    (fundingRoute &&
+      configured &&
+      fundingRoute.address === configured.address &&
+      fundingRoute.wasmHash === configured.wasmHash &&
+      fundingRoute.policyHash === configured.policyHash)
+  )
+    return { gateway: configured, journal: effects };
+  const gateway = fundingRoute ? Object.freeze({ ...fundingRoute }) : undefined;
+  const paused = async (): Promise<never> => {
+    throw new ServiceError("SPONSOR_PAUSED");
+  };
+  const transmitted = (phase: EffectState["phase"]) => phase === "broadcast" || phase === "confirmed";
+  const journal: EffectJournal = {
+    async reserve(effect) {
+      // Avoid reserving a new sponsor lane on an incompatible worker. An expired
+      // approval may already provide the engine's narrower recovery-only journal.
+      if (effects.progress) {
+        const prior = (await effects.progress()).find((row) => row.name === effect.name);
+        if (!prior || !transmitted(prior.phase)) return paused();
+      }
+      const state = await effects.reserve(effect);
+      requireScope(state.operationId === operationId && transmitted(state.phase), "SPONSOR_PAUSED");
+      return state;
+    },
+    prepare: paused,
+    beginBroadcast: paused,
+    settle: (effect, phase, result) => effects.settle(effect, phase, result),
+  };
+  return { gateway, journal };
 }
 
 function wrap(direct: RelayCall, gateway: FundingGateway): RelayCall {

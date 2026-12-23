@@ -10,7 +10,7 @@ import {
   termsHash,
   word,
 } from "@steed/chain";
-import { openStore } from "@steed/db";
+import { type FundingRoute, openStore } from "@steed/db";
 import { type Call, releaseKeys } from "@steed/engine";
 import { paymentEvidenceRoot } from "@steed/prover";
 import {
@@ -413,12 +413,16 @@ export async function setup() {
     encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
   });
   const { actor } = await store.createSession();
-  async function start() {
-    const operation = await store.enqueue(actor, {
-      kind: "start",
-      key: crypto.randomUUID(),
-      input: { kind: "payments" },
-    });
+  async function start(route?: FundingRoute) {
+    const operation = await store.enqueue(
+      actor,
+      {
+        kind: "start",
+        key: crypto.randomUUID(),
+        input: { kind: "payments" },
+      },
+      route,
+    );
     const job = await store.take(operation.operationId);
     if (!job) throw Error("No lease");
     return job.context;

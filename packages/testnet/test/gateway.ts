@@ -113,9 +113,14 @@ export function admission(f: Fixture) {
   };
   function withPin(pin: FundingGateway = gateway) {
     const ledger = createTestnetLedger({ ...f.options, gateway: pin });
-    const perform = (id: string, ...calls: Call[]) =>
+    const queued = (id: string, ...calls: Call[]) =>
       ledger.perform({ id, calls, history: [], context: f.context() });
-    return { ledger, perform };
+    // Standalone SDK calls have no route recorded by an API.
+    const perform = (id: string, ...calls: Call[]) => {
+      const { fundingRoute: _, ...context } = f.context();
+      return ledger.perform({ id, calls, history: [], context });
+    };
+    return { ledger, perform, queued };
   }
   return { ...withPin(), withPin, controls };
 }
