@@ -5,6 +5,9 @@ import { TERMS } from "@steed/schema";
 import { confirmedInvocation, ledgerTimestamp } from "@steed/sdk/rpc";
 import {
   Address,
+  buildAuthorizationEntryPreimage,
+  hash,
+  Keypair,
   Networks,
   nativeToScVal,
   type rpc,
@@ -75,6 +78,21 @@ export function verifyEntry(entry: xdr.SorobanAuthorizationEntry, parties: Parti
       (credentials.signature.type === "scvVoid") !== signed,
   );
   exactTransfer(root.function.contractFn, parties);
+  if (signed) {
+    const signatures: unknown = scValToNative(credentials.signature);
+    requirePayment(Array.isArray(signatures) && signatures.length === 1);
+    const signedBy = signatures[0];
+    const buyer = Keypair.fromPublicKey(parties.from);
+    const expires = credentials.signatureExpirationLedger;
+    const preimage = buildAuthorizationEntryPreimage(entry, expires, Networks.TESTNET);
+    requirePayment(
+      expires > 0 &&
+        signedBy?.public_key instanceof Uint8Array &&
+        signedBy.signature instanceof Uint8Array &&
+        Buffer.from(signedBy.public_key).equals(buyer.rawPublicKey()) &&
+        buyer.verify(hash(preimage.toXdr()), signedBy.signature),
+    );
+  }
   return credentials.signatureExpirationLedger;
 }
 
@@ -157,7 +175,12 @@ export async function confirmTransfer(
   };
 }
 
-export function inspectXdr(material: unknown, parties: Parties, latestLedger: number) {
+// Historical checks authenticate a sealed attempt without issuing an expired credential.
+export type AuthorizationWindow = { ledger: number } | { storedExpiry: number };
+export function inspectXdr(material: unknown, parties: Parties, window: AuthorizationWindow) {
   requirePayment(typeof material === "string" && material.length <= 32768);
-  return inspect(new Transaction(material, Networks.TESTNET), parties, latestLedger).authHash;
+  const tx = new Transaction(material, Networks.TESTNET);
+  requirePayment(tx.signatures.length === 0);
+  if ("ledger" in window) requirePayment(Number.isSafeInteger(window.ledger) && window.ledger > 0);
+  return inspect(tx, parties, "ledger" in window ? window.ledger : undefined);
 }

@@ -1,13 +1,22 @@
 import { createHmac } from "node:crypto";
 import { NATIVE } from "@steed/chain";
-import { type Effect, type EffectJournal, equalToken, ServiceError, type Store } from "@steed/db";
+import {
+  type Attempt,
+  type Effect,
+  type EffectJournal,
+  equalToken,
+  type ReportExpiry,
+  ServiceError,
+  type Store,
+} from "@steed/db";
 import { reconcile } from "@steed/payment-agent";
+import { ledgerTimestamp } from "@steed/sdk/rpc";
 import { type Keypair, rpc, StrKey } from "@stellar/stellar-sdk";
 import { readLimitedText } from "@x402/core/http";
 import type { FacilitatorClient } from "@x402/core/server";
 import { Hono } from "hono";
 import { z } from "zod";
-import { mppRail } from "./mpp.ts";
+import { mppAuthorization, mppRail } from "./mpp.ts";
 import { PRICE, PROVIDER, type Rail, type ServiceReceipt } from "./receipt.ts";
 import {
   checkNetwork,
@@ -19,7 +28,7 @@ import {
   type SignedCharge,
   TTL,
 } from "./transfer.ts";
-import { x402Rail } from "./x402.ts";
+import { x402Authorization, x402Rail } from "./x402.ts";
 
 const prefix = "/api/v1/paid";
 const hashPattern = /^[a-f0-9]{64}$/;
@@ -59,13 +68,23 @@ export interface Purchase {
   effects: EffectJournal;
   confirmed: readonly number[];
 }
-type ChargeRecord = {
-  rail: Rail;
-  authHash: string;
-  started: number;
+const sealedCredential = z.strictObject({
+  rail: z.enum(["x402", "mpp"]),
+  credential: z.string().min(1).max(49152),
+  authHash: z.string().regex(hashPattern),
+  expires: z.int().gt(TTL),
+});
+type Authorization = { rail: Rail; authHash: string; started: number };
+type ChargeRecord = Authorization & {
+  candidate?: string;
+  /** Existing rows can hold an unverified legacy hash. Only a receipt makes it final. */
   hash?: string;
   receipt?: Confirmed;
 };
+
+function sameAuthorization(a: Authorization, b: Authorization) {
+  requirePayment(a.rail === b.rail && a.authHash === b.authHash);
+}
 
 function snapshot(count: number) {
   return reconcile(Array.from({ length: count }, (_, index) => index));
@@ -101,6 +120,8 @@ export function createPaidService(options: PaidServiceOptions) {
     return mac("case-v1", caseId);
   };
   const url = (opaque: string) => `${origin}${prefix}/v1/reports/${opaque}`;
+  // The buyer can retain the authorization without winning the seller's submission slot.
+  const buyers = store.cas<Authorization>("report.buyer.v1");
   const cases = store.cas<ChargeRecord>("report.case.v1");
   const references = store.cas<string>("report.reference.v1");
   const rpcUrl = endpoint(options.rpcUrl ?? "https://soroban-testnet.stellar.org").href;
@@ -126,20 +147,73 @@ export function createPaidService(options: PaidServiceOptions) {
   async function bind(identity: string, opaque: string) {
     await references.update(identity, (prior) => {
       if (prior && prior !== opaque) throw new ServiceError("ALREADY_APPLIED");
+      if (prior) return { op: "noop", result: undefined };
       return { op: "set", value: opaque, result: undefined };
     });
   }
 
+  // One entitlement spans both rails and every later revision of the case.
+  const effectFor = (opaque: string): Effect => ({
+    name: "report.v1",
+    source: parties.from,
+    fingerprint: JSON.stringify([opaque, origin, NETWORK, NATIVE, PRICE, seller]),
+  });
+
+  function original(opaque: string, saved: Attempt) {
+    // The lease-bound encrypted attempt is the only source of recovery authority. Check
+    // its case, Testnet signature and transfer even after the live offer has expired.
+    try {
+      const charge = sealedCredential.parse(JSON.parse(saved.material));
+      requirePayment(
+        saved.validUntil === charge.expires && saved.reference === `report:${charge.authHash}`,
+      );
+      const window = { storedExpiry: charge.expires };
+      const authorization =
+        charge.rail === "x402"
+          ? x402Authorization(charge.credential, url(opaque), parties, window)
+          : mppAuthorization(charge.credential, url(opaque), parties, host.host, window);
+      requirePayment(authorization.authHash === charge.authHash);
+      return { ...charge, signatureExpirationLedger: authorization.expires };
+    } catch {
+      throw new ServiceError("NOT_AUTHORIZED");
+    }
+  }
+
+  async function remember(opaque: string, signed: SignedCharge) {
+    const value: Authorization = {
+      rail: signed.rail,
+      authHash: signed.authHash,
+      started: signed.expires - TTL,
+    };
+    await bind(`auth:${signed.authHash}`, opaque);
+    await buyers.update(opaque, (prior) => {
+      if (prior) {
+        sameAuthorization(prior, value);
+        requirePayment(prior.started === value.started);
+        return { op: "noop", result: undefined };
+      }
+      return { op: "set", value, result: undefined };
+    });
+  }
+
   async function confirm(opaque: string, charge: ChargeRecord, hash: string) {
-    requirePayment(hashPattern.test(hash) && (!charge.hash || charge.hash === hash));
-    if (charge.receipt) return charge.receipt;
+    requirePayment(hashPattern.test(hash));
+    if (charge.receipt) {
+      requirePayment(charge.receipt.hash === hash && charge.hash === hash);
+      return charge.receipt;
+    }
+    // A facilitator may have returned an inner hash. A trusted candidate can replace
+    // an unverified hint only after proving the original authorization was consumed.
     const receipt = confirmedReceipt.parse(await confirmTransfer(server, parties, { ...charge, hash }));
     await bind(`tx:${hash}`, opaque);
     return cases.update(opaque, (current) => {
-      requirePayment(
-        current && current.authHash === charge.authHash && (!current.hash || current.hash === hash),
-      );
-      return { op: "set", value: { ...current, hash, receipt }, result: receipt };
+      if (current) sameAuthorization(current, charge);
+      if (current?.receipt) {
+        requirePayment(current.receipt.hash === hash && current.hash === hash);
+        return { op: "noop", result: current.receipt };
+      }
+      const { rail, authHash, started } = charge;
+      return { op: "set", value: { rail, authHash, started, hash, receipt }, result: receipt };
     });
   }
 
@@ -193,9 +267,12 @@ export function createPaidService(options: PaidServiceOptions) {
     const prior = await cases.get(opaque);
     if (prior) {
       if (prior.receipt) return report(opaque, count, prior.receipt);
-      if (!prior.hash) throw pending();
-      return report(opaque, count, await confirm(opaque, prior, prior.hash));
+      const hint = prior.candidate ?? prior.hash;
+      if (!hint) throw pending();
+      return report(opaque, count, await confirm(opaque, prior, hint));
     }
+    const expected = await buyers.get(opaque);
+    if (!credential && expected) throw pending();
     const processor = adapter(rail);
     if (!credential) {
       const challenge = await processor.accept(request);
@@ -214,21 +291,22 @@ export function createPaidService(options: PaidServiceOptions) {
 
     await checkNetwork(server);
     const authHash = await processor.credentialHash(credential, request.url);
+    const authorization: Authorization = { rail, authHash, started: expected?.started ?? now() };
+    if (expected) sameAuthorization(expected, authorization);
     await bind(`auth:${authHash}`, opaque);
     // Leave the durable lock in place on any unknown outcome, including a lost facilitator response.
     const record = await cases.update<ChargeRecord>(opaque, (current) => {
       if (current) throw pending();
-      const value: ChargeRecord = { rail, authHash, started: now() };
-      return { op: "set", value, result: value };
+      return { op: "set", value: authorization, result: authorization };
     });
     const response = await processor.accept(request);
     const hash = processor.reference(response);
     requirePayment(hashPattern.test(hash));
     await cases.update(opaque, (current) => {
-      requirePayment(
-        current && current.authHash === authHash && (!current.hash || current.hash === hash),
-      );
-      return { op: "set", value: { ...current, hash }, result: undefined };
+      requirePayment(current);
+      sameAuthorization(current, record);
+      if (current.receipt) return { op: "noop", result: undefined };
+      return { op: "set", value: { ...current, candidate: hash }, result: undefined };
     });
     return report(opaque, count, await confirm(opaque, record, hash));
   });
@@ -280,12 +358,7 @@ export function createPaidService(options: PaidServiceOptions) {
         (count === 3 || count === 4) &&
         confirmed.every((ticket, index) => ticket === index),
     );
-    // One entitlement spans both rails and every later revision of the case.
-    const effect: Effect = {
-      name: "report.v1",
-      source: parties.from,
-      fingerprint: JSON.stringify([opaque, origin, NETWORK, NATIVE, PRICE, seller]),
-    };
+    const effect = effectFor(opaque);
     let state = await effects.reserve(effect);
     if (state.phase === "rejected") throw new ServiceError("NOT_AUTHORIZED");
     let submitted = state.phase === "broadcast";
@@ -309,8 +382,7 @@ export function createPaidService(options: PaidServiceOptions) {
         });
       }
       if (!state.attempt) throw pending();
-      const attempt = JSON.parse(state.attempt.material) as SignedCharge;
-      requirePayment(state.attempt.reference === `report:${attempt.authHash}`);
+      const attempt = original(opaque, state.attempt);
       let credential = "";
       if (state.phase === "prepared") {
         if (attempt.expires <= now()) throw new ServiceError("EXPIRED");
@@ -318,6 +390,7 @@ export function createPaidService(options: PaidServiceOptions) {
       }
       // A competing worker can win beginBroadcast, so either path now needs reconciliation.
       submitted = true;
+      await remember(opaque, attempt);
       const receipt = await read(await request(opaque, attempt.rail, count, credential), opaque, count);
       requirePayment(receipt.rail === attempt.rail);
       const verified = await confirmTransfer(server, parties, {
@@ -339,12 +412,49 @@ export function createPaidService(options: PaidServiceOptions) {
   return {
     router,
     buy,
+    /** Supply a read-only journal scoped to the existing broadcast and lease.
+     * The caller decides when both deadlines have elapsed. This never sends a credential. */
+    async reportExpiry({
+      caseId,
+      rail,
+      effects,
+    }: {
+      caseId: string;
+      rail: Rail;
+      effects: Pick<EffectJournal, "reserve">;
+    }): Promise<ReportExpiry> {
+      const opaque = alias(caseId);
+      const state = await effects.reserve(effectFor(opaque));
+      requirePayment(state.phase === "broadcast" && state.attempt);
+      const { reference, validUntil } = state.attempt;
+      const charge = original(opaque, state.attempt);
+      requirePayment(charge.rail === rail);
+      try {
+        await checkNetwork(server);
+        const latest = await server.getLatestLedger();
+        const observedLedger = ledgerTimestamp(latest.sequence);
+        if (observedLedger > 0xffff_ffff) throw unavailable();
+        return {
+          reference,
+          validUntil,
+          signatureExpirationLedger: charge.signatureExpirationLedger,
+          observedLedger,
+          observedAt: ledgerTimestamp(latest.closeTime),
+        };
+      } catch (error) {
+        if (error instanceof ServiceError) throw error;
+        throw unavailable();
+      }
+    },
     /** Trusted reconciliation only. No public route accepts a transaction reference. */
     async reconcileCharge({ caseId, hash }: { caseId: string; hash: string }) {
       const opaque = alias(caseId);
-      const charge = await cases.get(opaque);
-      if (!charge) throw new ServiceError("NOT_FOUND");
-      return confirm(opaque, charge, hash);
+      const accepted = await cases.get(opaque);
+      const buyer = await buyers.get(opaque);
+      if (buyer && accepted) sameAuthorization(accepted, buyer);
+      const original = accepted ?? buyer;
+      if (!original) throw new ServiceError("NOT_FOUND");
+      return confirm(opaque, original, hash);
     },
   };
 }
