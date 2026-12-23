@@ -1,0 +1,12 @@
+{
+  "name": "steed",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "engines": { "bun": "1.5.0" },
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "test": "bun test"
+  }
+}
