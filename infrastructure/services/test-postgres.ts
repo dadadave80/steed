@@ -62,6 +62,7 @@ async function run(bin: string) {
             process.execPath,
             "test",
             "packages/db",
+            "packages/auth-service/test/unsubmitted.test.ts",
             "apps/api/test/api.test.ts",
             "apps/worker/test/expired-claim.test.ts",
             "apps/worker/test/expired-close.test.ts",

@@ -666,6 +666,11 @@ export function useActions(run?: DeskRun) {
   async function resolve(job: Operation, expected = w.session) {
     const workspace = requireSession(expected).workspaceId;
     let op = job;
+    const key = ["private", workspace, "run", op.runId];
+    // Read the server's pending projection as soon as a command is accepted.
+    // Waiting for the old detail poll could leave an expired action on screen.
+    if (run?.runId === op.runId && op.status !== "succeeded" && op.status !== "failed")
+      void query.invalidateQueries({ queryKey: key, exact: true });
     const started = Date.now();
     let resumeAt = started + 7000;
     while (!["succeeded", "failed"].includes(op.status)) {
@@ -693,7 +698,6 @@ export function useActions(run?: DeskRun) {
     if (op.status !== "succeeded")
       throw new UserNotice(op.error?.message ?? "This action could not be completed.");
     const updated = await w.api.run(op.runId);
-    const key = ["private", workspace, "run", op.runId];
     await query.cancelQueries({ queryKey: key, exact: true });
     requireSession(expected);
     query.setQueryData<DeskRun>(key, (previous) =>
@@ -790,12 +794,7 @@ export function useActions(run?: DeskRun) {
         requireSession();
         await resolve(await w.api.revoke(run.runId, signed));
       } else {
-        const command = await w.api.command(run.runId, kind);
-        if (kind === "repair" || kind === "finish")
-          void query.invalidateQueries({
-            queryKey: ["private", w.session?.workspaceId, "run", run.runId],
-          });
-        await resolve(command);
+        await resolve(await w.api.command(run.runId, kind));
       }
     });
   }

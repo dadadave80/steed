@@ -237,6 +237,26 @@ export function OwnerList({
 }
 type Pending = { id: string; owner: string | null; replacement: boolean };
 
+/** The server retired an unused request. A fresh sign-in during that check
+ * can still be accepted, but only for the original owner. */
+export function retiredOwnerRequest(
+  error: unknown,
+  expected: string | null | undefined,
+  controller: Pick<SteedAccounts, "account" | "pendingOperationId">,
+) {
+  const account = controller.account;
+  return (
+    !!expected &&
+    error instanceof Error &&
+    error.name === "AccountError" &&
+    "code" in error &&
+    error.code === "UNSUBMITTED" &&
+    !controller.pendingOperationId &&
+    account?.mode === "passkey" &&
+    account.address === expected
+  );
+}
+
 export function PendingAccess({
   owner,
   principal,
@@ -364,6 +384,16 @@ function Access() {
       reset();
       setNote(typeof success === "string" ? success : success(owner));
     } catch (e) {
+      if (owner && retiredOwnerRequest(e, pending?.owner, owner)) {
+        reset();
+        try {
+          await w.syncAccount(owner);
+          setNote(errorMessage(e));
+        } catch (error) {
+          setError(errorMessage(error));
+        }
+        return;
+      }
       const committed = changeNotice(
         owner?.confirmedChange,
         pending?.replacement ?? request?.type === "replace",

@@ -1,9 +1,16 @@
 import { expect, test } from "bun:test";
-import type { Account } from "@steed/accounts";
+import { type Account, AccountError } from "@steed/accounts";
 import { createServiceClient, type PublicSession } from "@steed/api/client";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { accessDescription, accessOptions, changeNotice, OwnerList, PendingAccess } from "./navigation";
+import {
+  accessDescription,
+  accessOptions,
+  changeNotice,
+  OwnerList,
+  PendingAccess,
+  retiredOwnerRequest,
+} from "./navigation";
 import { fundingSession, sessionChanged } from "./workspace";
 
 const guest: PublicSession = {
@@ -96,6 +103,31 @@ test("access guidance distinguishes local, disconnected, unsupported and wallet-
   );
   expect(accessDescription(network, false, false, "G-wallet")).toContain("same wallet");
   expect(accessDescription(network, false, true, "C-account")).toContain("verified owner");
+});
+
+test("a sign-in during recovery only survives retirement of the original owner's unused request", () => {
+  const account: Account = {
+    mode: "passkey",
+    address: "C-account",
+    ruleId: 1,
+    owners: [{ ruleId: 1, role: "backup", verified: true }],
+  };
+  const clear = { account, pendingOperationId: null };
+  const request = new AccountError("UNSUBMITTED");
+  expect(retiredOwnerRequest(request, account.address, clear)).toBeTrue();
+  for (const failure of [
+    new AccountError("PENDING"),
+    new AccountError("SCOPE"),
+    new AccountError("UNAVAILABLE"),
+    new Error("UNSUBMITTED"),
+  ])
+    expect(retiredOwnerRequest(failure, account.address, clear)).toBeFalse();
+  expect(retiredOwnerRequest(request, "C-other", clear)).toBeFalse();
+  expect(retiredOwnerRequest(request, null, clear)).toBeFalse();
+  expect(retiredOwnerRequest(request, account.address, { ...clear, account: null })).toBeFalse();
+  expect(
+    retiredOwnerRequest(request, account.address, { ...clear, pendingOperationId: "active" }),
+  ).toBeFalse();
 });
 
 test("each owner control names its target, with no removal action for the current key", () => {
