@@ -33,6 +33,51 @@ const config = {
   STEED_WORKER_SECRET: "02".repeat(32),
 };
 
+test("a disposable preview accepts only its own provider-generated HTTPS origin", () => {
+  const domain = "site-test-4k6j9hae3-demo-team.vercel.app";
+  const env = {
+    ...config,
+    STEED_ORIGIN: undefined,
+    STEED_HOSTED: "1",
+    STEED_PREVIEW_SCOPE: "site-test:demo-team",
+    VERCEL_ENV: "preview",
+    VERCEL_TARGET_ENV: "preview",
+    VERCEL_URL: domain,
+    STEED_TESTNET_CONFIG: "test",
+    STEED_TESTNET_PIN: "a".repeat(64),
+    STEED_DATABASE_URL: "postgres://db.example/test?sslmode=require",
+    STEED_SERVICE: "api",
+    STEED_WORKER_URL: "http://worker.internal",
+    STEED_PAID_URL: "http://paid.internal",
+  };
+  expect(runtimeConfig(config).preview).toBeFalse();
+  for (const role of ["api", "worker", "paid"]) {
+    const parsed = runtimeConfig({ ...env, STEED_SERVICE: role });
+    expect(parsed.preview).toBeTrue();
+    expect(parsed.origin).toBe("https://" + domain);
+    expect(parsed.writing).toBeFalse();
+  }
+  for (const change of [
+    { STEED_HOSTED: "0" },
+    { VERCEL_ENV: undefined },
+    { VERCEL_ENV: "production" },
+    { VERCEL_TARGET_ENV: "production" },
+    { STEED_ORIGIN: "https://" + domain },
+    { STEED_PREVIEW_SCOPE: "" },
+    { STEED_PREVIEW_SCOPE: "site-test:demo-team:" },
+    { STEED_PREVIEW_SCOPE: "other:demo-team" },
+    { STEED_PREVIEW_SCOPE: "site-test:other" },
+    { VERCEL_URL: undefined },
+    { VERCEL_URL: "site-test-git-main-demo-team.vercel.app" },
+    { VERCEL_URL: "site-test.vercel.app" },
+    { VERCEL_URL: domain + ".invalid" },
+    { VERCEL_URL: "https://" + domain },
+    { VERCEL_URL: domain.replace("4k6j9hae3", "a.b.c.d.e") },
+    { VERCEL_URL: domain + "/path" },
+  ])
+    expect(() => runtimeConfig({ ...env, ...change })).toThrow("STEED_PREVIEW_SCOPE");
+});
+
 test("the optional sponsor pin cannot be partially set or confused with the model gateway", () => {
   const address = "CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2";
   const wasmHash = "0a".repeat(32);

@@ -7,6 +7,8 @@ export type RuntimeConfig = {
   role: "worker" | "api" | "combined" | "paid";
   port: number;
   hosted: boolean;
+  /** An immutable preview has a disposable origin. Only sponsored guests can use it. */
+  preview?: boolean;
   writing: boolean;
   origin: string;
   workerUrl?: URL;
@@ -64,6 +66,31 @@ function secret(input: string | undefined, field: string) {
   return Buffer.from(input, "hex");
 }
 const local = new Set(["localhost", "127.0.0.1", "[::1]"]);
+// Vercel assigns the immutable deployment hostname after the build is submitted.
+// Bind to the operator's project and team, never an incoming Host or Origin header.
+function previewOrigin(env: Env, hosted: boolean) {
+  const scope = env.STEED_PREVIEW_SCOPE;
+  if (scope === undefined) return;
+  const [project, team] = scope.split(":");
+  const host = env.VERCEL_URL ?? "";
+  const suffix = "-" + team + ".vercel.app";
+  if (
+    !hosted ||
+    env.VERCEL_ENV !== "preview" ||
+    (env.VERCEL_TARGET_ENV !== undefined && env.VERCEL_TARGET_ENV !== "preview") ||
+    env.STEED_ORIGIN !== undefined ||
+    !project ||
+    !team ||
+    scope !== project + ":" + team ||
+    ![project, team].every((value) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(value)) ||
+    host.length > 63 + ".vercel.app".length ||
+    !host.startsWith(project + "-") ||
+    !host.endsWith(suffix) ||
+    !/^[a-z0-9]{9}$/.test(host.slice(project.length + 1, -suffix.length))
+  )
+    missing("STEED_PREVIEW_SCOPE or Vercel preview origin");
+  return "https://" + host;
+}
 function binding(input: string | undefined, service: "worker" | "paid", base: URL) {
   const field = service === "worker" ? "STEED_WORKER_URL" : "STEED_PAID_URL";
   const address = url(input, field);
@@ -92,9 +119,11 @@ export function runtimeConfig(env: Env): RuntimeConfig {
   if (role !== "api" && role !== "worker" && role !== "paid" && !(role === "combined" && !hosted))
     missing("STEED_SERVICE");
   const port = integer(env.PORT ?? (hosted ? "8080" : "4311"), 65535, "PORT");
-  const base = url(env.STEED_ORIGIN, "STEED_ORIGIN");
+  const preview = previewOrigin(env, hosted);
+  const origin = preview ?? env.STEED_ORIGIN;
+  const base = url(origin, "STEED_ORIGIN");
   if (
-    base.origin !== env.STEED_ORIGIN ||
+    base.origin !== origin ||
     !(
       base.protocol === "https:" ||
       (!hosted && base.protocol === "http:" && base.hostname === "localhost")
@@ -140,6 +169,7 @@ export function runtimeConfig(env: Env): RuntimeConfig {
     role,
     port,
     hosted,
+    preview: preview !== undefined,
     writing: env.STEED_TESTNET_WRITES === "enabled",
     origin: base.origin,
     workerUrl,
