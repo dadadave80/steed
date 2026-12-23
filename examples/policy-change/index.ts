@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { asHex } from "@steed/chain";
-import { deployment, type Receipt, TESTNET, XLM } from "@steed/schema";
+import { type Deployment, deployment, type Receipt, TESTNET, XLM } from "@steed/schema";
 import { checkArchive, parseArchive } from "@steed/sdk/check";
 import {
   gatewayFundingEffects,
@@ -56,6 +56,7 @@ export async function localChecks() {
       partial.revision === 1 &&
       repair.revision === 2 &&
       BigInt(partial.delta) === 3n * XLM &&
+      BigInt(partial.principal!.paid) === 30n * XLM &&
       BigInt(repair.delta) === XLM &&
       BigInt(repair.fees.paid) === 4n * XLM &&
       BigInt(repair.principal!.paid) === 40n * XLM &&
@@ -161,9 +162,64 @@ async function checkGateway(reader: LedgerReader) {
   );
 }
 
+type Reviewed = Awaited<ReturnType<typeof localChecks>>;
+
+export function transactionPlan({ partial, repair, mission }: Reviewed) {
+  const governance = history.changes.map((change) => [change.hash, change.intent] as const);
+  const fundings = [
+    [history.payment, "fund-v1"],
+    [history.mission, "fund-v2"],
+  ] as const;
+  const claims = [
+    [partial.confirmed!.hash, "claim-provider-fee-3-xlm"],
+    [repair.confirmed!.hash, "claim-provider-fee-1-xlm"],
+    [mission.confirmed!.hash, "claim-delivery-fee-100-xlm"],
+  ] as const;
+  const steps = new Map<string, string>([...governance, ...fundings, ...claims]);
+  requireMatch(steps.size === 9);
+  return {
+    steps,
+    networkScope: {
+      transactions: steps.size,
+      sponsorFundings: fundings.length,
+      governanceActions: governance.length,
+      feeClaims: claims.length,
+      individualBeneficiaryTransfers: 0,
+    },
+  };
+}
+
+// The SDK groups missing history and failed transport as "unavailable".
+// Track the calls for this claim so a failed read never implies the record expired.
+export async function claimRevision(reader: LedgerReader, release: Deployment, receipt: Receipt) {
+  let failed = false;
+  async function track<T>(request: () => Promise<T>) {
+    try {
+      return await request();
+    } catch {
+      failed = true;
+      throw new LedgerError("RPC_UNAVAILABLE");
+    }
+  }
+  const sdk = testnetRpc(
+    {
+      getNetwork: () => track(() => reader.getNetwork()),
+      getTransaction: (id) => track(() => reader.getTransaction(id)),
+      getLedgerEntries: (...keys) => track(() => reader.getLedgerEntries(...keys)),
+    },
+    release,
+  );
+  const result = await sdk.settlement(receipt, release);
+  if (result.result === "unavailable")
+    throw new LedgerError(failed ? "RPC_UNAVAILABLE" : "HISTORY_UNAVAILABLE");
+  requireMatch(result.result === "confirmed");
+  return result.latest;
+}
+
 async function ledgerChecks(
   reader: LedgerReader,
-  { partial, repair, mission }: Awaited<ReturnType<typeof localChecks>>,
+  { partial, repair, mission }: Reviewed,
+  steps: ReadonlyMap<string, string>,
 ) {
   const identity = await read(() => reader.getNetwork());
   if (identity.passphrase !== TESTNET) throw new LedgerError("WRONG_NETWORK");
@@ -178,14 +234,12 @@ async function ledgerChecks(
     transactions.set(id, tx);
     return tx;
   }
-  const sdk = testnetRpc(
-    {
-      getNetwork: async () => identity,
-      getTransaction: lookup,
-      getLedgerEntries: (...keys) => reader.getLedgerEntries(...keys),
-    },
-    pin,
-  );
+  const cached: LedgerReader = {
+    getNetwork: async () => identity,
+    getTransaction: lookup,
+    getLedgerEntries: (...keys) => reader.getLedgerEntries(...keys),
+  };
+  const sdk = testnetRpc(cached, pin);
 
   for (const change of history.changes)
     checkChange(await lookup(change.hash), change, gateway, history.policy);
@@ -221,17 +275,11 @@ async function ledgerChecks(
   );
   for (const r of [partial, repair, mission]) {
     await lookup(r.confirmed!.hash);
-    const result = await sdk.settlement(r, pin);
-    if (result.result === "unavailable") throw new LedgerError("HISTORY_UNAVAILABLE");
-    requireMatch(result.result === "confirmed" && result.latest === (r === mission ? 1 : 2));
+    requireMatch((await claimRevision(cached, pin, r)) === (r === mission ? 1 : 2));
   }
-  const steps = new Map(history.changes.map((change) => [change.hash, change.intent]));
-  steps.set(history.payment, "fund-v1");
-  steps.set(partial.confirmed!.hash, "pay-three");
-  steps.set(repair.confirmed!.hash, "pay-one-more");
-  steps.set(history.mission, "fund-v2");
-  steps.set(mission.confirmed!.hash, "pay-mission");
-  requireMatch(steps.size === 9 && transactions.size === steps.size);
+  requireMatch(
+    transactions.size === steps.size && [...transactions.keys()].every((id) => steps.has(id)),
+  );
   return [...transactions.values()]
     .sort((a, b) => a.ledger - b.ledger)
     .map((tx) => ({
@@ -253,6 +301,7 @@ export async function run(args: string[], connect: () => LedgerReader = network)
       },
     };
   const local = await localChecks();
+  const { steps, networkScope } = transactionPlan(local);
   const xlm = (amount: string) => String(BigInt(amount) / XLM);
   const summary = {
     network: pin.network,
@@ -261,6 +310,7 @@ export async function run(args: string[], connect: () => LedgerReader = network)
     proofs: "3 valid",
     economics: "valid",
     timeline: "pinned public records",
+    networkScope,
     gateway: gateway.address,
     policy: history.policy,
     proposer: gateway.owners.proposer,
@@ -276,14 +326,24 @@ export async function run(args: string[], connect: () => LedgerReader = network)
       beforeXlm: xlm(local.partial.delta),
       additionalXlm: xlm(local.repair.delta),
       totalXlm: xlm(local.repair.fees.paid),
+      principalBeforeXlm: xlm(local.partial.principal!.paid),
       principalXlm: xlm(local.repair.principal!.paid),
+      principalSource: "receipt counts and amounts",
     },
     mission: { funding: "v2", earnedXlm: xlm(local.mission.delta), simulated: true },
   };
   if (!online) return { code: 0, output: { ...summary, ledger: "unchecked" } };
   try {
-    const transactions = await ledgerChecks(connect(), local);
-    return { code: 0, output: { ...summary, ledger: "confirmed", transactions } };
+    const transactions = await ledgerChecks(connect(), local, steps);
+    return {
+      code: 0,
+      output: {
+        ...summary,
+        payment: { ...summary.payment, principalSource: "contract settlement rows and payment counts" },
+        ledger: "confirmed",
+        transactions,
+      },
+    };
   } catch (error) {
     const reason = error instanceof LedgerError ? error.code : "SETTLEMENT_MISMATCH";
     const absent = reason === "RPC_UNAVAILABLE" || reason === "HISTORY_UNAVAILABLE";
