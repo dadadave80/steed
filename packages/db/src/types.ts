@@ -13,12 +13,15 @@ export type Command = (typeof commands)[number];
 export type JobStatus = "queued" | "running" | "pending" | "succeeded" | "failed";
 export type RunKind = "mission" | "payments";
 
-export interface FundingApproval {
+export interface OwnerAuthorization {
+  func: string;
+  auth: [string];
+}
+
+export interface FundingApproval extends OwnerAuthorization {
   nonce: string;
   expires: number;
   owner: string;
-  func: string;
-  auth: [string];
 }
 
 export interface StartInput {
@@ -43,7 +46,8 @@ export interface ClaimInput {
 export type ExecutionInput =
   | { kind: "start"; input: StartInput }
   | { kind: "claims"; input: ClaimInput }
-  | { kind: Exclude<Command, "start" | "claims">; input: Record<string, never> };
+  | { kind: "revoke"; input: OwnerAuthorization | Record<string, never> }
+  | { kind: Exclude<Command, "start" | "claims" | "revoke">; input: Record<string, never> };
 
 export interface Actor {
   workspaceId: string;
@@ -89,11 +93,11 @@ export interface RunEvent extends PrivateEvent {
   version: 1;
   sequence: number;
   eventId: string;
-  runId: string;
+  aggregateId: string;
   operationId: string;
   occurredAt: number;
   visibility: "private";
-  epoch: string;
+  payload: unknown;
   network: "local" | "testnet";
 }
 
