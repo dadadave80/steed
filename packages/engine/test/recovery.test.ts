@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { type Actor, type ExecutionInput, type Operation, openStore, ServiceError } from "@steed/db";
+import {
+  type Actor,
+  type ExecutionInput,
+  type Operation,
+  openStore,
+  type ReportExpiry,
+  ServiceError,
+} from "@steed/db";
 import { checkScope, runAgent } from "@steed/payment-agent";
 import { prove } from "@steed/prover/engine";
 import { proofBundle, type Receipt, TERMS, TESTNET, XLM } from "@steed/schema";
@@ -19,6 +26,12 @@ const report: Report = {
   hash: "c".repeat(64),
   ledger: 850,
 };
+const reportReference = `report:${"5".repeat(64)}`;
+const reportIntent = (caseId: string) => ({
+  name: "report.v1",
+  source: "machine-buyer",
+  fingerprint: caseId,
+});
 const start = { kind: "start", input: { kind: "payments" } } as const;
 const finish = { kind: "finish", input: {} } as const;
 const repair = { kind: "repair", input: {} } as const;
@@ -41,6 +54,8 @@ async function harness(f: Fixture) {
     chargeCount: 0,
     reads: 0,
     agentCount: 0,
+    expiryReads: 0,
+    observation: {} as Partial<ReportExpiry>,
   };
   const ledger: Ledger = {
     ...f.ledger,
@@ -62,15 +77,29 @@ async function harness(f: Fixture) {
       stops.agentCount++;
       return runAgent(input);
     },
+    async reportExpiry({ caseId, effects }) {
+      stops.expiryReads++;
+      expect(Object.keys(effects)).toEqual(["reserve"]);
+      const { attempt, phase } = await effects.reserve(reportIntent(caseId));
+      if (phase !== "broadcast" || !attempt) throw new ServiceError("PENDING_CHAIN");
+      return {
+        reference: attempt.reference,
+        validUntil: attempt.validUntil,
+        signatureExpirationLedger: 704,
+        observedLedger: 705,
+        observedAt: clock(),
+        ...stops.observation,
+      };
+    },
     // The service's own suite exercises signed credentials. Model only its journal transitions here.
     async buy({ effects, caseId }) {
       stops.reads++;
-      const effect = { name: "report.v1", source: "machine-buyer", fingerprint: caseId };
+      const effect = reportIntent(caseId);
       let saved = await effects.reserve(effect);
       if (saved.phase === "confirmed") return saved.result as Report;
       if (saved.phase === "reserved") {
         saved = await effects.prepare(effect, {
-          reference: crypto.randomUUID(),
+          reference: reportReference,
           material: "private-attempt",
           validUntil: clock() + 60,
         });
@@ -422,5 +451,100 @@ recovery(
     expect(closed.stage).toBe("returned");
     expect(closed.fees.refunded).toBe(String(100n * XLM));
     expect(f.signed).toHaveLength(3);
+  },
+);
+
+recovery(
+  "T19 / T20 · a report with unknown outcome cannot trap the fourth transfer or unearned fees",
+  async (h, f) => {
+    await h.execute(start);
+    const { agreement } = await h.current();
+    const end = agreement.claimEnd;
+    h.stops.report = "broadcast";
+    const pending = await h.execute(finish);
+    expect(pending.status).toBe("pending");
+    const { runId } = pending;
+    // The original intent can still reconcile while filing remains open.
+    h.at(end - 1);
+    expect((await h.resume(pending)).status).toBe("pending");
+    expect(h.stops.expiryReads).toBe(0);
+    expect(h.stops.reads).toBe(2);
+    // Wall time alone is insufficient. The exact signature can still land at its final ledger.
+    for (const [seconds, observation] of [
+      [6, { observedLedger: 704 }],
+      [20, { observedAt: end - 1 }],
+      [45, { reference: `report:${"9".repeat(64)}` }],
+    ] as const) {
+      h.at(end + seconds);
+      h.stops.observation = observation;
+      expect((await h.resume(pending)).status).toBe("pending");
+      expect(await h.database.quarantinedReport(runId)).toBeNull();
+      expect((await h.current()).payment?.reportStatus).toBeUndefined();
+      expect(await h.database.take()).toBeNull();
+      expect(f.signed).toHaveLength(4);
+    }
+    h.at(end + 90);
+    h.stops.observation = {};
+    expect((await h.resume(pending)).status).toBe("succeeded");
+    const recovered = await h.current();
+    expect(recovered.stage).toBe("held");
+    expect(recovered.request).toBeNull();
+    expect(recovered.payment?.transfers).toHaveLength(3);
+    expect(recovered.payment?.reportStatus).toBe("unresolved");
+    expect(recovered.payment?.report).toBeNull();
+    expect(h.stops.reads).toBe(2);
+    expect(h.stops.agentCount).toBe(1);
+    expect(h.stops.chargeCount).toBe(1);
+    expect(h.stops.expiryReads).toBe(4);
+    const events = await h.database.getEvents(h.actor(), runId);
+    expect(events.filter((e) => e.type === "report.unresolved")).toMatchObject([
+      { visibility: "private", payload: { rail: "x402" } },
+    ]);
+    expect(JSON.stringify(events)).not.toContain(reportReference);
+    expect(await h.database.quarantinedReport(runId)).toMatchObject({
+      operationId: pending.operationId,
+      reference: reportReference,
+      signatureExpirationLedger: 704,
+      observedLedger: 705,
+    });
+    expect((await h.process()).status).toBe("succeeded");
+    const closed = await h.current();
+    expect(closed.stage).toBe("returned");
+    expect(closed.payment?.reportStatus).toBe("unresolved");
+    expect(closed.payment?.report).toBeNull();
+    expect(closed.principal).toMatchObject({
+      paid: String(30n * XLM),
+      held: "0",
+      refunded: String(10n * XLM),
+    });
+    expect(closed.fees).toMatchObject({ paid: "0", held: "0", refunded: String(4n * XLM) });
+    expect(closed.receipts).toHaveLength(1);
+    const receipt = await h.receipt(closed.receipts[0]!.publicId);
+    expect(receipt.action).toBe("close");
+    expect(receipt.principal).toEqual(closed.principal);
+    expect(receipt.fees).toEqual(closed.fees);
+    expect(JSON.stringify(receipt)).not.toMatch(/report|unresolved|private-attempt/i);
+    expect(await h.database.take()).toBeNull();
+    expect(f.signed).toHaveLength(5);
+    expect(h.stops.chargeCount).toBe(1);
+  },
+);
+
+recovery(
+  "T20 · a confirmed report stays confirmed when recovery follows the claim deadline",
+  async (h, f) => {
+    await h.execute(start);
+    const { agreement } = await h.current();
+    h.stops.report = "confirmed";
+    const pending = await h.execute(finish);
+    h.at(agreement.claimEnd);
+    expect((await h.resume(pending)).status).toBe("succeeded");
+    expect(h.stops.expiryReads).toBe(0);
+    expect(await h.database.quarantinedReport(pending.runId)).toBeNull();
+    expect((await h.current()).payment?.report).toEqual(report);
+    expect((await h.process()).status).toBe("succeeded");
+    expect((await h.current()).payment?.reportStatus).toBeUndefined();
+    expect(f.signed).toHaveLength(5);
+    expect(h.stops.chargeCount).toBe(1);
   },
 );

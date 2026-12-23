@@ -3,6 +3,7 @@ import { atomicStore } from "./cas.ts";
 import { commandMethods } from "./commands.ts";
 import { indexerMethods } from "./indexer.ts";
 import { jobMethods } from "./jobs.ts";
+import { quarantinedReport } from "./reports.ts";
 import { Scope, type StoreOptions } from "./scope.ts";
 import { sessionMethods } from "./sessions.ts";
 import { viewMethods } from "./views.ts";
@@ -10,6 +11,7 @@ import { viewMethods } from "./views.ts";
 export type { AtomicStore, Change } from "./cas.ts";
 export type { ChainRecord } from "./indexer.ts";
 export { equalToken } from "./private.ts";
+export { reportWindowElapsed } from "./reports.ts";
 export type { StoreOptions } from "./scope.ts";
 export * from "./types.ts";
 
@@ -30,6 +32,8 @@ export async function openStore(options: StoreOptions = {}) {
     },
     close: () => scope.db.close(),
     cas: <T = unknown>(namespace: string) => atomicStore<T>(scope, namespace),
+    /** Trusted operations only. Never expose the original payment reference on a public route. */
+    quarantinedReport: (runId: string) => quarantinedReport(scope, runId),
     ...sessionMethods(scope),
     ...commandMethods(scope),
     ...jobMethods(scope),

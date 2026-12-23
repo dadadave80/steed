@@ -171,6 +171,20 @@ const migrations = [
       )`,
     ],
   },
+  {
+    version: 5,
+    statements: [
+      // An unresolved report stays in broadcast with its signed material and unique reference.
+      // Only this narrow subtype may stop occupying the shared buyer lane.
+      `ALTER TABLE steed_effect ADD COLUMN report_quarantine_box TEXT
+        CHECK (report_quarantine_box IS NULL OR
+          (name = 'report.v1' AND phase = 'broadcast' AND attempt_box IS NOT NULL
+            AND reference IS NOT NULL AND reference LIKE 'report:%' AND result_box IS NULL))`,
+      "DROP INDEX steed_signer_lane",
+      `CREATE UNIQUE INDEX steed_signer_lane ON steed_effect(epoch, source)
+        WHERE phase IN ('reserved','prepared','broadcast') AND report_quarantine_box IS NULL`,
+    ],
+  },
 ];
 
 export async function migrate(connection: Connection) {
