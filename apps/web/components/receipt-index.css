@@ -353,7 +353,7 @@
 .comparison-note strong {
   color: var(--text);
 }
-.compare thead small {
+.compare td small {
   display: block;
   font-size: 0.84rem;
   color: var(--muted);
@@ -361,6 +361,7 @@
 }
 .compare table {
   table-layout: fixed;
+  border-spacing: 0;
   width: 100%;
   text-align: left;
   margin-bottom: 23px;
@@ -373,7 +374,7 @@
   display: block;
   letter-spacing: -0.03em;
 }
-.compare thead a {
+.compare .comparison-revision {
   display: flex;
   align-items: center;
   min-height: 36px;
@@ -402,6 +403,9 @@
 }
 .compare td:last-child {
   padding-right: 0;
+}
+.compare tbody tr:first-child td {
+  vertical-align: top;
 }
 .compare .paid-total {
   background: #e2ecd9;
@@ -489,7 +493,7 @@
     width: 44px;
     margin-left: -6px;
   }
-  .compare thead a {
+  .compare .comparison-revision {
     min-height: 44px;
     font-size: 0.94rem;
   }
@@ -564,13 +568,37 @@
   .compare .paid-total th {
     padding-left: 0;
   }
-  .compare thead th:first-child {
+  .compare tbody tr:first-child td {
+    padding-top: 8px;
+  }
+  .compare thead th:first-child,
+  .compare tbody tr:first-child th {
     position: absolute;
     overflow: hidden;
     clip-path: inset(50%);
     width: 1px;
     height: 1px;
     padding: 0;
+  }
+}
+
+@media screen and (min-width: 18rem) and (min-height: 28rem) {
+  .compare thead {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--paper);
+  }
+  .compare thead th {
+    padding-block: 0.55rem;
+    vertical-align: middle;
+  }
+  .comparison-title {
+    font-size: clamp(1.2rem, 2.5vw, 2rem);
+    line-height: 1.15;
+  }
+  .compare tbody :is(a, button, [id]) {
+    scroll-margin-block-start: 5rem;
   }
 }
 
