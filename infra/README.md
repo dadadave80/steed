@@ -8,7 +8,7 @@ Use the repository root as the Vercel project directory. All three HTTP services
 | api     | `/api/v1` and `/api/v1/*`, including payment challenges | Hono under Bun                                       |
 | worker  | None                                                    | Signed, bounded `POST /jobs` deliveries from the API |
 
-The API receives the private worker base URL in `STEED_WORKER_URL` through a [service binding](https://vercel.com/docs/services/bindings). Leave this variable unset in project settings. Each delivery still requires its signature. Workers can scale to zero. Keep durable operation state and retries in PostgreSQL. There is no daemon or scheduled task.
+The API receives the private worker base URL in `STEED_WORKER_URL` through a [service binding](https://vercel.com/docs/services/bindings). Leave this variable unset in project settings. Each delivery still requires its signature. The worker polls its PostgreSQL outbox while active. Instances can scale to zero, so polling cannot guarantee an exact automatic close time. A later authenticated request can resume due work for its own run.
 
 ## Build and check locally
 
@@ -26,26 +26,19 @@ docker run --rm -p 127.0.0.1:8080:8080 steed-web
 
 The web image alone can serve the interface. It has no API proxy. Use the service router to exercise the API. With a running Docker daemon, `vercel dev --local` uses the local service definitions without linking a cloud project. Keep Testnet writes disabled outside an authorized test.
 
-For a local build check without Docker, choose a fresh name for the temporary context. This copies selected tracked inputs into an ignored directory and runs the same workspace scripts. It does not exercise the Linux image or Vercel ingress.
+### Rehearse from a clean checkout without Docker
+
+Run the following from a committed revision with a warm Bun dependency cache.
 
 ```sh
-bun infra/test/context.ts host
-(
-  cd infra/.work/host
-  export STEED_HOSTED=1 NEXT_TELEMETRY_DISABLED=1
-  bun install --frozen-lockfile --linker isolated
-  bun run proofs:build
-  bun scripts/stage.ts
-  (cd apps/web && bun run build)
-  bun infra/check-assets.ts
-  bun infra/runtime.ts
-)
-bun infra/test/web-smoke.ts infra/.work/host
+bun --no-env-file --no-install infra/test/preflight.ts --offline
 ```
 
-The frozen install runs the pinned MPP postinstall. The proof build checks the trusted release manifest, sources, assets and proof vectors. The web build verifies every staged proof asset after reassembly. It also checks public and compiled static files against a 4 MiB budget to stay below the [buffered response limit](https://vercel.com/docs/errors/function_response_payload_too_large). The smoke test starts only the extracted bundle on loopback, exercises web routes and hashes the downloaded two-part payments key.
+Omit `--offline` to allow dependency installation on a new machine. The command archives only the tracked build inputs selected by the committed `.dockerignore`. It runs the pinned MPP postinstall, validates the proof release and rebuilds Next.js in a fresh temporary directory. Bun may report a blocked `@stellar/mpp` prepare script. The workspace verifies that dependency’s source hash and compiles its Charge exports in `packages/paid-service/scripts/build-mpp.ts`. Keep the upstream script blocked. The isolated build path provides Bun and shell utilities. Local databases, credentials and uncommitted changes stay outside the build. The command removes its own temporary files when it exits.
 
-The API and worker images keep the runtime packages, audited MPP output, public manifest and verifier keys. Native contract builds belong to provisioning. Hosted Testnet verification checks the ledger code against the deployment pin. The local Rust host, `target/`, prover binaries and Next.js stay out of these images.
+The check runs standalone Next.js on a loopback port, confirms the public deployment is rendered, reassembles the split payment proving key and verifies image and model downloads. It follows the guide links to all three saved Testnet examples and their earlier revisions, confirms each public receipt ID and compares the license notices served by Next.js and included in the runtime to the originals. It checks browser assets for server configuration references and enforces a 4 MiB budget per static file to stay under the [buffered response limit](https://vercel.com/docs/errors/function_response_payload_too_large).
+
+The API and worker share one runtime image. The check imports the Testnet entry point outside the build tree, creates synthetic Testnet settings and exercises both services using in-memory SQLite with outbound HTTP blocked. It verifies the read-only guard, public release and private worker routes. It does not exercise PostgreSQL, Linux binaries, Docker's ignore parser, Vercel ingress or the live Stellar ledger. Native contract builds belong to provisioning. The runtime loads the public proof manifest and both verifier keys.
 
 ## Configure an authorized release
 

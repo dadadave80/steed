@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { dependencyFile, noticeFiles, workspaceFile } from "../runtime";
 import { included } from "./context";
 
 const root = resolve(import.meta.dir, "../..");
@@ -63,6 +64,7 @@ test("three independent targets share one immutable Bun compiler and install", (
 
 test("repository build context contains all runtime source files, public art and authenticated proof assets", () => {
   const paths = [
+    ...noticeFiles,
     ".bun-version",
     "bunfig.toml",
     "bun.lock",
@@ -77,6 +79,10 @@ test("repository build context contains all runtime source files, public art and
     "circuits/payments.circom",
     "circuits/release/manifest.json",
     "apps/web/next.config.ts",
+    "apps/web/lib/samples/clean.json",
+    "apps/web/lib/samples/payments.json",
+    "apps/web/lib/samples/delivery.json",
+    "apps/web/lib/samples/deployment.json",
     "apps/web/postcss.config.mjs",
     "infra/Dockerfile",
     "infra/web.sh",
@@ -88,6 +94,7 @@ test("repository build context contains all runtime source files, public art and
     "{apps,packages}/*/src/**/*.{ts,tsx,css}",
     "apps/web/{app,components,lib}/**/*.{ts,tsx,css,svg}",
     "apps/web/public/exhibits/*.{glb,webp}",
+    "apps/web/lib/samples/*.json",
     "circuits/release/*.{zkey,wasm,json}",
     "packages/bay-scene/assets/*.{jpg,png}",
   ])
@@ -99,6 +106,8 @@ test("repository build context contains all runtime source files, public art and
 test("no credentials, build outputs, environment files or local databases enter either image", () => {
   for (const file of [
     ".git/config",
+    "LICENSES/unverified.txt",
+    "apps/web/lib/samples/journal.json",
     ".stellar/identity/owner.toml",
     ".steed/rehearsal.secret",
     "apps/runtime/.env",
@@ -113,11 +122,46 @@ test("no credentials, build outputs, environment files or local databases enter 
     "circuits/artifacts/local/site/worker.js",
     "infra/.work/temp/package.json",
     "infra/test/web-smoke.ts",
+    "scripts/notices.ts",
     "server.env",
     "journal.json",
     "backup/steed.sqlite-wal",
   ])
     expect(included(file), file).toBe(false);
+});
+
+test("runtime packaging excludes development fixtures and retains the production dependencies", () => {
+  for (const name of [
+    "apps/runtime/src/start.ts",
+    "apps/runtime/src/loopback.ts",
+    "packages/schema/src/accounting.test.ts",
+    "packages/engine/src/local.ts",
+    "packages/provision/src/cli.ts",
+    "packages/provision/src/transaction.ts",
+  ])
+    expect(workspaceFile(name), name).toBe(false);
+  for (const name of [
+    "apps/runtime/src/testnet.ts",
+    "packages/chain/src/spec.generated.ts",
+    "packages/provision/src/files.ts",
+  ])
+    expect(workspaceFile(name), name).toBe(true);
+  for (const [pkg, path] of [
+    ["wasmcurves", "test/data/proving_key.bin"],
+    ["circom_runtime", "c/old/buildasm/tester"],
+    ["@stellar/mpp", "sdk/src/channel/integration/live/fixtures/channel.wasm"],
+    ["@stellar/stellar-sdk", "dist/stellar-sdk.js"],
+  ] as const)
+    expect(dependencyFile(pkg, path), path).toBe(false);
+  for (const [pkg, path] of [
+    ["viem", "_esm/actions/test/index.js"],
+    ["@stellar/mpp", "dist/charge/client/index.js"],
+    ["@stellar/mpp", "package.json"],
+    ["@stellar/mpp", "LICENSE.md"],
+    ["@stellar/stellar-sdk", "lib/esm/index.js"],
+    ["wasmcurves", "build/bn128.wasm"],
+  ] as const)
+    expect(dependencyFile(pkg, path), path).toBe(true);
 });
 
 test("the web launcher strips runtime credentials before Next runs", () => {

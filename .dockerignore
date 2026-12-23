@@ -2,6 +2,14 @@
 **
 !.bun-version
 !package.json
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!LICENSES/Apache-2.0.txt
+!LICENSES/GPL-3.0-only.txt
+!LICENSES/DM-Sans.txt
+!LICENSES/Newsreader.txt
+!LICENSES/IBM-Plex-Mono.txt
+!LICENSES/Dependencies.txt
 !bun.lock
 !bunfig.toml
 !tsconfig.base.json
@@ -19,7 +27,10 @@
 !apps/web/components/**/*.ts
 !apps/web/components/**/*.css
 !apps/web/lib/**/*.ts
-!apps/web/lib/samples/*.json
+!apps/web/lib/samples/deployment.json
+!apps/web/lib/samples/clean.json
+!apps/web/lib/samples/delivery.json
+!apps/web/lib/samples/payments.json
 !apps/web/public/exhibits/*.glb
 !apps/web/public/exhibits/*.webp
 !packages/*/package.json
