@@ -99,11 +99,13 @@ describe("Testnet mandate authorization", () => {
 
 test("the exact local and assigned HTTPS scopes derive a single RP ID", () => {
   expect(relyingParty("http://localhost:4310").rpId).toBe("localhost");
-  expect(relyingParty("https://steed.vercel.app").allowedOrigins).toEqual(["https://steed.vercel.app"]);
+  expect(relyingParty("https://usesteed.vercel.app").allowedOrigins).toEqual([
+    "https://usesteed.vercel.app",
+  ]);
   for (const value of [
     "https://vercel.app",
-    "http://steed.vercel.app",
-    "https://steed.vercel.app/test",
+    "http://usesteed.vercel.app",
+    "https://usesteed.vercel.app/test",
   ]) {
     expect(() => relyingParty(value)).toThrow();
   }

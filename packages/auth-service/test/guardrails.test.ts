@@ -63,7 +63,7 @@ test.serial(
       fresh.freezeCounter = true;
       await expect(controller.signIn()).rejects.toThrow(PROBLEMS.SIGN_IN);
       fresh.freezeCounter = false;
-      fresh.origin = "https://steed.vercel.app";
+      fresh.origin = "https://usesteed.vercel.app";
       await expect(controller.signIn()).rejects.toThrow(PROBLEMS.ORIGIN);
       fresh.origin = ORIGIN;
       fresh.crossOrigin = true;
