@@ -1,0 +1,19 @@
+{
+  "name": "@steed/payment-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts",
+    "./assessment": "./src/assessment.ts"
+  },
+  "scripts": {
+    "typecheck": "bun run --bun tsc --noEmit --project tsconfig.json"
+  },
+  "dependencies": {
+    "@steed/db": "workspace:*",
+    "@steed/schema": "workspace:*",
+    "zod": "4.6.7"
+  }
+}
