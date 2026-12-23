@@ -79,8 +79,10 @@ export function SourcePanel({
         <section>
           <h3>Simulated delivery</h3>
           <p>
-            West hub and East dock are fictional sites. The aircraft marker is enlarged. The line between
-            observations shows playback only.
+            West hub and East dock are fictional sites.{" "}
+            {planOnly
+              ? "The dashed line marks the planned route."
+              : "The aircraft marker is enlarged. The line between observations shows playback only."}
           </p>
           <label>
             <input
@@ -141,10 +143,7 @@ export function SourcePanel({
           {planOnly ? (
             <>
               <h3>Planned corridor</h3>
-              <p>
-                This agreement ended without a signed handoff. The map shows the planned route. There is
-                no completed flight to replay.
-              </p>
+              <p>The dock did not confirm a handoff. No recorded flight is available to replay.</p>
             </>
           ) : (
             <>

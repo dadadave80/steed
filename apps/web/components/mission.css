@@ -430,6 +430,9 @@
   }
 }
 @media (max-width: 759px) {
+  .flight-page[data-plan-only="true"] {
+    min-height: 576px;
+  }
   .flight-page {
     --bar: 86px;
     min-height: 688px;

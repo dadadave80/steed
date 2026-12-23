@@ -2,13 +2,13 @@
 
 This integration check uses the same settlement contract as the app. Only the local synthetic guest harness sets shorter windows. Flights allow 50 seconds for work and 90 more for filing. Payments allow 120 and 60 seconds. The app keeps its standard 600 and 300 seconds. The check uses actual Testnet time and valueless native XLM.
 
-| Case           | Principal delivered | Fees earned | Principal returned | Fees returned |
-| -------------- | ------------------: | ----------: | -----------------: | ------------: |
-| `missing-dock` |                   — |           0 |                  — |           100 |
-| `late-dock`    |                   — |          75 |                  — |            25 |
-| `partial`      |                  30 |           3 |                 10 |             1 |
-| `unfiled`      |                  40 |           3 |                  0 |             1 |
-| `external-close` |                 30 |           3 |                 10 |             1 |
+| Case             | Principal delivered | Fees earned | Principal returned | Fees returned |
+| ---------------- | ------------------: | ----------: | -----------------: | ------------: |
+| `missing-dock`   |                   — |           0 |                  — |           100 |
+| `late-dock`      |                   — |          75 |                  — |            25 |
+| `partial`        |                  30 |           3 |                 10 |             1 |
+| `unfiled`        |                  40 |           3 |                  0 |             1 |
+| `external-close` |                  30 |           3 |                 10 |             1 |
 
 All cases require a provisioned, disposable [Testnet release](../../../README.md#try-fresh-testnet-settlement). A flight reserves 100 Testnet XLM. A payment case reserves 44 and pays for a 0.01 XLM report. Each case incurs network fees. They use an isolated local database per case. Run one at a time with the same private directory and the same sponsor configuration. Leave competing jobs on the same project identities idle. To use an [admission policy](../../../packages/provision/README.md), set the reviewed `STEED_FUNDING_GATEWAY` before starting.
 

@@ -272,7 +272,8 @@ export function BayScene({
                   y1={points[i]!.y}
                   x2={p.x}
                   y2={p.y}
-                  stroke={outside ? "#ff821f" : "#caff28"}
+                  stroke={planOnly ? "#f1f8fb" : outside ? "#ff821f" : "#caff28"}
+                  strokeDasharray={planOnly ? "5 7" : undefined}
                   className="sb-track"
                 />
               );
@@ -322,8 +323,8 @@ export function BayScene({
                   cx={p.x}
                   cy={p.y}
                   r={outside ? (mobile ? 5 : 6.5) : mobile || compact ? 2.8 : 4.3}
-                  fill={outside ? "#ff821f" : "#f9fff4"}
-                  stroke={outside ? "#371500" : "#baff28"}
+                  fill={planOnly ? "#253644" : outside ? "#ff821f" : "#f9fff4"}
+                  stroke={planOnly ? "#f1f8fb" : outside ? "#371500" : "#baff28"}
                   strokeWidth={outside ? 1.1 : 1.5}
                 />
               );
