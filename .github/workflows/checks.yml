@@ -18,7 +18,11 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run doctor
       - run: bun run typecheck
+      - name: Typecheck hosting and release tooling
+        run: bun run --bun tsc -p infra/tsconfig.json --noEmit
       - run: bun run lint
+      - name: Check receipt input, browser controls and local-only test configuration
+        run: bun run test:browser --check
       - run: bun test --timeout 30000
       - name: Verify exported receipts against the pinned public release offline
         shell: bash
@@ -53,6 +57,7 @@ jobs:
           rustup show
           rustup target list --installed | grep -Fx wasm32v1-none
           cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: bun install --frozen-lockfile
       - run: cargo test --locked --workspace
       - name: Build the contracts, check their ABIs and rehearse on the Rust host
