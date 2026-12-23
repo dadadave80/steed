@@ -19,6 +19,8 @@
     "hono": "4.13.28",
     "@stellar/stellar-sdk": "17.5.0",
     "@steed/payment-agent": "workspace:*",
-    "@steed/paid-service": "workspace:*"
+    "@steed/paid-service": "workspace:*",
+    "@steed/provision": "workspace:*",
+    "@steed/testnet": "workspace:*"
   }
 }

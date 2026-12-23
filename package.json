@@ -28,7 +28,11 @@
     "start": "bun scripts/local.ts start",
     "demo": "bun scripts/local.ts demo",
     "test:host": "bun scripts/local.ts check",
-    "stage": "bun run proofs:build && bun scripts/stage.ts"
+    "stage": "bun run proofs:build && bun scripts/stage.ts",
+    "testnet:provision": "bun packages/provision/src/cli.ts",
+    "testnet:serve": "bun apps/runtime/src/testnet.ts",
+    "test:postgres": "bun infrastructure/services/test-postgres.ts",
+    "verify": "bun examples/verify-receipt/index.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
@@ -48,6 +52,11 @@
     "@steed/worker": "workspace:*",
     "@steed/mission": "workspace:*",
     "@steed/auth-service": "workspace:*",
-    "@steed/sdk": "workspace:*"
+    "@steed/sdk": "workspace:*",
+    "@steed/observer": "workspace:*",
+    "@steed/testnet": "workspace:*",
+    "@steed/provision": "workspace:*",
+    "@steed/payment-agent": "workspace:*",
+    "@steed/paid-service": "workspace:*"
   }
 }

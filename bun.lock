@@ -13,10 +13,15 @@
         "@steed/db": "workspace:*",
         "@steed/engine": "workspace:*",
         "@steed/mission": "workspace:*",
+        "@steed/observer": "workspace:*",
+        "@steed/paid-service": "workspace:*",
+        "@steed/payment-agent": "workspace:*",
         "@steed/prover": "workspace:*",
+        "@steed/provision": "workspace:*",
         "@steed/runtime": "workspace:*",
         "@steed/schema": "workspace:*",
         "@steed/sdk": "workspace:*",
+        "@steed/testnet": "workspace:*",
         "@steed/worker": "workspace:*",
         "@stellar/stellar-sdk": "17.5.0",
         "@types/bun": "1.5.0",
@@ -48,8 +53,10 @@
         "@steed/paid-service": "workspace:*",
         "@steed/payment-agent": "workspace:*",
         "@steed/prover": "workspace:*",
+        "@steed/provision": "workspace:*",
         "@steed/relay": "workspace:*",
         "@steed/schema": "workspace:*",
+        "@steed/testnet": "workspace:*",
         "@steed/worker": "workspace:*",
         "@stellar/stellar-sdk": "17.5.0",
         "hono": "4.13.28",
@@ -164,6 +171,7 @@
         "@steed/chain": "workspace:*",
         "@steed/db": "workspace:*",
         "@steed/mission": "workspace:*",
+        "@steed/payment-agent": "workspace:*",
         "@steed/prover": "workspace:*",
         "@steed/schema": "workspace:*",
         "@stellar/stellar-sdk": "17.5.0",
@@ -282,6 +290,22 @@
     "packages/telemetry": {
       "name": "@steed/telemetry",
       "version": "0.1.0",
+    },
+    "packages/testnet": {
+      "name": "@steed/testnet",
+      "version": "0.1.0",
+      "dependencies": {
+        "@steed/accounts": "workspace:*",
+        "@steed/chain": "workspace:*",
+        "@steed/db": "workspace:*",
+        "@steed/engine": "workspace:*",
+        "@steed/mission": "workspace:*",
+        "@steed/prover": "workspace:*",
+        "@steed/relay": "workspace:*",
+        "@steed/schema": "workspace:*",
+        "@steed/sdk": "workspace:*",
+        "@stellar/stellar-sdk": "17.5.0",
+      },
     },
   },
   "packages": {
@@ -556,6 +580,8 @@
     "@steed/sdk": ["@steed/sdk@workspace:packages/sdk"],
 
     "@steed/telemetry": ["@steed/telemetry@workspace:packages/telemetry"],
+
+    "@steed/testnet": ["@steed/testnet@workspace:packages/testnet"],
 
     "@steed/web": ["@steed/web@workspace:apps/web"],
 
