@@ -152,6 +152,9 @@ function LivePayments({ id }: { id?: string }) {
           <p>{s ? "Autonomous agent · Operator view" : "Example · Four training stipends of 10 XLM"}</p>
         </div>
         <div className="row">
+          <a href="#payment-terms" className="text-btn fee-jump">
+            {s ? "Agent fee" : "Payment terms"}
+          </a>
           {s && (
             <Link href="/payments" className="text-btn">
               New run
@@ -172,7 +175,7 @@ function LivePayments({ id }: { id?: string }) {
       </section>
       <div className="payment-work">
         <PaymentGraph key={s?.reference ?? "new"} payment={p ?? null} preview={!s} progress={progress} />
-        <section className="fee-side" aria-label="Operator fee and next step">
+        <section className="fee-side" id="payment-terms" aria-label="Operator fee and next step">
           <div className="fee-budget">
             <h2>{!s ? "Example agent fee" : ready ? "Eligible agent fee" : "Agent fee"}</h2>
             <div className="fee-amount">
@@ -516,14 +519,19 @@ function PaymentArchive() {
           <h1>Stipend payments</h1>
           <p>Saved Testnet case · Four 10 XLM stipends</p>
         </div>
-        <Link href="/docs#payments" className="btn ghost small">
-          <FileSearch />
-          How it works
-        </Link>
+        <div className="row">
+          <a href="#payment-terms" className="text-btn fee-jump">
+            Agent fee
+          </a>
+          <Link href="/docs#payments" className="btn ghost small">
+            <FileSearch />
+            How it works
+          </Link>
+        </div>
       </section>
       <div className="payment-work">
         <PaymentGraph payment={null} preview corrected={corrected} />
-        <section className="fee-side" aria-label="Archived agent fee">
+        <section className="fee-side" id="payment-terms" aria-label="Archived agent fee">
           <div className="fee-budget" aria-live="polite">
             <h2>Agent fee</h2>
             <div className="fee-amount">{corrected ? 4 : 3} XLM paid</div>
