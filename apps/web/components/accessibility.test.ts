@@ -5,7 +5,7 @@ import { EXCEPTION_PROGRESS } from "@steed/mission";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { SourcePanel } from "../../../packages/bay-scene/src/SourcePanel";
-import { missionWindow } from "../lib/progress";
+import { missionWindow, pendingLabel } from "../lib/progress";
 import { example, samplePin } from "../lib/samples";
 import { CaseFooter } from "./cases";
 import {
@@ -240,4 +240,10 @@ test("an imported statement has a focusable heading tied to its warning and Test
   expect(html).toContain("Proof checks alone cannot establish ledger settlement.");
   expect(html).toContain('aria-disabled="false"');
   expect(statement(null)).toContain('aria-disabled="true"');
+});
+test("queued work has an explicit status without claiming the transfer is complete", () => {
+  expect(pendingLabel("handoff")).toBe("Checking signed handoff…");
+  expect(pendingLabel("claim")).toBe("Confirming fee claim…");
+  expect(pendingLabel("refund")).toBe("Returning unearned funds…");
+  expect(pendingLabel(undefined)).toBeNull();
 });

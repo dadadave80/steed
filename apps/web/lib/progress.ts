@@ -1,4 +1,4 @@
-import type { PaymentProgress } from "@steed/api/client";
+import type { PaymentProgress, Run } from "@steed/api/client";
 import type { DeskState, PaymentView } from "@steed/engine/desk";
 
 type WindowState = Pick<DeskState, "stage" | "revoked"> & {
@@ -43,6 +43,16 @@ export function visibleTransfers(
     if (Number.isInteger(ticket) && ticket >= 0 && ticket < 4) tickets.add(ticket);
   }
   return tickets;
+}
+
+const pendingLabels = {
+  handoff: "Checking signed handoff…",
+  claim: "Confirming fee claim…",
+  refund: "Returning unearned funds…",
+} satisfies Record<NonNullable<Run["settling"]>, string>;
+
+export function pendingLabel(action: Run["settling"]) {
+  return action ? pendingLabels[action] : null;
 }
 
 export function activityLabel(progress: PaymentProgress, count: number) {

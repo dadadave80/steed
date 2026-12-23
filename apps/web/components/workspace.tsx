@@ -502,7 +502,7 @@ export function useRun(id?: string) {
       const r = q.state.data;
       if (!r || r.terminal) return false;
       const s = r.state;
-      if (r.progress) return 950;
+      if (r.progress || r.settling) return 950;
       if (!s) return 1200;
       if (s.stage === "executing") return s.mission && clock() < s.mission.endsAt - 1 ? 2400 : 850;
       return s.agreement.claimEnd < clock() + 2 ? 1700 : 10000;

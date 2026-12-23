@@ -22,7 +22,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { archiveOnly } from "../lib/mode";
-import { missionWindow } from "../lib/progress";
+import { missionWindow, pendingLabel } from "../lib/progress";
 import { CaseRecords, Deadline, LoadingCase } from "./cases";
 import { availableFrame, FlightReplay, lockFrame, replay } from "./flight-replay";
 import { CheckMark, CopyValue, Details, Drawer, feedback, mmss } from "./parts";
@@ -59,6 +59,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
   const [point, setPoint] = useState(11);
   const [panel, setPanel] = useState<"terms" | "evidence" | "records" | "revoke" | null>(null);
   const a = useActions(run);
+  const settling = pendingLabel(run?.settling);
   const ready = s?.stage === "provable";
   const expired = s && now >= s.agreement.claimEnd && !run?.terminal;
   const recent = s?.receipts.at(-1);
@@ -235,7 +236,9 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             <div className="pay-split" aria-live="polite" aria-atomic="true">
               <p>
                 {expired
-                  ? "Refund due"
+                  ? run?.settling === "claim"
+                    ? "Fee reserve"
+                    : "Refund due"
                   : closed
                     ? "Returned to sponsor"
                     : live || planOnly
@@ -279,7 +282,11 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
               )}
             </div>
             <div className="mission-actions">
-              {expired ? (
+              {settling ? (
+                <p role="status" className="travel">
+                  {settling}
+                </p>
+              ) : expired ? (
                 <button
                   className="btn primary"
                   type="button"
@@ -321,12 +328,12 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
               )}
               {!run?.terminal && !expired && <Deadline state={s} now={now} />}
               <div className="mission-links">
-                {availableToRevoke && (
+                {availableToRevoke && !settling && (
                   <button
                     type="button"
                     aria-haspopup="dialog"
                     className="text-btn"
-                    disabled={!!a.busy || w.offline}
+                    disabled={!!a.busy || !!settling || w.offline}
                     onClick={() => setPanel("revoke")}
                   >
                     Revoke authority
@@ -364,7 +371,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             </div>
           </>
         )}
-        {feedback(a)}
+        {(!settling || a.proving) && feedback(a)}
       </section>
       <Drawer
         title={
@@ -442,7 +449,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
               <button
                 type="button"
                 className="btn primary"
-                disabled={!!a.busy || w.offline}
+                disabled={!!a.busy || !!settling || w.offline}
                 onClick={() => {
                   setPanel(null);
                   void a.command("revoke");

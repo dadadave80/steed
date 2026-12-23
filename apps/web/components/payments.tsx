@@ -17,7 +17,13 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { archiveOnly } from "../lib/mode";
-import { activityLabel, paymentWindow, toolStatus, visibleTransfers } from "../lib/progress";
+import {
+  activityLabel,
+  paymentWindow,
+  pendingLabel,
+  toolStatus,
+  visibleTransfers,
+} from "../lib/progress";
 import { returnedAmount } from "../lib/receipts";
 import { CaseFooter, CaseRecords, Deadline, LoadingCase } from "./cases";
 import { Details, Drawer, feedback, Spinner, Transaction } from "./parts";
@@ -52,6 +58,7 @@ function LivePayments({ id }: { id?: string }) {
   const p = s?.payment;
   const current = s?.receipts.at(-1);
   const progress = run.data?.progress;
+  const settling = pendingLabel(run.data?.settling);
   const total = s ? visibleTransfers(p, progress).size : 3;
   const outstanding = s ? xlm((BigInt(total) * TERMS.commission - BigInt(s.fees.paid)).toString()) : "3";
   const served = p?.report;
@@ -60,7 +67,7 @@ function LivePayments({ id }: { id?: string }) {
   const partial = s?.stage === "held";
   const { workExpired, expired, ready, canRepair } = paymentWindow(s, now);
   const launchable = !w.offline && !w.network?.paused && w.network?.rails.includes(rail);
-  const blocked = !!actions.busy || !!progress;
+  const blocked = !!actions.busy || !!progress || !!settling;
   const local = w.network?.network === "local";
   const openRail = p?.rail ?? rail;
   const finish = () => {
@@ -84,6 +91,13 @@ function LivePayments({ id }: { id?: string }) {
           Review mandate
           <ArrowRight />
         </button>
+      );
+    if (settling)
+      return (
+        <div className="agent-running" role="status">
+          <Spinner />
+          {settling}
+        </div>
       );
     if (progress)
       return (
@@ -191,6 +205,8 @@ function LivePayments({ id }: { id?: string }) {
             </div>
             {s?.stage === "returned" ? (
               <div className="fee-hold">Fee refund · {xlm(s.fees.refunded)} XLM</div>
+            ) : expired && s && run.data?.settling === "claim" ? (
+              <div className="fee-hold">{xlm(s.fees.held)} XLM awaiting settlement</div>
             ) : expired && s ? (
               <div className="fee-hold">{xlm(s.fees.held)} XLM fee refund due</div>
             ) : !s || partial || (ready && total < TERMS.count) || s?.stage === "revoked" ? (
@@ -271,7 +287,7 @@ function LivePayments({ id }: { id?: string }) {
             </div>
           )}
           <div className="fee-actions">
-            {s && !terminal && <Deadline state={s} now={now} />}
+            {s && !terminal && !settling && <Deadline state={s} now={now} />}
             {!s && (
               <p className="muted">
                 {local
@@ -294,7 +310,7 @@ function LivePayments({ id }: { id?: string }) {
               </p>
             )}
             {paymentAction()}
-            {!progress && feedback(actions)}
+            {!progress && (!settling || actions.proving) && feedback(actions)}
             {id && s && current?.action === "claim" && (partial || s.stage === "paid") && (
               <RepeatClaim
                 key={current.publicId}
@@ -309,7 +325,7 @@ function LivePayments({ id }: { id?: string }) {
       </div>
       <CaseFooter
         state={s}
-        primaryReceipt={!!current && !progress && !expired && !ready && !canRepair}
+        primaryReceipt={!!current && !progress && !settling && !expired && !ready && !canRepair}
       />
       {s && !terminal && (
         <div className="mandate-controls">
