@@ -8,7 +8,10 @@ import { inventory, runtimeSmoke } from "./runtime-smoke";
 
 const root = resolve(process.argv[2] ?? ".");
 const app = resolve(root, "apps/web");
-const publicEnv = process.argv[3] ? await runtimeSmoke(process.argv[3]) : undefined;
+const archive = process.argv[3] === "--archive";
+const runtime = archive ? undefined : process.argv[3];
+const launch = archive ? "web.sh" : "infra/web.sh";
+const publicEnv = runtime ? await runtimeSmoke(runtime) : undefined;
 const output = mkdtempSync(join(tmpdir(), "steed-web-build-"));
 let processHandle: Bun.Subprocess | undefined;
 try {
@@ -16,7 +19,7 @@ try {
     [join(app, ".next/standalone"), output],
     [join(app, ".next/static"), join(output, "apps/web/.next/static")],
     [join(app, "public"), join(output, "apps/web/public")],
-    [join(root, "infra/web.sh"), join(output, "infra/web.sh")],
+    [join(root, launch), join(output, launch)],
   ] as const)
     cpSync(src, dest, { recursive: true, verbatimSymlinks: true });
   inventory(output, "Standalone web");
@@ -32,7 +35,7 @@ try {
   const temporary = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const port = String(temporary.port);
   await temporary.stop(true);
-  processHandle = Bun.spawn(["/bin/sh", "infra/web.sh", "--loopback"], {
+  processHandle = Bun.spawn(["/bin/sh", launch, "--loopback"], {
     cwd: output,
     stdout: "inherit",
     stderr: "inherit",
@@ -49,7 +52,7 @@ try {
   const request = (path: string) =>
     fetch(`http://127.0.0.1:${port}${path}`, {
       signal: AbortSignal.timeout(9000),
-      redirect: "error",
+      redirect: "manual",
       proxy: false,
     });
   let ready = false;
@@ -78,7 +81,10 @@ try {
     "/payments",
     "/verify",
     "/receipts",
-    "/r/sample",
+    "/examples",
+    ...(archive
+      ? [`/receipts/compare?ids=${Array.from(examples.values()).slice(0, 2).join(",")}`]
+      : ["/r/sample"]),
     "/docs",
     ...examples.keys(),
   ];
@@ -88,6 +94,11 @@ try {
     const page = await response.text();
     assert(!page.includes("test-sentinel"));
     assert(page.includes("Steed"));
+    if (archive) {
+      assert(page.includes("Testnet archive"), path);
+      assert(!page.includes("Account and access"), path);
+      assert(!response.headers.has("set-cookie"), path);
+    }
     assert.equal(response.headers.get("x-content-type-options"), "nosniff");
     assert.match(response.headers.get("content-security-policy") ?? "", /worker-src 'self'/);
     if (path === "/docs") {
@@ -110,6 +121,22 @@ try {
     "/journal.json",
     "/server.env",
     "/apps/runtime/src/testnet.ts",
+    ...(archive
+      ? [
+          "/r/not-a-receipt",
+          "/missions/not-a-run",
+          "/payments/not-a-run",
+          "/api/v1/guest-sessions",
+          "/api/v1/public/deployments/current",
+          "/proofs/payments.wasm",
+          "/proofs/payments.zkey.part1",
+          "/package.json",
+          "/bun.lock",
+          "/apps/web/lib/samples/clean.json",
+          "/vercel.json",
+          "/Dockerfile",
+        ]
+      : []),
   ]) {
     const response = await request(path);
     assert.equal(response.status, 404, path);
@@ -119,8 +146,9 @@ try {
     const response = await request(`/licenses/${name}`);
     assert.equal(response.status, 200, name);
     const data = Buffer.from(await response.bytes());
-    assert(data.length && data.equals(await Bun.file(join(root, name)).bytes()), name);
-    if (process.argv[3]) assert(data.equals(await Bun.file(join(process.argv[3], name)).bytes()), name);
+    const source = archive ? join(app, "public/licenses") : root;
+    assert(data.length && data.equals(await Bun.file(join(source, name)).bytes()), name);
+    if (runtime) assert(data.equals(await Bun.file(join(runtime, name)).bytes()), name);
   }
   for (const path of [
     "bay/ortho.jpg",
@@ -129,7 +157,7 @@ try {
     "exhibits/disbursement.glb",
     "exhibits/disbursement.webp",
     "proofs/worker.js",
-    "proofs/payments.wasm",
+    ...(archive ? [] : ["proofs/payments.wasm"]),
   ]) {
     const response = await request(`/${path}`);
     assert.equal(response.status, 200, path);
@@ -143,19 +171,24 @@ try {
     );
   }
   const manifest = await (await request("/proofs/manifest.json")).json();
-  const key = manifest.policies.payments.zkey;
-  const bytes = Buffer.concat(
-    await Promise.all(
-      [1, 2].map(async (part) => {
-        const response = await request(`/proofs/payments.zkey.part${part}`);
-        assert.equal(response.status, 200);
-        return response.bytes();
-      }),
-    ),
-  );
-  assert.equal(bytes.length, key.bytes);
-  assert.equal(createHash("sha256").update(bytes).digest("hex"), key.sha256);
-  console.info("Standalone Next.js, API isolation and reassembled proving key verified");
+  if (archive) {
+    const { archiveSmoke } = await import("./archive-smoke");
+    await archiveSmoke(app, join(output, "apps/web"), request, examples, manifest);
+  } else {
+    const key = manifest.policies.payments.zkey;
+    const bytes = Buffer.concat(
+      await Promise.all(
+        [1, 2].map(async (part) => {
+          const response = await request(`/proofs/payments.zkey.part${part}`);
+          assert.equal(response.status, 200);
+          return response.bytes();
+        }),
+      ),
+    );
+    assert.equal(bytes.length, key.bytes);
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), key.sha256);
+    console.info("Standalone Next.js, API isolation and reassembled proving key verified");
+  }
 } finally {
   if (processHandle) {
     processHandle.kill();
