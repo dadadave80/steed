@@ -1,0 +1,207 @@
+import { SQL } from "bun";
+import type { Ceremony } from "@steed/accounts/wire";
+import {
+  requireAccount, type Birth, type Enrollment, type OwnerRole, type VerifiedOwner,
+} from "@steed/accounts/protocol";
+
+export type Candidate = Enrollment & { cose: string; counter: number; role: OwnerRole };
+export type StoredOwner = Candidate & VerifiedOwner & { verified: boolean };
+
+export type Challenge = Ceremony & {
+  challengeId: string; nonce: string; expires: number; possession?: string;
+};
+
+export type PendingAction = {
+  operationId: string; workspaceId: string; contractId: string;
+  payloadHash: string; expiryLedger: number;
+} & (
+  | { type: "create"; candidate: Candidate; birthConstructorArgsHash: string }
+  | { type: "add"; candidate: Candidate; birth: Birth }
+  | { type: "remove"; targetRuleId: number; survivor: VerifiedOwner }
+);
+
+export type ActionStatus = {
+  action: PendingAction; hash?: string; state: "pending" | "confirmed" | "failed"; ruleId?: number;
+};
+
+export type Limits = { globalPerDay: number; perWorkspacePerDay: number; concurrent: number };
+export const DEFAULT_LIMITS: Limits = { globalPerDay: 48, perWorkspacePerDay: 8, concurrent: 3 };
+
+type OwnerRow = { binding: string; counter: number; verified: number };
+
+function ownerFromRow(row: OwnerRow): StoredOwner {
+  return { ...JSON.parse(row.binding), counter: Number(row.counter), verified: row.verified === 1 };
+}
+
+export function publicBinding(owner: StoredOwner): VerifiedOwner {
+  const { address, credentialId, publicKey, ruleId, creationTransactionHash, creationLedger, birthConstructorArgsHash } = owner;
+  return { address, credentialId, publicKey, ruleId, creationTransactionHash, creationLedger, birthConstructorArgsHash };
+}
+
+/**
+ * Bun SQL over SQLite or PostgreSQL. Only public credential data and hashes of
+ * submissions are retained. An epoch change isolates a Stellar Testnet reset.
+ */
+export class AccountStore {
+  private readonly ready: Promise<void>;
+
+  constructor(private readonly db: SQL, readonly scope: string) {
+    requireAccount(scope.length > 0);
+    this.ready = this.initialize();
+  }
+
+  private async initialize() {
+    const db = this.db;
+    await db`CREATE TABLE IF NOT EXISTS steed_auth_challenges (
+      scope TEXT NOT NULL, id TEXT NOT NULL, session_id TEXT NOT NULL,
+      expires BIGINT NOT NULL, challenge TEXT NOT NULL, PRIMARY KEY (scope, id)
+    )`;
+    await db`CREATE TABLE IF NOT EXISTS steed_auth_owners (
+      scope TEXT NOT NULL, credential_id TEXT NOT NULL, public_key TEXT NOT NULL, address TEXT NOT NULL,
+      rule_id BIGINT NOT NULL, binding TEXT NOT NULL, counter BIGINT NOT NULL,
+      verified INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (scope, credential_id), UNIQUE (scope, public_key), UNIQUE (scope, address, rule_id)
+    )`;
+    await db`CREATE TABLE IF NOT EXISTS steed_auth_actions (
+      scope TEXT NOT NULL, id TEXT NOT NULL, workspace_id TEXT NOT NULL, address TEXT NOT NULL,
+      state TEXT NOT NULL, action TEXT NOT NULL, tx_hash TEXT, rule_id BIGINT, created_at BIGINT NOT NULL,
+      PRIMARY KEY (scope, id), UNIQUE (scope, tx_hash)
+    )`;
+    await db`CREATE UNIQUE INDEX IF NOT EXISTS steed_auth_pending
+      ON steed_auth_actions(scope, address) WHERE state = 'pending'`;
+    await db`CREATE TABLE IF NOT EXISTS steed_auth_limits (
+      scope TEXT NOT NULL, bucket TEXT NOT NULL, day BIGINT NOT NULL, spent INTEGER NOT NULL,
+      PRIMARY KEY (scope, bucket, day)
+    )`;
+  }
+
+  async challenge(sessionId: string, data: Challenge, now: number) {
+    await this.ready;
+    const db = this.db;
+    await db`DELETE FROM steed_auth_challenges WHERE scope=${this.scope} AND expires<=${now}`;
+    await db`INSERT INTO steed_auth_challenges(scope, id, session_id, expires, challenge)
+      VALUES (${this.scope}, ${data.challengeId}, ${sessionId}, ${data.expires}, ${JSON.stringify(data)})`;
+  }
+
+  async consume(sessionId: string, challengeId: string, now: number): Promise<Challenge> {
+    await this.ready;
+    const [row] = await this.db`DELETE FROM steed_auth_challenges WHERE
+      scope=${this.scope} AND id=${challengeId} AND session_id=${sessionId}
+      AND expires>${now} RETURNING challenge`;
+    requireAccount(row, "EXPIRED");
+    return JSON.parse(row.challenge);
+  }
+
+  async find(credentialId: string) {
+    await this.ready;
+    const [row] = await this.db`SELECT binding, counter, verified FROM steed_auth_owners
+      WHERE scope=${this.scope} AND credential_id=${credentialId} AND revoked=0`;
+    requireAccount(row, "SIGN_IN");
+    return ownerFromRow(row);
+  }
+
+  async owners(address: string): Promise<StoredOwner[]> {
+    await this.ready;
+    const rows = await this.db`SELECT binding, counter, verified FROM steed_auth_owners
+      WHERE scope=${this.scope} AND address=${address} AND revoked=0 ORDER BY rule_id`;
+    return rows.map(ownerFromRow);
+  }
+
+  async verify(owner: StoredOwner, newCounter: number) {
+    await this.ready;
+    const [row] = await this.db`UPDATE steed_auth_owners SET counter=${newCounter}, verified=1
+      WHERE scope=${this.scope} AND credential_id=${owner.credentialId}
+      AND counter=${owner.counter} AND revoked=0 RETURNING credential_id`;
+    requireAccount(row, "REVOKED");
+  }
+
+  async reserve(action: PendingAction, limits: Limits, now: number) {
+    await this.ready;
+    const day = Math.floor(now / 86400);
+    await this.db.begin(async db => {
+      // Acquire the shared daily counter first, serializing concurrent budget checks.
+      for (const [bucket, cap] of [
+        ["global", limits.globalPerDay], ["workspace-" + action.workspaceId, limits.perWorkspacePerDay],
+      ] as const) {
+        requireAccount(Number.isSafeInteger(cap) && cap > 0, "DISABLED");
+        const [spent] = await db`INSERT INTO steed_auth_limits(scope, bucket, day, spent)
+          VALUES (${this.scope}, ${bucket}, ${day}, 1)
+          ON CONFLICT (scope, bucket, day) DO UPDATE SET spent=steed_auth_limits.spent+1
+          WHERE steed_auth_limits.spent<${cap} RETURNING spent`;
+        requireAccount(spent, "DISABLED");
+      }
+      const [total] = await db`SELECT count(*) AS amount FROM steed_auth_actions
+        WHERE scope=${this.scope} AND state='pending'`;
+      requireAccount(Number(total.amount) < limits.concurrent, "BUSY");
+      if (action.type !== "remove") {
+        const { credentialId, publicKey } = action.candidate;
+        const [used] = await db`SELECT 1 FROM steed_auth_owners WHERE scope=${this.scope}
+          AND (credential_id=${credentialId} OR public_key=${publicKey})`;
+        requireAccount(!used, "DUPLICATE");
+        const pending = await db`SELECT action FROM steed_auth_actions
+          WHERE scope=${this.scope} AND state='pending'`;
+        for (const row of pending) {
+          const prior: PendingAction = JSON.parse(row.action);
+          requireAccount(prior.type === "remove" ||
+            (prior.candidate.credentialId !== credentialId && prior.candidate.publicKey !== publicKey),
+          "DUPLICATE");
+        }
+      }
+      const [claimed] = await db`INSERT INTO steed_auth_actions(scope, id, workspace_id, address, state, action, created_at)
+        VALUES (${this.scope}, ${action.operationId}, ${action.workspaceId}, ${action.contractId},
+          'pending', ${JSON.stringify(action)}, ${now})
+        ON CONFLICT DO NOTHING RETURNING id`;
+      requireAccount(claimed, "BUSY");
+    });
+  }
+
+  async action(workspaceId: string, operationId: string): Promise<ActionStatus> {
+    await this.ready;
+    const [row] = await this.db`SELECT action, state, tx_hash, rule_id FROM steed_auth_actions
+      WHERE scope=${this.scope} AND workspace_id=${workspaceId} AND id=${operationId}`;
+    requireAccount(row, "SCOPE");
+    return {
+      action: JSON.parse(row.action), state: row.state, hash: row.tx_hash ?? undefined,
+      ruleId: row.rule_id == null ? undefined : Number(row.rule_id),
+    };
+  }
+
+  async submitted(operationId: string, hash: string) {
+    await this.ready;
+    requireAccount(/^[0-9a-f]{64}$/.test(hash), "INVALID");
+    const [row] = await this.db`UPDATE steed_auth_actions SET tx_hash=${hash}
+      WHERE scope=${this.scope} AND id=${operationId} AND state='pending'
+      AND (tx_hash IS NULL OR tx_hash=${hash}) RETURNING id`;
+    requireAccount(row, "SCOPE");
+  }
+
+  async fail(operationId: string) {
+    await this.ready;
+    await this.db`UPDATE steed_auth_actions SET state='failed'
+      WHERE scope=${this.scope} AND id=${operationId} AND state='pending'`;
+  }
+
+  async complete(action: PendingAction, owner?: StoredOwner) {
+    await this.ready;
+    const ruleId = action.type === "remove" ? action.targetRuleId : owner?.ruleId;
+    requireAccount(ruleId !== undefined);
+    await this.db.begin(async db => {
+      const [claimed] = await db`UPDATE steed_auth_actions SET state='confirmed', rule_id=${ruleId}
+        WHERE scope=${this.scope} AND id=${action.operationId}
+        AND state='pending' AND tx_hash IS NOT NULL RETURNING id`;
+      if (!claimed) return;
+      if (action.type === "remove") {
+        const [removed] = await db`UPDATE steed_auth_owners SET revoked=1
+          WHERE scope=${this.scope} AND address=${action.contractId} AND rule_id=${ruleId}
+          AND revoked=0 RETURNING credential_id`;
+        requireAccount(removed, "REVOKED");
+        return;
+      }
+      requireAccount(owner && owner.address === action.contractId);
+      const { verified, counter, ...binding } = owner;
+      await db`INSERT INTO steed_auth_owners(scope, credential_id, public_key, address, rule_id, binding, counter)
+        VALUES (${this.scope}, ${owner.credentialId}, ${owner.publicKey}, ${owner.address},
+          ${ruleId}, ${JSON.stringify(binding)}, ${counter})`;
+    });
+  }
+}

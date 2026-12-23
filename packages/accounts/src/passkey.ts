@@ -1,0 +1,170 @@
+import {
+  browserSupportsWebAuthn, startAuthentication, startRegistration,
+  type AuthenticationResponseJSON, type PublicKeyCredentialCreationOptionsJSON,
+  type PublicKeyCredentialRequestOptionsJSON, type RegistrationResponseJSON,
+} from "@simplewebauthn/browser";
+import type { contract, xdr } from "@stellar/stellar-sdk";
+import { Buffer } from "buffer";
+import {
+  createDefaultContext, createWebAuthnSigner, MemoryStorage, SmartAccountKit,
+} from "smart-account-kit";
+import {
+  assertAuthorizedCall, MAX_AUTH_LEDGERS, OWNER_RULE_NAME, relyingParty, requireAccount,
+  TESTNET, type RelayPayload, type VerifiedOwner,
+} from "./protocol";
+import { deploymentFor, verifyOwnerAuthorization } from "./owner";
+import type { ChallengeResponse, RelayRequest } from "./wire";
+
+export type BrowserPasskeys = {
+  supported(): boolean;
+  register(optionsJSON: PublicKeyCredentialCreationOptionsJSON): Promise<RegistrationResponseJSON>;
+  assert(optionsJSON: PublicKeyCredentialRequestOptionsJSON): Promise<AuthenticationResponseJSON>;
+};
+
+export const browserPasskeys: BrowserPasskeys = {
+  supported: () => typeof window !== "undefined" && window.isSecureContext && browserSupportsWebAuthn(),
+  register: optionsJSON => startRegistration({ optionsJSON }),
+  assert: optionsJSON => startAuthentication({ optionsJSON }),
+};
+
+export type EnrollmentChallenge = Extract<ChallengeResponse, { registration: unknown }>;
+type Connected = { kit: SmartAccountKit; owner: VerifiedOwner };
+
+function url64(value: Uint8Array) {
+  return Buffer.from(value).toString("base64").replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+export class Passkeys {
+  private connected?: Connected;
+
+  constructor(
+    private readonly origin: string,
+    readonly browser: BrowserPasskeys,
+    private readonly latest: () => Promise<number>,
+  ) {}
+
+  private createKit(storage: MemoryStorage, register?: () => Promise<RegistrationResponseJSON>) {
+    return new SmartAccountKit({
+      networkPassphrase: TESTNET.networkPassphrase, accountWasmHash: TESTNET.accountWasmHash,
+      webauthnVerifierAddress: TESTNET.webauthnVerifierAddress, rpcUrl: TESTNET.rpcUrl,
+      ...relyingParty(this.origin), indexerUrl: false, storage,
+      signatureExpirationLedgers: MAX_AUTH_LEDGERS,
+      webAuthn: {
+        startRegistration: async () => {
+          requireAccount(register, "SCOPE");
+          return register();
+        },
+        startAuthentication: ({ optionsJSON }) =>
+          this.authenticate(optionsJSON, optionsJSON.allowCredentials?.[0]?.id),
+      },
+    });
+  }
+
+  async authenticate(options: PublicKeyCredentialRequestOptionsJSON, id?: string) {
+    requireAccount(this.browser.supported(), "UNSUPPORTED");
+    requireAccount(options.rpId === relyingParty(this.origin).rpId &&
+      options.userVerification === "required", "ORIGIN");
+    const result = await this.browser.assert({
+      ...options, allowCredentials: id ? [{ type: "public-key", id }] : undefined,
+    });
+    requireAccount(result.id && result.id === result.rawId && (!id || result.id === id), "SIGN_IN");
+    return result;
+  }
+
+  async connect(owner: VerifiedOwner) {
+    // Only the signed-in credential is hydrated, after server verification.
+    // The Kit independently checks immutable birth and the active signer on Stellar.
+    const storage = new MemoryStorage();
+    await storage.save({
+      credentialId: owner.credentialId, publicKey: Buffer.from(owner.publicKey, "base64"),
+      contractId: owner.address, contextRuleId: owner.ruleId, createdAt: Date.now(),
+      deploymentStatus: "deployed", birthWasmHash: TESTNET.accountWasmHash,
+      creationLedger: owner.creationLedger, creationTransactionHash: owner.creationTransactionHash,
+      birthConstructorArgsHash: owner.birthConstructorArgsHash,
+      isPrimary: owner.ruleId === 0, associationVerified: owner.ruleId !== 0,
+    });
+    const kit = this.createKit(storage);
+    const linked = await kit.connectWallet({ credentialId: owner.credentialId, contractId: owner.address });
+    requireAccount(linked?.credentialId === owner.credentialId && linked.contractId === owner.address, "SIGN_IN");
+    this.connected = { kit, owner };
+  }
+
+  get active() {
+    requireAccount(this.connected, "SIGN_IN");
+    return this.connected;
+  }
+
+  async disconnect() {
+    const current = this.connected;
+    this.connected = undefined;
+    await current?.kit.disconnect();
+  }
+
+  async register(challenge: EnrollmentChallenge): Promise<RelayRequest> {
+    requireAccount(this.browser.supported(), "UNSUPPORTED");
+    const { registration: options } = challenge;
+    requireAccount(options.rp.id === relyingParty(this.origin).rpId &&
+      options.authenticatorSelection?.residentKey === "required" &&
+      options.authenticatorSelection.userVerification === "required" &&
+      options.pubKeyCredParams.length === 1 && options.pubKeyCredParams[0]?.alg === -7, "ORIGIN");
+    let registration: RegistrationResponseJSON | undefined;
+    const enrollmentKit = this.createKit(new MemoryStorage(), async () => {
+      registration = await this.browser.register(options);
+      return registration;
+    });
+    const challengeId = challenge.challengeId;
+    if (challenge.purpose === "create") {
+      const wallet = await enrollmentKit.createWallet("Steed", "Owner", {
+        autoSubmit: false, autoFund: false, authenticatorSelection: { residentKey: "required" },
+      });
+      const { relayerPayload, credentialId } = wallet;
+      const { address, func } = deploymentFor({ credentialId, publicKey: url64(wallet.publicKey) });
+      requireAccount(wallet.contractId === address && relayerPayload?.func === func.toXdr("base64") &&
+        relayerPayload.auth.length === 1 && relayerPayload.auth[0], "SCOPE");
+      return {
+        challengeId, registration: wallet.rawResponse,
+        possession: await this.authenticate(challenge.possession, credentialId),
+        payload: { func: relayerPayload.func, auth: [relayerPayload.auth[0]] },
+      };
+    }
+    const { owner, kit } = this.active;
+    const key = await enrollmentKit.credentials.create({ appName: "Steed", nickname: "Independent owner" });
+    requireAccount(registration && owner.credentialId !== key.credentialId &&
+      owner.publicKey !== url64(key.publicKey), "DUPLICATE");
+    const possession = await this.authenticate(challenge.possession, key.credentialId);
+    const signer = createWebAuthnSigner(TESTNET.webauthnVerifierAddress, key.publicKey, key.credentialId);
+    const tx = await kit.rules.add(createDefaultContext(), OWNER_RULE_NAME, [signer], new Map());
+    return { challengeId, registration, possession, payload: await this.admin(tx) };
+  }
+
+  async remove(targetRuleId: number) {
+    const { owner, kit } = this.active;
+    requireAccount(targetRuleId !== owner.ruleId, "LAST_OWNER");
+    return this.admin(await kit.rules.remove(targetRuleId));
+  }
+
+  private async admin<T>(tx: contract.AssembledTransaction<T>): Promise<RelayPayload> {
+    const { owner, kit } = this.active;
+    const current = await this.latest();
+    const signed = await kit.signAdmin(tx, {
+      credentialId: owner.credentialId, expiration: current + MAX_AUTH_LEDGERS,
+      resolveContextRuleIds: () => [owner.ruleId],
+    });
+    const op = signed.built?.operations[0];
+    requireAccount(signed.built?.operations.length === 1 && op?.type === "invokeHostFunction" &&
+      !op.source && op.auth?.length === 1 && op.auth[0], "SCOPE");
+    const payload: RelayPayload = { func: op.func.toXdr("base64"), auth: [op.auth[0].toXdr("base64")] };
+    const entry = assertAuthorizedCall(op.func, owner.address, payload, current);
+    await verifyOwnerAuthorization(entry, owner, this.origin);
+    return payload;
+  }
+
+  async sign(entry: xdr.SorobanAuthorizationEntry, expiration: number) {
+    const { owner, kit } = this.active;
+    const signed = await kit.signAuthEntry(entry, {
+      credentialId: owner.credentialId, contextRuleIds: [owner.ruleId], expiration,
+    });
+    await verifyOwnerAuthorization(signed, owner, this.origin);
+    return signed;
+  }
+}
