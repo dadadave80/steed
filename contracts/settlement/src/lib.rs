@@ -236,11 +236,9 @@ impl Steed {
             plan,
         };
         save(&env, &id, &j);
-        TokenClient::new(&env, &c.asset).transfer(
-            &j.plan.sponsor,
-            &env.current_contract_address(),
-            &(cap + fund),
-        );
+        let token = TokenClient::new(&env, &c.asset);
+        let destination = &env.current_contract_address();
+        token.transfer(&j.plan.sponsor, destination, &(cap + fund));
         Funded {
             id: id.clone(),
             terms,

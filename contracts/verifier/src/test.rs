@@ -10,7 +10,6 @@ fn read<const N: usize>(env: &Env, data: &mut &[u8]) -> BytesN<N> {
 fn check_vector(bytes: &[u8], wasm: Option<&[u8]>) {
     let env = Env::new_with_config(EnvTestConfig {
         capture_snapshot_at_drop: false,
-        ..Default::default()
     });
     let mut data = bytes;
     let key = VerificationKey {

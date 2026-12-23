@@ -25,6 +25,7 @@ cases!(
     funding_limits_and_approval_expiry,
     payment_work_cutoff_and_unclaimed_principal,
     paid_fourth_ticket_without_timely_filing,
+    unrelated_provider_spend_and_replay_cannot_earn_a_fee,
     incomplete_handoff_and_earned_rights_after_revocation,
     paid_deviation_cannot_be_replaced_by_a_clean_flight,
     observer_authority_and_claim_context,
@@ -303,6 +304,26 @@ fn incomplete_handoff_and_earned_rights_after_revocation(h: &Host) {
             .is_err());
         unchanged(h, &missing, &before, 1, 200 * STROOPS);
     }
+    // The second flight is missing its dock record too. Even a valid proof
+    // for that precise job cannot earn anything until the dock record arrives.
+    let clean = &h.data["clean"]["proofs"][0];
+    let initial = job_bytes(h, &complete);
+    let (_, proof, signals) = vector(&h.env, clean);
+    assert!(c
+        .try_seal(
+            &complete,
+            &bytes(&h.env, &clean["root"]),
+            &h.now,
+            &bytes(&h.env, &clean["sensor"]),
+            &Signature::from_array(&h.env, &[0; 64]),
+        )
+        .is_err());
+    assert_eq!(
+        c.try_claim(&complete, &0, &proof, &signals),
+        Err(Ok(Error::Incomplete))
+    );
+    unchanged(h, &complete, &initial, 1, 200 * STROOPS);
+    assert_eq!(h.balance(&job.plan.operator), 2 * STROOPS);
     h.env.ledger().set_timestamp(h.now + 1);
     c.revoke(&complete);
     h.env.set_auths(&[]);
@@ -314,6 +335,9 @@ fn incomplete_handoff_and_earned_rights_after_revocation(h: &Host) {
     h.evidence(&complete, "clean", 0);
     let paid = h.claim(&complete, "clean", 0);
     assert_eq!(paid.delta, DELIVERY + ROUTE_BONUS);
+    assert_eq!(paid.at, job.claim_end - 1);
+    assert_eq!(c.get(&complete).observed, h.now);
+    assert_eq!(c.try_close(&complete), Err(Ok(Error::Closed)));
     assert_eq!(c.try_close(&missing), Err(Ok(Error::Early)));
     h.env.ledger().set_timestamp(job.claim_end);
     assert_eq!(
@@ -427,6 +451,17 @@ fn observer_authority_and_claim_context(h: &Host) {
         c.try_claim(&id, &0, &proof, &reduced),
         Err(Ok(Error::InvalidProof))
     );
+    let mut excessive = zero(&h.env);
+    excessive.set(31, 4);
+    for (outcome, error) in [
+        (zero(&h.env), Error::NoIncrease),
+        (excessive, Error::Evidence),
+        (Digest::from_array(&h.env, &[u8::MAX; 32]), Error::Evidence),
+    ] {
+        let mut changed = signals.clone();
+        changed.set(0, outcome);
+        assert_eq!(c.try_claim(&id, &0, &proof, &changed), Err(Ok(error)));
+    }
     unchanged(h, &id, &before, 1, 4 * STROOPS);
     h.env.ledger().set_timestamp(h.now + 1);
     c.revoke(&id);
@@ -502,5 +537,164 @@ fn paid_deviation_cannot_be_replaced_by_a_clean_flight(h: &Host) {
     assert_eq!((close.paid, close.refunded), (DELIVERY, ROUTE_BONUS));
     assert_eq!(h.balance(&job.plan.operator), 2 * STROOPS + DELIVERY);
     assert_eq!(h.balance(&job.plan.sponsor), 1000 * STROOPS - DELIVERY);
+    assert_eq!(h.balance(&h.address), 0);
+}
+
+fn unrelated_provider_spend_and_replay_cannot_earn_a_fee(h: &Host) {
+    let e = &h.env;
+    let c = h.client();
+    let plan = h.plan("book");
+    let id = h.fund("book");
+    let funded = c.get(&id);
+    assert_eq!((funded.mask, funded.count, funded.paid), (0, 0, 0));
+    assert_eq!(h.balance(&h.address), 4 * (PAYOUT + COMMISSION));
+    h.evidence(&id, "book", 0);
+    let first = h.claim(&id, "book", 0);
+    let before = job_bytes(h, &id);
+    let (fourth, salt) = beneficiary(h, 3);
+    let extra = Address::generate(e);
+    let cost = STROOPS / 10;
+    account(e, &h.data["worker"], 5 * STROOPS as i64);
+    TokenClient::new(e, &h.asset).transfer(&plan.worker, &extra, &cost);
+    assert_eq!(h.balance(&plan.worker), 5 * STROOPS - cost);
+    assert_eq!(h.balance(&extra), cost);
+    assert_eq!(h.balance(&fourth), 2 * STROOPS);
+    assert_eq!(h.balance(&plan.sponsor), 956 * STROOPS);
+    assert_eq!(job_bytes(h, &id), before);
+
+    // The fourth ticket is still missing. Its real proof vector belongs only
+    // to the state after that ticket, regardless of the provider's own spend.
+    let (_, future, signals) = vector(e, &h.data["book"]["proofs"][1]);
+    assert_eq!(
+        c.try_claim(&id, &1, &future, &signals),
+        Err(Ok(Error::Evidence))
+    );
+    unchanged(h, &id, &before, 2, PAYOUT + COMMISSION);
+    h.evidence(&id, "book", 1);
+    let last = h.claim(&id, "book", 1);
+    assert_eq!((first.principal, first.delta), (3 * PAYOUT, 3 * COMMISSION));
+    assert_eq!((last.principal, last.delta), (4 * PAYOUT, COMMISSION));
+    let closed = job_bytes(h, &id);
+    let (_, old, signals) = vector(e, &h.data["book"]["proofs"][0]);
+    assert_eq!(c.try_claim(&id, &0, &old, &signals), Err(Ok(Error::Stale)));
+    assert_eq!(
+        c.try_pay_once(&id, &3, &fourth, &salt),
+        Err(Ok(Error::Closed))
+    );
+    unchanged(h, &id, &closed, 3, 0);
+    assert_eq!(c.receipt(&id, &1), first);
+    assert_eq!(c.receipt(&id, &2), last);
+    assert_eq!(h.balance(&plan.sponsor), 956 * STROOPS);
+    assert_eq!(h.balance(&plan.operator), 6 * STROOPS);
+    assert_eq!(h.balance(&fourth), 2 * STROOPS + PAYOUT);
+}
+
+#[test]
+#[ignore = "requires settlement, verifier, gateway and both admission release Wasms"]
+fn wasm_upgrade_preserves_preapproved_ticket_and_observer_correction() {
+    use soroban_sdk::{symbol_short, IntoVal};
+    let h = Host::new(true);
+    let e = &h.env;
+    let c = h.client();
+    let wasm = |name| {
+        std::fs::read(std::format!(
+            "../../target/wasm32v1-none/release/steed_{name}.wasm"
+        ))
+        .unwrap()
+    };
+    let v1 = e
+        .deployer()
+        .upload_contract_wasm(wasm("admission").as_slice());
+    let v2 = e
+        .deployer()
+        .upload_contract_wasm(wasm("admission_v2").as_slice());
+    let mut book = h.plan("book");
+    book.owner = Address::generate(e);
+    book.file_secs = 59;
+    let gateway = e.register(
+        wasm("gateway").as_slice(),
+        (
+            &h.address,
+            &book.sponsor,
+            Address::generate(e),
+            Address::generate(e),
+            &v1,
+        ),
+    );
+    let fund = |plan: &Plan| {
+        e.invoke_contract::<Digest>(&gateway, &symbol_short!("fund"), (plan, &v1).into_val(e))
+    };
+    let mandate = e.as_contract(&h.address, || {
+        encoding::terms(e, &encoding::id(e, &book), &book)
+    });
+    c.approve(&book.owner, &mandate, &(h.now + 60));
+    let id = fund(&book);
+    let original = c.get(&id);
+    assert_eq!(original.terms, mandate);
+    assert_eq!(original.claim_end, original.work_end + 59);
+
+    // The observer job shares the same core, but contributes only a fee reserve.
+    let observed = fund(&h.plan("observed"));
+    assert_eq!(h.balance(&h.address), 48 * STROOPS);
+    h.evidence(&observed, "observed", 0);
+    let partial = h.claim(&observed, "observed", 0);
+    assert_eq!((partial.paid, partial.principal), (3 * COMMISSION, 0));
+
+    let ready: u64 = e.invoke_contract(&gateway, &symbol_short!("propose"), (&v2,).into_val(e));
+    assert_eq!(ready, h.now + 60);
+    e.ledger().set_timestamp(ready);
+    let version: u32 =
+        e.invoke_contract(&gateway, &symbol_short!("execute"), (&v2, 1u32).into_val(e));
+    assert_eq!(version, 2);
+    assert!(!e.invoke_contract::<bool>(
+        &gateway,
+        &symbol_short!("allows"),
+        (book.source, book.work_secs, book.file_secs).into_val(e)
+    ));
+
+    // Funding consumed the approval, its deadline has passed, and v2 refuses
+    // new 59-second plans. The old ticket remains valid under its funded terms.
+    let (to, salt) = beneficiary(&h, 0);
+    c.pay_once(&id, &0, &to, &salt);
+    assert_eq!(h.balance(&to), 2 * STROOPS + PAYOUT);
+    let paid = c.get(&id);
+    assert_eq!(paid.terms, original.terms);
+    assert_eq!(paid.claim_end, original.claim_end);
+
+    // File the second signed observation after work has ended. The attested
+    // work itself predates activation. Only the remaining commission is earned.
+    e.set_auths(&[]);
+    e.ledger().set_timestamp(original.work_end);
+    h.evidence(&observed, "observed", 1);
+    let prior = &h.data["observed"]["proofs"][0];
+    assert_eq!(
+        c.try_observe(
+            &observed,
+            &bytes(e, &prior["root"]),
+            &3,
+            &h.now,
+            &bytes(e, &prior["observer"])
+        ),
+        Err(Ok(Error::Evidence))
+    );
+    let correction = h.claim(&observed, "observed", 1);
+    assert_eq!(
+        (correction.delta, correction.paid),
+        (COMMISSION, 4 * COMMISSION)
+    );
+    assert_eq!((correction.principal, correction.principal_back), (0, 0));
+    assert_eq!(c.receipt(&observed, &1), partial);
+    assert_eq!(h.balance(&h.address), 34 * STROOPS);
+    e.ledger().set_timestamp(original.claim_end - 1);
+    assert_eq!(c.try_close(&id), Err(Ok(Error::Early)));
+    e.ledger().set_timestamp(original.claim_end);
+    let close = c.close(&id);
+    assert_eq!(
+        (close.refunded, close.principal_back),
+        (4 * COMMISSION, 3 * PAYOUT)
+    );
+    assert_eq!(h.balance(&book.sponsor), 986 * STROOPS);
+    assert_eq!(h.balance(&book.operator), 6 * STROOPS);
+    assert_eq!(h.balance(&gateway), 0);
     assert_eq!(h.balance(&h.address), 0);
 }
