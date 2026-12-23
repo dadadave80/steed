@@ -258,6 +258,12 @@ export function createAuthRouter(options: AuthOptions) {
       }
     }
     const { stored, response } = await issueChallenge(ceremony, origin, now(), enrolled);
+    if (
+      ceremony.purpose === "backup" ||
+      ceremony.purpose === "replacement" ||
+      ceremony.purpose === "remove"
+    )
+      stored.workspaceId = actor.workspaceId;
     await store.challenge(actor.sessionId, stored, now());
     return c.json(response);
   });
@@ -322,7 +328,12 @@ export function createAuthRouter(options: AuthOptions) {
   });
 
   async function confirm(c: Context<AuthEnv>, operationId: string): Promise<ConfirmedChange> {
-    const { action, hash, state, ruleId } = await store.action(c.get("actor").workspaceId, operationId);
+    const actor = c.get("actor");
+    const { action, hash, state, ruleId } = await store.action(actor.workspaceId, operationId, {
+      principalId: actor.principalId,
+      sessionId: actor.sessionId,
+      now: now(),
+    });
     requireAccount(state !== "failed", "INVALID");
     requireAccount(hash, "PENDING");
     const { contractId: address, type } = action;

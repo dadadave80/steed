@@ -1,4 +1,5 @@
 import {
+  AccountError,
   type Birth,
   type Enrollment,
   type OwnerRole,
@@ -16,7 +17,11 @@ export type Challenge = Ceremony & {
   nonce: string;
   expires: number;
   possession?: string;
+  workspaceId?: string;
 };
+
+type Recovery = { principalId: string | null; sessionId: string; now: number };
+const recoveryWindow = 3600;
 
 export type PendingAction = {
   operationId: string;
@@ -110,7 +115,9 @@ export class AccountStore {
   async challenge(sessionId: string, data: Challenge, now: number) {
     await this.ready;
     const db = this.db;
-    await db`DELETE FROM steed_auth_challenges WHERE scope=${this.scope} AND expires<=${now}`;
+    // Retain unused challenges for one session after expiry. This never extends
+    // their two-minute authorization window or keeps a consumed challenge.
+    await db`DELETE FROM steed_auth_challenges WHERE scope=${this.scope} AND expires<=${now - recoveryWindow}`;
     await db`INSERT INTO steed_auth_challenges(scope, id, session_id, expires, challenge)
       VALUES (${this.scope}, ${data.challengeId}, ${sessionId}, ${data.expires}, ${JSON.stringify(data)})`;
   }
@@ -119,7 +126,7 @@ export class AccountStore {
     await this.ready;
     const [row] = await this.db`DELETE FROM steed_auth_challenges WHERE
       scope=${this.scope} AND id=${challengeId} AND session_id=${sessionId}
-      AND expires>${now} RETURNING challenge`;
+      AND session_id<>'' AND expires>${now} RETURNING challenge`;
     requireAccount(row, "EXPIRED");
     return JSON.parse(row.challenge);
   }
@@ -191,10 +198,43 @@ export class AccountStore {
     });
   }
 
-  async action(workspaceId: string, operationId: string): Promise<ActionStatus> {
+  private async checkUnused(workspaceId: string, operationId: string, recovery: Recovery) {
+    const { principalId, sessionId, now } = recovery;
+    const [row] = await this.db`SELECT session_id, expires, challenge FROM steed_auth_challenges
+      WHERE scope=${this.scope} AND id=${operationId} AND expires>${now - recoveryWindow}`;
+    requireAccount(row, "SCOPE");
+    const challenge: Challenge = JSON.parse(row.challenge);
+    requireAccount(
+      challenge.challengeId === operationId &&
+        challenge.expires === Number(row.expires) &&
+        (challenge.purpose === "backup" ||
+          challenge.purpose === "replacement" ||
+          challenge.purpose === "remove") &&
+        challenge.address === principalId &&
+        // Before workspace binding was added only the original session can attest to ownership.
+        (challenge.workspaceId === undefined
+          ? row.session_id === sessionId
+          : challenge.workspaceId === workspaceId),
+      "SCOPE",
+    );
+    requireAccount(challenge.expires <= now, "PENDING");
+    // Compete with consume's DELETE on the very same row. Retiring its session
+    // also blocks a late relay that captured a pre-expiry timestamp. A missing
+    // row alone is never evidence, even when there is no reservation yet.
+    const [retired] = await this.db`UPDATE steed_auth_challenges SET session_id='',
+        challenge=${JSON.stringify({ ...challenge, workspaceId })}
+      WHERE scope=${this.scope} AND id=${operationId} AND expires=${challenge.expires}
+        AND challenge=${row.challenge} AND session_id=${row.session_id}
+        AND NOT EXISTS (SELECT 1 FROM steed_auth_actions WHERE scope=${this.scope} AND id=${operationId})
+      RETURNING id`;
+    if (retired) throw new AccountError("UNSUBMITTED");
+  }
+
+  async action(workspaceId: string, operationId: string, recovery?: Recovery): Promise<ActionStatus> {
     await this.ready;
     const [row] = await this.db`SELECT action, state, tx_hash, rule_id FROM steed_auth_actions
       WHERE scope=${this.scope} AND workspace_id=${workspaceId} AND id=${operationId}`;
+    if (!row && recovery?.principalId) await this.checkUnused(workspaceId, operationId, recovery);
     requireAccount(row, "SCOPE");
     return {
       action: JSON.parse(row.action),

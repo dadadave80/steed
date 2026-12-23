@@ -102,12 +102,22 @@ test.serial("confirmed Testnet changes remain visible after a cancelled follow-u
   try {
     const session = authHarness({ sponsor: rpc.sponsor }).profile();
     const keys = new SyntheticAuthenticator();
+    const events: string[] = [];
     const controller = createSteedAccounts({
       origin: ORIGIN,
       passkeys: keys,
+      onSession(session) {
+        if (!session) events.push("forget");
+      },
+      onStep(step) {
+        if (step === "sign-in") events.push("prompt");
+      },
       fetch: async (url, init) => {
         const response = await session.fetch(url, init);
-        if (url.endsWith("/auth/relay") && response.ok) keys.cancel = true;
+        if (url.endsWith("/auth/relay") && response.ok) {
+          events.push("commit");
+          keys.cancel = true;
+        }
         return response;
       },
     });
@@ -122,12 +132,16 @@ test.serial("confirmed Testnet changes remain visible after a cancelled follow-u
     expect(controller.confirmedChange).toBeUndefined();
     expect(controller.account).toEqual(initial);
     keys.cancel = false;
+    events.length = 0;
     await expect(add()).rejects.toThrow(PROBLEMS.CANCELLED);
+    expect(events).toEqual(["commit", "forget", "prompt"]);
     expect(controller.confirmedChange).toEqual({ type: "add", ruleId: 1 });
     expect(controller.account).toBeNull();
     keys.cancel = false;
     expect((await controller.signIn()).ruleId).toBe(1);
+    events.length = 0;
     await expect(controller.revokePasskey(0)).rejects.toThrow(PROBLEMS.CANCELLED);
+    expect(events).toEqual(["commit", "forget", "prompt"]);
     expect(controller.confirmedChange).toEqual({ type: "remove", ruleId: 0 });
     expect([...rpc.rules.keys()]).toEqual([1]);
     keys.cancel = false;

@@ -9,3 +9,11 @@ Both paths require a fresh WebAuthn assertion with user verification on the orig
 Both lookup paths use the same authoritative SQL store. Providing the address can help when the credential lookup alone fails. It cannot restore a deleted or revoked owner, bypass the device’s passkey picker, recover across a Testnet reset, or sign in while the store or ledger check is unavailable.
 
 Run `bun test packages/auth-service/test/address-login.test.ts` from the repository root to exercise both lookups with temporary credentials, in-memory SQLite and simulated ledger responses.
+
+## Interrupted owner changes
+
+Use **Check pending change** before retrying a backup, replacement or revocation. If prompted, sign in to the same account with a remaining owner passkey. Steed checks the original operation without resubmitting it.
+
+If the request never reached the relay, check again after the two-minute challenge expires. For one hour after expiry, the service can confirm an unused challenge belongs to that account and workspace, retire it and report `UNSUBMITTED`. Only then can you start a fresh change. Expired challenges cannot authorize a relay. The next challenge issuance prunes records past the recovery window.
+
+A missing challenge, a consumed challenge without a recorded operation or an unavailable store cannot establish that nothing was submitted. Keep the original operation ID for investigation. Run `bun test packages/auth-service/test/unsubmitted.test.ts` for the offline recovery checks.
