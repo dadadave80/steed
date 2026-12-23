@@ -91,6 +91,10 @@ test("T12 / T22 · a private run can be resumed, while a public link reads only 
     const completed = await fresh.claim(start.runId, claim);
     expect(completed.status).toBe("succeeded");
     expect((await fresh.events(start.runId, 1)).cursor).toBe(2);
+    await expect(fresh.revoke(start.runId, { func: "YQ==", auth: ["YQ=="] })).rejects.toBeInstanceOf(
+      ClientError,
+    );
+    expect((await fresh.revoke(start.runId)).status).toBe("succeeded");
     const guest = browser(app);
     expect(await guest.client.receipt(start.runId)).toEqual({ sample: true });
     const link = await app.request(base + "/public/receipts/" + start.runId);
@@ -152,6 +156,24 @@ test("T16 · reject cross-origin, missing CSRF, untyped extra fields, claim witn
   }
 });
 
+test("T22 · private run list and detail both strip worker-only fields", async () => {
+  const store = await openStore({ sqlitePath: ":memory:" });
+  try {
+    const app = createApi({
+      store,
+      execute: () => ({ state: { action: "start", replay: privateValue } }),
+      projectState: (state) => ({ action: state.action }),
+    });
+    const { client } = browser(app);
+    await client.guest();
+    const { runId } = await client.start({ kind: "mission" });
+    expect((await client.run(runId)).state).toEqual({ action: "start" });
+    expect((await client.runs())[0]?.state).toEqual({ action: "start" });
+  } finally {
+    await store.close();
+  }
+});
+
 test("T13 · authenticated draft, principal-bound sponsorship and session revocation", async () => {
   const store = await openStore({ sqlitePath: ":memory:" });
   try {
@@ -187,7 +209,12 @@ test("T13 · authenticated draft, principal-bound sponsorship and session revoca
       auth: ["YQ=="],
     };
     expect((await user.post("/runs", { kind: "mission" })).status).toBe(403);
-    expect((await user.post("/runs", { kind: "mission", approval })).status).toBe(200);
+    const launch = await user.post("/runs", { kind: "mission", approval });
+    expect(launch.status).toBe(200);
+    const { runId } = (await launch.json()) as { runId: string };
+    expect((await user.post(`/runs/${runId}/revoke`, {}, "missing-signature")).status).toBe(403);
+    expect((await user.post(`/runs/${runId}/revoke`, approval, "extra-fields")).status).toBe(400);
+    expect((await user.client.revoke(runId, { func: "YQ==", auth: ["YQ=="] })).status).toBe("succeeded");
     expect((await user.post("/runs", { kind: "mission", approval }, "replayed-approval")).status).toBe(
       409,
     );

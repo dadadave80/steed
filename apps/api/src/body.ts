@@ -6,12 +6,14 @@ const decimal = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
 const point = z.tuple([decimal, decimal, z.literal("1")]);
 const pair = z.tuple([decimal, decimal]);
 const base64 = (max: number) => z.base64().min(4).max(max);
-const approval = z.strictObject({
+const ownerAuthorization = z.strictObject({
+  func: base64(4096),
+  auth: z.tuple([base64(12288)]),
+});
+const approval = ownerAuthorization.extend({
   nonce: z.string().regex(/^[0-9a-f]{64}$/),
   expires: z.int().positive(),
   owner: z.string().regex(/^[CG][A-Z2-7]{55}$/),
-  func: base64(4096),
-  auth: z.tuple([base64(12288)]),
 });
 
 const startFields = {
@@ -29,6 +31,7 @@ export const start = z
   .strictObject({ ...startFields, approval: approval.optional() })
   .refine(validOption);
 export const empty = z.strictObject({});
+export const revoke = z.union([ownerAuthorization, empty]);
 export const claims = z.strictObject({
   revision: z.int().nonnegative(),
   proof: z.strictObject({

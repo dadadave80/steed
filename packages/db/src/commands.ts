@@ -151,6 +151,9 @@ export function commandMethods(scope: Scope) {
             VALUES (${epoch}, ${runId}, ${workspaceId}, ${command.input.kind}, ${time}, ${time}, ${nonce})`);
         } else {
           if (!runId) throw new ServiceError("BAD_REQUEST");
+          if (command.kind === "revoke" && Boolean(command.input.func) !== Boolean(principalId)) {
+            throw new ServiceError("NOT_AUTHORIZED");
+          }
           const [run] = await q<{ revision: number; terminal: number; kind: RunKind }>(
             sql`SELECT revision, terminal, kind FROM steed_run
               WHERE epoch = ${epoch} AND id = ${runId} AND workspace_id = ${workspaceId}`,

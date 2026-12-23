@@ -130,6 +130,12 @@ export function jobMethods(scope: Scope) {
           WHERE epoch = ${epoch} AND id = ${runId} AND revision = ${lease.revision} AND terminal = 0
           RETURNING sequence`);
         if (!row) throw new ServiceError("STALE_REVISION");
+        // An early ledger clock can produce a nonterminal close. Throttle only that command.
+        if (!result.terminal) {
+          await q(sql`UPDATE steed_run SET close_at = ${time + 30} WHERE epoch = ${epoch} AND id = ${runId}
+            AND close_at <= ${time} AND EXISTS (SELECT id FROM steed_operation WHERE epoch = ${epoch}
+              AND id = ${operationId} AND kind = 'close')`);
+        }
         for (const [index, event] of events.entries()) {
           const id = crypto.randomUUID();
           const sequence = row.sequence - events.length + index + 1;

@@ -68,18 +68,21 @@ export function viewMethods(scope: Scope) {
         const events = await q<EventRow>(sql`SELECT id, sequence, operation_id, occurred_at, payload_box
           FROM steed_event WHERE epoch = ${epoch} AND run_id = ${runId}
           AND sequence > ${after} ORDER BY sequence LIMIT 100`);
-        return events.map((event) => ({
-          ...vault.open<PrivateEvent>("event", event.id, event.payload_box),
-          version: 1,
-          eventId: event.id,
-          sequence: event.sequence,
-          operationId: event.operation_id,
-          runId,
-          occurredAt: Number(event.occurred_at),
-          visibility: "private",
-          epoch,
-          network: scope.network,
-        }));
+        return events.map((event) => {
+          const { type, payload } = vault.open<PrivateEvent>("event", event.id, event.payload_box);
+          return {
+            type,
+            payload: payload ?? null,
+            version: 1,
+            eventId: event.id,
+            sequence: event.sequence,
+            operationId: event.operation_id,
+            aggregateId: runId,
+            occurredAt: Number(event.occurred_at),
+            visibility: "private",
+            network: scope.network,
+          };
+        });
       });
     },
 
