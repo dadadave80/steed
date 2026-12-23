@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { type Ref, useEffect, useId, useRef, useState } from "react";
-import { describe, sameReceipt, saveFile } from "../lib/receipts";
+import { describe, returnBreakdown, returnedAmount, sameReceipt, saveFile } from "../lib/receipts";
 import { CopyValue, Details, Drawer, mediumDate, Spinner, Transaction } from "./parts";
 import { Checks } from "./receipt-checks";
 import { useWorkspace } from "./workspace";
@@ -213,11 +213,23 @@ function Allocation({ r }: { r: Receipt }) {
     </figure>
   );
 }
+function closeSummary(r: Receipt) {
+  const total = xlm(returnedAmount(r));
+  const paid = xlm(r.fees.paid);
+  if (r.principal)
+    return `The closing balances show ${xlm(r.principal.paid)} XLM paid to beneficiaries and ${paid} XLM paid to the provider. The sponsor recovered ${total} XLM (${returnBreakdown(r)}).`;
+  if (r.fees.paid === "0")
+    return `The sponsor recovered the full ${total} XLM fee reserve. No fee was paid.`;
+  if (r.agreement.kind === "mission")
+    return `The operator kept the ${paid} XLM delivery fee. The sponsor recovered ${total} XLM at close.`;
+  return `The provider kept ${paid} XLM in fees. The sponsor recovered ${total} XLM at close.`;
+}
+
 function NextStep({ r, historical }: { r: Receipt; historical: boolean }) {
   const { mission, closed, held } = describe(r);
   const end = mediumDate(r.agreement.claimEnd);
   const text = closed
-    ? "This agreement is closed. Earlier payouts remain final."
+    ? closeSummary(r)
     : !held
       ? "The full fee has been released. No fee remains to claim."
       : mission
@@ -260,8 +272,8 @@ function Share({ r, close }: { r: Receipt; close: () => void }) {
     <Drawer open title="Share public receipt" onClose={close}>
       <div className="stack">
         <p>
-          Anyone with this link can see the amounts, proof, agreement and revision history. Private
-          evidence stays in your workspace.
+          Anyone with this link can see the amounts, agreement, revision history and any claim proofs.
+          Private evidence stays in your workspace.
         </p>
         <p className="muted">
           {local
@@ -328,6 +340,8 @@ export function Statement({
   const completeness = r.revision === history.length + 1;
   const Icon = held ? Pause : closed ? RotateCcw : Check;
   const historyRows = [r, ...history];
+  const earlier = closed && history[0]?.action === "claim" ? history[0] : undefined;
+  const evidence = earlier?.evidence ?? r.evidence;
   return (
     <article className="paper statement">
       <div className="crumb">
@@ -357,7 +371,9 @@ export function Statement({
         <p className="superseded" id={warningId}>
           {samplePath
             ? "Saved Testnet run. Use the settlement checks to verify this revision against Stellar."
-            : "Imported archive. Check the proof and settlement before relying on these amounts."}
+            : closed && !r.previous
+              ? "Imported archive. Check the settlement before relying on these amounts."
+              : "Imported archive. Check the proof and settlement before relying on these amounts."}
         </p>
       )}
       <div className="headline">
@@ -475,22 +491,31 @@ export function Statement({
       <div className="receipt-body technical">
         <section>
           <h2>Evidence</h2>
-          <h3>{sourceName}</h3>
+          <h3>{closed ? "Deadline close" : sourceName}</h3>
           <p>{detail}</p>
-          {!r.evidence && <p>Deadline close. No new proof was required for this revision.</p>}
+          {earlier && <p>Revision {earlier.revision} contains the most recent claim and its proof.</p>}
           <Details
             rows={[
               ["Policy", (mission ? "Delivery corridor" : "Distinct payments") + " v" + r.version],
-              ["Proof system", "Groth16 · test setup"],
-              r.evidence ? ["Observed", mediumDate(r.evidence.observedAt)] : null,
-              r.evidence
+              evidence ? ["Proof system", "Groth16 · test setup"] : null,
+              evidence
+                ? [earlier ? "Prior observation" : "Observed", mediumDate(evidence.observedAt)]
+                : null,
+              evidence
                 ? [
-                    "Evidence root",
-                    <CopyValue key="root" value={r.evidence.root} label="evidence root" />,
+                    earlier ? "Prior evidence root" : "Evidence root",
+                    <CopyValue
+                      key="root"
+                      value={evidence.root}
+                      label={earlier ? "prior evidence root" : "evidence root"}
+                    />,
                   ]
                 : null,
               ["Policy root", <CopyValue key="rule" value={a.policyRoot} label="policy root" />],
-              ["Verifier", <CopyValue key="verifier" value={a.verifier} label="verifier address" />],
+              [
+                closed ? "Agreed verifier" : "Verifier",
+                <CopyValue key="verifier" value={a.verifier} label="verifier address" />,
+              ],
               ["Verification key hash", <CopyValue key="hash" value={r.keyHash} label="key hash" />],
             ]}
           />
@@ -503,7 +528,7 @@ export function Statement({
               ["Receipt", <CopyValue key="public" value={r.publicId} label="public ID" />],
               ["Agreement", <CopyValue key="id" value={a.id} label="agreement ID" />],
               ["Core contract", <CopyValue key="core" value={a.core} label="core contract" />],
-              ["Source", sourceName],
+              [closed ? "Agreed source" : "Source", sourceName],
               ["Action", r.action === "claim" ? "Claim" : "Close"],
               r.confirmed ? ["Transaction", <Transaction hash={r.confirmed.hash} key="tx" />] : null,
               r.confirmed
@@ -538,7 +563,7 @@ export function Statement({
               <span>{mediumDate(item.settledAt)}</span>
               <strong>
                 {item.action === "close"
-                  ? xlm(item.fees.refunded) + " XLM returned"
+                  ? xlm(returnedAmount(item)) + " XLM returned"
                   : xlm(item.delta) + " XLM released"}
               </strong>
             </div>

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { returnedAmount } from "../lib/receipts";
 import { CopyValue, Details, Drawer, mediumDate, mmss, Spinner, Transaction } from "./parts";
 import { type Actions, type DeskRun, errorMessage, useClaimTiming, useWorkspace } from "./workspace";
 
@@ -138,8 +139,14 @@ export function CaseRecords({ s }: { s: DeskState }) {
           ["Work ends", mediumDate(a.workEnd)],
           ["Claims close", mediumDate(a.claimEnd)],
           ["Fee paid", xlm(s.fees.paid) + " XLM"],
-          ["Held", xlm(s.fees.held) + " XLM"],
-          ["Returned", xlm(s.fees.refunded) + " XLM"],
+          [s.principal ? "Fee held" : "Held", xlm(s.fees.held) + " XLM"],
+          [s.principal ? "Fee returned" : "Returned", xlm(s.fees.refunded) + " XLM"],
+          s.principal && s.stage === "returned"
+            ? ["Principal returned", xlm(s.principal.refunded) + " XLM"]
+            : null,
+          s.principal && s.stage === "returned"
+            ? ["Total returned", xlm(returnedAmount(s)) + " XLM"]
+            : null,
         ]}
       />
       {timing && (
@@ -199,7 +206,7 @@ export function CaseRecords({ s }: { s: DeskState }) {
               Revision {r.revision} ·{" "}
               {r.action === "claim"
                 ? xlm(r.delta) + " XLM released"
-                : xlm(r.fees.refunded) + " XLM returned"}
+                : xlm(returnedAmount(r)) + " XLM returned"}
               <ExternalLink size={15} />
             </Link>
           ))}

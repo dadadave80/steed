@@ -205,7 +205,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                       : "En route to East dock"
                     : s.revoked
                       ? "Authority revoked"
-                      : "No handoff"}
+                      : "Handoff unconfirmed"}
               </span>
               {mismatch ? (
                 <button

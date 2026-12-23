@@ -14,6 +14,7 @@ import { motion } from "motion/react";
 import Image from "next/image";
 import Link from "next/link";
 import { archiveOnly } from "../lib/mode";
+import { returnedAmount } from "../lib/receipts";
 import { ExhibitViewer } from "./exhibit-viewer";
 import { type DeskRun, runLink, useList, useWorkspace } from "./workspace";
 import "./exhibits.css";
@@ -39,7 +40,7 @@ const stories = {
 function details(run: DeskRun) {
   const s = run.state;
   if (!s) return "Checking funding on Stellar…";
-  if (s.stage === "returned") return xlm(s.fees.refunded) + " XLM returned";
+  if (s.stage === "returned") return xlm(returnedAmount(s)) + " XLM returned";
   if (s.stage === "revoked") return "Authority revoked";
   if (s.stage === "executing") return s.mission ? "Simulated flight underway" : "Processing payments";
   if (s.stage === "provable") return "Evidence ready to prove";
