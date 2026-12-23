@@ -1,4 +1,5 @@
 extern crate std;
+mod release;
 use super::*;
 use serde_json::Value;
 use soroban_sdk::{
@@ -75,7 +76,6 @@ impl Host {
     fn new(wasm: bool) -> Self {
         let env = Env::new_with_config(EnvTestConfig {
             capture_snapshot_at_drop: false,
-            ..Default::default()
         });
         let data: Value = serde_json::from_str(include_str!("../fixtures/cases.json")).unwrap();
         let now = data["now"].as_u64().unwrap();
