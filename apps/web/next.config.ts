@@ -1,0 +1,49 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import type { NextConfig } from "next";
+
+const root = resolve(process.cwd(), "../..");
+const api = process.env.STEED_API_ORIGIN ?? "http://127.0.0.1:" + (process.env.STEED_API_PORT ?? "4311");
+const pin = createHash("sha256")
+  .update(readFileSync(resolve(process.cwd(), "public/proofs/manifest.json")))
+  .digest("hex");
+
+const config: NextConfig = {
+  devIndicators: false,
+  poweredByHeader: false,
+  reactStrictMode: true,
+  outputFileTracingRoot: root,
+  turbopack: { root },
+  env: { NEXT_PUBLIC_PROOFS_HASH: pin },
+  async rewrites() {
+    return [{ source: "/api/v1/:path*", destination: api + "/api/v1/:path*" }];
+  },
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          {
+            key: "Permissions-Policy",
+            value:
+              "camera=(), microphone=(), geolocation=(), publickey-credentials-create=(self), publickey-credentials-get=(self)",
+          },
+          {
+            key: "Content-Security-Policy",
+            value:
+              "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; worker-src 'self' blob:",
+          },
+        ],
+      },
+      {
+        source: "/proofs/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=0, must-revalidate" }],
+      },
+    ];
+  },
+};
+export default config;

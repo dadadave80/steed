@@ -25,3 +25,7 @@ artifacts/local/
 test-results/
 playwright-report/
 *.tgz
+apps/web/public/proofs/
+apps/web/public/bay/
+apps/web/next-env.d.ts
+test_snapshots/

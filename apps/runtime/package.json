@@ -1,0 +1,24 @@
+{
+  "name": "@steed/runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@steed/api": "workspace:*",
+    "@steed/db": "workspace:*",
+    "@steed/worker": "workspace:*",
+    "@steed/accounts": "workspace:*",
+    "@steed/auth-service": "workspace:*",
+    "@steed/chain": "workspace:*",
+    "@steed/engine": "workspace:*",
+    "@steed/schema": "workspace:*",
+    "@steed/relay": "workspace:*",
+    "@steed/prover": "workspace:*",
+    "hono": "4.13.28",
+    "@stellar/stellar-sdk": "17.5.0",
+    "@steed/payment-agent": "workspace:*",
+    "@steed/paid-service": "workspace:*"
+  }
+}

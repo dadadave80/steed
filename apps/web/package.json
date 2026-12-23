@@ -20,7 +20,14 @@
     "@steed/prover": "workspace:*",
     "@steed/api": "workspace:*",
     "@steed/engine": "workspace:*",
-    "@steed/accounts": "workspace:*"
+    "@steed/accounts": "workspace:*",
+    "@steed/mission": "workspace:*",
+    "@fontsource-variable/newsreader": "5.3.1",
+    "@steed/sdk": "workspace:*",
+    "@tanstack/react-query": "5.108.9",
+    "zustand": "5.1.1",
+    "@base-ui/react": "1.10.0",
+    "motion": "15.0.3"
   },
   "devDependencies": {
     "@types/three": "0.188.0"

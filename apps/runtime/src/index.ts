@@ -1,0 +1,62 @@
+import { createApi } from "@steed/api";
+import { ServiceError, type Store } from "@steed/db";
+import { createEngine, type Disbursements, type Ledger, type SavedState } from "@steed/engine";
+import type { NetworkStatus } from "@steed/engine/desk";
+import { type Receipt, receipt } from "@steed/schema";
+import { createWorker } from "@steed/worker";
+import type { Env, Hono } from "hono";
+
+export function assemble<A extends Env = Env, P extends Env = Env>({
+  store,
+  ledger,
+  payments,
+  auth,
+  paid,
+  origins,
+  queue,
+}: {
+  store: Store;
+  ledger: Ledger;
+  payments?: Disbursements;
+  auth?: Hono<A>;
+  paid?: Hono<P>;
+  origins?: string[];
+  queue?: (operationId: string) => Promise<void>;
+}) {
+  const d = ledger.deployment;
+  if (store.network !== d.network || store.epoch !== d.epoch)
+    throw new Error("Ledger and database must use the same epoch");
+  const { execute, draft, projectState } = createEngine(ledger, { clock: store.now, payments });
+  const worker = createWorker({ store, execute });
+  const app = createApi<SavedState, Receipt, A, P>({
+    store,
+    auth,
+    paid,
+    origins,
+    draft,
+    projectState,
+    ...(queue ? { onEnqueued: queue } : { execute }),
+    networkStatus: async (): Promise<NetworkStatus> => ({
+      network: d.network,
+      epoch: d.epoch,
+      core: d.core,
+      paused: (await store.health()).paused,
+      passkeys: !!auth,
+      wallet: !!auth,
+      rails: payments?.rails ?? [],
+      now: store.now(),
+    }),
+    deployment: (version) => {
+      if (version !== d.epoch && version !== "current") throw new ServiceError("NOT_FOUND");
+      return d;
+    },
+    projectReceipt: (bundle, format) => {
+      const parsed = receipt.parse(bundle);
+      if (format === "bundle") return parsed;
+      const { proof: _, ...summary } = parsed;
+      return summary;
+    },
+  });
+  return { app, worker, execute };
+}
+export { localPayments } from "./agent";

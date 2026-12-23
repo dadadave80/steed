@@ -22,7 +22,13 @@
     "contracts:test": "cargo test --locked --workspace && bun run contracts:build && cargo test --locked --workspace -- --ignored",
     "contracts:bindings": "bun scripts/bindings.ts",
     "contracts:host": "cargo build --locked -p steed-host",
-    "contracts:fixtures": "bun scripts/contract-fixtures.ts"
+    "contracts:fixtures": "bun scripts/contract-fixtures.ts",
+    "dev": "bun scripts/local.ts dev",
+    "build": "bun scripts/local.ts build",
+    "start": "bun scripts/local.ts start",
+    "demo": "bun scripts/local.ts demo",
+    "test:host": "bun scripts/local.ts check",
+    "stage": "bun run proofs:build && bun scripts/stage.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
@@ -34,6 +40,14 @@
     "@steed/prover": "workspace:*",
     "@steed/schema": "workspace:*",
     "@steed/chain": "workspace:*",
-    "@stellar/stellar-sdk": "17.5.0"
+    "@stellar/stellar-sdk": "17.5.0",
+    "@steed/runtime": "workspace:*",
+    "@steed/engine": "workspace:*",
+    "@steed/db": "workspace:*",
+    "@steed/api": "workspace:*",
+    "@steed/worker": "workspace:*",
+    "@steed/mission": "workspace:*",
+    "@steed/auth-service": "workspace:*",
+    "@steed/sdk": "workspace:*"
   }
 }

@@ -143,6 +143,12 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
   }
   if (paid) app.route("/paid", paid);
 
+  // Restore an existing workspace without starting a guest session on a passive page visit.
+  app.get("/session", async (c) => {
+    requireOrigin(c);
+    const session = await getSession(c);
+    return c.json(session?.view ?? null);
+  });
   app.post("/guest-sessions", async (c) => {
     requireOrigin(c);
     await parseBody(c, empty);

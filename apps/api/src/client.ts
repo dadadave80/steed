@@ -101,6 +101,11 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
   return {
     session,
     guest,
+    async restore() {
+      const existing = await request<PublicSession | null>("/session");
+      csrf = existing?.csrfToken;
+      return existing;
+    },
     async logout(): Promise<void> {
       await post("/guest-sessions/logout", {});
       csrf = undefined;
