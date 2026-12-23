@@ -282,9 +282,14 @@ export function createAuthRouter(options: AuthOptions) {
     } else {
       requireAccount(challenge.purpose === "login" && "assertion" in data, "SCOPE");
       const assertion = data.assertion;
-      const owner = await store.find(assertion.id);
+      // Resolve only after consuming the session-bound challenge. An explicit account
+      // uses its active owner rows directly, even if credential discovery is unavailable.
+      const owner = challenge.address
+        ? (await store.owners(challenge.address)).find((row) => row.credentialId === assertion.id)
+        : await store.find(assertion.id);
       requireAccount(
-        (!challenge.address || challenge.address === owner.address) &&
+        owner &&
+          (!challenge.address || challenge.address === owner.address) &&
           (challenge.ruleId === undefined || challenge.ruleId === owner.ruleId),
         "SIGN_IN",
       );
@@ -292,11 +297,19 @@ export function createAuthRouter(options: AuthOptions) {
       binding = publicBinding(owner);
       await ledger.verifyOwner(binding);
       await store.verify(owner, counter);
-      const owners = (await store.owners(owner.address)).map(({ ruleId, verified, role }) => ({
-        ruleId,
-        verified,
-        role,
-      }));
+      const current = await store.owners(owner.address);
+      requireAccount(
+        current.some(
+          (row) =>
+            row.verified &&
+            row.credentialId === owner.credentialId &&
+            row.address === owner.address &&
+            row.ruleId === owner.ruleId &&
+            row.publicKey === owner.publicKey,
+        ),
+        "REVOKED",
+      );
+      const owners = current.map(({ ruleId, verified, role }) => ({ ruleId, verified, role }));
       account = { mode: "passkey", address: owner.address, ruleId: owner.ruleId, owners };
     }
     requireAccount(challenge.expires > now() && actor.expiresAt > now(), "EXPIRED");
