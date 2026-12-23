@@ -1,5 +1,6 @@
 import { hashParts, rawDigest, type Source, sourceTag, TERMS, unsigned } from "@steed/schema";
 import { Address, Asset, hash, Networks, StrKey } from "@stellar/stellar-sdk";
+import { Buffer } from "buffer";
 
 export * from "./wire";
 

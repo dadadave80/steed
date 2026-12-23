@@ -1,5 +1,6 @@
 import { type ProofBundle, rawDigest, sourceTag } from "@steed/schema";
 import { contract, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { Buffer } from "buffer";
 import type { JobSpec } from "./index";
 import { settlementSpec, verifierSpec } from "./spec.generated";
 import { encodeKey, encodeProof, encodeSignals, FIELD, word } from "./wire";
