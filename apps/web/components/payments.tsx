@@ -28,7 +28,7 @@ import { returnedAmount } from "../lib/receipts";
 import { CaseFooter, CaseRecords, Deadline, LoadingCase } from "./cases";
 import { Details, Drawer, feedback, Spinner, Transaction } from "./parts";
 import { PaymentGraph } from "./payment-graph";
-import { useActions, useNow, useRun, useWorkspace } from "./workspace";
+import { type DeskRun, useActions, useNow, useRun, useWorkspace } from "./workspace";
 import "./payments.css";
 
 type Panel = "terms" | "repair" | "agent" | "revoke" | "history" | "preview" | "scope" | null;
@@ -36,6 +36,56 @@ export function Payments({ id }: { id?: string }) {
   if (archiveOnly) return <PaymentArchive />;
   return <LivePayments id={id} />;
 }
+
+export function PaymentFees({
+  state: s,
+  total,
+  expired,
+  settling,
+}: {
+  state?: Pick<DeskState, "fees" | "stage" | "revoked">;
+  total: number;
+  expired: boolean;
+  settling: DeskRun["settling"];
+}) {
+  const claiming = settling === "claim" && s?.stage === "provable";
+  const ready = s?.stage === "provable" && !expired && !settling;
+  const showClaim = claiming || ready;
+  const paid = BigInt(s?.fees.paid ?? 0);
+  const outstanding = BigInt(total) * TERMS.commission - paid;
+  const remaining = BigInt(TERMS.count - total) * TERMS.commission;
+  return (
+    <div className="fee-budget">
+      <h2>{!s ? "Example agent fee" : ready ? "Eligible agent fee" : "Agent fee"}</h2>
+      <div className="fee-amount">
+        {xlm(!s || showClaim ? outstanding : paid)} XLM{" "}
+        <span>{!s ? "earned" : claiming ? "pending" : ready ? "eligible" : "paid"}</span>
+      </div>
+      {s?.stage === "returned" ? (
+        <div className="fee-hold">Fee refund · {xlm(s.fees.refunded)} XLM</div>
+      ) : settling === "refund" && s ? (
+        <div className="fee-hold">{xlm(s.fees.held)} XLM fee refund pending</div>
+      ) : expired && s && !claiming ? (
+        <div className="fee-hold">{xlm(s.fees.held)} XLM fee refund due</div>
+      ) : !s || s.stage === "held" || (showClaim && remaining > 0n) || s.stage === "revoked" ? (
+        <div className="fee-hold">
+          {xlm(!s || showClaim ? remaining : s.fees.held)} XLM {ready ? "would remain" : "held"}
+        </div>
+      ) : showClaim && paid > 0n ? (
+        <p className="muted">{xlm(paid)} XLM already paid</p>
+      ) : s.stage === "paid" ? (
+        <div className="fee-settled">
+          <ShieldCheck size={22} />
+          All stipends paid
+        </div>
+      ) : (
+        <p className="muted">{xlm(s.fees.held)} XLM reserved</p>
+      )}
+      {s?.revoked && <p className="warn">Authority revoked</p>}
+    </div>
+  );
+}
+
 function LivePayments({ id }: { id?: string }) {
   const w = useWorkspace();
   const run = useRun(id);
@@ -60,9 +110,7 @@ function LivePayments({ id }: { id?: string }) {
   const progress = run.data?.progress;
   const settling = pendingLabel(run.data?.settling);
   const total = s ? visibleTransfers(p, progress).size : 3;
-  const outstanding = s ? xlm((BigInt(total) * TERMS.commission - BigInt(s.fees.paid)).toString()) : "3";
   const served = p?.report;
-  const remaining = xlm(BigInt(TERMS.count - total) * TERMS.commission);
   const terminal = !!run.data?.terminal;
   const partial = s?.stage === "held";
   const { workExpired, expired, ready, canRepair } = paymentWindow(s, now);
@@ -197,34 +245,7 @@ function LivePayments({ id }: { id?: string }) {
           feesAtClose={s?.stage === "returned" ? s.fees.paid : undefined}
         />
         <section className="fee-side" id="payment-terms" aria-label="Operator fee and next step">
-          <div className="fee-budget">
-            <h2>{!s ? "Example agent fee" : ready ? "Eligible agent fee" : "Agent fee"}</h2>
-            <div className="fee-amount">
-              {s && !ready ? xlm(s.fees.paid) : outstanding} XLM{" "}
-              <span>{!s ? "earned" : ready ? "eligible" : "paid"}</span>
-            </div>
-            {s?.stage === "returned" ? (
-              <div className="fee-hold">Fee refund · {xlm(s.fees.refunded)} XLM</div>
-            ) : expired && s && run.data?.settling === "claim" ? (
-              <div className="fee-hold">{xlm(s.fees.held)} XLM awaiting settlement</div>
-            ) : expired && s ? (
-              <div className="fee-hold">{xlm(s.fees.held)} XLM fee refund due</div>
-            ) : !s || partial || (ready && total < TERMS.count) || s?.stage === "revoked" ? (
-              <div className="fee-hold">
-                {ready ? remaining : s ? xlm(s.fees.held) : 1} XLM {ready ? "would remain" : "held"}
-              </div>
-            ) : ready && current ? (
-              <p className="muted">{xlm(s.fees.paid)} XLM already paid</p>
-            ) : terminal ? (
-              <div className="fee-settled">
-                <ShieldCheck size={22} />
-                All stipends paid
-              </div>
-            ) : (
-              <p className="muted">{xlm(s.fees.held)} XLM reserved</p>
-            )}
-            {s?.revoked && <p className="warn">Authority revoked</p>}
-          </div>
+          <PaymentFees state={s} total={total} expired={expired} settling={run.data?.settling} />
           <Details
             rows={[
               ["Mandate", "4 transfers"],
