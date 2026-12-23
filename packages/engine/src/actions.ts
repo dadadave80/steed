@@ -26,7 +26,7 @@ import {
   witness,
 } from "./jobs";
 import type { Call, Ledger, LedgerResult } from "./ledger";
-import { priorWork, reportEffect, restorePayments, ticketEffect } from "./recovery";
+import { expiredReport, priorWork, reportEffect, restorePayments, ticketEffect } from "./recovery";
 import { derive } from "./releases";
 import { checkClaim, settle } from "./settle";
 
@@ -253,6 +253,7 @@ export function createEngine(
       throw new ServiceError("EVIDENCE_INCOMPLETE");
     if (now >= a.workEnd && !restore?.live.size) throw new ServiceError("EXPIRED");
     let latest: LedgerResult | undefined;
+    let quarantineReport: ReportExpiry | undefined;
     const input: AgentRun = {
       phase: repair ? "repair" : "finish",
       mandate: p.mandate,
@@ -290,6 +291,18 @@ export function createEngine(
           throw new ServiceError("UNTRUSTED_EVIDENCE");
         if (!restore && clock() >= a.workEnd) throw new ServiceError("EXPIRED");
         const prior = restore?.live.get(reportEffect);
+        if (restore && filingClosed && prior?.phase === "broadcast" && options.payments?.reportExpiry) {
+          if (p.report || p.reportStatus) throw new ServiceError("PENDING_CHAIN");
+          quarantineReport = await expiredReport(
+            options.payments.reportExpiry,
+            restore,
+            ctx.runId,
+            p.rail,
+            a.claimEnd,
+            clock,
+          );
+          return;
+        }
         if (prior?.phase !== "confirmed" && !options.payments) throw new ServiceError("PENDING_CHAIN");
         const r =
           prior?.phase === "confirmed"
@@ -344,6 +357,14 @@ export function createEngine(
       filingClosed,
     );
     if (restore) result.abandonUnsent = restore.unused;
+    if (quarantineReport) {
+      p.reportStatus = "unresolved";
+      result.quarantineReport = quarantineReport;
+      result.events = [
+        ...(result.events ?? []),
+        { type: "report.unresolved", payload: { rail: p.rail } },
+      ];
+    }
     return result;
   };
   return { execute, draft, projectState };

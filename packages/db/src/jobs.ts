@@ -3,6 +3,7 @@ import { scheduleDue } from "./commands.ts";
 import type { Query } from "./connection.ts";
 import { archiveRejectedClose, checkLease, journal } from "./effects.ts";
 import { digest, opaque } from "./private.ts";
+import { quarantineExpiredReport } from "./reports.ts";
 import type { Scope } from "./scope.ts";
 import {
   type Command,
@@ -122,6 +123,16 @@ export function jobMethods(scope: Scope) {
       const revision = lease.revision + 1;
       return scope.write(async (q) => {
         await checkLease(scope, q, lease);
+        if (result.quarantineReport) {
+          if (
+            result.terminal ||
+            result.receipt ||
+            result.abandonUnsent?.length ||
+            result.finishAt !== null
+          )
+            throw new ServiceError("NOT_AUTHORIZED");
+          await quarantineExpiredReport(scope, q, lease, result.quarantineReport, result.closeAt);
+        }
         if (result.abandonUnsent?.length) {
           if (lease.attempt < 2 || lease.revision === 0) throw new ServiceError("NOT_AUTHORIZED");
           for (const name of result.abandonUnsent) {
@@ -136,7 +147,8 @@ export function jobMethods(scope: Scope) {
           }
         }
         const [unresolved] = await q(sql`SELECT name FROM steed_effect WHERE epoch = ${epoch}
-          AND operation_id = ${operationId} AND phase IN ('reserved','prepared','broadcast')`);
+          AND operation_id = ${operationId} AND phase IN ('reserved','prepared','broadcast')
+          AND report_quarantine_box IS NULL`);
         if (unresolved) throw new ServiceError("PENDING_CHAIN");
         const time = now();
         const events = result.events ?? [];

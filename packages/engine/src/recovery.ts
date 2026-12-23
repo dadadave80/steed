@@ -1,7 +1,14 @@
-import { type EffectJournal, type EffectProgress, type ExecutionContext, ServiceError } from "@steed/db";
+import {
+  type EffectJournal,
+  type EffectProgress,
+  type ExecutionContext,
+  type ReportExpiry,
+  reportWindowElapsed,
+  ServiceError,
+} from "@steed/db";
 import { reconcile } from "@steed/payment-agent/assessment";
-import type { AgentRun } from "./actions";
-import type { Step } from "./desk";
+import type { AgentRun, Disbursements } from "./actions";
+import type { Rail, Step } from "./desk";
 
 /** Reopening a lease grants authority to reconcile a sent effect, never to submit a replacement. */
 export async function priorWork(ctx: ExecutionContext) {
@@ -42,6 +49,41 @@ export type PriorWork = NonNullable<Awaited<ReturnType<typeof priorWork>>>;
 
 export const ticketEffect = (id: string, index: number) => `core.${id}.pay_once.${index}`;
 export const reportEffect = "report.v1";
+
+/** Give the paid-service adapter a read of this one historical credential, never signing,
+ * settlement or a grant to reserve a second effect. Bind its response to the same attempt. */
+export async function expiredReport(
+  check: NonNullable<Disbursements["reportExpiry"]>,
+  work: PriorWork,
+  caseId: string,
+  rail: Rail,
+  deadline: number,
+  clock: () => number,
+): Promise<ReportExpiry> {
+  let original: { reference: string; validUntil: number } | undefined;
+  const observed = await check({
+    caseId,
+    rail,
+    effects: {
+      async reserve(effect) {
+        if (effect.name !== reportEffect) throw new ServiceError("NOT_AUTHORIZED");
+        const state = await work.effects.reserve(effect);
+        if (state.phase !== "broadcast" || !state.attempt) throw new ServiceError("PENDING_CHAIN");
+        const { reference, validUntil } = state.attempt;
+        original = { reference, validUntil };
+        return state;
+      },
+    },
+  });
+  if (
+    !original ||
+    original.reference !== observed.reference ||
+    original.validUntil !== observed.validUntil ||
+    !reportWindowElapsed(observed, deadline, clock())
+  )
+    throw new ServiceError("PENDING_CHAIN");
+  return observed;
+}
 
 /** Rebuild private evidence from the contiguous, verified prefix. No planner or new service charge. */
 export async function restorePayments(

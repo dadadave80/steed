@@ -490,3 +490,222 @@ scenario(
     expect(await journal.beginBroadcast(intent)).toBeTrue();
   },
 );
+
+const report = { name: "report.v1", fingerprint: "fixed-report", source: "service-buyer" };
+const reportReference = `report:${"c".repeat(64)}`;
+
+async function pendingReport(
+  db: Store,
+  options: {
+    kind?: "mission" | "payments";
+    name?: string;
+    action?: "finish" | "close";
+    prepared?: boolean;
+  } = {},
+) {
+  const { actor } = await db.createSession();
+  const { runId, operationId } = await db.enqueue(actor, {
+    ...start,
+    input: { kind: options.kind ?? "payments" },
+  });
+  const initial = await lease(db, operationId);
+  const closeAt = db.now() + 60;
+  await db.complete(initial.lease, { state: { records: 0 }, closeAt });
+  const op = await db.enqueue(actor, {
+    kind: options.action ?? "finish",
+    runId,
+    key: "start-report",
+    input: {},
+  });
+  const job = await lease(db, op.operationId);
+  const effects = job.context.effects;
+  const effect = { ...report, name: options.name ?? report.name };
+  const signed = { reference: reportReference, validUntil: closeAt, material: privateNote };
+  await effects.reserve(effect);
+  await effects.prepare(effect, signed);
+  if (!options.prepared) expect(await effects.beginBroadcast(effect)).toBeTrue();
+  const observation = {
+    reference: reportReference,
+    validUntil: closeAt,
+    signatureExpirationLedger: 640,
+    observedLedger: 641,
+    observedAt: closeAt + 1,
+  };
+  const completion = {
+    state: { records: 3 },
+    closeAt,
+    finishAt: null,
+    quarantineReport: observation,
+  };
+  return { actor, runId, job, effect, signed, completion };
+}
+
+scenario(
+  "T19 / T20 · a late report never releases a pending principal or settlement lock",
+  async (db, advance) => {
+    const { actor, job, runId, completion, effect, signed } = await pendingReport(db);
+    const { operationId } = job.lease;
+    await code(db.complete(job.lease, completion), "NOT_AUTHORIZED");
+    const principal = {
+      name: `core.${"a".repeat(64)}.pay_once.2`,
+      source: "recipient-signer",
+      fingerprint: "third",
+    };
+    const settlement = {
+      name: `core.${"a".repeat(64)}.claim`,
+      source: "settlement-signer",
+      fingerprint: "first",
+    };
+    for (const protectedEffect of [principal, settlement]) {
+      await job.context.effects.reserve(protectedEffect);
+      await job.context.effects.prepare(protectedEffect, { ...attempt, reference: crypto.randomUUID() });
+      await job.context.effects.beginBroadcast(protectedEffect);
+    }
+    advance(60);
+    const work = await lease(db, operationId);
+    await code(db.complete(job.lease, completion), "STALE_REVISION");
+    await code(db.complete(work.lease, completion), "PENDING_CHAIN");
+    advance(1);
+    const other = await db.enqueue(actor, {
+      ...start,
+      key: "another-case",
+      input: { kind: "payments" },
+    });
+    const next = await lease(db, other.operationId);
+    const buyer = next.context.effects;
+    for (const locked of [principal, settlement, effect])
+      await code(buyer.reserve(locked), "OPERATION_PENDING");
+    for (const protectedEffect of [principal, settlement]) {
+      // A failed commit must roll back the quarantine as well, including the source lane.
+      await code(db.complete(work.lease, completion), "PENDING_CHAIN");
+      expect(await db.quarantinedReport(runId)).toBeNull();
+      await code(buyer.reserve(effect), "OPERATION_PENDING");
+      await work.context.effects.settle(protectedEffect, "confirmed", { hash: "fixed" });
+    }
+    for (const invalid of [
+      { reference: `report:${"d".repeat(64)}` },
+      { observedAt: db.now() - 1 },
+      { observedAt: db.now() + 1 },
+      { observedLedger: 640 },
+      { observedLedger: 0x1_0000_0000 },
+      { signatureExpirationLedger: 0 },
+      { validUntil: db.now() - 2 },
+    ]) {
+      await code(
+        db.complete(work.lease, {
+          ...completion,
+          quarantineReport: { ...completion.quarantineReport, ...invalid },
+        }),
+        "PENDING_CHAIN",
+      );
+    }
+    await code(db.complete(work.lease, { ...completion, closeAt: db.now() - 2 }), "PENDING_CHAIN");
+    await code(db.complete(work.lease, { ...completion, terminal: true }), "NOT_AUTHORIZED");
+    expect((await work.context.effects.reserve(effect)).attempt).toEqual(signed);
+    await db.complete(work.lease, completion);
+    const observed = await db.quarantinedReport(runId);
+    expect(observed).toEqual({ ...completion.quarantineReport, operationId, quarantinedAt: db.now() });
+    expect(JSON.stringify(observed)).not.toContain(privateNote);
+    // The old effect remains unavailable from a later operation on the same run.
+    const close = await lease(db);
+    expect(close.context.kind).toBe("close");
+    await code(close.context.effects.reserve(effect), "PENDING_CHAIN");
+    await code(close.context.effects.beginBroadcast(effect), "PENDING_CHAIN");
+    await db.complete(close.lease, { state: { closed: true }, terminal: true });
+    // A fresh case can use this buyer with a distinct credential. The old auth ID stays unique.
+    expect((await buyer.reserve(effect)).phase).toBe("reserved");
+    await code(buyer.prepare(effect, { ...signed, validUntil: db.now() + 60 }), "ALREADY_APPLIED");
+    await buyer.prepare(effect, {
+      ...signed,
+      reference: `report:${"e".repeat(64)}`,
+      validUntil: db.now() + 60,
+    });
+    expect(await buyer.beginBroadcast(effect)).toBeTrue();
+    expect(await buyer.beginBroadcast(effect)).toBeFalse();
+    await buyer.settle(effect, "confirmed", { hash: "independent" });
+    await db.complete(next.lease, { state: {}, terminal: true });
+    advance(86401);
+    expect(await db.purge()).toBe(2);
+    expect(await db.quarantinedReport(runId)).toEqual(observed);
+  },
+  { network: "testnet" },
+);
+
+for (const [reason, options] of [
+  ["mission", { kind: "mission" }],
+  ["other service", { name: "report.v2" }],
+  ["non-report transfer", { name: `core.${"a".repeat(64)}.pay_once.1` }],
+  ["close operation", { action: "close" }],
+  ["never broadcast", { prepared: true }],
+] as const) {
+  scenario(
+    `T19 · quarantine rejects ${reason}`,
+    async (db, advance) => {
+      const { runId, job, completion, effect, signed } = await pendingReport(db, options);
+      advance(61);
+      const resumed = await lease(db, job.lease.operationId);
+      await code(db.complete(resumed.lease, completion), "PENDING_CHAIN");
+      expect(await db.quarantinedReport(runId)).toBeNull();
+      expect((await resumed.context.effects.reserve(effect)).attempt).toEqual(signed);
+    },
+    { network: "testnet" },
+  );
+}
+
+test("T20 · quarantine keeps the original encrypted broadcast across reopen and private-data expiry", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "steed-unknown-charge-"));
+  const sqlitePath = join(dir, "recovery.sqlite");
+  let now = 1_800_000_000;
+  const options: StoreOptions = {
+    sqlitePath,
+    clock: () => now,
+    network: "testnet",
+    epoch: crypto.randomUUID(),
+    encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+  };
+  const inspect = () => {
+    const file = new Database(sqlitePath, { readonly: true });
+    try {
+      return file
+        .query(
+          "SELECT phase, reference, attempt_box, result_box, report_quarantine_box FROM steed_effect WHERE name = 'report.v1'",
+        )
+        .get() as {
+        phase: string;
+        reference: string;
+        attempt_box: string;
+        result_box: string | null;
+        report_quarantine_box: string | null;
+      };
+    } finally {
+      file.close();
+    }
+  };
+  let db = await openStore(options);
+  try {
+    const { runId, job, completion } = await pendingReport(db);
+    const original = inspect();
+    expect(original.phase).toBe("broadcast");
+    expect(original.attempt_box).not.toContain(privateNote);
+    expect(original.report_quarantine_box).toBeNull();
+    await db.close();
+    now += 61;
+    db = await openStore(options);
+    const work = await lease(db, job.lease.operationId);
+    await db.complete(work.lease, completion);
+    const close = await lease(db);
+    await db.complete(close.lease, { state: { closed: true }, terminal: true });
+    now += 86401;
+    expect(await db.purge()).toBe(1);
+    await db.close();
+    db = await openStore(options);
+    expect((await db.quarantinedReport(runId))?.reference).toEqual(reportReference);
+    const saved = inspect();
+    expect(saved).toMatchObject({ ...original, report_quarantine_box: expect.any(String) });
+    expect(saved.result_box).toBeNull();
+    expect(saved.report_quarantine_box).not.toContain(reportReference);
+  } finally {
+    await db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

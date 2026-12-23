@@ -20,6 +20,7 @@ type EffectRow = {
   phase: EffectState["phase"];
   attempt_box: string | null;
   result_box: string | null;
+  report_quarantine_box: string | null;
 };
 
 export function journal(scope: Scope, lease: Lease): EffectJournal {
@@ -33,12 +34,13 @@ export function journal(scope: Scope, lease: Lease): EffectJournal {
       throw new ServiceError("BAD_REQUEST");
     }
     const [row] =
-      await q<EffectRow>(sql`SELECT operation_id, fingerprint, source, phase, attempt_box, result_box
+      await q<EffectRow>(sql`SELECT operation_id, fingerprint, source, phase, attempt_box, result_box, report_quarantine_box
       FROM steed_effect WHERE epoch = ${epoch} AND run_id = ${runId} AND name = ${effect.name}`);
     if (!row) return null;
     if (row.fingerprint !== digest(effect.fingerprint) || row.source !== digest(effect.source)) {
       throw new ServiceError("IDEMPOTENCY_CONFLICT");
     }
+    if (row.report_quarantine_box !== null) throw new ServiceError("PENDING_CHAIN");
     if (row.operation_id !== operationId && row.phase !== "confirmed" && row.phase !== "rejected") {
       throw new ServiceError("OPERATION_PENDING");
     }
@@ -70,7 +72,8 @@ export function journal(scope: Scope, lease: Lease): EffectJournal {
         if (existing) return existing;
         const source = digest(effect.source);
         const [busy] = await q(sql`SELECT operation_id FROM steed_effect
-          WHERE epoch = ${epoch} AND source = ${source} AND phase IN ('reserved','prepared','broadcast')`);
+          WHERE epoch = ${epoch} AND source = ${source} AND phase IN ('reserved','prepared','broadcast')
+          AND report_quarantine_box IS NULL`);
         if (busy) throw new ServiceError("OPERATION_PENDING");
         await q(sql`INSERT INTO steed_effect
           (epoch, run_id, name, fingerprint, source, operation_id, phase, updated_at)
