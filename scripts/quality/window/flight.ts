@@ -34,8 +34,7 @@ export async function flightCase(store: Store, release: TestnetRelease, flags: F
   const races = store.cas<boolean>("window.races");
   const { agreement: a, mission: m } = await read();
   check(
-    m &&
-      m.deviation &&
+    m?.deviation &&
       a.workEnd - a.openedAt === flightWindows.work &&
       a.claimEnd - a.workEnd === flightWindows.filing,
     "Window mismatch",

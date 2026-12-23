@@ -75,6 +75,18 @@ try {
     for (const older of history)
       examples.set(`/examples/${name}?revision=${older.revision}`, older.publicId);
   }
+  const comparisons: [string[], string][] = [
+    [["/examples/clean", "/examples/delivery?revision=1"], "Two deliveries, one bonus"],
+    [["/examples/delivery?revision=1", "/examples/delivery"], "The route bonus returned"],
+    [["/examples/payments?revision=1", "/examples/payments"], "One more match"],
+    [["/examples/delivery", "/examples/payments"], "One settlement contract"],
+  ];
+  const pairs = new Map<string, string>(
+    comparisons.map(
+      ([paths, title]) =>
+        [`/receipts/compare?ids=${paths.map((k) => examples.get(k)!).join(",")}`, title] as const,
+    ),
+  );
   const pages = [
     "/",
     "/app",
@@ -83,9 +95,9 @@ try {
     "/verify",
     "/receipts",
     "/examples",
-    ...(archive
-      ? [`/receipts/compare?ids=${Array.from(examples.values()).slice(0, 2).join(",")}`]
-      : ["/r/sample"]),
+    "/receipts/compare",
+    ...pairs.keys(),
+    ...(!archive ? ["/r/sample"] : []),
     "/docs",
     ...examples.keys(),
   ];
@@ -106,6 +118,16 @@ try {
       for (const route of examples.keys()) assert(page.includes(`href="${route}"`), route);
       const deployment = await Bun.file(join(app, "lib/samples/deployment.json")).json();
       assert(page.includes(deployment.core), "Missing Testnet example pin");
+    }
+    if (path === "/receipts/compare") {
+      for (const url of pairs.keys())
+        assert(page.includes(`href="${url}"`), "Missing comparison " + url);
+      assert(page.includes("First receipt") && page.includes("Second receipt"));
+    }
+    const title = pairs.get(path);
+    if (title) {
+      assert(page.includes(`<h1>${title}</h1>`), "Incorrect receipt comparison for " + path);
+      assert(!response.headers.has("set-cookie"));
     }
     const id = examples.get(path);
     if (id) assert(page.includes(id), path);

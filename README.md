@@ -97,14 +97,15 @@ The browser uses a [worker](packages/prover-worker) and [Groth16 circuits](circu
 
 ## Reproduce the checks
 
-| Command                                                           | Scope                                                                                                                         |
-| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `bun run typecheck` · `bun run lint` · `bun test`                 | TypeScript, Biome and workspace tests                                                                                         |
-| `bun run contracts:test`                                          | Rust unit tests and compiled Wasm against proof vectors                                                                       |
-| `bun run test:host` · `bun run test:journeys`                     | Local host, concurrent sessions, recovery, privacy and accounting                                                             |
-| `bun --no-env-file scripts/quality/demo.ts`                       | Production build and both guest paths in a fresh checkout after `test:host`                                                   |
-| `bun run test:postgres`                                           | Disposable PostgreSQL integration checks with local PostgreSQL 18 tools                                                       |
-| `bun packages/prover-worker/scripts/browser.ts --bench --vectors` | Run `bun run proofs:build` first. Open the [browser benchmark](circuits/README.md#run-the-frozen-release) at the printed URL. |
+| Command                                                             | Scope                                                                                                                         |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `bun run typecheck` · `bun run lint` · `bun test`                   | TypeScript, Biome and workspace tests                                                                                         |
+| `bun run contracts:test`                                            | Rust unit tests and compiled Wasm against proof vectors                                                                       |
+| [`bun run test:browser --check`](scripts/quality/browser/README.md) | Check browser-test setup without launching a browser. The full journeys require the compiled local app and browser binaries.  |
+| `bun run test:host` · `bun run test:journeys`                       | Local host, concurrent sessions, recovery, privacy and accounting                                                             |
+| `bun --no-env-file scripts/quality/demo.ts`                         | Production build and both guest paths in a fresh checkout after `test:host`                                                   |
+| `bun run test:postgres`                                             | Disposable PostgreSQL integration checks with local PostgreSQL 18 tools                                                       |
+| `bun packages/prover-worker/scripts/browser.ts --bench --vectors`   | Run `bun run proofs:build` first. Open the [browser benchmark](circuits/README.md#run-the-frozen-release) at the printed URL. |
 
 The [flight deadline checks](scripts/quality/window/README.md#file-a-delayed-handoff-or-leave-it-missing) allow 50 seconds for work and another 90 for filing. When the dock record never arrived, the [entire 100 XLM returned](https://stellar.expert/explorer/testnet/tx/b085071bc47e8faafe0ffd95d87ddf84b83c6f98818824c986ab5855431dc0df). In a second flight, the handoff occurred at 18 seconds. The sponsor [revoked future authority](https://stellar.expert/explorer/testnet/tx/c58739a4d8eb752441473e863fe7791164a8f482938fa5f2e63968888ff66f37) at 25 seconds. The [original handoff was filed](https://stellar.expert/explorer/testnet/tx/42484f79b1e09fe63523d594bf644a9ac9d27eda84571c3404b757d7cd3f49fd) at 60 seconds, earning the operator [75 XLM](https://stellar.expert/explorer/testnet/tx/fde721fe0bc2cec93b5a04d3b9bf4e6d5e6d303c221151a7e1b3702547907c9e). The route bonus of [25 XLM returned](https://stellar.expert/explorer/testnet/tx/ba2eaebb0e3236ce4472b48f676645c0245bc03ab962335073479c28fdaca293) after the filing window closed. Both checks use synthetic evidence and valueless Testnet funds.
 

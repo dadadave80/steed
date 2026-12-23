@@ -35,7 +35,7 @@
 .receipt-options .inline-link {
   font-size: 1rem;
 }
-.picker-cases > a:not(.inline-link) {
+.example-pair {
   display: flex;
   gap: 16px;
   align-items: center;
@@ -44,12 +44,12 @@
   padding: 16px 0;
   line-height: 1.38;
 }
-.picker-cases > a:not(.inline-link) span span {
+.example-pair-detail {
   display: block;
   margin-top: 3px;
   font-size: 0.94rem;
 }
-.picker-cases > a:hover strong {
+.example-pair:hover .example-pair-title {
   text-decoration: underline;
   text-underline-offset: 0.19em;
 }

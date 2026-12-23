@@ -39,7 +39,7 @@ export async function checkFlightControl(
   const { deployment: pin, authorities } = ledger;
   const { agreement: a, mission: m } = s;
   check(
-    m && m.deviation && a.network === "testnet" && a.core === pin.core && a.epoch === pin.epoch,
+    m?.deviation && a.network === "testnet" && a.core === pin.core && a.epoch === pin.epoch,
     "Expected the synthetic Testnet flight",
   );
   const source = await server.getAccount(pin.worker);

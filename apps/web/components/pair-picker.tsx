@@ -64,10 +64,7 @@ export function PairPicker({
     <div className="paper verification">
       <div className="intro-copy">
         <h1>Compare receipts</h1>
-        <p>
-          See what changed between two settlements. Check the evidence, fees and transactions side by
-          side.
-        </p>
+        <p>Check the evidence, fees and transactions side by side.</p>
       </div>
       <div className="receipt-body">
         <form onSubmit={submit}>
@@ -116,10 +113,15 @@ export function PairPicker({
         <section className="picker-cases">
           <h2>Testnet examples</h2>
           {cases.map(({ label, detail, ids }) => (
-            <Link key={label} href={"/receipts/compare?ids=" + ids.join(",")} prefetch={false}>
+            <Link
+              className="example-pair"
+              key={label}
+              href={"/receipts/compare?ids=" + ids.join(",")}
+              prefetch={false}
+            >
               <span>
-                <strong>{label}</strong>
-                <span className="muted">{detail}</span>
+                <strong className="example-pair-title">{label}</strong>
+                <span className="example-pair-detail muted">{detail}</span>
               </span>
               <ArrowUpRight size={20} />
             </Link>
