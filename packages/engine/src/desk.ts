@@ -1,3 +1,4 @@
+import type { FundingRoute } from "@steed/db";
 import type { ProofRequest } from "@steed/prover";
 import type { Agreement, Balances, Confirmation, EvidenceRef, Mandate, Receipt } from "@steed/schema";
 
@@ -100,6 +101,8 @@ export type Draft = {
 };
 export type NetworkStatus = {
   network: "local" | "testnet";
+  /** Configured Testnet admission only. Null denotes direct sponsorship. */
+  fundingRoute?: FundingRoute | null;
   epoch: string;
   paused: boolean;
   core: string;
