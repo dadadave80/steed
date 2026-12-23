@@ -86,7 +86,11 @@ export function ImportedReceipt({
           <p className="verify-pin" role="status" aria-atomic="true">
             {distinct ? labels[selected] : "Trusted release"} · <code>{pin.epoch}</code>
             {!trusted(archive.receipt, pin) && (
-              <strong>This receipt does not match the selected release.</strong>
+              <strong>
+                {distinct
+                  ? "This receipt does not match the selected release. Choose the issuing release if listed."
+                  : "This receipt does not match the release on this site."}
+              </strong>
             )}
           </p>
         )}
