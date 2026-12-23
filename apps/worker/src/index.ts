@@ -41,6 +41,7 @@ export function createWorker<State = unknown, Bundle = unknown>({
       Math.max(250, Math.floor((store.leaseSeconds * 1000) / 3)),
     );
     try {
+      if (job.rejectedClaim) throw new ServiceError("PROCESSING_FAILED");
       const output = await execute(context);
       if (!expired) await store.complete(lease, output);
     } catch (error) {

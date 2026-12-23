@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { readStart, scheduleDue } from "./commands.ts";
 import type { Query } from "./connection.ts";
-import { archiveRejectedClose, checkLease, journal } from "./effects.ts";
+import { archiveRejectedClose, checkLease, journal, rejectedExpiredClaim } from "./effects.ts";
 import { opaque } from "./private.ts";
 import { publishReceipt } from "./receipts.ts";
 import { quarantineExpiredReport } from "./reports.ts";
@@ -61,7 +61,7 @@ export function jobMethods(scope: Scope) {
     /** Lease a command. The owner token changes on every delivery, including crash recovery. */
     take<State = unknown>(
       operationId?: string,
-    ): Promise<{ lease: Lease; context: ExecutionContext<State> } | null> {
+    ): Promise<{ lease: Lease; context: ExecutionContext<State>; rejectedClaim?: true } | null> {
       return scope.write(async (q) => {
         const time = now();
         if (!operationId) await scheduleDue(scope, q, time);
@@ -103,6 +103,7 @@ export function jobMethods(scope: Scope) {
           job.kind === "start" && scope.network === "testnet"
             ? { kind: job.kind, ...readStart(scope, job.id, job.input_box) }
             : ({ kind: job.kind, input: vault.open("input", job.id, job.input_box) } as ExecutionInput);
+        const prior = command.kind === "claims" ? command.input.revision : undefined;
         const context: ExecutionContext<State> = {
           ...command,
           runId: job.run_id,
@@ -113,8 +114,11 @@ export function jobMethods(scope: Scope) {
           current: job.state_box ? vault.open<State>("run", job.run_id, job.state_box) : null,
           now: time,
           resuming: job.attempts > 0,
-          effects: journal(scope, lease),
+          effects: journal(scope, lease, prior),
         };
+        if (prior !== undefined && (await rejectedExpiredClaim(scope, q, lease, prior))) {
+          return { lease, context, rejectedClaim: true as const };
+        }
         return { lease, context };
       });
     },
