@@ -49,6 +49,15 @@ describe("pinned read-only Testnet RPC", () => {
     });
   });
 
+  test("normalizes decimal close times returned by public Testnet RPC but rejects ambiguous strings", () => {
+    const f = fixture();
+    const withTime = (value: unknown) =>
+      invocationEffects({ ...f.transaction, createdAt: value as number }, pin, f.action);
+    expect(withTime("300").closedAt).toBe(300);
+    for (const invalid of ["0", "03", "300.0", "300s", "3e2", " 300", 0, 3.5, -5, "9007199254740992"])
+      expect(() => withTime(invalid)).toThrow(LedgerError);
+  });
+
   test("pins the outer hash and the fee bump's success to the actual inner transaction", async () => {
     const f = fixture({ feeBump: true });
     expect(settlementEvent(f.transaction, pin, f.action, f.row)).toEqual(f.confirmed);

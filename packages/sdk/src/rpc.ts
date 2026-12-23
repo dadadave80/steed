@@ -17,6 +17,7 @@ import { checkedSnapshot, dataKey, decode, jobKey, planFor, releaseKeys, rowKey 
 export {
   type InvocationEffects,
   invocationEffects,
+  ledgerTimestamp,
   type SettlementAction,
   settlementEvent,
   transferEffect,

@@ -86,6 +86,13 @@ function successfulResult(tx: rpc.Api.GetSuccessfulTransactionResponse, action: 
   return invocation.success;
 }
 
+/** Public RPC serializes some 64-bit timestamps as strings despite SDK 17's numeric declaration. */
+export function ledgerTimestamp(value: unknown): number {
+  const n = typeof value === "string" && /^[1-9][0-9]{0,15}$/.test(value) ? Number(value) : value;
+  requireMatch(typeof n === "number" && Number.isSafeInteger(n) && n > 0);
+  return n;
+}
+
 /** Read committed operation metadata only. Diagnostic events can include failed calls. */
 export function invocationEffects(
   tx: rpc.Api.GetTransactionResponse,
@@ -98,9 +105,7 @@ export function invocationEffects(
     tx.status === rpc.Api.GetTransactionStatus.SUCCESS &&
       Number.isSafeInteger(tx.ledger) &&
       tx.ledger > 0 &&
-      tx.ledger <= tx.latestLedger &&
-      Number.isSafeInteger(tx.createdAt) &&
-      tx.createdAt > 0,
+      tx.ledger <= tx.latestLedger,
   );
   const success = successfulResult(tx, action, release.core);
   const meta = tx.resultMetaXdr;
@@ -122,7 +127,7 @@ export function invocationEffects(
   return {
     hash: tx.txHash,
     ledger: tx.ledger,
-    closedAt: tx.createdAt,
+    closedAt: ledgerTimestamp(tx.createdAt),
     events,
     returnValue,
     changes: meta.value.operations[0]!.changes,
