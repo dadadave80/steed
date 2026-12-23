@@ -196,6 +196,41 @@ export default function Guide() {
                 </dd>
               </div>
             </dl>
+            <h3>What can change after funding?</h3>
+            <p>
+              A sponsor can adopt a new rule for future agreements. In a separate Testnet run, Steed
+              raised the minimum filing window for payments from 10 to 60 seconds. Two separately
+              configured keys proposed and activated the change, 80 seconds apart. The existing payment
+              agreement kept its original deadlines, verifier and fee terms.
+            </p>
+            <ol>
+              <li>
+                <Transaction
+                  hash="8e5830d6cb59f23e901d6706029f1b486b8028a86aa415fb895b2a06f5ad4843"
+                  label="First claim"
+                />{" "}
+                paid 3 XLM for three transfers.
+              </li>
+              <li>
+                <Transaction
+                  hash="54704a7ea56d8be452a7ea4e681fdd0ee0008fcd6d266554079b6e5b76855a24"
+                  label="Policy change"
+                />{" "}
+                updated the code that checks new sponsorship requests.
+              </li>
+              <li>
+                <Transaction
+                  hash="3ba22d14e0b20b2d13f21fdfc8640c2215f99802c0724e32e7cc92f7d0b12d79"
+                  label="Second claim"
+                />{" "}
+                earned the remaining 1 XLM after the fourth transfer.
+              </li>
+            </ol>
+            <p className="fine">
+              The optional gateway controls a sponsor’s funding decisions. The settlement contract holds
+              the funds. Neither settlement nor the proof verifiers has an upgrade function. Other
+              sponsors can still fund the contract directly.
+            </p>
           </section>
           <section id="payments">
             <h2>Payment evidence</h2>

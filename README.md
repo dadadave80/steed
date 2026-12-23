@@ -68,12 +68,18 @@ bun run testnet:provision check
 bun run testnet:demo --confirm-testnet-writes
 ```
 
-Open [localhost:4320](http://localhost:4320) and use sponsored guest access. For an interrupted setup, reuse the same private directory and verify its state. Set `STEED_TESTNET_DIR` to select another private directory outside Git. Keep the journal, server environment and databases private. Only distribute the public deployment manifest, its digest and approved public receipts.
+Open [localhost:4320](http://localhost:4320) and use sponsored guest access. For an interrupted setup, reuse the same private directory and verify its state. Set `STEED_TESTNET_DIR` to select another private directory outside Git. Keep the journal, server environment and databases private. Only distribute approved public receipts, the public deployment manifest and digest, and the optional public funding manifest.
 
 - **Accounts.** Smart Account Kit supports passkeys and a separately enrolled backup. Either owner can control the account. Test recovery and revoke a lost key while you still have a working owner. A passkey belongs to its relying party. External-wallet actions need a compatible wallet on Testnet.
 - **Planner.** The agent can choose allowed tools. A separate executor validates the mandate, destination, amount, budget and expiry before signing. The interface identifies deterministic fallback. For an optional local model use `STEED_OLLAMA_MODEL` with an installed model, or run `bun run planner:build` on supported Apple hardware and set `STEED_APPLE_PLANNER=1` for the Testnet launch. Choose one.
 - **Machine payments.** x402 and MPP Charge share Stellar SDK 17.5.0. A paid reconciliation report costs up to 0.01 Testnet XLM, separate from principal, earned fees and network charges. The local rehearsal previews it for free. Bun can report a blocked upstream MPP prepare script. Keep it blocked. The [workspace build](packages/paid-service/scripts/build-mpp.ts) checks the pinned source and compiles the required exports.
 - **Alternate payment evidence.** The [observer example](examples/observer-run/README.md) uses ordinary Stellar payments with an independently signed observation. The agreement fixes its evidence source when funded. This example is available through the SDK and has a different trust assumption from contract-recorded transfers. Its optional mixed run adds an unrelated provider transfer so you can check that it earns no fee.
+
+### What can change after funding?
+
+A sponsor can use the [funding gateway](packages/provision/README.md) to change the admission rule for future agreements. The rule has no custody. Settlement and proof verification stay fixed for funded agreements. Direct sponsorship remains available.
+
+In one Testnet run, the [first claim](https://stellar.expert/explorer/testnet/tx/8e5830d6cb59f23e901d6706029f1b486b8028a86aa415fb895b2a06f5ad4843) paid 3 XLM. Two separate Testnet keys [proposed](https://stellar.expert/explorer/testnet/tx/2ace0baa2f5cd7bc53b1cec59b3a1f0c98507132028e55eacc7e97eb777501af) and [activated](https://stellar.expert/explorer/testnet/tx/54704a7ea56d8be452a7ea4e681fdd0ee0008fcd6d266554079b6e5b76855a24) a stricter minimum filing period for new payments. The original agreement [paid its final 1 XLM](https://stellar.expert/explorer/testnet/tx/3ba22d14e0b20b2d13f21fdfc8640c2215f99802c0724e32e7cc92f7d0b12d79) after the fourth transfer, under its original terms.
 
 ## How the decision works
 
