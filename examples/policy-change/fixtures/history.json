@@ -1,0 +1,31 @@
+{
+  "policy": "CCSH4L5UIWZRSGM5ZFW6JLY7GWHJDTIV3ZXKPBUL6KHJQ5ZVQA3U7LOU",
+  "changes": [
+    {
+      "hash": "5a3729b8267d609a0c0afb30d035622d0d0ccb6d4fa3f6d8f47a1e4c851a76eb",
+      "intent": "propose-v2-1",
+      "ledger": 6399039,
+      "at": 1798018853
+    },
+    {
+      "hash": "01a5b32e21967481a0bd3bc1f087e099a91c173eff6bce47d46147364cfbb769",
+      "intent": "cancel-v2-1",
+      "ledger": 6399045,
+      "at": 1798018883
+    },
+    {
+      "hash": "2ace0baa2f5cd7bc53b1cec59b3a1f0c98507132028e55eacc7e97eb777501af",
+      "intent": "propose-v2-2",
+      "ledger": 6399048,
+      "at": 1798018898
+    },
+    {
+      "ledger": 6399064,
+      "at": 1798018978,
+      "hash": "54704a7ea56d8be452a7ea4e681fdd0ee0008fcd6d266554079b6e5b76855a24",
+      "intent": "execute-v2-2"
+    }
+  ],
+  "payment": "e6dff9e29fe24804d082c111078f6eadfcfdbaa8aa1ac7bc3a6f55b40efcef59",
+  "mission": "b54eeb90f5567c29ca2ae1577fcd76632f6349c072e620bd5e3f234f8ec416db"
+}
