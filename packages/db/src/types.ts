@@ -24,6 +24,9 @@ export interface FundingApproval extends OwnerAuthorization {
   owner: string;
 }
 
+/** Sponsor-selected admission policy, independent of the client mandate and idempotency key. */
+export type FundingRoute = Readonly<{ address: string; wasmHash: string; policyHash: string }>;
+
 export interface StartInput {
   kind: RunKind;
   deviation?: boolean;
@@ -181,6 +184,8 @@ export interface EffectJournal {
 
 export type ExecutionContext<State = unknown> = ExecutionInput & {
   runId: string;
+  /** Trusted Testnet start metadata. Null means direct funding, including legacy queued starts. */
+  fundingRoute?: FundingRoute | null;
   workspaceId: string;
   principalId: string | null;
   operationId: string;

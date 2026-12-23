@@ -8,11 +8,13 @@ import {
   type Command,
   type ErrorCode,
   type ExecutionInput,
+  type FundingRoute,
   isRequestKey,
   type JobStatus,
   type Operation,
   type RunKind,
   ServiceError,
+  type StartInput,
 } from "./types.ts";
 
 type OperationRow = {
@@ -52,20 +54,41 @@ interface Intent {
   runId: string;
   kind: Command;
   input: object;
+  fundingRoute?: FundingRoute;
   commandKey: string;
   requestDigest: string;
   revision: number;
+}
+
+// Legacy/direct commands are plain base64. A distinct authenticated purpose keeps an older
+// worker from interpreting a pinned command as a direct start, even if its prefix is lost.
+const gatewayPrefix = "gateway.v1:";
+const gatewayPurpose = "input.gateway.v1";
+
+export function readStart(scope: Scope, id: string, box: string) {
+  if (!box.startsWith(gatewayPrefix)) {
+    return { input: scope.vault.open<StartInput>("input", id, box), fundingRoute: null };
+  }
+  return scope.vault.open<{ input: StartInput; fundingRoute: FundingRoute }>(
+    gatewayPurpose,
+    id,
+    box.slice(gatewayPrefix.length),
+  );
 }
 
 async function record(scope: Scope, q: Query, intent: Intent): Promise<Operation> {
   const { epoch, vault } = scope;
   const time = scope.now();
   const id = crypto.randomUUID();
+  const inputBox = intent.fundingRoute
+    ? gatewayPrefix +
+      vault.seal(gatewayPurpose, id, { input: intent.input, fundingRoute: intent.fundingRoute })
+    : vault.seal("input", id, intent.input);
   await q(sql`INSERT INTO steed_operation
     (epoch, id, run_id, workspace_id, principal, kind, command_key, request_digest, input_box,
       revision, status, created_at, updated_at)
     VALUES (${epoch}, ${id}, ${intent.runId}, ${intent.workspaceId}, ${intent.principalId},
-      ${intent.kind}, ${intent.commandKey}, ${intent.requestDigest}, ${vault.seal("input", id, intent.input)},
+      ${intent.kind}, ${intent.commandKey}, ${intent.requestDigest}, ${inputBox},
       ${intent.revision}, 'queued', ${time}, ${time})`);
   await q(sql`INSERT INTO steed_outbox(epoch, operation_id, due_at) VALUES (${epoch}, ${id}, ${time})`);
   return { operationId: id, runId: intent.runId, status: "queued", revision: intent.revision };
@@ -123,8 +146,14 @@ export async function scheduleDue(scope: Scope, q: Query, time: number, runId?: 
 export function commandMethods(scope: Scope) {
   const { epoch, db, now, limits } = scope;
   return {
-    enqueue(actor: Actor, command: Enqueue): Promise<Operation> {
+    enqueue(actor: Actor, command: Enqueue, fundingRoute?: FundingRoute): Promise<Operation> {
       if (!isRequestKey(command.key)) throw new ServiceError("BAD_REQUEST");
+      if (fundingRoute && (scope.network !== "testnet" || command.kind !== "start")) {
+        throw new ServiceError("BAD_REQUEST");
+      }
+      // Snapshot the operator's choice separately. A retry under another configuration
+      // must find the original operation without changing its route or request digest.
+      const route = fundingRoute ? { ...fundingRoute } : undefined;
       const { workspaceId, principalId } = actor;
       const key = digest(command.key);
       const requestDigest = digest(
@@ -204,6 +233,7 @@ export function commandMethods(scope: Scope) {
           requestDigest,
           kind: command.kind,
           input: command.input,
+          fundingRoute: route,
         });
       });
     },

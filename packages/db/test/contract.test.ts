@@ -10,6 +10,7 @@ import {
   type Store,
   type StoreOptions,
 } from "../src/index.ts";
+import { vault } from "../src/private.ts";
 
 const owner = "G" + "A".repeat(55);
 const secondOwner = "C" + "B".repeat(55);
@@ -17,6 +18,11 @@ const start = { kind: "start", input: { kind: "mission" }, key: "new-flight" } a
 const privateNote = "private-fixture-c5bc9923eb";
 const effect = { name: "charge.v1", fingerprint: "scope/price/asset", source: "payer-a" };
 const attempt = { reference: "opaque-operation", validUntil: 1_900_000_000, material: privateNote };
+const route = {
+  address: "CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2",
+  wasmHash: "0a".repeat(32),
+  policyHash: "ab".repeat(32),
+};
 
 function testDatabase(): Pick<StoreOptions, "sqlitePath" | "postgresUrl"> {
   // PostgreSQL tests use an explicitly enabled, isolated socket. Never use the application's DB.
@@ -61,6 +67,83 @@ async function lease(db: Store, operationId?: string) {
   if (!job) throw new Error("Expected a job");
   return job;
 }
+
+scenario(
+  "T20 · only the first accepted start selects the sponsor route across leases and retries",
+  async (db, advance) => {
+    const { actor } = await db.createSession();
+    const choice = { ...route };
+    const submitting = db.enqueue(actor, start, choice);
+    choice.policyHash = "df".repeat(32);
+    const first = await submitting;
+    expect(await db.enqueue(actor, start)).toEqual(first);
+    expect(await db.enqueue(actor, start, choice)).toEqual(first);
+    expect(await db.findStart(actor, start.key)).toEqual(first);
+    expect(JSON.stringify(first)).not.toContain(route.policyHash);
+    await code(
+      db.enqueue(actor, { ...start, input: { kind: "payments" } }, route),
+      "IDEMPOTENCY_CONFLICT",
+    );
+    const take = await lease(db);
+    expect(take.context.input).toEqual(start.input);
+    expect(take.context.fundingRoute).toEqual(route);
+    advance(db.leaseSeconds);
+    const retry = await lease(db, first.operationId);
+    expect(retry.context.fundingRoute).toEqual(route);
+    await db.complete(retry.lease, { state: {}, closeAt: db.now() + 1 });
+    advance(1);
+    const refund = await lease(db);
+    expect(refund.context.kind).toBe("close");
+    expect(refund.context.fundingRoute).toBeUndefined();
+    await db.complete(refund.lease, { state: {}, terminal: true });
+    const direct = { ...start, key: "original-direct" };
+    const legacy = await db.enqueue(actor, direct);
+    expect(await db.enqueue(actor, direct, route)).toEqual(legacy);
+    expect((await lease(db)).context.fundingRoute).toBeNull();
+  },
+  { network: "testnet" },
+);
+
+test("T20 · pre-upgrade workers can read direct starts but cannot decode pinned ones as direct", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "steed-start-"));
+  const options = {
+    sqlitePath: join(dir, "store.sqlite"),
+    encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+    network: "testnet" as const,
+    epoch: crypto.randomUUID(),
+  };
+  try {
+    const db = await openStore(options);
+    const { actor } = await db.createSession();
+    const direct = await db.enqueue(actor, start);
+    const pinned = await db.enqueue(actor, { ...start, key: "queued-by-new-api" }, route);
+    await db.close();
+    const raw = new Database(options.sqlitePath, { readonly: true });
+    const read = raw.query<{ input_box: string }, [string]>(
+      "SELECT input_box FROM steed_operation WHERE id = ?",
+    );
+    const encrypted = read.get(pinned.operationId)!.input_box;
+    const old = vault(options.encryptionKey, options.epoch);
+    expect(old.open("input", direct.operationId, read.get(direct.operationId)!.input_box)).toEqual(
+      start.input,
+    );
+    expect(encrypted).not.toContain(route.policyHash);
+    expect(() => old.open("input", pinned.operationId, encrypted)).toThrow();
+    expect(() =>
+      old.open("input", pinned.operationId, encrypted.slice(encrypted.indexOf(":") + 1)),
+    ).toThrow();
+    raw.close();
+    const restored = await openStore(options);
+    try {
+      expect((await lease(restored, pinned.operationId)).context.fundingRoute).toEqual(route);
+      expect((await lease(restored, direct.operationId)).context.fundingRoute).toBeNull();
+    } finally {
+      await restored.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 scenario(
   "T03 / T12 · simultaneous submissions have one durable result and are isolated by tenant",
@@ -366,6 +449,51 @@ scenario(
     expect(await db.take()).toBeNull();
   },
 );
+
+for (const phase of ["reserved", "prepared", "broadcast"] as const) {
+  scenario(
+    `T20 / T21 · sponsor pause after approval, funding ${phase}`,
+    async (db, advance) => {
+      const session = await db.createSession();
+      const { actor } = await db.upgradeSession(session.actor, owner);
+      const approval = {
+        owner,
+        nonce: "2".repeat(64),
+        expires: db.now() + 120,
+        func: "YQ==",
+        auth: ["YQ=="] as [string],
+      };
+      const op = await db.enqueue(actor, { ...start, input: { ...start.input, approval } }, route);
+      const job = await lease(db, op.operationId);
+      const effects = job.context.effects;
+      const id = "3".repeat(64);
+      const grant = { ...effect, name: `core.${id}.approve`, source: "relay" };
+      const fund = { ...effect, name: `core.${id}.fund` };
+      await effects.reserve(grant);
+      await effects.prepare(grant, attempt);
+      await effects.beginBroadcast(grant);
+      await effects.settle(grant, "confirmed", {});
+      await effects.reserve(fund);
+      if (phase !== "reserved") await effects.prepare(fund, { ...attempt, reference: "fund-attempt" });
+      if (phase === "broadcast") await effects.beginBroadcast(fund);
+      expect((await db.fail(job.lease, "SPONSOR_PAUSED")).status).toBe("pending");
+      const guest = await db.createSession();
+      const other = await db.enqueue(guest.actor, start);
+      const newJob = await lease(db, other.operationId);
+      const next = newJob.context.effects.reserve(effect);
+      if (phase === "reserved") expect((await next).phase).toBe("reserved");
+      else await code(next, "OPERATION_PENDING");
+      await db.fail(newJob.lease, "EXPIRED");
+      advance(121);
+      const resumed = await lease(db, op.operationId);
+      expect(resumed.context.fundingRoute).toEqual(route);
+      expect((await db.fail(resumed.lease, "EXPIRED")).status).toBe(
+        phase === "broadcast" ? "pending" : "failed",
+      );
+    },
+    { network: "testnet" },
+  );
+}
 
 scenario(
   "T20 · only an expired confirmed approval with no transmitted funding can release a failed start",
