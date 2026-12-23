@@ -4,8 +4,10 @@ import "@fontsource-variable/dm-sans/standard.css";
 import "@fontsource-variable/newsreader/standard.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
 import "./styles.css";
+import { Diagnostics } from "../components/diagnostics";
 import { Navigation } from "../components/navigation";
 import { Workspace } from "../components/workspace";
+import { localDiagnostics } from "../lib/diagnostics";
 
 export const metadata: Metadata = {
   title: { default: "Steed · Settlement for autonomous work", template: "%s · Steed" },
@@ -24,6 +26,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           </a>
           <Navigation />
           <main id="main">{children}</main>
+          {localDiagnostics(process.env) && <Diagnostics />}
         </Workspace>
       </body>
     </html>
