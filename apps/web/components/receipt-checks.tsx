@@ -25,16 +25,41 @@ type ChecksProps = {
   pin: Deployment | null;
   prior: Receipt[];
   complete: boolean;
-  localHead?: number;
+  reportedHead?: { source: "host" | "archive"; revision: number };
   imported?: boolean;
   onRefresh?: () => void;
 };
+export function revisionStatus(
+  receipt: Receipt,
+  reported: ChecksProps["reportedHead"],
+  freshness?: Review["result"]["freshness"],
+): { value: string; tone: Color; guidance?: string } {
+  const local = receipt.agreement.network === "local";
+  const newer = reported && reported.revision > receipt.revision;
+  if (freshness === "historical" || (local && newer)) return { value: "Superseded", tone: "orange" };
+  // A later head can arrive while an earlier Stellar check is still on screen.
+  if (newer) {
+    return {
+      value: reported.source === "archive" ? "Newer in archive" : "Newer on host",
+      tone: "orange",
+      guidance:
+        freshness === "latest"
+          ? "The last Stellar check listed this revision as latest. Select “Verify again” to check for an update."
+          : undefined,
+    };
+  }
+  if (local && reported?.revision === receipt.revision)
+    return { value: "Latest in host", tone: "green" };
+  if (freshness === "latest") return { value: "Latest", tone: "green" };
+  return { value: !freshness && !local ? "Unchecked" : "Unknown", tone: "plain" };
+}
+
 export function Checks({
   receipt: r,
   pin,
   prior,
   complete,
-  localHead,
+  reportedHead,
   imported = false,
   onRefresh,
 }: ChecksProps) {
@@ -74,9 +99,7 @@ export function Checks({
   const proof = result?.proof;
   const economics = result?.economics;
   const ledger = result?.ledger;
-  const head = result?.freshness;
-  const historical = head === "historical" || (local && !!localHead && localHead > r.revision);
-  const current = head === "latest" || (local && localHead === r.revision);
+  const revision = revisionStatus(r, reportedHead, result?.freshness);
   const invalid =
     proof === "invalid" ||
     ledger === "mismatch" ||
@@ -167,21 +190,7 @@ export function Checks({
                     : "plain"
             }
           />
-          <Result
-            label="Revision"
-            value={
-              historical
-                ? "Superseded"
-                : current
-                  ? local
-                    ? "Latest in host"
-                    : "Latest"
-                  : !result && !local
-                    ? "Unchecked"
-                    : "Unknown"
-            }
-            tone={historical ? "orange" : current ? "green" : "plain"}
-          />
+          <Result label="Revision" value={revision.value} tone={revision.tone} />
         </dl>
         {cancelled ? (
           <p className="muted">Verification cancelled.</p>
@@ -204,7 +213,9 @@ export function Checks({
             Checked {mediumDate(checked.checkedAt)}
             {ledger === "unavailable" && online
               ? ". The RPC may be offline or missing history. Settlement is unconfirmed."
-              : ""}
+              : revision.guidance
+                ? ". " + revision.guidance
+                : ""}
           </p>
         ) : null}
       </div>
