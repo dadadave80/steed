@@ -159,6 +159,18 @@ const migrations = [
       "CREATE INDEX steed_run_finish ON steed_run(epoch, terminal, finish_at)",
     ],
   },
+  {
+    version: 4,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS steed_cas (
+        epoch TEXT NOT NULL REFERENCES steed_epoch(epoch),
+        identity TEXT NOT NULL,
+        value_box TEXT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        PRIMARY KEY(epoch,identity)
+      )`,
+    ],
+  },
 ];
 
 export async function migrate(connection: Connection) {
