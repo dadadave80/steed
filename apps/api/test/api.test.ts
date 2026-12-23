@@ -627,6 +627,128 @@ test("T12 / T19 · live progress stays scoped to the active private payment deta
   }
 });
 
+for (const kind of ["mission", "payments"] as const) {
+  test(`T12 / T20 · ${kind} approval, settlement and replay stay scoped to the original actor`, async () => {
+    let now = 1_800_000_000;
+    const store = await openStore({
+      ...testDatabase(),
+      network: "testnet",
+      epoch: crypto.randomUUID(),
+      clock: () => now,
+      encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+    });
+    try {
+      const principal = `G${"A".repeat(55)}`;
+      const auth = new Hono<ServiceEnv>();
+      auth.post("/verify", async (c) => c.json(await c.get("upgradeSession")(principal)));
+      let checks = 0;
+      let duringCheck: (() => Promise<unknown>) | undefined;
+      const app = createApi<{ visible: number; privateValue: string }, unknown, ServiceEnv>({
+        store,
+        auth,
+        projectState: (s) => ({ visible: s.visible }),
+        async checkRepeat(_, publicId) {
+          checks++;
+          await duringCheck?.();
+          return {
+            publicId,
+            network: "testnet",
+            revision: 1,
+            ledger: 12,
+            reason: "STALE_REVISION",
+            additionalStroops: "0",
+          };
+        },
+      });
+      const owner = browser(app),
+        other = browser(app);
+      await other.guest();
+      await owner.guest();
+      await owner.post("/auth/verify", {});
+      expect((await owner.guest()).principalId).toBe(principal);
+      const approval = {
+        nonce: "a".repeat(64),
+        expires: now + 120,
+        owner: principal,
+        func: "YQ==",
+        auth: ["YQ=="] as [string],
+      };
+      const api = owner.client;
+      const start = () => api.start({ kind, approval }, "signed-start");
+      const { operationId, runId } = await start();
+      const initial = await store.take(operationId);
+      if (!initial) throw Error("Missing approval lease");
+      const opening = await api.run(runId);
+      expect(opening).not.toHaveProperty("settling");
+      expect(opening.state).toBeNull();
+      expect((await start()).operationId).toBe(operationId);
+      await expect(api.start({ kind, approval })).rejects.toMatchObject({
+        detail: { code: "ALREADY_APPLIED" },
+      });
+      await store.complete(initial.lease, {
+        state: { visible: 1, privateValue },
+        receipt: { publicId: runId, bundle: { public: true } },
+      });
+      const path = `/runs/${runId}`;
+      expect((await owner.post(`${path}/claims`, { ...claim, settling: "refund" })).status).toBe(400);
+      const rejectedClaim = { ...claim, proof: { ...fakeProof, pi_a: ["0", "0", "1"] } };
+      const invalid = await api.claim(runId, rejectedClaim, "invalid-proof");
+      const rejected = await store.take(invalid.operationId);
+      if (!rejected) throw Error("Missing claim lease");
+      expect((await api.run(runId)).settling).toBe("claim");
+      await store.fail(rejected.lease, "INVALID_PROOF");
+      expect((await api.claim(runId, rejectedClaim, "invalid-proof")).status).toBe("failed");
+      expect(await api.run(runId)).not.toHaveProperty("settling");
+      const repeat = () => api.checkRepeat(runId, runId);
+      for (const settling of ["claim", "refund"] as const) {
+        const before = await api.run(runId);
+        expect(before).not.toHaveProperty("settling");
+        const submit = () =>
+          settling === "claim"
+            ? api.claim(runId, claim, "claim-key")
+            : api.command(runId, "close", "refund-key");
+        if (kind === "payments") {
+          // Queue a write during the read-only simulation without changing the committed revision.
+          duringCheck = submit;
+          await expect(repeat()).rejects.toMatchObject({ detail: { code: "STALE_REVISION" } });
+        }
+        const op = await submit();
+        expect(await submit()).toEqual(op);
+        const request = await owner.fetch(`${base}${path}?settling=handoff`);
+        expect(request.headers.get("cache-control")).toBe("private, no-store");
+        expect(await request.json()).toEqual({ ...before, settling });
+        expect(before.state).toEqual({ visible: before.revision });
+        expect(await api.runs()).toEqual([before]);
+        expect(await api.operation(op.operationId)).toEqual(op);
+        expect((await other.fetch(base + path)).status).toBe(404);
+        expect((await app.request(base + path)).status).toBe(401);
+        expect(await other.client.receipt(runId)).toEqual({ public: true });
+        expect(await other.client.latestReceipt(runId)).toEqual({ public: true });
+        await expect(other.client.checkRepeat(runId, runId)).rejects.toMatchObject({ status: 404 });
+        const job = await store.take(op.operationId);
+        if (!job) throw Error("Missing settlement lease");
+        await store.fail(job.lease, "PENDING_CHAIN");
+        expect(await api.run(runId)).toEqual({ ...before, settling });
+        await expect(repeat()).rejects.toMatchObject({
+          detail: { code: kind === "payments" ? "OPERATION_PENDING" : "NOT_FOUND" },
+        });
+        now += 3;
+        const recovered = await store.take(op.operationId);
+        if (!recovered) throw Error("Missing retry lease");
+        await store.complete(recovered.lease, {
+          state: { visible: before.revision + 1, privateValue },
+          terminal: settling === "refund",
+        });
+        expect(await api.run(runId)).not.toHaveProperty("settling");
+        expect((await submit()).operationId).toBe(op.operationId);
+      }
+      expect(checks).toBe(kind === "payments" ? 2 : 0);
+    } finally {
+      await store.close();
+    }
+  });
+}
+
 test("repeat checks need an explicit same-session click, accept no invocation and never queue work", async () => {
   let now = 1_800_000_000;
   const store = await openStore({ sqlitePath: ":memory:", clock: () => now });

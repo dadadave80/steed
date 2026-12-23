@@ -927,7 +927,11 @@ scenario(
       ...start,
       input: { kind: "payments" },
     });
-    const read = async () => (await db.getRun(actor, runId)).progress;
+    const read = async () => {
+      const detail = await db.getRun(actor, runId);
+      expect(detail).not.toHaveProperty("settling");
+      return detail.progress;
+    };
     const first = await lease(db, operationId);
     const state = { transfers: [0, 1, 2, 3], report: "confirmed" };
     await db.complete(first.lease, { state, finishAt: db.now() + 1 });
@@ -1076,6 +1080,47 @@ for (const [network, kind] of [
       const { actor, runId, job, effect } = await pendingReport(db, { kind, name: ticket(1).name });
       await job.context.effects.settle(effect, "confirmed", { privateNote });
       expect(await db.getRun(actor, runId)).not.toHaveProperty("progress");
+    },
+    { network },
+  );
+}
+
+for (const network of ["testnet", "local"] as const) {
+  scenario(
+    `T12 / T20 · ${network} scheduled handoff and refund hints follow the active lease and disappear at commit`,
+    async (db, advance) => {
+      const { actor } = await db.createSession();
+      const other = await db.createSession();
+      const { runId, operationId } = await db.enqueue(actor, start);
+      await db.complete((await lease(db, operationId)).lease, {
+        state: { phase: "flight" },
+        finishAt: db.now() + 1,
+        closeAt: db.now() + 300,
+      });
+      for (const settling of ["handoff", "refund"] as const) {
+        const before = await db.getRun(actor, runId);
+        expect(before).not.toHaveProperty("settling");
+        advance(settling === "handoff" ? 1 : 300);
+        // A deadline alone does not mean any worker is settling the agreement.
+        expect(await db.getRun(actor, runId)).toEqual(before);
+        const id = await db.readyOperation(actor, runId);
+        if (!id) throw new Error("Expected a scheduled operation");
+        const active = network === "testnet" ? { ...before, settling } : before;
+        expect(await db.getRun(actor, runId)).toEqual(active);
+        const job = await lease(db, id);
+        expect(await db.getRun(actor, runId)).toEqual(active);
+        expect(await db.listRuns(actor)).toEqual([before]);
+        await code(db.getRun(other.actor, runId), "NOT_FOUND");
+        advance(db.leaseSeconds);
+        expect(await db.getRun(actor, runId)).toEqual(active);
+        const retry = await lease(db, id);
+        await code(db.complete(job.lease, { state: {} }), "STALE_REVISION");
+        expect(await db.getRun(actor, runId)).toEqual(active);
+        await db.complete(retry.lease, { state: { phase: settling }, terminal: settling === "refund" });
+        const after = await db.getRun(actor, runId);
+        expect(after.revision).toBe(before.revision + 1);
+        expect(after).not.toHaveProperty("settling");
+      }
     },
     { network },
   );
