@@ -2,7 +2,8 @@ import { sql } from "drizzle-orm";
 import { readStart, scheduleDue } from "./commands.ts";
 import type { Query } from "./connection.ts";
 import { archiveRejectedClose, checkLease, journal } from "./effects.ts";
-import { digest, opaque } from "./private.ts";
+import { opaque } from "./private.ts";
+import { publishReceipt } from "./receipts.ts";
 import { quarantineExpiredReport } from "./reports.ts";
 import type { Scope } from "./scope.ts";
 import {
@@ -11,7 +12,6 @@ import {
   type ExecutionContext,
   type ExecutionInput,
   type ExecutionResult,
-  isPublicId,
   type Lease,
   type Operation,
   ServiceError,
@@ -193,15 +193,7 @@ export function jobMethods(scope: Scope) {
               ${time}, ${vault.seal("event", id, event)})`);
         }
         if (result.receipt) {
-          const { publicId, bundle } = result.receipt;
-          if (!isPublicId(publicId) || !bundle || typeof bundle !== "object")
-            throw new ServiceError("PROCESSING_FAILED");
-          const json = JSON.stringify(bundle);
-          const [created] = await q(sql`INSERT INTO steed_receipt
-            (epoch, public_id, run_id, revision, bundle, bundle_digest, created_at)
-            VALUES (${epoch}, ${publicId}, ${runId}, ${revision}, ${json}, ${digest(json)}, ${time})
-            ON CONFLICT(epoch, public_id) DO NOTHING RETURNING public_id`);
-          if (!created) throw new ServiceError("ALREADY_APPLIED");
+          await publishReceipt(scope, q, runId, revision, time, result.receipt);
         }
         return commitOperation(scope, q, lease, "succeeded");
       });

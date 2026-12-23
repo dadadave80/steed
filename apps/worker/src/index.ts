@@ -1,10 +1,11 @@
-import { type Execute, ServiceError, type Store } from "@steed/db";
+import { type Execute, type ReceiptValidator, ServiceError, type Store } from "@steed/db";
 
 export { createDeliveryApp, signDelivery } from "./delivery.ts";
 
 export interface WorkerOptions<State, Bundle> {
   store: Store;
   execute: Execute<State, Bundle>;
+  validateReceipt?: ReceiptValidator;
 }
 
 async function pause(signal: AbortSignal, ms: number) {
@@ -24,6 +25,7 @@ async function pause(signal: AbortSignal, ms: number) {
 export function createWorker<State = unknown, Bundle = unknown>({
   store,
   execute,
+  validateReceipt,
 }: WorkerOptions<State, Bundle>) {
   async function runOnce(operationId?: string): Promise<boolean> {
     const job = await store.take<State>(operationId);
@@ -63,12 +65,18 @@ export function createWorker<State = unknown, Bundle = unknown>({
     return processed;
   }
 
-  /** Local retention work needs neither a network connection nor a job lease. */
+  /** Retention and receipt recovery need neither a network connection nor a job lease. */
   async function maintain(signal: AbortSignal, onFailure?: () => void): Promise<void> {
     while (!signal.aborted) {
       try {
         const removed = await store.purge();
-        await pause(signal, removed > 0 ? 1000 : 60_000);
+        if (signal.aborted) return;
+        const page = store.saturated()
+          ? null
+          : await store.recoverReceipts({ validate: validateReceipt });
+        if (page?.conflicts)
+          console.warn("Steed receipt recovery left conflicting records untouched", page.conflicts);
+        await pause(signal, removed > 0 || page?.more ? 1000 : 60_000);
       } catch {
         onFailure?.();
         await pause(signal, 10_000);

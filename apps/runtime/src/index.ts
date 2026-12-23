@@ -4,6 +4,7 @@ import {
   checkClaimReplay,
   createEngine,
   type Disbursements,
+  derive,
   type Ledger,
   type SavedState,
 } from "@steed/engine";
@@ -82,7 +83,31 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
       throw error;
     }
   };
-  const worker = createWorker({ store, execute });
+  const worker = createWorker({
+    store,
+    execute,
+    // Legacy backfill only accepts the same public schema, deployment and opaque IDs
+    // issued by this service. No request body or network lookup enters maintenance.
+    validateReceipt(bundle, publicId) {
+      const r = receipt.parse(bundle);
+      const a = r.agreement;
+      const id = (revision: number) =>
+        derive(ledger.authorities.secret, "receipt", d.epoch, a.id, String(revision)).slice(0, 38);
+      return (
+        a.network === d.network &&
+        a.epoch === d.epoch &&
+        a.core === d.core &&
+        a.sponsor === d.sponsor &&
+        a.payee === d.payee &&
+        a.asset === d.asset &&
+        a.verifier === d[a.kind].verifier &&
+        r.keyHash === d[a.kind].keyHash &&
+        r.publicId === publicId &&
+        r.publicId === id(r.revision) &&
+        r.previous === (r.revision === 1 ? null : id(r.revision - 1))
+      );
+    },
+  });
   const app = createApi<SavedState, Receipt, A, P>({
     store,
     fundingRoute: configured,
