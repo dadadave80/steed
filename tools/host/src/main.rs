@@ -52,7 +52,6 @@ fn xdr_hex(env: &Env, v: Val) -> String {
 fn run(input: Value) -> Value {
     let env = Env::new_with_config(EnvTestConfig {
         capture_snapshot_at_drop: false,
-        ..Default::default()
     });
     let address = |v: &Value| Address::from_str(&env, v.as_str().unwrap());
     let calls = input["calls"].as_array().unwrap();
