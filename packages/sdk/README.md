@@ -10,7 +10,7 @@ This Apache-2.0 workspace package exposes unsigned contract actions and independ
 
 ## Read a receipt
 
-Obtain a deployment manifest independently of the receipt. Set `origin` to the web origin and `publicId` to the last component of the receipt link. A compatible proof verifier can be supplied through the optional `proof` callback. The [Bun example](../../examples/verify-receipt/README.md) composes the GPL-3.0-only adapter separately.
+Set `origin` to the running service's web origin, such as `http://localhost:4310`, without a trailing slash. Set `publicId` from a receipt that service issued at `/r/<publicId>`. Use the parsed JSON object from an independently trusted deployment manifest as `pin`. For a saved gallery example, use [the JSON file check](../../README.md#verify-a-result-in-a-minute). A fresh service has no record of those IDs.
 
 ```ts
 import { reader } from "@steed/sdk";
@@ -18,11 +18,14 @@ import { checkArchive } from "@steed/sdk/check";
 import { testnetRpc } from "@steed/sdk/rpc";
 
 const archive = await reader(origin).archive(publicId);
-const ledger = testnetRpc("https://soroban-testnet.stellar.org", pin);
-const checks = await checkArchive(archive, { pin, settlement: ledger.settlement });
+const settlement = pin.network === "testnet"
+  ? testnetRpc("https://soroban-testnet.stellar.org", pin).settlement
+  : undefined;
+const checks = await checkArchive(archive, { pin, settlement });
+console.log(checks);
 ```
 
-This code reports the proof as unavailable for claims until the caller supplies an independent verifier. A public archive can include several revisions. Each included transaction is checked. An older valid revision is marked historical. If only the most recent receipt is available, `parseArchive` accepts it by itself and `checkArchive` reports incomplete accounting when it requires an earlier claim.
+The rehearsal reports `ledger: "local"`. A Testnet pin enables read-only RPC checks of each revision and identifies superseded claims as historical. Both paths report a claim's proof as unavailable until you pass a `proof` callback. The [Bun example](../../examples/verify-receipt/README.md) supplies the GPL-3.0-only adapter. If you have only a later revision, `parseArchive` accepts it by itself and `checkArchive` reports incomplete accounting when it requires an earlier claim.
 
 ## Build an agreement action
 

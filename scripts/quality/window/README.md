@@ -85,4 +85,6 @@ bun --no-env-file scripts/quality/trace.ts --pin "$STEED_TESTNET_DIR/deployment.
   --receipt "$STEED_TESTNET_DIR/payment-window-partial.json" --network
 ```
 
-Set `STEED_TESTNET_DIR` to the original directory before running the example above. Each case has a fixed identity in this directory. Repeating a completed command checks it again. If a connection drops, repeat the original case in place. Keep the local session and journal private. Do not remove them to force another attempt.
+Set `STEED_TESTNET_DIR` to the original directory before running the example above. Each case has a fixed identity in that directory. If a connection drops, repeat the original case promptly. Work and filing deadlines keep running.
+
+These short-window checks use a private guest session that expires 24 hours after creation. Until then, repeating a completed command checks the same agreement. After expiry, use the saved receipt JSON and matching deployment manifest with the trace command above. Omit `--network` to check the archive offline. Keep the private session and journal intact. A separately provisioned directory starts a new case.

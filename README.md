@@ -17,7 +17,9 @@ bun install --frozen-lockfile
 bun run verify check --pin apps/web/lib/samples/deployment.json --file apps/web/lib/samples/payments.json
 ```
 
-The payment archive contains the original claim and its correction. The verifier reports 40,000,000 stroops paid in total and a 10,000,000-stroop increase, equivalent to 4 XLM and 1 XLM. For a second opinion, query Stellar with the read-only trace tool. It checks the ledger and tests altered copies locally. With `--network`, it also sends the public proof with both the original and modified inputs to Stellar RPC for unsigned verifier simulations. These checks submit no transactions and charge no fees.
+The payment archive contains the original claim and its correction. Expect `proof` and `economics` to be `valid`. The total fee is 40,000,000 stroops (4 XLM), including a final increase of 10,000,000 stroops (1 XLM). Offline, `ledger` stays `unavailable` and `freshness` stays `unknown`.
+
+For a second opinion, query Stellar with the read-only trace tool. It checks the ledger and tests altered copies locally. With `--network`, it also sends the public proof with both the original and modified inputs to Stellar RPC for unsigned verifier simulations. These checks submit no transactions and charge no fees.
 
 ```sh
 bun scripts/quality/trace.ts --pin apps/web/lib/samples/deployment.json --receipt apps/web/lib/samples/delivery.json --network
@@ -50,11 +52,13 @@ bun run demo
 
 Open [localhost:4310](http://localhost:4310). The launcher builds the Wasm contracts and browser worker, starts a production Next.js build, then runs Hono and a worker with local SQLite. This rehearsal computes proofs and executes contracts locally with simulated authorization. It makes no Testnet payments.
 
-1. **Dispatch a drone.** Choose **Stay inside**, review the terms and fund the flight. While the drone is moving, select **Introduce deviation**. Inspect sample 11, prove the flight and open the receipt. Try a second **Stay inside** flight without intervening.
-2. **Run the payment agent.** Inspect the 40 XLM principal and 4 XLM fee reserve. Follow line 04 back to transfer 03 and prove the three earned fees. Pay recipient 04 before minute 10, then file the updated proof before minute 15 to earn the final 1 XLM. Both windows start when the agreement is funded.
-3. **Verify independently.** Download a receipt, open [the verifier](http://localhost:4310/verify) and check it. Try [the saved Testnet cases](http://localhost:4310/examples) to compare against the local results.
+1. **Dispatch a drone.** Choose **Off route at 11**, review the terms and fund the flight. To trigger the exception yourself, choose **Stay inside** instead and select **Introduce deviation** within 12 seconds of funding. The flight lasts 18 seconds. Inspect sample 11, prove the flight and open the receipt. Compare with a **Stay inside** flight without intervening.
+2. **Run the payment agent.** Choose x402 or MPP under **Report via** before funding. Inspect the 40 XLM principal and 4 XLM fee reserve. Follow line 04 back to transfer 03 and prove the three earned fees. Pay recipient 04 before minute 10, then file the updated proof before minute 15 to earn the final 1 XLM. Both windows start at funding.
+3. **Verify independently.** Download a receipt, open [the verifier](http://localhost:4310/verify) and check it against **Active deployment**. Use **Saved Testnet examples** for JSON from [the gallery](http://localhost:4310/examples). The [CLI guide](examples/verify-receipt/README.md#get-an-archive) explains how to save the matching local manifest for use on another machine.
 
-Stop with Ctrl-C. Override both ports with `STEED_WEB_PORT` and `STEED_API_PORT` if needed. Use separate checkouts for simultaneous builds. Each Next.js build binds its own API origin. The optional local timing display requires `STEED_LOCAL_DIAGNOSTICS=1 bun run demo` and a visit to `http://localhost:4310/?measure=1`.
+**Resume a guest run.** Stop with Ctrl-C. Keep the private `.steed` directory, restart `bun run demo` in the same checkout and open the [execution desk](http://localhost:4310/app) in the original tab. Deadlines keep running. Guest sessions expire one hour after creation. Save public receipt links or JSON before signing out. A new guest gets a separate workspace.
+
+Override both ports with `STEED_WEB_PORT` and `STEED_API_PORT` if needed. Use separate checkouts for simultaneous builds. Each Next.js build binds its own API origin. The optional local timing display requires `STEED_LOCAL_DIAGNOSTICS=1 bun run demo` and a visit to `http://localhost:4310/?measure=1`.
 
 ## Try fresh Testnet settlement
 
@@ -76,6 +80,19 @@ Open [localhost:4320](http://localhost:4320) and use sponsored guest access. For
 - **Network costs.** The Testnet contract relay uses the recent [Soroban inclusion fee at the 95th percentile](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getFeeStats). It offers 0.001 to 0.02 XLM for inclusion when the budget allows, using the lower bid if the quote is unavailable or stale. The [resource fee and inclusion bid](https://developers.stellar.org/docs/learn/fundamentals/fees-resource-limits-metering) together stay within the existing 0.1 XLM default limit per transaction. The relay refuses to sign if the simulated resource fee leaves less than the network minimum.
 - **Unconfirmed claims and refunds.** Resume the original journal. A missing result, a timeout or the local clock cannot establish non-inclusion. For an expired claim or close, Steed checks the signed invocation, ledger time and history, unused payer sequence and the agreement before retiring the attempt. A fresh operation can then settle the refund. Funding, grants, beneficiary transfers and report purchases remain subject to their own reconciliation rules.
 - **Alternate payment evidence.** The [observer example](examples/observer-run/README.md) uses ordinary Stellar payments with an independently signed observation. The agreement fixes its evidence source when funded. This example is available through the SDK and has a different trust assumption from contract-recorded transfers. Its optional mixed run adds an unrelated provider transfer so you can check that it earns no fee.
+
+### Check a payment rail on Testnet
+
+With the Testnet demo running, choose **one** command in a second terminal with the same checkout, private directory, ports and optional gateway pin. Each new rail and run-name pair funds a separate 44 Testnet XLM agreement, plus a 0.01 XLM report and network fees.
+
+| Report | Command |
+| --- | --- |
+| x402 | `bun run test:testnet x402 review-x402 --confirm-testnet-writes` |
+| MPP Charge | `bun run test:testnet mpp review-mpp --confirm-testnet-writes` |
+
+Both commands check the 3 XLM claim and 1 XLM correction. Add `--pause-after-claim` to inspect the first receipt. Resume without that flag before the ten-minute work deadline. After an interruption, reuse the same rail, name and directory so the CLI can look up the original command. The private checkpoint requires the original one-hour guest session. Save the exported `receipt-<id>.json` files and public deployment manifest for later verification.
+
+To test competing claims and repairs, `bun --no-env-file scripts/quality/compete.ts race-01 --confirm-testnet-writes` funds a separate x402 agreement at the same cost. Reuse the original name to resume. The check verifies four transfers and two fee payments even when several requests compete for each revision.
 
 ### What can change after funding?
 
@@ -104,7 +121,7 @@ The browser uses a [worker](packages/prover-worker) and [Groth16 circuits](circu
 | `bun run typecheck` · `bun run lint` · `bun test`                   | TypeScript, Biome and workspace tests                                                                                         |
 | `bun run contracts:test`                                            | Rust unit tests and compiled Wasm against proof vectors                                                                       |
 | [`bun run test:browser --check`](scripts/quality/browser/README.md) | Check browser-test setup without launching a browser. The full journeys require the compiled local app and browser binaries.  |
-| `bun run test:host` · `bun run test:journeys`                       | Local host, concurrent sessions, recovery, privacy and accounting                                                             |
+| `bun run test:host` then `bun run test:journeys`                     | Build the local host before testing concurrent sessions, recovery, privacy and accounting                                     |
 | `bun --no-env-file scripts/quality/demo.ts`                         | Production build and both guest paths in a fresh checkout after `test:host`                                                   |
 | `bun run test:postgres`                                             | Disposable PostgreSQL integration checks with local PostgreSQL 18 tools                                                       |
 | `bun packages/prover-worker/scripts/browser.ts --bench --vectors`   | Run `bun run proofs:build` first. Open the [browser benchmark](circuits/README.md#run-the-frozen-release) at the printed URL. |
