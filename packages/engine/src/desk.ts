@@ -55,6 +55,7 @@ export type MissionView = {
 export type Activity = {
   method: string;
   confirmed: Confirmation | null;
+  approval?: Omit<Confirmation, "eventIndex">;
   cpu?: number;
   memory?: number;
 };

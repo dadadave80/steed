@@ -64,6 +64,9 @@ try {
   if (command === "check") await launch([bun, "scripts/rehearse.ts"]);
   else if (command === "build") await next("build");
   else {
+    // Pin only the public local deployment in the UI, independently of the receipt API.
+    const { localRelease, directorySecret } = await import("../packages/engine/src/releases");
+    env.STEED_PUBLIC_DEPLOYMENT = JSON.stringify(localRelease(directorySecret()).deployment);
     if (command === "demo") await next("build");
     if (stopping) process.exit(0);
     console.log("Open http://localhost:" + port + " after Next.js is ready.");

@@ -8,6 +8,7 @@ export type History = (Invocation & { at: number })[];
 export type ChainEffect = {
   method: Action["method"];
   confirmed: Confirmation | null;
+  approval?: Omit<Confirmation, "eventIndex">;
   cpu?: number;
   memory?: number;
 };

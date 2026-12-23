@@ -132,6 +132,12 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
     if (!options.deployment) throw new ServiceError("NOT_FOUND");
     return json(c, await options.deployment(c.req.param("version")));
   });
+  app.get("/public/receipts/:publicId/latest", async (c) => {
+    const id = c.req.param("publicId");
+    if (!isPublicId(id)) throw new ServiceError("NOT_FOUND");
+    const bundle = await store.getReceipt<Bundle>(id, "latest");
+    return json(c, options.projectReceipt ? await options.projectReceipt(bundle, "bundle") : bundle);
+  });
   for (const format of ["summary", "bundle"] as const) {
     const path = "/public/receipts/:publicId" + (format === "bundle" ? "/bundle" : "");
     app.get(path, async (c) => {

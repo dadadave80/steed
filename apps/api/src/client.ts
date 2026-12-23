@@ -65,9 +65,9 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
       response = await send(base + path, {
         method: input ? "POST" : "GET",
         ...(input ? { body: JSON.stringify(input) } : {}),
-        credentials: "same-origin",
+        credentials: path.startsWith("/public/") ? "omit" : "same-origin",
         headers,
-        signal,
+        signal: signal ?? AbortSignal.timeout(16_000),
         cache: "no-store",
         redirect: "error",
       });
@@ -124,6 +124,7 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
     runs: async () => (await request<{ runs: Run<State>[] }>("/runs")).runs,
     events: (runId: string, after = 0) =>
       request<{ events: RunEvent[]; cursor: number }>(`/runs/${id(runId)}/events?after=${after}`),
+    latestReceipt: (publicId: string) => request<Bundle>(`/public/receipts/${id(publicId)}/latest`),
     receipt: (publicId: string) => request<Bundle>(`/public/receipts/${id(publicId)}/bundle`),
     health: () => request<{ ok: boolean; network: "local" | "testnet"; paused: boolean }>("/health"),
     network: <T = unknown>() => request<T>("/network"),

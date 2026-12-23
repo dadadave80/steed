@@ -221,6 +221,8 @@ async function payments(rail: "x402" | "mpp") {
   const final = await anonymous.receipt(full.receipts.at(-1)!.publicId);
   assert.equal(final.delta, "10000000");
   assert.equal(final.previous, partial.receipts[0]!.publicId);
+  assert.deepEqual(await anonymous.latestReceipt(final.previous!), final);
+  assert.equal((await anonymous.receipt(final.previous!)).revision, 1);
   assert.equal(full.payment?.transfers.length, 4);
   assert.deepEqual(full.payment?.assessment?.billed, [0, 1, 2, 3]);
   await assert.rejects(first.command(id, "repair"));
