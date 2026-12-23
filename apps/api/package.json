@@ -1,0 +1,19 @@
+{
+  "name": "@steed/api",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/client.ts"
+  },
+  "scripts": {
+    "typecheck": "bun run --bun tsc --noEmit --project tsconfig.json"
+  },
+  "dependencies": {
+    "@steed/db": "workspace:*",
+    "@steed/worker": "workspace:*",
+    "hono": "4.13.28",
+    "zod": "4.6.7"
+  }
+}

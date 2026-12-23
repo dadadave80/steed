@@ -1,0 +1,38 @@
+import { sql } from "drizzle-orm";
+import { commandMethods } from "./commands.ts";
+import { indexerMethods } from "./indexer.ts";
+import { jobMethods } from "./jobs.ts";
+import { Scope, type StoreOptions } from "./scope.ts";
+import { sessionMethods } from "./sessions.ts";
+import { viewMethods } from "./views.ts";
+
+export type { ChainRecord } from "./indexer.ts";
+export { equalToken } from "./private.ts";
+export type { StoreOptions } from "./scope.ts";
+export * from "./types.ts";
+
+export async function openStore(options: StoreOptions = {}) {
+  const scope = new Scope(options);
+  await scope.initialize();
+  return {
+    epoch: scope.epoch,
+    network: scope.network,
+    dialect: scope.db.dialect,
+    leaseSeconds: scope.leaseSeconds,
+    now: scope.now,
+    async health() {
+      const [row] = await scope.db.read((q) =>
+        q<{ paused: number }>(sql`SELECT paused FROM steed_epoch WHERE epoch = ${scope.epoch}`),
+      );
+      return { available: Boolean(row), paused: row?.paused !== 0 };
+    },
+    close: () => scope.db.close(),
+    ...sessionMethods(scope),
+    ...commandMethods(scope),
+    ...jobMethods(scope),
+    ...viewMethods(scope),
+    ...indexerMethods(scope),
+  };
+}
+
+export type Store = Awaited<ReturnType<typeof openStore>>;
