@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { Database } from "bun:sqlite";
+import { Database, constants as sqlite } from "bun:sqlite";
 import {
   closeSync,
   constants,
@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { openStore, ServiceError, type Store } from "@steed/db";
 import { derive, root } from "@steed/engine";
 import { ProvisionError, type TestnetRelease } from "@steed/provision";
@@ -48,11 +49,14 @@ function storage(directory: string, create: boolean) {
   return canonical;
 }
 
-function privateFile(path: string, create: boolean) {
+function privateFile(path: string, create: boolean, readOnly = false) {
   if (!create && !existsSync(path)) throw new ServiceError("NOT_FOUND");
   const fd = openSync(
     path,
-    constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK | (create ? constants.O_CREAT : 0),
+    (readOnly ? constants.O_RDONLY : constants.O_RDWR) |
+      constants.O_NOFOLLOW |
+      constants.O_NONBLOCK |
+      (create ? constants.O_CREAT : 0),
     0o600,
   );
   try {
@@ -103,6 +107,37 @@ export async function withJournal<T>(
       return await action(store, dir);
     } finally {
       await store.close();
+    }
+  } finally {
+    lock.close();
+  }
+}
+
+// Read under a shared lock, bypassing writable startup and migrations. Honor an
+// existing WAL, and avoid creating sidecars for an already checkpointed database.
+export function readJournal<T>(directory: string, pin: string, read: (db: Database) => T): T {
+  const runs = storage(join(storage(directory, false), "observer"), false);
+  const dir = storage(join(runs, pin), false);
+  const lockfile = join(dir, "writer.lock");
+  const file = join(dir, "journal.sqlite");
+  privateFile(lockfile, false, true);
+  const lock = new Database(lockfile, { readonly: true });
+  try {
+    lock.exec("BEGIN; SELECT count(*) FROM sqlite_schema");
+    privateFile(file, false, true);
+    if (existsSync(`${file}-journal`)) throw new ServiceError("OPERATION_PENDING");
+    const wal = existsSync(`${file}-wal`) && lstatSync(`${file}-wal`).size > 0;
+    if (wal) {
+      privateFile(`${file}-wal`, false, true);
+      privateFile(`${file}-shm`, false, true);
+    }
+    const uri = pathToFileURL(file);
+    uri.search = wal ? "?mode=ro" : "?mode=ro&immutable=1";
+    const db = new Database(uri.href, sqlite.SQLITE_OPEN_READONLY | sqlite.SQLITE_OPEN_URI);
+    try {
+      return read(db);
+    } finally {
+      db.close();
     }
   } finally {
     lock.close();
