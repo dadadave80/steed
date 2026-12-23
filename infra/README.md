@@ -66,6 +66,12 @@ docker build --platform linux/amd64 --target web -t steed-archive "$preview/web"
 docker run --rm -e PORT=8080 -p 127.0.0.1:8080:8080 steed-archive
 ```
 
+### Download and rebuild the web preview
+
+In archive mode, `/docs` links to the [source build instructions](archive/README.md), license terms and notices through the download and its companion links. Download `/licenses/steed-source.tar.gz` and extract it into an empty directory. Follow the included `README.md` with Bun 1.5.0. No original checkout or environment file is needed.
+
+During staging, Bun reads only the sorted packet index and creates a reproducible tarball at `apps/web/steed-source.tar.gz`. The tarball contains the reduced frozen lockfile, the exact site inputs and the included license files. It excludes generated artifacts, itself and installed dependencies. The server streams this prebuilt download directly. This avoids buffering the archive inside the function and keeps ordinary public files within the existing file-size budget. To serve the source separately, copy that same tarball to the desired static download location.
+
 For an authorized preview, upload **only the contents of the exported web directory** to a separate Vercel Services project without secrets, service bindings, integrations or custom build commands. Keep the build inputs private. The generated `vercel.json` routes every request to `Dockerfile#web`. The Linux build and launcher both pin archive mode. The server defaults to port 80 and honors `PORT=8080` when configured. Check for the **Testnet archive** label at `/examples`, open a receipt and verify it. Confirm `/api/v1/health` and `/jobs` return 404. The repository's root configuration still targets all three services.
 
 ## Configure an authorized release

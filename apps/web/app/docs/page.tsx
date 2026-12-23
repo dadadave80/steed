@@ -2,6 +2,7 @@ import { ArrowRight, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { DownloadPin, Snippet } from "../../components/guide-tools";
 import { CopyValue, Transaction } from "../../components/parts";
+import { archiveOnly } from "../../lib/mode";
 import { example, sampleDigest, samplePin } from "../../lib/samples";
 import "../../components/paper.css";
 import "./guide.css";
@@ -324,6 +325,11 @@ export default function Guide() {
             </p>
           </section>
           <div className="guide-links fine">
+            {archiveOnly && (
+              <a className="inline-link" href="/licenses/steed-source.tar.gz" download>
+                Download archive source <ArrowUpRight size={16} />
+              </a>
+            )}
             <a className="inline-link" href="/licenses/LICENSE">
               License terms <ArrowUpRight size={16} />
             </a>

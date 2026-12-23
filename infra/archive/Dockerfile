@@ -10,9 +10,6 @@ RUN bun --no-install infra/archive/stage.ts && cd apps/web && bun run build
 
 FROM base AS web
 COPY --from=build /app/apps/web/.next/standalone/ ./
-COPY --from=build /app/apps/web/.next/static/ ./apps/web/.next/static/
-COPY --from=build /app/apps/web/public/ ./apps/web/public/
-COPY --from=build /app/web.sh ./web.sh
 USER bun
 EXPOSE 80
 ENTRYPOINT ["/bin/sh", "web.sh"]
