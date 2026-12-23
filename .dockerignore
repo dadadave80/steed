@@ -1,0 +1,14 @@
+**/node_modules
+**/.next
+**/target
+**/.env*
+**/.steed
+**/.git
+**/.stellar
+**/test-results
+**/artifacts/local
+**/coverage
+**/*.key
+**/*.secret
+**/*.pem
+**/*.sqlite*

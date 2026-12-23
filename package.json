@@ -3,10 +3,27 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "license": "GPL-3.0-or-later",
   "packageManager": "bun@1.5.0",
-  "engines": { "bun": "1.5.0" },
-  "workspaces": ["apps/*", "packages/*"],
+  "engines": {
+    "bun": "1.5.0"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "test": "bun test"
+    "typecheck": "bun run --bun tsc -p tsconfig.json --noEmit",
+    "lint": "bun run --bun biome check .",
+    "test": "bun test",
+    "doctor": "bun scripts/doctor.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/bun": "1.5.0",
+    "typescript": "6.0.3",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@playwright/test": "1.66.1"
   }
 }
