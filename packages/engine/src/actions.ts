@@ -25,6 +25,7 @@ import {
   witness,
 } from "./jobs";
 import type { Call, Ledger, LedgerResult } from "./ledger";
+import { priorWork, reportEffect, restorePayments, ticketEffect } from "./recovery";
 import { derive } from "./releases";
 import { checkClaim, settle } from "./settle";
 
@@ -62,6 +63,7 @@ function provable(
   s: SavedState,
   result: LedgerResult,
   inputs: ProofRequest["witness"],
+  filingClosed: boolean,
 ): ExecutionResult<SavedState, Receipt> {
   const { job: j } = result;
   const a = s.agreement;
@@ -85,9 +87,14 @@ function provable(
   )
     throw new ServiceError("UNTRUSTED_EVIDENCE");
   s.evidence = evidence;
-  s.request = { context: claimContext(a, s.revision, evidence), witness: inputs };
-  s.stage = "provable";
-  return { state: s, finishAt: null, events: [{ type: "evidence.recorded", payload: evidence }] };
+  s.request = filingClosed ? null : { context: claimContext(a, s.revision, evidence), witness: inputs };
+  s.stage = filingClosed ? "held" : "provable";
+  return {
+    state: s,
+    finishAt: null,
+    closeAt: a.claimEnd,
+    events: [{ type: "evidence.recorded", payload: evidence }],
+  };
 }
 export function createEngine(
   ledger: Ledger,
@@ -104,8 +111,6 @@ export function createEngine(
   ): Promise<ExecutionResult<SavedState, Receipt>> {
     const { approval } = input;
     if (ctx.current) throw new ServiceError("ALREADY_APPLIED");
-    if (input.kind === "payments" && !options.payments?.rails.includes(input.rail ?? "x402"))
-      throw new ServiceError("SERVICE_UNAVAILABLE");
     let nonce = derive(authorities.secret, "sponsored", ctx.runId);
     if (ctx.principalId || approval) {
       if (
@@ -120,6 +125,18 @@ export function createEngine(
       nonce = approval.nonce;
     }
     const { plan, id, hash } = buildPlan(ledger, nonce, ctx.principalId ?? d.sponsor, input);
+    const progress = d.network === "testnet" ? await priorWork(ctx) : undefined;
+    const expired = approval && Math.max(ctx.now, clock()) >= approval.expires;
+    const funded = progress?.live.has(`core.${id}.fund`);
+    if (expired && !funded && progress?.live.get(`core.${id}.approve`)?.phase !== "broadcast")
+      throw new ServiceError("EXPIRED");
+    if (
+      input.kind === "payments" &&
+      !funded &&
+      !expired &&
+      !options.payments?.rails.includes(input.rail ?? "x402")
+    )
+      throw new ServiceError("SERVICE_UNAVAILABLE");
     const calls: Call[] = [];
     if (approval)
       calls.push({
@@ -127,7 +144,8 @@ export function createEngine(
         auth: { func: approval.func, auth: approval.auth },
       });
     calls.push({ action: { method: "fund", plan } });
-    const r = await ledger.perform({ id, history: [], calls, context: ctx });
+    const context = expired && progress ? { ...ctx, effects: progress.effects } : ctx;
+    const r = await ledger.perform({ id, history: [], calls, context });
     const s = initial(ledger, id, plan, input, r);
     return {
       state: s,
@@ -145,13 +163,28 @@ export function createEngine(
     if (a.epoch !== d.epoch || a.core !== d.core || a.network !== d.network)
       throw new ServiceError("WRONG_NETWORK");
     if (s.stage === "paid" || s.stage === "returned") throw new ServiceError("ALREADY_APPLIED");
+    const now = d.network === "testnet" ? Math.max(clock(), ctx.now) : ctx.now;
+    const progress = d.network === "testnet" ? await priorWork(ctx) : undefined;
+    const filingClosed = now >= a.claimEnd;
+    const paying = p && (ctx.kind === "finish" || ctx.kind === "repair");
+    const repair = ctx.kind === "repair";
+    const restore =
+      paying &&
+      progress &&
+      (now >= a.workEnd ||
+        progress.live.has(reportEffect) ||
+        (repair && progress.live.has(ticketEffect(id, 3))))
+        ? progress
+        : undefined;
+    const replay = ctx.kind !== "close" && filingClosed ? progress : restore;
+    const context = replay ? { ...ctx, effects: replay.effects } : ctx;
     const invoke = (...calls: Call[]) =>
-      ledger.perform({ id, history: s.internal.calls, calls, context: ctx });
+      ledger.perform({ id, history: s.internal.calls, calls, context });
     if (ctx.kind === "close") {
       if (ctx.now < a.claimEnd) throw new ServiceError("BAD_REQUEST");
       return settle(ledger, s, await invoke({ action: { method: "close", id } }), null);
     }
-    if (ctx.now >= a.claimEnd && !ctx.resuming) throw new ServiceError("EXPIRED");
+    if (filingClosed && !progress?.live.size) throw new ServiceError("EXPIRED");
     if (ctx.kind === "claims") {
       const bundle = await checkClaim(ledger, s, ctx.input);
       const result = await invoke({ action: { method: "claim", id, prior: s.revision, bundle } });
@@ -203,15 +236,15 @@ export function createEngine(
       m.sensorSignature = sensor;
       m.dockSignature = dock;
       record(s, result);
-      return provable(s, result, inputs);
+      return provable(s, result, inputs, filingClosed);
     }
-    if (!p || !options.payments) throw new ServiceError("BAD_REQUEST");
-    const repair = ctx.kind === "repair";
+    if (!p || !paying) throw new ServiceError("BAD_REQUEST");
+    if (!restore && !options.payments) throw new ServiceError("SERVICE_UNAVAILABLE");
     if (repair && (s.stage !== "held" || s.revision !== 1 || p.transfers.length !== 3))
       throw new ServiceError("EVIDENCE_INCOMPLETE");
-    if (ctx.now >= a.workEnd && !ctx.resuming) throw new ServiceError("EXPIRED");
+    if (now >= a.workEnd && !restore?.live.size) throw new ServiceError("EXPIRED");
     let latest: LedgerResult | undefined;
-    const agent = await options.payments.run({
+    const input: AgentRun = {
       phase: repair ? "repair" : "finish",
       mandate: p.mandate,
       confirmed: p.transfers.map((t) => t.index),
@@ -221,11 +254,17 @@ export function createEngine(
       dispatch: async (index) => {
         if (!Number.isInteger(index) || index !== p.transfers.length || index >= (repair ? 4 : 3))
           throw new ServiceError("NOT_AUTHORIZED");
-        if (clock() >= a.workEnd && !ctx.resuming) throw new ServiceError("EXPIRED");
+        if (!restore && clock() >= a.workEnd) throw new ServiceError("EXPIRED");
         const to = authorities.recipients[index]!;
         const salt = opening(ledger, id, index);
         const result = await invoke({ action: { method: "pay_once", id, index, to, salt } });
-        if (result.job.count !== index + 1 || result.job.mask !== (1 << (index + 1)) - 1)
+        if (
+          result.job.count !== index + 1 ||
+          result.job.mask !== (1 << (index + 1)) - 1 ||
+          result.effects.length !== 1 ||
+          result.effects[0]?.method !== "pay_once" ||
+          (d.network === "testnet" && !result.effects[0].confirmed)
+        )
           throw new ServiceError("UNTRUSTED_EVIDENCE");
         record(s, result);
         p.transfers.push({
@@ -240,36 +279,52 @@ export function createEngine(
       report: async (confirmed) => {
         if (confirmed.length !== p.transfers.length || confirmed.some((i, k) => i !== k))
           throw new ServiceError("UNTRUSTED_EVIDENCE");
-        const r = await options.payments!.buy({
-          caseId: ctx.runId,
-          rail: p.rail,
-          effects: ctx.effects,
-          confirmed,
-        });
+        if (!restore && clock() >= a.workEnd) throw new ServiceError("EXPIRED");
+        const prior = restore?.live.get(reportEffect);
+        if (prior?.phase !== "confirmed" && !options.payments) throw new ServiceError("PENDING_CHAIN");
+        const r =
+          prior?.phase === "confirmed"
+            ? (prior.result as Report)
+            : await options.payments!.buy({
+                caseId: ctx.runId,
+                rail: p.rail,
+                effects: context.effects,
+                confirmed,
+              });
         if (
+          !r ||
           r.rail !== p.rail ||
           r.asset !== "XLM" ||
           BigInt(r.chargedStroops) > TERMS.maxTool ||
           r.priceStroops !== p.mandate.maxToolStroops ||
           (d.network === "testnet"
-            ? r.status !== "confirmed" || !r.hash || !r.ledger
+            ? r.status !== "confirmed" ||
+              r.chargedStroops !== r.priceStroops ||
+              !r.hash ||
+              !/^[0-9a-f]{64}$/.test(r.hash) ||
+              !r.ledger ||
+              !Number.isSafeInteger(r.ledger) ||
+              r.ledger < 1
             : r.status !== "rehearsal") ||
           (p.report && p.report.hash !== r.hash)
         )
           throw new ServiceError("UNTRUSTED_EVIDENCE");
         p.report = r;
       },
-    });
+    };
+    const agent = restore
+      ? await restorePayments(restore, id, input, filingClosed)
+      : await options.payments!.run(input);
     if (
       !latest ||
-      p.transfers.length !== (repair ? 4 : 3) ||
+      (!restore && p.transfers.length !== (repair ? 4 : 3)) ||
       agent.assessment.qualified !== p.transfers.length ||
-      !p.report
+      (!restore && !p.report)
     )
       throw new ServiceError("EVIDENCE_INCOMPLETE");
     p.steps.push(...agent.steps);
     p.assessment = agent.assessment;
-    return provable(
+    const result = provable(
       s,
       latest,
       roster(
@@ -277,7 +332,10 @@ export function createEngine(
         id,
         p.transfers.map((t) => t.ticket),
       ),
+      filingClosed,
     );
+    if (restore) result.abandonUnsent = restore.unused;
+    return result;
   };
   return { execute, draft, projectState };
 }

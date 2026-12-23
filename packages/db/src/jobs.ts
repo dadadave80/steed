@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { scheduleDue } from "./commands.ts";
 import type { Query } from "./connection.ts";
-import { checkLease, journal } from "./effects.ts";
+import { archiveRejectedClose, checkLease, journal } from "./effects.ts";
 import { digest, opaque } from "./private.ts";
 import type { Scope } from "./scope.ts";
 import {
@@ -14,6 +14,7 @@ import {
   type Lease,
   type Operation,
   ServiceError,
+  type StartInput,
 } from "./types.ts";
 
 interface JobRow extends Record<string, unknown> {
@@ -121,6 +122,19 @@ export function jobMethods(scope: Scope) {
       const revision = lease.revision + 1;
       return scope.write(async (q) => {
         await checkLease(scope, q, lease);
+        if (result.abandonUnsent?.length) {
+          if (lease.attempt < 2 || lease.revision === 0) throw new ServiceError("NOT_AUTHORIZED");
+          for (const name of result.abandonUnsent) {
+            // If any state changed since the recovery read, roll back the entire commit.
+            const [removed] = await q(sql`DELETE FROM steed_effect WHERE epoch = ${epoch}
+              AND run_id = ${runId} AND operation_id = ${operationId} AND name = ${name}
+              AND phase IN ('reserved','prepared') AND EXISTS (
+                SELECT id FROM steed_operation WHERE epoch = ${epoch} AND id = ${operationId}
+                AND kind IN ('finish','repair')
+              ) RETURNING name`);
+            if (!removed) throw new ServiceError("PENDING_CHAIN");
+          }
+        }
         const [unresolved] = await q(sql`SELECT name FROM steed_effect WHERE epoch = ${epoch}
           AND operation_id = ${operationId} AND phase IN ('reserved','prepared','broadcast')`);
         if (unresolved) throw new ServiceError("PENDING_CHAIN");
@@ -169,10 +183,30 @@ export function jobMethods(scope: Scope) {
         await checkLease(scope, q, lease);
         const time = now();
         const { operationId, runId, revision, attempt } = lease;
-        const [sent] = await q(sql`SELECT name FROM steed_effect WHERE epoch = ${epoch}
+        const sent = await q<{
+          name: string;
+          phase: string;
+        }>(sql`SELECT name, phase FROM steed_effect WHERE epoch = ${epoch}
           AND operation_id = ${operationId} AND phase IN ('broadcast','confirmed')`);
-        // Once an effect could have left this process the command is never unlocked for replacement.
-        const uncertain = Boolean(sent) || error === "PENDING_CHAIN";
+        let uncertain = sent.length > 0 || error === "PENDING_CHAIN";
+        // A temporary owner approval moves no funds. Only a verified, expired approval with
+        // no other transmitted effect may release the failed start's workspace capacity.
+        if (
+          revision === 0 &&
+          error === "EXPIRED" &&
+          sent.length === 1 &&
+          sent[0]?.phase === "confirmed" &&
+          /^core\.[0-9a-f]{64}\.approve$/.test(sent[0].name)
+        ) {
+          const [start] = await q<{ input_box: string; principal: string }>(
+            sql`SELECT input_box, principal FROM steed_operation WHERE epoch = ${epoch}
+              AND id = ${operationId} AND kind = 'start' AND principal IS NOT NULL`,
+          );
+          if (start) {
+            const { approval } = vault.open<StartInput>("input", operationId, start.input_box);
+            if (approval?.owner === start.principal && approval.expires <= time) uncertain = false;
+          }
+        }
         const retry = ["OPERATION_PENDING", "SERVICE_UNAVAILABLE"].includes(error) && attempt < 5;
         if (uncertain || retry) {
           const code = uncertain ? "PENDING_CHAIN" : error;
@@ -197,9 +231,12 @@ export function jobMethods(scope: Scope) {
             sql`UPDATE steed_run SET terminal = 1, updated_at = ${time} WHERE epoch = ${epoch} AND id = ${runId}`,
           );
         } else {
+          await archiveRejectedClose(scope, q, lease);
           // A too-early time check or temporary ledger error must not create a tight refund loop.
           await q(sql`UPDATE steed_run SET close_at = ${time + 30} WHERE epoch = ${epoch}
-            AND id = ${runId} AND close_at <= ${time}`);
+            AND id = ${runId} AND close_at <= ${time}
+            AND EXISTS (SELECT id FROM steed_operation WHERE epoch = ${epoch}
+              AND id = ${operationId} AND kind = 'close')`);
         }
         return commitOperation(scope, q, lease, "failed", error);
       });

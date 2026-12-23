@@ -49,6 +49,21 @@ export function journal(scope: Scope, lease: Lease): EffectJournal {
   }
 
   return {
+    progress() {
+      return scope.write(async (q) => {
+        await checkLease(scope, q, lease);
+        const rows = await q<Pick<EffectRow, "phase" | "result_box"> & { name: string }>(
+          sql`SELECT name, phase, result_box FROM steed_effect
+            WHERE epoch = ${epoch} AND run_id = ${runId} AND operation_id = ${operationId}
+            ORDER BY name`,
+        );
+        return rows.map(({ name, phase, result_box }) => {
+          if (phase !== "confirmed" || !result_box) return { name, phase };
+          const id = JSON.stringify([runId, name]);
+          return { name, phase, result: vault.open("effect", id, result_box) };
+        });
+      });
+    },
     reserve(effect) {
       return scope.write(async (q) => {
         const existing = await read(q, effect);
@@ -109,4 +124,42 @@ export function journal(scope: Scope, lease: Lease): EffectJournal {
       });
     },
   };
+}
+
+/** A permanently rejected refund must not monopolize the fixed close slot forever.
+ * Keep the rejected hash unique and its audit record encrypted under a per-command name.
+ * No replacement is allowed for a submitted transaction with an unknown outcome. */
+export async function archiveRejectedClose(scope: Scope, q: Query, lease: Lease) {
+  const { epoch, vault } = scope;
+  const { operationId, runId } = lease;
+  const [row] = await q<{ name: string; reference: string; result_box: string }>(
+    sql`SELECT name, reference, result_box FROM steed_effect WHERE epoch = ${epoch}
+      AND run_id = ${runId} AND operation_id = ${operationId} AND phase = 'rejected'
+      AND EXISTS (SELECT id FROM steed_operation WHERE epoch = ${epoch}
+        AND id = ${operationId} AND kind = 'close')`,
+  );
+  if (
+    !row?.result_box ||
+    !/^core\.[0-9a-f]{64}\.close$/.test(row.name) ||
+    !/^[a-f0-9]{64}$/.test(row.reference)
+  )
+    return;
+  const identity = (name: string) => JSON.stringify([runId, name]);
+  const outcome = vault.open<{ hash?: string; reason?: string }>(
+    "effect",
+    identity(row.name),
+    row.result_box,
+  );
+  if (
+    outcome?.hash !== row.reference ||
+    typeof outcome.reason !== "string" ||
+    !/^tx[A-Z][a-zA-Z0-9]{1,63}$/.test(outcome.reason) ||
+    outcome.reason.endsWith("Success")
+  )
+    return;
+  const archived = `${row.name}.${operationId}`;
+  const box = vault.seal("effect", identity(archived), outcome);
+  await q(sql`UPDATE steed_effect SET name = ${archived}, result_box = ${box}
+    WHERE epoch = ${epoch} AND run_id = ${runId} AND operation_id = ${operationId}
+      AND name = ${row.name} AND phase = 'rejected'`);
 }
