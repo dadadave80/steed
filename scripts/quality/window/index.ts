@@ -26,6 +26,7 @@ Each payment case funds one 44 Testnet XLM agreement, a 0.01 XLM report and netw
 Partial sends three stipends and drops one successful x402 response. Unfiled sends four and omits the final proof.
 External-close can also recover an expired, definitively rejected first claim on its original case.
 External-after-claim uses a separate journal and requires a confirmed 3 XLM claim before refunding 11 XLM.
+Both external cases permit one replacement close only after a verified expiry with an unused payer sequence.
 Payment work lasts 120 seconds. Filing lasts 60 seconds. Resume an interrupted case in the original directory.
 Stop-after-submit intentionally exits 75 after sending funding. Run the same case again without that flag.
 No custom destination, credential input, claim amount, clock, host or short-window option in the public API.`;

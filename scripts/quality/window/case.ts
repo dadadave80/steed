@@ -27,6 +27,36 @@ export class CheckFailure extends Error {}
 export function check(value: unknown, message: string): asserts value {
   if (!value) throw new CheckFailure(message);
 }
+// An RPC submission response is not a ledger confirmation. Never print raw
+// provider text, authorization entries, diagnostic events or signed envelopes.
+export function submissionCode(hash: string, reply?: { hash: string; status: string }) {
+  if (!reply) return "NO_RESPONSE";
+  if (reply.hash !== hash) return "HASH_MISMATCH";
+  switch (reply.status) {
+    case "PENDING":
+    case "DUPLICATE":
+    case "TRY_AGAIN_LATER":
+    case "ERROR":
+      return reply.status;
+    default:
+      return "UNKNOWN";
+  }
+}
+export function windowServer() {
+  const server = testnetServer();
+  const submit = server.sendTransaction.bind(server);
+  server.sendTransaction = async (tx) => {
+    const hash = Buffer.from(tx.hash()).toString("hex");
+    const reply = await submit(tx).catch((error) => {
+      console.info(JSON.stringify({ hash, code: submissionCode(hash) }));
+      throw error;
+    });
+    console.info(JSON.stringify({ hash, code: submissionCode(hash, reply) }));
+    return reply;
+  };
+  return server;
+}
+
 // Block transaction construction upstream of the relay's signature. A worker
 // can swallow a rejected attempt while retrying, so check the counter as well.
 export function readOnlyAdoption(rpc: TestnetServer) {
@@ -51,7 +81,7 @@ export async function openCase(store: Store, release: TestnetRelease, flags: Fla
   const input = flight
     ? ({ kind: "mission", deviation: true } as const)
     : ({ kind: "payments", rail } as const);
-  const rpc = testnetServer();
+  const rpc = windowServer();
   const reader = testnetRpc(rpc, pin);
   const assets = manifest.policies[input.kind];
   const readAsset = async (entry: { file: string; sha256: string }) => {
@@ -151,7 +181,9 @@ export async function openCase(store: Store, release: TestnetRelease, flags: Fla
   const actor = session.actor;
   const start = await store.enqueue(actor, { kind: "start", input, key: key.key }, gateway);
   const runId = start.runId;
-  const deadline = store.now() + timing.work + timing.filing + 105;
+  // Allow both independent close envelopes to reach their signed time limits.
+  // This is only the polling budget. Contract and transaction deadlines are unchanged.
+  const deadline = store.now() + timing.work + timing.filing + (separateClose(scenario) ? 300 : 105);
   async function waitFor(op: Operation) {
     while (op.status !== "succeeded") {
       check(op.status !== "failed", "Operation failed · " + (op.error?.code ?? "unknown"));

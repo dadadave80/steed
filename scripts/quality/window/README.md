@@ -62,7 +62,9 @@ Both cases use three stipends and the paid x402 report. Keep all competing uses 
 
 The command reopens SQLite and starts a fresh worker with transaction construction and submission blocked. Recovery requires the same transaction hash, the correct receipt history, one refund event and an idle worker on retry. Balances, sequence numbers and report requests must remain unchanged during recovery. The summary’s `adoption` field reports the confirmation and fee in stroops. The account checks are local observations. Ledger effects can be verified independently.
 
-After interruption, repeat the same command in place. An uncertain external send is reconciled only by its original hash. Missing or ambiguous history prevents a successful result. A restart after the deadline may leave `repeat` null if the unsigned claim simulation never completed.
+After interruption, repeat the same command in place. An uncertain external send is reconciled only by its original hash. The QA process prints a locally computed transaction hash and a fixed response code after each submission. A submission response alone cannot confirm an effect. Missing or ambiguous history prevents a successful result. A restart after the deadline may leave `repeat` null if the unsigned claim simulation never completed.
+
+For these two cases only, the independent payer may sign **one replacement close** after the relay verifies that the original signed close expired with its source sequence unused. The encrypted journal must contain the exact original hash, signed expiry and `EXPIRED_UNUSED_SEQUENCE` decision after both deadlines. The harness rechecks the same open agreement, balances and sequences of all eight project accounts against the original snapshot. It retains the first decision across restarts and records its hash, reason, ledger and time in the private summary under `adoption.expiredClose`. The public receipt contains the confirmed refund alone. Timeouts, ordinary rejections, incomplete records and a second expiry cannot authorize a new signature. No claim is replaced.
 
 ## Deliver the fourth payment without claiming its fee
 
