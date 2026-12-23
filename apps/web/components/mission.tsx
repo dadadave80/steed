@@ -8,7 +8,7 @@ import {
   REFERENCE,
   sampleDistance,
 } from "@steed/mission";
-import { xlm } from "@steed/schema";
+import { TERMS, xlm } from "@steed/schema";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -44,12 +44,81 @@ export function Mission({ id, clean = false }: { id?: string; clean?: boolean })
     );
   return <MissionDesk key={id ?? "new"} run={run.data} clean={clean} />;
 }
+
+export function flightStatus(
+  state: Parameters<typeof missionWindow>[0],
+  now: number,
+  settling: DeskRun["settling"],
+) {
+  const phase = missionWindow(state, now);
+  const enRoute = phase.live && !state?.revoked && !settling && now < (state?.mission?.endsAt ?? 0);
+  let status = "Handoff unconfirmed";
+  if (phase.reached) status = "Delivery confirmed";
+  else if (state?.revoked) status = phase.live ? "Checking earlier handoff" : "Authority revoked";
+  else if (enRoute) status = "En route to East dock";
+  return { ...phase, status, enRoute };
+}
+
+export function MissionFees({
+  state,
+  expired,
+  settling,
+}: {
+  state: Pick<DeskState, "fees" | "stage" | "revoked"> & {
+    mission: Pick<NonNullable<DeskState["mission"]>, "dockSignature" | "deviation"> | null;
+  };
+  expired: boolean;
+  settling: DeskRun["settling"];
+}) {
+  const { fees, stage, mission } = state;
+  const reached = !!mission?.dockSignature;
+  const deviation = reached && mission.deviation;
+  const claiming = settling === "claim" && stage === "provable";
+  const refunding = settling === "refund";
+  const [label, amount] = (() => {
+    if (stage === "returned") return ["Returned to sponsor", xlm(fees.refunded)];
+    if (claiming) return ["Operator fee pending", xlm(deviation ? TERMS.delivery : fees.held)];
+    if (refunding) return ["Refund pending", xlm(fees.held)];
+    if (expired) return ["Refund due", xlm(fees.held)];
+    if (!reached) return ["Fee reserve", xlm(fees.held)];
+    if (stage === "provable")
+      return deviation ? ["Bonus at risk", xlm(TERMS.bonus)] : ["Eligible fee", xlm(fees.held)];
+    if (stage === "held") return ["Bonus held", xlm(fees.held)];
+    return ["Operator paid", xlm(fees.paid)];
+  })();
+  return (
+    <div className="pay-split" aria-live="polite" aria-atomic="true">
+      <p>{label}</p>
+      <strong>{amount} XLM</strong>
+      {!reached && stage !== "executing" && stage !== "returned" && !expired && !refunding && (
+        <span>Unearned funds return to the sponsor at the claim deadline.</span>
+      )}
+      {reached && state.revoked && <span>Authority revoked after handoff</span>}
+      {deviation && (
+        <span>
+          {fees.paid !== "0"
+            ? `${xlm(fees.paid)} XLM paid for delivery`
+            : claiming
+              ? `${xlm(TERMS.bonus)} XLM bonus in reserve`
+              : stage === "provable" && !expired && !refunding
+                ? `${xlm(TERMS.delivery)} XLM eligible for delivery`
+                : "No delivery fee claimed"}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
   const w = useWorkspace();
   const s = run?.state ?? undefined;
   const m = s?.mission;
   const now = useNow(500);
-  const { live, reached, availableToRevoke, planOnly } = missionWindow(s, now);
+  const { live, reached, availableToRevoke, planOnly, status, enRoute } = flightStatus(
+    s,
+    now,
+    run?.settling,
+  );
   const [preview, setPreview] = useState(!clean);
   const deviation = m?.deviation ?? preview;
   const available = live && m ? availableFrame(now || w.clock(), m.endsAt) : planOnly ? 0 : 1;
@@ -63,7 +132,6 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
   const ready = s?.stage === "provable";
   const expired = s && now >= s.agreement.claimEnd && !run?.terminal;
   const recent = s?.receipts.at(-1);
-  const closed = s?.stage === "returned";
   const choose = (offset: boolean) => {
     setPreview(offset);
     lockFrame(track, offset ? EXCEPTION_PROGRESS : 0);
@@ -198,15 +266,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             <div className="flight-events" aria-live="polite" aria-atomic="true">
               <span>
                 {reached ? <CheckMark /> : <Route size={18} />}
-                {reached
-                  ? "Delivery confirmed"
-                  : live
-                    ? s.revoked
-                      ? "Checking earlier handoff"
-                      : "En route to East dock"
-                    : s.revoked
-                      ? "Authority revoked"
-                      : "Handoff unconfirmed"}
+                {status}
               </span>
               {mismatch ? (
                 <button
@@ -226,61 +286,14 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 </span>
               ) : planOnly ? (
                 <span className="muted">Planned route only · No signed handoff</span>
-              ) : live && !s.revoked ? (
+              ) : enRoute ? (
                 <span className="muted">
                   <MapPin size={17} />
                   {deviation ? "Deviation scheduled" : "Following planned route"}
                 </span>
               ) : null}
             </div>
-            <div className="pay-split" aria-live="polite" aria-atomic="true">
-              <p>
-                {expired
-                  ? run?.settling === "claim"
-                    ? "Fee reserve"
-                    : "Refund due"
-                  : closed
-                    ? "Returned to sponsor"
-                    : live || planOnly
-                      ? "Fee reserve"
-                      : ready
-                        ? deviation
-                          ? "Bonus at risk"
-                          : "Eligible fee"
-                        : s.stage === "held"
-                          ? "Bonus held"
-                          : "Operator paid"}
-              </p>
-              <strong>
-                {expired
-                  ? xlm(s.fees.held)
-                  : closed
-                    ? xlm(s.fees.refunded)
-                    : live || planOnly
-                      ? xlm(s.fees.held)
-                      : ready
-                        ? deviation
-                          ? "25"
-                          : "100"
-                        : s.stage === "held"
-                          ? xlm(s.fees.held)
-                          : xlm(s.fees.paid)}{" "}
-                XLM
-              </strong>
-              {planOnly && !closed && !expired && (
-                <span>Unearned funds return to the sponsor at the claim deadline.</span>
-              )}
-              {reached && s.revoked && <span>Authority revoked after handoff</span>}
-              {deviation && reached && (
-                <span>
-                  {s.fees.paid !== "0"
-                    ? xlm(s.fees.paid) + " XLM paid for delivery"
-                    : ready && !expired
-                      ? "75 XLM eligible for delivery"
-                      : "No delivery fee claimed"}
-                </span>
-              )}
-            </div>
+            <MissionFees state={s} expired={!!expired} settling={run?.settling} />
             <div className="mission-actions">
               {settling ? (
                 <p role="status" className="travel">
@@ -326,7 +339,9 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
               ) : (
                 openReceipt
               )}
-              {!run?.terminal && !expired && <Deadline state={s} now={now} />}
+              {!run?.terminal && !expired && run?.settling !== "refund" && (
+                <Deadline state={s} now={now} />
+              )}
               <div className="mission-links">
                 {availableToRevoke && !settling && (
                   <button
