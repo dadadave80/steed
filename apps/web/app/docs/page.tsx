@@ -265,8 +265,9 @@ export default function Guide() {
             <p>
               For a visual check, <Link href="/verify">open a JSON archive</Link> or paste its contents.
               Check that the trusted release matches the one that issued the receipt. A local rehearsal
-              and a saved Testnet example use different deployments. You can check each saved example
-              directly on its own page.
+              and a saved Testnet example use different deployments. For a saved example, select{" "}
+              <strong>Saved Testnet examples</strong> when the importer offers a choice. Switching
+              releases clears previous checks. You can also verify an example on its own page.
             </p>
             <p>
               A saved proof does not establish finality. If the RPC is unavailable or its history has

@@ -193,8 +193,7 @@ export function Checks({
           </p>
         ) : !pinned ? (
           <p className="alert">
-            The agreement or key differs from the configured release. This receipt cannot be verified
-            here.
+            The agreement or key differs from this release. Check the receipt’s source before proceeding.
           </p>
         ) : invalid ? (
           <p className="alert">The checks found a conflict. Do not rely on this receipt.</p>
