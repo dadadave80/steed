@@ -192,113 +192,136 @@ test("T20 · a lost submit response and stale lease recover the original SDK tra
   });
 });
 
-test("an expired claim needs its original scoped signature, history, account and agreement", async () => {
-  const { payer, server, state } = fixture();
-  const intent = { ...call, method: "claim" };
-  const ledger = 22;
-  const validUntil = call.expiresAt;
-  let oldest = now - 1,
+for (const method of ["claim", "close"] as const)
+  test(`an expired ${method} needs its original scoped signature, history, account and agreement`, async () => {
+    const { payer, server, state } = fixture();
+    const intent = {
+      ...call,
+      method,
+      expiresAt: method === "claim" ? call.expiresAt : Number.MAX_SAFE_INTEGER,
+    };
+    const ledger = 22;
+    const validUntil = method === "claim" ? call.expiresAt : now + 120;
+    let sequence = 42n;
+    let oldest = now - 1,
+      credited = false;
+    server.getLatestLedger = async () =>
+      ({ sequence: ledger, closeTime: String(state.now) }) as rpc.Api.GetLatestLedgerResponse;
+    server.getLedgerEntries = async (key) => ({
+      latestLedger: ledger,
+      entries: [
+        {
+          key,
+          lastModifiedLedgerSeq: 19,
+          val: xdr.LedgerEntryData.account(
+            new xdr.AccountEntry({
+              accountId: payer.xdrAccountId(),
+              balance: 100_000_000n,
+              seqNum: sequence,
+              numSubEntries: 0,
+              inflationDest: null,
+              flags: 0,
+              homeDomain: "",
+              thresholds: new Uint8Array(4),
+              signers: [],
+              ext: xdr.AccountEntryExt.v0(),
+            }),
+          ),
+        },
+      ],
+    });
+    server.getTransaction = async (txHash) => ({
+      txHash,
+      status: rpc.Api.GetTransactionStatus.NOT_FOUND,
+      latestLedger: ledger,
+      latestLedgerCloseTime: state.now,
+      oldestLedger: 1,
+      oldestLedgerCloseTime: oldest,
+    });
+    let originalHash = "";
+    const relay = createTestnetRelay({
+      payer,
+      server,
+      now: () => state.now,
+      allowed: { [contractId]: ["claim", "close", "pay_once"] },
+      maxFeeStroops: 1000n,
+      authorize: () => true,
+      verify: () => false,
+      uncreditedClaim: (minimum, start) =>
+        method === "claim" && minimum === ledger && start <= now && !credited,
+      uncreditedClose: (minimum, start, expiry, hash) =>
+        method === "close" &&
+        minimum === ledger &&
+        start <= now &&
+        expiry === validUntil &&
+        hash === originalHash &&
+        !credited,
+    });
+    let attempt: Attempt | undefined;
+    const outcomes: unknown[] = [];
+    const journal: EffectJournal = {
+      reserve: async () =>
+        attempt
+          ? { phase: "broadcast", operationId: "job", attempt }
+          : { phase: "reserved", operationId: "job" },
+      prepare: async (_, a) => {
+        attempt = a;
+        return { phase: "prepared", operationId: "job", attempt };
+      },
+      beginBroadcast: async () => true,
+      settle: async (_, phase, outcome) => {
+        outcomes.push({ phase, outcome });
+      },
+    };
+    const pending = async (request: RelayCall = intent) =>
+      expect(relay.invoke(journal, request)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+    await pending();
+    if (!attempt || !state.submitted) throw Error("Missing initial attempt");
+    const original = attempt;
+    originalHash = attempt.reference;
+    state.now = validUntil;
+    await pending();
+    state.now++;
+    await pending({ ...intent, method: method === "claim" ? "close" : "claim" });
+    await pending({ ...intent, method: "pay_once" });
+    if (method === "close") await pending({ ...intent, expiresAt: validUntil });
+    sequence = 43n;
+    await pending();
+    sequence = 41n;
+    await pending();
+    sequence = 42n;
+    await pending({ ...intent, args: [] });
+    credited = true;
+    await pending();
     credited = false;
-  server.getLatestLedger = async () =>
-    ({ sequence: ledger, closeTime: String(state.now) }) as rpc.Api.GetLatestLedgerResponse;
-  server.getLedgerEntries = async (key) => ({
-    latestLedger: ledger,
-    entries: [
+    oldest = now + 1;
+    await pending();
+    oldest = now - 1;
+    attempt = { ...original, reference: "a".repeat(64) };
+    await pending();
+    attempt = { ...original, validUntil: validUntil - 1 };
+    await pending();
+    const extra = new Transaction(original.material, Networks.TESTNET);
+    extra.sign(Keypair.random());
+    attempt = { ...original, material: extra.toXdr() };
+    await pending();
+    attempt = original;
+    expect(outcomes).toEqual([]);
+    await expect(relay.invoke(journal, intent)).rejects.toMatchObject({ code: "PROCESSING_FAILED" });
+    expect(outcomes).toEqual([
       {
-        key,
-        lastModifiedLedgerSeq: 19,
-        val: xdr.LedgerEntryData.account(
-          new xdr.AccountEntry({
-            accountId: payer.xdrAccountId(),
-            balance: 100_000_000n,
-            seqNum: 42n,
-            numSubEntries: 0,
-            inflationDest: null,
-            flags: 0,
-            homeDomain: "",
-            thresholds: new Uint8Array(4),
-            signers: [],
-            ext: xdr.AccountEntryExt.v0(),
-          }),
-        ),
+        phase: "rejected",
+        outcome: {
+          reason: "EXPIRED_UNUSED_SEQUENCE",
+          hash: attempt.reference,
+          ledger,
+          createdAt: state.now,
+        },
       },
-    ],
+    ]);
+    expect(state.sent).toBe(1);
+    expect(state.simulated).toBe(1);
   });
-  server.getTransaction = async (txHash) => ({
-    txHash,
-    status: rpc.Api.GetTransactionStatus.NOT_FOUND,
-    latestLedger: ledger,
-    latestLedgerCloseTime: state.now,
-    oldestLedger: 1,
-    oldestLedgerCloseTime: oldest,
-  });
-  const relay = createTestnetRelay({
-    payer,
-    server,
-    now: () => state.now,
-    allowed: { [contractId]: ["claim", "close"] },
-    maxFeeStroops: 1000n,
-    authorize: () => true,
-    verify: () => false,
-    uncreditedClaim: (minimum, start) => minimum === ledger && start <= now && !credited,
-  });
-  let attempt: Attempt | undefined;
-  const outcomes: unknown[] = [];
-  const journal: EffectJournal = {
-    reserve: async () =>
-      attempt
-        ? { phase: "broadcast", operationId: "job", attempt }
-        : { phase: "reserved", operationId: "job" },
-    prepare: async (_, a) => {
-      attempt = a;
-      return { phase: "prepared", operationId: "job", attempt };
-    },
-    beginBroadcast: async () => true,
-    settle: async (_, phase, outcome) => {
-      outcomes.push({ phase, outcome });
-    },
-  };
-  const pending = async (request: RelayCall = intent) =>
-    expect(relay.invoke(journal, request)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
-  await pending();
-  if (!attempt || !state.submitted) throw Error("Missing initial attempt");
-  const original = attempt;
-  state.now = validUntil;
-  await pending();
-  state.now++;
-  await pending({ ...intent, method: "close" });
-  await pending({ ...intent, args: [] });
-  credited = true;
-  await pending();
-  credited = false;
-  oldest = now + 1;
-  await pending();
-  oldest = now - 1;
-  attempt = { ...original, reference: "a".repeat(64) };
-  await pending();
-  attempt = { ...original, validUntil: validUntil - 1 };
-  await pending();
-  const extra = new Transaction(original.material, Networks.TESTNET);
-  extra.sign(Keypair.random());
-  attempt = { ...original, material: extra.toXdr() };
-  await pending();
-  attempt = original;
-  expect(outcomes).toEqual([]);
-  await expect(relay.invoke(journal, intent)).rejects.toMatchObject({ code: "PROCESSING_FAILED" });
-  expect(outcomes).toEqual([
-    {
-      phase: "rejected",
-      outcome: {
-        reason: "EXPIRED_UNUSED_SEQUENCE",
-        hash: attempt.reference,
-        ledger,
-        createdAt: state.now,
-      },
-    },
-  ]);
-  expect(state.sent).toBe(1);
-  expect(state.simulated).toBe(1);
-});
 
 test("T16 · refuse unsafe configuration, a mutated simulation, non-Testnet, oversized fee or unapproved call before broadcast", async () => {
   await exercise(async ({ state, relay }, effects) => {

@@ -11,8 +11,9 @@ import {
   testnetPin,
   testnetRpc,
 } from "@steed/sdk/rpc";
-import { BASE_FEE, rpc } from "@stellar/stellar-sdk";
+import { BASE_FEE, rpc, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { checkpoint, verifyOperation } from "./confirmation.ts";
+import { feeQuote, inclusionBid } from "./fees.ts";
 import { checkGateway, gatewayFunding, queuedFunding } from "./gateway.ts";
 import {
   authorizeFresh,
@@ -28,7 +29,7 @@ import { simulateRepeat as simulatePaymentRepeat } from "./replay.ts";
 export type { FundingGateway } from "@steed/sdk/rpc";
 export type TestnetServer = LedgerReader &
   Pick<rpc.Server, "getLatestLedger" | "getAccount" | "simulateTransaction" | "sendTransaction"> &
-  Partial<Pick<rpc.Server, "pollTransaction">>;
+  Partial<Pick<rpc.Server, "pollTransaction" | "getFeeStats">>;
 export type TestnetOptions = Release &
   Signers & {
     /** Optional admission policy only for new funding. Existing jobs remain on the core. */
@@ -174,6 +175,8 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
       async prepareTransaction(tx) {
         await guard();
         // Supply a complete, locally scoped authorization tree. Never sign additional RPC requests.
+        requireScope(tx instanceof Transaction, "BAD_REQUEST");
+        const quote = feeQuote(server, clock());
         const result = await server.simulateTransaction(tx, undefined, "enforce");
         options.onSimulation?.(
           action.method,
@@ -189,7 +192,14 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
             (recorded.length === entries.length &&
               recorded.every((entry, index) => entry.equals(entries[index]!))),
         );
-        const prepared = rpc.assembleTransaction(tx, result).build();
+        const resource = result.transactionData.build().resourceFee;
+        const fee = inclusionBid(await quote, result.latestLedger, resource, maxFeeStroops);
+        const priced = TransactionBuilder.cloneFrom(tx, {
+          fee: fee.toString(),
+          networkPassphrase: tx.networkPassphrase,
+        }).build();
+        const prepared = rpc.assembleTransaction(priced, result).build();
+        requireScope(BigInt(prepared.fee) === resource + fee, "LIMIT_EXCEEDED");
         wrapped?.validate(prepared);
         return prepared;
       },
@@ -221,6 +231,31 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
         if (head.revision !== action.prior + 1 || head.returned <= 0n) return false;
         const refund = await client.findClose(id, head.revision);
         return refund.row.closed && refund.row.delta === 0n;
+      },
+      async uncreditedClose(minimumLedger, oldestClose, validUntil, hash) {
+        if (
+          action.method !== "close" ||
+          !job ||
+          BigInt(oldestClose) > job.opened ||
+          BigInt(validUntil) <= job.claim_end ||
+          context.now <= validUntil ||
+          request.name !== `core.${id}.close` ||
+          request.contractId !== pin.core
+        )
+          return false;
+        const head = await client.readJob(id, minimumLedger);
+        if (
+          head.opened !== job.opened ||
+          head.claim_end !== job.claim_end ||
+          asHex(head.terms) !== asHex(job.terms)
+        )
+          return false;
+        if (!head.closed) return !job.closed && head.revision === job.revision && head.returned === 0n;
+        // A fresh service lease can adopt a third-party close. Never retire our
+        // own confirmed event if one RPC method has not indexed it yet.
+        if (head.returned <= 0n || head.revision !== job.revision + (job.closed ? 0 : 1)) return false;
+        const refund = await client.findClose(id, head.revision);
+        return refund.row.closed && refund.row.delta === 0n && refund.confirmed.hash !== hash;
       },
       async authorize(_request, prepared) {
         await guard();

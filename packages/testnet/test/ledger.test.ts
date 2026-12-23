@@ -29,6 +29,7 @@ import {
   authorizeEntry,
   Keypair,
   Networks,
+  type rpc,
   scValToNative,
   Transaction,
   xdr,
@@ -868,6 +869,27 @@ test("T20 · corrupted event or balance metadata never produces a receipt or rep
     });
   }
 });
+
+test("T16 · the exact Testnet signature covers the simulated resource fee and bounded inclusion bid", () =>
+  scenario(async (f) => {
+    const { id, fund } = proposal(f, "contract");
+    let observed = 0;
+    f.options.server.getFeeStats = async () => {
+      observed++;
+      return {
+        latestLedger: f.controls.ledger,
+        sorobanInclusionFee: { p95: "450000" },
+      } as rpc.Api.GetFeeStatsResponse;
+    };
+    await f.perform(id, fund);
+    expect(observed).toBe(1);
+    expect(f.signed[0]?.fee).toBe(String(f.controls.fee + 200_000));
+    expect(f.signed[0]?.operations).toHaveLength(1);
+    expect(f.signed[0]?.signatures).toHaveLength(1);
+    await f.perform(id, fund);
+    expect(f.signed).toHaveLength(1);
+    expect(observed).toBe(1);
+  }));
 
 test("T16 / T21 · role identity, policy, pinned bytecode, simulation and fee checks run before signing", async () => {
   await scenario(async (f) => {

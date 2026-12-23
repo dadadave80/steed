@@ -42,6 +42,13 @@ export interface RelayOptions {
   verify: (call: RelayCall, result: rpc.Api.GetSuccessfulTransactionResponse) => Check;
   /** Optional, for a Steed claim only. Read the pinned agreement at or after this ledger. */
   uncreditedClaim?: (minimumLedger: number, oldestClose: number) => Check;
+  /** For a permissionless Steed close, confirm the refund is absent or was made by a different transaction. */
+  uncreditedClose?: (
+    minimumLedger: number,
+    oldestClose: number,
+    validUntil: number,
+    hash: string,
+  ) => Check;
   now?: () => number;
 }
 
@@ -155,27 +162,33 @@ export function createTestnetRelay(options: RelayOptions) {
     return { reference: hashOf(tx), material: tx.toXdr(), validUntil };
   }
 
-  // A lookup miss is not a rejection. Only a signed, time-bounded claim which can no
-  // longer execute and did not consume its sole source sequence can be retired. Never
-  // reuse this check for funding, transfers, owner grants or machine payments.
-  async function unusedClaim(
+  // Only claims and permissionless closes have a proof-of-expiry rule. Funding,
+  // owner grants, transfers and machine payments always require their exact result.
+  async function unusedAttempt(
     call: RelayCall,
     attempt: Attempt,
     result: rpc.Api.GetTransactionResponse,
   ): Promise<Confirmation | null> {
+    const check =
+      call.method === "claim"
+        ? options.uncreditedClaim
+        : call.method === "close" && call.expiresAt === Number.MAX_SAFE_INTEGER
+          ? options.uncreditedClose
+          : undefined;
+    // Close has no business expiry. Its fixed, signed envelope still does.
+    const until = call.method === "close" ? attempt.validUntil : call.expiresAt;
     if (
       result.status !== "NOT_FOUND" ||
       result.txHash !== attempt.reference ||
-      call.method !== "claim" ||
+      !check ||
       call.auth?.length ||
-      !options.uncreditedClaim ||
       !server.getLedgerEntries ||
       !server.getLatestLedger ||
       !Number.isSafeInteger(attempt.validUntil) ||
       attempt.validUntil < 1 ||
       attempt.validUntil > call.expiresAt ||
       !Number.isSafeInteger(call.expiresAt) ||
-      now() <= call.expiresAt
+      now() <= until
     )
       return null;
     const tx = signedTransaction(attempt);
@@ -184,7 +197,7 @@ export function createTestnetRelay(options: RelayOptions) {
     const seenAt = ledgerTimestamp(result.latestLedgerCloseTime);
     const oldest = ledgerTimestamp(result.oldestLedgerCloseTime);
     if (
-      seenAt <= call.expiresAt ||
+      seenAt <= until ||
       oldest > attempt.validUntil ||
       !Number.isSafeInteger(result.oldestLedger) ||
       result.oldestLedger < 1 ||
@@ -197,6 +210,7 @@ export function createTestnetRelay(options: RelayOptions) {
     if (
       !Number.isSafeInteger(ledger) ||
       ledger < result.latestLedger ||
+      createdAt > now() ||
       ledger > 0xffff_ffff ||
       (ledger === result.latestLedger ? createdAt !== seenAt : createdAt <= seenAt)
     )
@@ -219,7 +233,7 @@ export function createTestnetRelay(options: RelayOptions) {
       entry.lastModifiedLedgerSeq < 1 ||
       entry.lastModifiedLedgerSeq > latestLedger ||
       BigInt(entry.val.account.seqNum) + 1n !== BigInt(tx.sequence) ||
-      !(await options.uncreditedClaim(latestLedger, oldest))
+      !(await check(latestLedger, oldest, attempt.validUntil, attempt.reference))
     )
       return null;
     return { hash: attempt.reference, ledger, createdAt };
@@ -269,7 +283,7 @@ export function createTestnetRelay(options: RelayOptions) {
       // by the locally calculated hash. An absent entry never permits a second transaction.
       const result = await server.getTransaction(hash);
       if (state.phase === "broadcast" && result.status === "NOT_FOUND") {
-        const absent = await unusedClaim(call, attempt, result).catch(() => null);
+        const absent = await unusedAttempt(call, attempt, result).catch(() => null);
         if (absent) {
           await effects.settle(effect, "rejected", { ...absent, reason: "EXPIRED_UNUSED_SEQUENCE" });
           throw new ServiceError("PROCESSING_FAILED");
