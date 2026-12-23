@@ -504,8 +504,8 @@ function Access() {
                       >
                         <summary>Recover on another device</summary>
                         <p className="muted">
-                          Choose your independently enrolled backup when signing in. Enter the account
-                          address below to check that the selected passkey belongs to it.
+                          Choose your independently enrolled backup when signing in. If automatic lookup
+                          fails, enter your Steed account address and try again with that passkey.
                         </p>
                         <label className="form-label">
                           Account address (optional)
