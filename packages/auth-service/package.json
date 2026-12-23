@@ -1,0 +1,22 @@
+{
+  "name": "@steed/auth-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "bun run --bun tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "13.3.3",
+    "@steed/accounts": "workspace:*",
+    "@stellar/stellar-sdk": "17.5.0",
+    "hono": "4.13.28",
+    "smart-account-kit": "0.11.1",
+    "smart-account-kit-bindings": "0.6.0",
+    "zod": "4.6.7"
+  }
+}
