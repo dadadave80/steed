@@ -344,7 +344,9 @@ export function Statement({
       </div>
       {latest && (
         <p className="superseded" role="status">
-          This is a historical receipt.{" "}
+          {local || samplePath
+            ? "This is a historical receipt."
+            : "The host lists this as a historical receipt."}{" "}
           <Link className="inline-link" href={samplePath ?? "/r/" + latest.publicId}>
             See revision {latest.revision}
             <ArrowRight size={16} />
@@ -430,7 +432,9 @@ export function Statement({
               pin={pin}
               prior={history}
               complete={completeness}
-              localHead={head?.revision}
+              reportedHead={
+                head ? { source: samplePath ? "archive" : "host", revision: head.revision } : undefined
+              }
               imported={imported && !samplePath}
               onRefresh={refresh}
             />
