@@ -36,6 +36,8 @@ export interface BaySceneProps {
   assetBase?: string;
   className?: string;
   reducedMotion?: boolean;
+  /** Show only the agreed corridor when the run ended without a signed observation. */
+  planOnly?: boolean;
   /** Compact mode leaves the whole frame available to the route. */
   compact?: boolean;
 }
@@ -75,16 +77,19 @@ function FlightMarker({ heading }: { heading: number }) {
 
 export function BayScene({
   progress,
-  deviation,
+  deviation: scheduledDeviation,
+  planOnly = false,
   camera = "overview",
   zoom = 1,
   assetBase = "/bay/",
   className = "",
   reducedMotion = false,
   compact = false,
-  onSeek,
+  onSeek: inspectPoint,
   availableProgress = 1,
 }: BaySceneProps) {
+  const onSeek = planOnly ? undefined : inspectPoint;
+  const deviation = !planOnly && scheduledDeviation && availableProgress >= EXCEPTION_PROGRESS;
   const wrap = useRef<HTMLElement>(null);
   const terrainHost = useRef<HTMLDivElement>(null);
   const droneHost = useRef<HTMLDivElement>(null);
@@ -95,7 +100,7 @@ export function BayScene({
   const [airspace, setAirspace] = useState(false);
   const [systemReduced, setSystemReduced] = useState(true);
   const base = assetBase.endsWith("/") ? assetBase : `${assetBase}/`;
-  const time = Number.isFinite(progress) ? clamp(progress, 0, 1) : 0;
+  const time = !planOnly && Number.isFinite(progress) ? clamp(progress, 0, 1) : 0;
   const frame = framing(
     { width: Math.max(1, screen.width), height: Math.max(1, screen.height), compact, camera, zoom },
     time,
@@ -191,6 +196,13 @@ export function BayScene({
   const projectedHeading = (Math.atan2(ahead.x - current.x, current.y - ahead.y) * 180) / Math.PI;
 
   const inspect = () => onSeek?.(EXCEPTION_PROGRESS);
+  const summary = planOnly
+    ? "Route plan only. No signed handoff was recorded."
+    : deviation
+      ? "Point 11 is 75 metres from the planned position, outside the 50 metre allowance."
+      : availableProgress < 1
+        ? "The flight is in progress. Later observations are pending."
+        : "All 16 scheduled observations are inside the allowance.";
   const calloutText =
     camera === "exception"
       ? short
@@ -203,7 +215,7 @@ export function BayScene({
     <section
       ref={wrap}
       className={`steed-bay ${className}`}
-      aria-label={`Simulated San Francisco Bay delivery from ${START_LABEL} to ${END_LABEL}. ${deviation ? "Point 11 is 75 metres from the planned position, outside the 50 metre allowance." : "All 16 scheduled observations are inside the allowance."}`}
+      aria-label={`Simulated San Francisco Bay delivery from ${START_LABEL} to ${END_LABEL}. ${summary}`}
       data-mode={relief ? "relief" : "flat"}
       data-compact={compact}
       data-mobile={mobile}
@@ -316,7 +328,7 @@ export function BayScene({
                 />
               );
             })}
-            {visible(current) && (
+            {!planOnly && visible(current) && (
               <g>
                 <ellipse
                   cx={current.x}
@@ -411,7 +423,7 @@ export function BayScene({
         className="sb-drone"
         style={{
           ...position(markerPosition),
-          visibility: ready && visible(current) ? "visible" : "hidden",
+          visibility: !planOnly && ready && visible(current) ? "visible" : "hidden",
         }}
       >
         <div ref={droneHost} />
@@ -420,6 +432,7 @@ export function BayScene({
       {ready && !compact && (
         <SourcePanel
           deviation={deviation}
+          planOnly={planOnly}
           reserved={reserved}
           airspace={airspace}
           onAirspace={setAirspace}

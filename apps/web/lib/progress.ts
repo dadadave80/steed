@@ -5,6 +5,26 @@ type WindowState = Pick<DeskState, "stage" | "revoked"> & {
   agreement: Pick<DeskState["agreement"], "claimEnd" | "workEnd">;
 };
 
+export function missionWindow(
+  state:
+    | (Pick<DeskState, "stage" | "revoked"> & {
+        mission: Pick<NonNullable<DeskState["mission"]>, "dockSignature" | "endsAt"> | null;
+      })
+    | undefined,
+  now: number,
+) {
+  const mission = state?.mission;
+  const reached = !!mission?.dockSignature;
+  // A revocation that confirmed after the scheduled handoff leaves its evidence claimable.
+  const live = !!mission && state?.stage === "executing";
+  return {
+    live,
+    reached,
+    availableToRevoke: live && !state.revoked && now > 0 && now < mission.endsAt,
+    planOnly: !!mission && !live && !reached,
+  };
+}
+
 export function paymentWindow(state: WindowState | undefined, now: number) {
   const workExpired = !!state && now >= state.agreement.workEnd;
   const expired =

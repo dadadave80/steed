@@ -11,6 +11,7 @@ import type { SceneState } from "./render";
 
 type Props = {
   deviation: boolean;
+  planOnly?: boolean;
   reserved: number;
   airspace: boolean;
   onAirspace: (enabled: boolean) => void;
@@ -23,6 +24,7 @@ type Props = {
 
 export function SourcePanel({
   deviation,
+  planOnly,
   reserved,
   airspace,
   onAirspace,
@@ -136,55 +138,74 @@ export function SourcePanel({
             </a>{" "}
             · 3DEP elevation service dated Nov 24, 2026.
           </p>
-          <h3>Scheduled observations</h3>
-          <p>
-            Only the sixteen sampled distances affect the {ALLOWANCE_METRES} m test. Weather and airspace
-            are context only.
-            {availableProgress < 1 && " Each point opens when the flight reaches it."}
-          </p>
-          <table>
-            <caption>Distances from reference in metres</caption>
-            <thead>
-              <tr>
-                <th scope="col">Point</th>
-                <th scope="col">Elapsed</th>
-                <th scope="col">Offset</th>
-                <th scope="col">Result</th>
-              </tr>
-            </thead>
-            <tbody>
-              {missionTrace(deviation).map((p, i) => {
-                const distance = sampleDistance(p, REFERENCE[i]!);
-                return (
-                  <tr key={p.index} data-outside={distance > ALLOWANCE_METRES}>
-                    <th scope="row">
-                      {onSeek ? (
-                        <button
-                          type="button"
-                          aria-label={`Inspect point ${p.index}, ${distance.toFixed(1)} metres from plan`}
-                          aria-haspopup="dialog"
-                          disabled={p.t / DURATION_SECONDS > availableProgress}
-                          onClick={() => {
-                            dialog.current?.close();
-                            onSeek(p.t / DURATION_SECONDS);
-                          }}
-                        >
-                          {p.index}
-                        </button>
-                      ) : (
-                        p.index
-                      )}
-                    </th>
-                    <td>
-                      {Math.floor(p.t / 60)}:{(p.t % 60).toString().padStart(2, "0")}
-                    </td>
-                    <td>{+distance.toFixed(1)} m</td>
-                    <td>{distance > ALLOWANCE_METRES ? "Outside" : "Inside"}</td>
+          {planOnly ? (
+            <>
+              <h3>Planned corridor</h3>
+              <p>
+                This agreement ended without a signed handoff. The map shows the planned route. There is
+                no completed flight to replay.
+              </p>
+            </>
+          ) : (
+            <>
+              <h3>Scheduled observations</h3>
+              <p>
+                Only the sixteen sampled distances affect the {ALLOWANCE_METRES} m test. Weather and
+                airspace are context only.
+                {availableProgress < 1 && " Each point opens when the flight reaches it."}
+              </p>
+              <table>
+                <caption>Distances from reference in metres</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Point</th>
+                    <th scope="col">Elapsed</th>
+                    <th scope="col">Offset</th>
+                    <th scope="col">Result</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                </thead>
+                <tbody>
+                  {missionTrace(deviation).map((p, i) => {
+                    const distance = sampleDistance(p, REFERENCE[i]!);
+                    const pending = p.t / DURATION_SECONDS > availableProgress;
+                    return (
+                      <tr key={p.index} data-outside={!pending && distance > ALLOWANCE_METRES}>
+                        <th scope="row">
+                          {onSeek ? (
+                            <button
+                              type="button"
+                              aria-label={
+                                pending
+                                  ? `Inspect point ${p.index}, pending`
+                                  : `Inspect point ${p.index}, ${distance.toFixed(1)} metres from plan`
+                              }
+                              aria-haspopup="dialog"
+                              disabled={pending}
+                              onClick={() => {
+                                dialog.current?.close();
+                                onSeek(p.t / DURATION_SECONDS);
+                              }}
+                            >
+                              {p.index}
+                            </button>
+                          ) : (
+                            p.index
+                          )}
+                        </th>
+                        <td>
+                          {Math.floor(p.t / 60)}:{(p.t % 60).toString().padStart(2, "0")}
+                        </td>
+                        <td>{pending ? "—" : +distance.toFixed(1) + " m"}</td>
+                        <td>
+                          {pending ? "Pending" : distance > ALLOWANCE_METRES ? "Outside" : "Inside"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </>
+          )}
         </section>
       </dialog>
     </>

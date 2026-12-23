@@ -1,4 +1,5 @@
 "use client";
+import { BayScene } from "@steed/bay-scene";
 import type { DeskState } from "@steed/engine/desk";
 import {
   distanceTravelled,
@@ -21,6 +22,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { archiveOnly } from "../lib/mode";
+import { missionWindow } from "../lib/progress";
 import { CaseRecords, Deadline, LoadingCase } from "./cases";
 import { availableFrame, FlightReplay, lockFrame, replay } from "./flight-replay";
 import { CheckMark, CopyValue, Details, Drawer, feedback, mmss } from "./parts";
@@ -45,23 +47,22 @@ export function Mission({ id, clean = false }: { id?: string; clean?: boolean })
 function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
   const w = useWorkspace();
   const s = run?.state ?? undefined;
-  const live = s?.stage === "executing";
   const m = s?.mission;
   const now = useNow(500);
+  const { live, reached, availableToRevoke, planOnly } = missionWindow(s, now);
   const [preview, setPreview] = useState(!clean);
   const deviation = m?.deviation ?? preview;
-  const available = live && m ? availableFrame(now || w.clock(), m.endsAt) : 1;
+  const available = live && m ? availableFrame(now || w.clock(), m.endsAt) : planOnly ? 0 : 1;
   const [track] = useState(() =>
     replay(live ? available : deviation ? EXCEPTION_PROGRESS : s ? 1 : 0, live),
   );
   const [point, setPoint] = useState(11);
-  const [panel, setPanel] = useState<"terms" | "evidence" | "records" | null>(null);
+  const [panel, setPanel] = useState<"terms" | "evidence" | "records" | "revoke" | null>(null);
   const a = useActions(run);
   const ready = s?.stage === "provable";
   const expired = s && now >= s.agreement.claimEnd && !run?.terminal;
   const recent = s?.receipts.at(-1);
   const closed = s?.stage === "returned";
-  const reached = !!m?.dockSignature;
   const choose = (offset: boolean) => {
     setPreview(offset);
     lockFrame(track, offset ? EXCEPTION_PROGRESS : 0);
@@ -75,7 +76,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
     setPanel(null);
     void a.start({ kind: "mission", deviation });
   };
-  const mismatch = deviation && (reached || (!!m && now >= m.lockAt));
+  const mismatch = deviation && (reached || (live && available >= EXCEPTION_PROGRESS));
   const paused = w.network?.paused;
   const network = archiveOnly
     ? "Saved Testnet example"
@@ -106,14 +107,20 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
     </Link>
   ) : null;
   return (
-    <div className="flight-page">
-      <FlightReplay
-        clock={w.clock}
-        track={track}
-        endsAt={live ? m?.endsAt : undefined}
-        deviation={deviation}
-        inspect={inspect}
-      />
+    <div className="flight-page" data-plan-only={planOnly}>
+      {planOnly ? (
+        <div className="scene">
+          <BayScene progress={0} deviation={false} planOnly reducedMotion />
+        </div>
+      ) : (
+        <FlightReplay
+          clock={w.clock}
+          track={track}
+          endsAt={live ? m?.endsAt : undefined}
+          deviation={deviation}
+          inspect={inspect}
+        />
+      )}
       <section className="mission-box" aria-label="Flight status and settlement">
         <div className="mission-heading">
           <div>
@@ -193,9 +200,11 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 {reached
                   ? "Delivery confirmed"
                   : live
-                    ? "En route to East dock"
+                    ? s.revoked
+                      ? "Checking earlier handoff"
+                      : "En route to East dock"
                     : s.revoked
-                      ? "Mission revoked"
+                      ? "Authority revoked"
                       : "No handoff"}
               </span>
               {mismatch ? (
@@ -214,7 +223,9 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                   <CheckMark />
                   All 16 samples in corridor
                 </span>
-              ) : live ? (
+              ) : planOnly ? (
+                <span className="muted">Planned route only · No signed handoff</span>
+              ) : live && !s.revoked ? (
                 <span className="muted">
                   <MapPin size={17} />
                   {deviation ? "Deviation scheduled" : "Following planned route"}
@@ -227,7 +238,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                   ? "Refund due"
                   : closed
                     ? "Returned to sponsor"
-                    : live
+                    : live || planOnly
                       ? "Fee reserve"
                       : ready
                         ? deviation
@@ -242,8 +253,8 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                   ? xlm(s.fees.held)
                   : closed
                     ? xlm(s.fees.refunded)
-                    : live
-                      ? "100"
+                    : live || planOnly
+                      ? xlm(s.fees.held)
                       : ready
                         ? deviation
                           ? "25"
@@ -253,6 +264,10 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                           : xlm(s.fees.paid)}{" "}
                 XLM
               </strong>
+              {planOnly && !closed && !expired && (
+                <span>Unearned funds return to the sponsor at the claim deadline.</span>
+              )}
+              {reached && s.revoked && <span>Authority revoked after handoff</span>}
               {deviation && reached && (
                 <span>
                   {s.fees.paid !== "0"
@@ -287,7 +302,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 >
                   Check handoff
                 </button>
-              ) : live && !deviation && m && now < m.lockAt ? (
+              ) : live && !s.revoked && !deviation && m && now < m.lockAt ? (
                 <button
                   type="button"
                   disabled={!!a.busy}
@@ -306,6 +321,17 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
               )}
               {!run?.terminal && !expired && <Deadline state={s} now={now} />}
               <div className="mission-links">
+                {availableToRevoke && (
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    className="text-btn"
+                    disabled={!!a.busy || w.offline}
+                    onClick={() => setPanel("revoke")}
+                  >
+                    Revoke authority
+                  </button>
+                )}
                 {reached && (
                   <button
                     type="button"
@@ -317,8 +343,11 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                   </button>
                 )}
                 {!live && (
-                  <Link href={deviation ? "/missions?route=clean" : "/missions"} className="text-btn">
-                    {deviation ? "Try clean route" : "New mission"}
+                  <Link
+                    href={deviation && !planOnly ? "/missions?route=clean" : "/missions"}
+                    className="text-btn"
+                  >
+                    {deviation && !planOnly ? "Try clean route" : "New mission"}
                   </Link>
                 )}
                 {live && (
@@ -343,7 +372,9 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             ? "Review flight terms"
             : panel === "evidence"
               ? "Flight evidence"
-              : "Mission agreement"
+              : panel === "revoke"
+                ? "Revoke mission authority"
+                : "Mission agreement"
         }
         open={!!panel}
         onClose={() => setPanel(null)}
@@ -395,7 +426,46 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             )}
           </div>
         )}
-        {panel === "evidence" && (
+        {panel === "revoke" && s && (
+          <div className="stack">
+            <p>
+              Only a handoff recorded before revocation takes effect can earn a fee. An earlier delivery
+              can still be proved. The sponsor gets any unused reserve back at the claim deadline.
+            </p>
+            <Details
+              rows={[
+                ["Mission", s.reference],
+                ["Fee reserve", xlm(s.fees.held) + " XLM"],
+              ]}
+            />
+            {availableToRevoke ? (
+              <button
+                type="button"
+                className="btn primary"
+                disabled={!!a.busy || w.offline}
+                onClick={() => {
+                  setPanel(null);
+                  void a.command("revoke");
+                }}
+              >
+                Revoke this mandate
+              </button>
+            ) : (
+              <p role="status">
+                {s.revoked
+                  ? "Authority has already been revoked."
+                  : "The flight has ended. Check the handoff status before claiming."}
+              </p>
+            )}
+            <button type="button" className="btn ghost" onClick={() => setPanel(null)}>
+              {availableToRevoke ? "Keep mandate active" : "Back to mission"}
+            </button>
+          </div>
+        )}
+        {panel === "evidence" && planOnly && (
+          <p role="status">No signed handoff. The map shows the planned route only.</p>
+        )}
+        {panel === "evidence" && !planOnly && (
           <Inspector
             available={available}
             state={s}
@@ -416,12 +486,21 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
           <div className="stack">
             <CaseRecords s={s} />
             <p>
+              {s.revoked
+                ? "Future authority has been revoked."
+                : reached
+                  ? "The recorded handoff is final."
+                  : planOnly
+                    ? "The authority has expired."
+                    : "Authority covers one handoff on this route."}
+            </p>
+            <p>
               The operator earns 75 XLM for a signed handoff and 25 XLM for all 16 samples within 50 m. A
               held bonus cannot be earned by replaying a flight.
             </p>
             <p className="muted">
-              The worker continues while playback is paused. The map represents a fictional delivery,
-              with no flight clearance or navigation instructions.
+              {!planOnly && "The worker continues while playback is paused. "} The map represents a
+              fictional delivery, with no flight clearance or navigation instructions.
             </p>
           </div>
         )}
@@ -514,6 +593,14 @@ function Inspector({
         <tbody>
           {log.map((v, i) => {
             const distance = sampleDistance(v, REFERENCE[i]!);
+            if (i / (log.length - 1) > available)
+              return (
+                <tr key={v.index}>
+                  <th scope="row">{v.index}</th>
+                  <td>{mmss(v.t)}</td>
+                  <td colSpan={3}>Pending</td>
+                </tr>
+              );
             return (
               <tr key={v.index} data-active={v.index === point} className={distance > 50 ? "warn" : ""}>
                 <th scope="row">{v.index}</th>

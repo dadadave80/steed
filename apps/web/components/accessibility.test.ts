@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
+import { BayScene } from "@steed/bay-scene";
 import { EXCEPTION_SECONDS, FLIGHT_SECONDS } from "@steed/engine/desk";
 import { EXCEPTION_PROGRESS } from "@steed/mission";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { SourcePanel } from "../../../packages/bay-scene/src/SourcePanel";
+import { missionWindow } from "../lib/progress";
 import { example, samplePin } from "../lib/samples";
 import { CaseFooter } from "./cases";
 import {
@@ -110,6 +112,64 @@ test("reduced motion pauses the view on entry and on change without resuming on 
   detach();
   preference.dispatchEvent(new Event("change"));
   expect(observed).toEqual([true, false, true]);
+});
+
+test("mission revocation stops future work without hiding an earlier handoff", () => {
+  const run = { stage: "executing", revoked: false, mission: { endsAt: 118 } } as const;
+  expect(missionWindow(undefined, 0).planOnly).toBeFalse();
+  expect(missionWindow(run, 110).availableToRevoke).toBeTrue();
+  expect(missionWindow(run, 118).availableToRevoke).toBeFalse();
+  expect(missionWindow({ ...run, revoked: true }, 120)).toEqual({
+    live: true,
+    reached: false,
+    availableToRevoke: false,
+    planOnly: false,
+  });
+  for (const stage of ["revoked", "returned"] as const) {
+    expect(missionWindow({ ...run, stage, revoked: true }, 122)).toEqual({
+      live: false,
+      reached: false,
+      availableToRevoke: false,
+      planOnly: true,
+    });
+  }
+  const prior = { ...run, revoked: true, mission: { ...run.mission, dockSignature: "record" } };
+  for (const stage of ["provable", "held", "returned", "paid"] as const) {
+    expect(missionWindow({ ...prior, stage }, 120)).toEqual({
+      live: false,
+      reached: true,
+      availableToRevoke: false,
+      planOnly: false,
+    });
+  }
+  const plan = render(createElement(BayScene, { planOnly: true, deviation: true, progress: 1 }));
+  expect(plan).toContain("No signed handoff");
+  expect(plan).not.toContain("outside the 50 metre allowance");
+  expect(plan).not.toContain("inside the allowance");
+});
+
+test("the live map and text alternative label future measurements as pending", () => {
+  const props = { deviation: true, progress: 0.2, availableProgress: 0.3 };
+  const scene = render(createElement(BayScene, props));
+  expect(scene).toContain("observations are pending");
+  expect(scene).not.toContain("75 metres");
+  const info = {
+    ...props,
+    reserved: 0,
+    airspace: false,
+    onAirspace: () => {},
+    onSeek: () => {},
+    state: "flat",
+    flat: true,
+    onFlat: () => {},
+  } as const;
+  const details = render(createElement(SourcePanel, info));
+  expect(details).not.toContain("75.0 metres");
+  expect(details.match(/<td>Pending<\/td>/g)).toHaveLength(11);
+  expect(details).toContain("Inspect point 11, pending");
+  const ended = render(createElement(SourcePanel, { ...info, planOnly: true }));
+  expect(ended).toContain("Planned corridor");
+  expect(ended).not.toContain("<table");
 });
 
 test("live replay and flat map offer only samples that have arrived", () => {

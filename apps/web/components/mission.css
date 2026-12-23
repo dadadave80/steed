@@ -6,6 +6,9 @@
   overflow: hidden;
   background: #10262b;
 }
+.flight-page[data-plan-only="true"] {
+  --bar: 0px;
+}
 .flight-page .scene {
   position: absolute;
   inset: 0;
