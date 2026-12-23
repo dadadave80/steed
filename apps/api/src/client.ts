@@ -57,11 +57,12 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
     input?: object,
     requestKey?: string,
     signal?: AbortSignal,
+    sessionToken = csrf,
   ): Promise<T> {
     const headers = new Headers({ accept: "application/json" });
     if (input) {
       headers.set("content-type", "application/json");
-      if (csrf) headers.set("x-csrf-token", csrf);
+      if (sessionToken) headers.set("x-csrf-token", sessionToken);
       if (requestKey) headers.set("idempotency-key", requestKey);
     }
     const unavailable = {
@@ -92,7 +93,7 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
       throw new ClientError(0, unavailable, requestKey);
     }
     if (!response.ok) {
-      if (response.status === 401) csrf = undefined;
+      if (response.status === 401 && csrf === sessionToken) csrf = undefined;
       const detail = (result as { error?: ServiceFailure } | null)?.error;
       throw new ClientError(response.status, detail?.code ? detail : unavailable, requestKey);
     }
@@ -113,6 +114,28 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
     if (!csrf) await session();
     return request<T>(path, body, key ?? crypto.randomUUID());
   }
+  // Keep each write tied to the workspace that initiated it, even after a passive refresh.
+  function commands(expected?: PublicSession) {
+    function write<T>(path: string, body: object, key?: string) {
+      return expected
+        ? request<T>(path, body, key ?? crypto.randomUUID(), undefined, expected.csrfToken)
+        : post<T>(path, body, key);
+    }
+    return {
+      draft: <T = unknown>(input: Omit<StartInput, "approval">) => write<T>("/draft", input),
+      findStart: (key: string) => write<{ operation: Operation | null }>("/runs/lookup", {}, key),
+      start: (input: StartInput, key?: string) => write<Operation>("/runs", input, key),
+      command: (runId: string, kind: Action, key?: string) =>
+        write<Operation>(`/runs/${id(runId)}/${kind}`, {}, key),
+      revoke: (runId: string, approval?: OwnerAuthorization, key?: string) =>
+        write<Operation>(`/runs/${id(runId)}/revoke`, approval ?? {}, key),
+      checkRepeat: (runId: string, publicId: string) =>
+        write<ClaimReplay>(`/runs/${id(runId)}/claim-replay/${id(publicId)}`, {}),
+      claim: (runId: string, input: ClaimInput, key?: string) =>
+        write<Operation>(`/runs/${id(runId)}/claims`, input, key),
+      resume: (runId: string) => write<{ operation: Operation | null }>(`/runs/${id(runId)}/resume`, {}),
+    };
+  }
   return {
     session,
     guest,
@@ -121,24 +144,17 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
       csrf = existing?.csrfToken;
       return existing;
     },
-    async logout(): Promise<void> {
-      await post("/guest-sessions/logout", {});
-      csrf = undefined;
+    async logout(expected?: PublicSession): Promise<void> {
+      // A different tab may have replaced the session cookie. A logout that
+      // began in the old workspace must never acquire its replacement's CSRF.
+      const token = expected?.csrfToken ?? csrf ?? (await session()).csrfToken;
+      await request("/guest-sessions/logout", {}, crypto.randomUUID(), undefined, token);
+      if (csrf === token) csrf = undefined;
     },
-    draft: <T = unknown>(input: Omit<StartInput, "approval">) => post<T>("/draft", input),
-    findStart: (key: string) => post<{ operation: Operation | null }>("/runs/lookup", {}, key),
-    start: (input: StartInput, key?: string) => post<Operation>("/runs", input, key),
-    command: (runId: string, kind: Action, key?: string) =>
-      post<Operation>(`/runs/${id(runId)}/${kind}`, {}, key),
-    revoke: (runId: string, approval?: OwnerAuthorization, key?: string) =>
-      post<Operation>(`/runs/${id(runId)}/revoke`, approval ?? {}, key),
-    checkRepeat: (runId: string, publicId: string) =>
-      post<ClaimReplay>(`/runs/${id(runId)}/claim-replay/${id(publicId)}`, {}),
-    claim: (runId: string, input: ClaimInput, key?: string) =>
-      post<Operation>(`/runs/${id(runId)}/claims`, input, key),
+    ...commands(),
+    commands,
     operation: (operationId: string, signal?: AbortSignal) =>
       request<Operation>(`/operations/${id(operationId)}`, undefined, undefined, signal),
-    resume: (runId: string) => post<{ operation: Operation | null }>(`/runs/${id(runId)}/resume`, {}),
     run: (runId: string, signal?: AbortSignal) =>
       request<Run<State>>(`/runs/${id(runId)}`, undefined, undefined, signal),
     runs: async () => (await request<{ runs: Run<State>[] }>("/runs")).runs,
