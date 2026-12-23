@@ -26,7 +26,7 @@ export const amount = z
 export const kind = z.enum(["mission", "payments"]);
 export const source = z.enum(["simulator", "contract", "observer"]);
 export const networks = z.enum(["local", "testnet"]);
-export const sourceTag = { simulator: 1, contract: 2, observer: 3 } as const;
+export * from "./context";
 export const account = z.string().regex(/^[GC][A-Z2-7]{55}$/);
 export const publicId = z.string().regex(/^[a-zA-Z0-9_-]{12,100}$/);
 const sec = z.number().int().nonnegative().safe();

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "license": "GPL-3.0-or-later",
+  "license": "GPL-3.0-only",
   "packageManager": "bun@1.5.0",
   "engines": {
     "bun": "1.5.0"
@@ -16,7 +16,10 @@
     "typecheck": "bun run --bun tsc -p tsconfig.json --noEmit",
     "lint": "bun run --bun biome check .",
     "test": "bun test",
-    "doctor": "bun scripts/doctor.ts"
+    "doctor": "bun scripts/doctor.ts",
+    "proofs:build": "bun packages/prover/scripts/artifacts.ts",
+    "contracts:build": "stellar contract build --locked",
+    "contracts:test": "cargo test --locked --workspace && bun run contracts:build && cargo test --locked --workspace -- --ignored"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
@@ -24,6 +27,10 @@
     "typescript": "6.0.3",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@playwright/test": "1.66.1"
+    "@playwright/test": "1.66.1",
+    "@steed/prover": "workspace:*",
+    "@steed/schema": "workspace:*",
+    "@steed/chain": "workspace:*",
+    "@stellar/stellar-sdk": "17.5.0"
   }
 }

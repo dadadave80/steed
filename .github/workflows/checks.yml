@@ -26,4 +26,4 @@ jobs:
         with:
           version: 30.1.0
       - run: stellar contract build --locked
-      - run: cargo test --locked -p steed-verifier -- --ignored
+      - run: cargo test --locked --workspace -- --ignored
