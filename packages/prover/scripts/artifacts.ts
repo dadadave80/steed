@@ -13,9 +13,7 @@ import {
 import { verifyProof } from "../src/engine";
 import { EXAMPLE_CONTEXT, exampleMission, examplePayments } from "../src/fixtures";
 import { proofInputs } from "../src/inputs";
-import { circuits, fingerprint, json, policies, release, root, site } from "./paths";
-
-const RELEASE_SHA256 = "fb1f87965f33b72fd6026f5ccc6314f158861c0a6170fda7d681121d800e94a9";
+import { circuits, fingerprint, json, policies, RELEASE_SHA256, release, root, site } from "./paths";
 
 async function build() {
   const raw = await Bun.file(resolve(release, "manifest.json")).bytes();

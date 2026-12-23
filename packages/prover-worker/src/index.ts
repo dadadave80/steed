@@ -5,6 +5,7 @@ import {
   type SiteManifest,
   sha256,
 } from "@steed/prover/artifacts";
+import type { CoreTiming } from "@steed/prover/engine";
 import {
   type Policy,
   type ProofBundle,
@@ -21,6 +22,13 @@ export interface Progress {
   total: number;
 }
 
+/** Durations use a monotonic clock. Total includes worker startup and message transfer.
+ * Verification-only requests have zero witness and proving times. */
+export interface ProofTiming extends CoreTiming {
+  loadMs: number;
+  totalMs: number;
+}
+
 export interface WorkerOptions {
   /** Same-origin deployment directory, by default /proofs/. */
   baseUrl?: string;
@@ -29,6 +37,8 @@ export interface WorkerOptions {
   manifestSha256: string;
   signal?: AbortSignal;
   onProgress?: (event: Progress) => void;
+  /** One local observation on success, independent of the public proof bundle. */
+  onTiming?: (timing: ProofTiming) => void;
 }
 
 const mismatch = (): never => {
@@ -121,6 +131,7 @@ async function execute(
   action: { request: ProofRequest } | { bundle: ProofBundle },
   options: WorkerOptions,
 ): Promise<ProofBundle | boolean> {
+  const started = performance.now();
   options.signal?.throwIfAborted();
   const controller = new AbortController();
   const { signal } = controller;
@@ -132,7 +143,10 @@ async function execute(
     const proving = "request" in action;
     const policy = proving ? action.request.witness.policy : action.bundle.policy;
     if (policy !== "mission" && policy !== "payments") throw new ProofError("EVIDENCE_INCOMPLETE");
+    const loadStart = performance.now();
     const { source, progress, vk, wasm, zkey } = await load(policy, proving, options, signal);
+    const loadMs = performance.now() - loadStart;
+    let timing: CoreTiming | undefined;
     // Authenticate the executable before it receives any private input.
     objectUrl = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
     worker = new Worker(objectUrl, { type: "module", name: `steed-${policy}` });
@@ -149,8 +163,10 @@ async function execute(
           validBundle(data.bundle) &&
           data.bundle.policy === policy
         ) {
+          timing = data.timing;
           resolve(data.bundle);
         } else if (!proving && data.type === "verified" && typeof data.valid === "boolean") {
+          timing = data.timing;
           resolve(data.valid);
         } else {
           reject(new ProofError(data.type === "failed" ? data.code : "WORKER_FAILED"));
@@ -174,7 +190,21 @@ async function execute(
       }
     });
     signal.throwIfAborted();
+    const totalMs = performance.now() - started;
     progress("done");
+    signal.throwIfAborted();
+    if (result && timing && options.onTiming) {
+      // Project just the five numeric fields, never forwarding worker payloads to diagnostics.
+      const { witnessMs, proveMs, verifyMs } = timing;
+      const sample = { loadMs, witnessMs, proveMs, verifyMs, totalMs };
+      if (Object.values(sample).every((ms) => Number.isFinite(ms) && ms >= 0)) {
+        try {
+          options.onTiming(sample);
+        } catch {
+          // Optional diagnostics must not change whether a proof succeeds.
+        }
+      }
+    }
     return result;
   } catch (error) {
     if (signal.aborted) throw signal.reason;

@@ -1,4 +1,4 @@
-import { prove, verifyProof } from "@steed/prover/engine";
+import { proveWithTiming, verifyProof } from "@steed/prover/engine";
 import { ProofError } from "@steed/prover/signals";
 import type { Operation, Response } from "./protocol";
 
@@ -18,10 +18,15 @@ scope.onmessage = async ({ data }: MessageEvent<Operation>) => {
   scope.onmessage = null;
   try {
     if (data.type === "verify") {
-      reply({ type: "verified", valid: await verifyProof(data.bundle, data.vk) });
+      const start = performance.now();
+      const valid = await verifyProof(data.bundle, data.vk);
+      const timing = { witnessMs: 0, proveMs: 0, verifyMs: performance.now() - start };
+      reply({ type: "verified", valid, timing });
     } else {
-      const bundle = await prove(data.request, data, () => reply({ type: "verifying" }));
-      reply({ type: "proof", bundle });
+      const { bundle, timing } = await proveWithTiming(data.request, data, () =>
+        reply({ type: "verifying" }),
+      );
+      reply({ type: "proof", bundle, timing });
     }
   } catch (error) {
     // Neither raw inputs nor untrusted library errors can cross this boundary.

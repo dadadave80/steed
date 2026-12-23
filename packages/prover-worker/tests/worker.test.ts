@@ -36,3 +36,22 @@ test("hashes, lengths, signal order and policy filenames are enforced", async ()
   manifest.policies.mission.vk.file = "payments.vk.json";
   expect(() => checkRelease(manifest)).toThrow("ARTIFACT_MISMATCH");
 });
+
+test("browser-target worker reports only completed, numeric phases and resumes after cancellation", async () => {
+  // Isolate the mock page and in-memory fetch so no other test shares the shims.
+  const child = Bun.spawn({
+    cmd: [process.execPath, `${import.meta.dir}/timing-probe.ts`],
+    env: {},
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 45000,
+  });
+  const [status, output, error] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  expect(status).toBe(0);
+  expect(output.length).toBe(0);
+  expect(error.length).toBe(0);
+}, 50000);

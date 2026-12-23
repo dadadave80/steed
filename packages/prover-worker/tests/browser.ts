@@ -2,7 +2,7 @@
 
 import { proofInputs } from "@steed/prover";
 import { EXAMPLE_CONTEXT, exampleMission, examplePayments } from "@steed/prover/fixtures";
-import { type Progress, proveInWorker, verifyInWorker } from "../src";
+import { type Progress, type ProofTiming, proveInWorker, verifyInWorker } from "../src";
 
 const report = document.querySelector("pre")!;
 const manifestSha256 = report.dataset.pin!;
@@ -26,31 +26,41 @@ async function rejected(work: Promise<unknown>, code: string) {
 
 async function benchmark() {
   for (const witness of [exampleMission(), examplePayments()]) {
-    const cold: number[] = [];
-    const warm: number[] = [];
+    const cold: ProofTiming[] = [];
+    const warm: ProofTiming[] = [];
     for (let i = 1; i <= 5; i++) {
       // Each pair starts at a fresh asset URL. Every attempt starts a new Worker.
       const baseUrl = `/bench-${witness.policy}-${i}/`;
       for (const timings of [cold, warm]) {
-        const start = performance.now();
-        await proveInWorker({ context: EXAMPLE_CONTEXT, witness }, { ...options, baseUrl });
-        timings.push(Math.round(performance.now() - start));
+        await proveInWorker(
+          { context: EXAMPLE_CONTEXT, witness },
+          {
+            ...options,
+            baseUrl,
+            onTiming: (timing) => timings.push(timing),
+          },
+        );
       }
     }
     for (const [label, values] of [
       ["cold", cold],
       ["warm", warm],
     ] as const) {
-      const sorted = [...values].sort((a, b) => a - b);
-      log(
-        [
-          witness.policy,
-          label,
-          `ms ${values.join("/")}`,
-          `median ${sorted[2]}`,
-          `worst ${sorted[4]}`,
-        ].join(" · "),
-      );
+      check(values.length === 5, "Missing benchmark measurement");
+      for (const field of ["loadMs", "witnessMs", "proveMs", "verifyMs", "totalMs"] as const) {
+        const durations = values.map((timing) => Math.round(timing[field]));
+        const sorted = [...durations].sort((a, b) => a - b);
+        log(
+          [
+            witness.policy,
+            label,
+            field,
+            durations.join("/"),
+            `median ${sorted[2]}`,
+            `worst ${sorted[4]}`,
+          ].join(" · "),
+        );
+      }
     }
   }
 }
@@ -63,17 +73,19 @@ async function exercise() {
     examplePayments(),
     examplePayments(true),
   ]) {
-    const started = performance.now();
-    const times = new Map<string, number>();
+    const times: ProofTiming[] = [];
     let total = 0;
     const onProgress = ({ phase, loaded, total: size }: Progress) => {
-      if (!times.has(phase)) times.set(phase, performance.now());
       total = size;
       if (phase === "done") check(loaded === total, "Missing download bytes");
     };
     const request = { context: EXAMPLE_CONTEXT, witness };
-    const bundle = await proveInWorker(request, { ...options, onProgress });
-    const duration = Math.round(performance.now() - started);
+    const bundle = await proveInWorker(request, {
+      ...options,
+      onProgress,
+      onTiming: (event) => times.push(event),
+    });
+    check(times.length === 1, "Missing worker timing");
     check(
       Object.keys(bundle).sort().join(",") === "policy,proof,publicSignals",
       "Unexpected private output",
@@ -101,15 +113,17 @@ async function exercise() {
       check(accepted.ok, "Loopback verification failed");
     }
     result.push(bundle.publicSignals[0]);
-    const elapsed = (name: string, next: string) => Math.round(times.get(next)! - times.get(name)!);
+    const { loadMs, witnessMs, proveMs, verifyMs, totalMs } = times[0]!;
     log(
       [
         bundle.policy,
         bundle.publicSignals[0],
         `${total} bytes`,
-        `${duration}ms`,
-        `prove ${elapsed("proving", "verifying")}ms`,
-        `verify ${elapsed("verifying", "done")}ms`,
+        `load ${Math.round(loadMs)}ms`,
+        `witness ${Math.round(witnessMs)}ms`,
+        `prove ${Math.round(proveMs)}ms`,
+        `verify ${Math.round(verifyMs)}ms`,
+        `total ${Math.round(totalMs)}ms`,
       ].join(" · "),
     );
   }

@@ -1,3 +1,4 @@
+import type { CoreTiming } from "@steed/prover/engine";
 import type { ProofBundle, ProofErrorCode, ProofRequest } from "@steed/prover/signals";
 
 export type Operation =
@@ -6,6 +7,6 @@ export type Operation =
 
 export type Response =
   | { type: "verifying" }
-  | { type: "proof"; bundle: ProofBundle }
-  | { type: "verified"; valid: boolean }
+  | { type: "proof"; bundle: ProofBundle; timing?: CoreTiming }
+  | { type: "verified"; valid: boolean; timing?: CoreTiming }
   | { type: "failed"; code: ProofErrorCode };
