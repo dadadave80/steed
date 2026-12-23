@@ -134,6 +134,7 @@ function fixture(fault = "", pending = false) {
     );
   }
   for (const [name, code] of Object.entries({ ...files, core: Buffer.from("core") })) {
+    if (fault === "missing-v2" && name === "v2") continue;
     const h = digest(code);
     put(
       codeKey(h),
@@ -212,6 +213,7 @@ test("one ledger snapshot authenticates the core, fixed gateway, reference owner
     "core",
     "unlinked",
     "v1",
+    "v2",
     "gateway",
   ]) {
     await expect(fixture(mismatch).read()).rejects.toThrow();
@@ -236,6 +238,62 @@ test("a change is bound to its hash, delay, sequence and exclusive expiry", asyn
   expect(nextAction({ ...execute, step: "propose", revision: 2 }, s, now + 86400, [])?.step).toBe(
     "propose",
   );
+});
+
+test("the proposer can cancel an absent candidate by exact hash and revision only", async () => {
+  const s = await fixture("missing-v2", true).read();
+  const action = { step: "cancel", target: "v2", revision: 1 } as const;
+  expect(s.uploaded.has("v2")).toBeFalse();
+  expect(nextAction(action, s, now, [])).toEqual(action);
+  expect(() => nextAction({ ...action, target: "v1" }, s, now, [])).toThrow();
+  expect(() => nextAction({ ...action, revision: 2 }, s, now, [])).toThrow();
+  expect(() => nextAction({ ...action, step: "execute" }, s, now + 60, [])).toThrow();
+  expect(() => nextAction({ ...action, step: "propose", revision: 2 }, s, now + 86400, [])).toThrow();
+
+  const params = {
+    spec,
+    files,
+    action,
+    payer: proposer,
+    account: s.keys.proposer!,
+    checkpoint: s.ledger,
+    now,
+    version: 1,
+    server: simServer(""),
+  };
+  const { tx, record } = await prepareGateway(params);
+  expect(record.intent).toBe("cancel-v2-1");
+  expect(tx.source).toBe(owners.proposer);
+  expect(tx.signatures).toHaveLength(1);
+  expect(proposer.verify(tx.hash(), tx.signatures[0]!.signature)).toBeTrue();
+  const operation = tx.operations[0];
+  if (
+    operation?.type !== "invokeHostFunction" ||
+    operation.func.type !== "hostFunctionTypeInvokeContract"
+  )
+    throw Error("Expected cancellation");
+  const call = operation.func.invokeContract;
+  expect(call.contractAddress.equals(Address.fromString(spec.address).toScAddress())).toBeTrue();
+  expect(call.functionName.toString()).toBe("cancel");
+  expect(call.args.map((arg) => arg.toXdr("hex"))).toEqual(
+    [asHash(hashes.v2), u32(1)].map((arg) => arg.toXdr("hex")),
+  );
+  await expect(
+    prepareGateway({ ...params, payer: approver, account: s.keys.approver! }),
+  ).rejects.toMatchObject({ code: "CONFIG" });
+});
+
+test("confirmed changes remain idempotent if the inactive build disappears", async () => {
+  const s = await fixture("missing-v2").read();
+  const action = { step: "cancel", target: "v2", revision: 1 } as const;
+  const cancelled = { ...s, live: { ...s.live!, revision: 1 } };
+  expect(() => nextAction(action, cancelled, now, [])).toThrow();
+  expect(() => nextAction(action, cancelled, now, ["cancel-v2-2"])).toThrow();
+  expect(nextAction(action, cancelled, now, ["cancel-v2-1"])).toBeUndefined();
+  expect(nextAction({ ...action, step: "propose" }, cancelled, now, ["propose-v2-1"])).toBeUndefined();
+  const reverted = { ...s, live: { ...s.live!, version: 3, revision: 2 } };
+  expect(nextAction({ ...action, step: "execute" }, reverted, now, ["execute-v2-1"])).toBeUndefined();
+  expect(() => nextAction(action, { ...cancelled, live: null }, now, ["cancel-v2-1"])).toThrow();
 });
 
 function simServer(bad: string): Pick<rpc.Server, "simulateTransaction"> {
@@ -263,7 +321,13 @@ function simServer(bad: string): Pick<rpc.Server, "simulateTransaction"> {
         events: [],
         minResourceFee: bad === "fee" ? "100000000" : "1000",
         transactionData: new SorobanDataBuilder().setResourceFee(1000),
-        result: { auth: [entry], retval: u32(bad === "result" ? 3 : 2) },
+        result: {
+          auth: [entry],
+          retval:
+            op.func.invokeContract.functionName.toString() === "cancel"
+              ? V.scvVoid()
+              : u32(bad === "result" ? 3 : 2),
+        },
       };
     },
   };
