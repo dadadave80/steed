@@ -30,7 +30,7 @@ FROM base AS runtime
 COPY --from=runtime-build /app/.runtime/ ./
 ENV NODE_ENV=production
 USER bun
-RUN bun --no-install --eval 'await import("./apps/runtime/src/index.ts"); await import("./packages/paid-service/src/index.ts"); const { releaseKeys } = await import("./packages/engine/src/index.ts"); releaseKeys()'
+RUN bun --no-install --eval 'await import("./apps/runtime/src/testnet.ts"); const { releaseKeys } = await import("./packages/engine/src/index.ts"); releaseKeys()'
 EXPOSE 8080
 ENTRYPOINT ["bun", "--no-install", "apps/runtime/src/testnet.ts"]
 

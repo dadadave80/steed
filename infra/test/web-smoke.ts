@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { inventory, runtimeSmoke } from "./runtime-smoke";
 
 const root = resolve(process.argv[2] ?? ".");
 const app = resolve(root, "apps/web");
+const publicEnv = process.argv[3] ? await runtimeSmoke(process.argv[3]) : undefined;
 const output = mkdtempSync(join(tmpdir(), "steed-web-build-"));
 let processHandle: Bun.Subprocess | undefined;
 try {
@@ -13,9 +15,19 @@ try {
     [join(app, ".next/standalone"), output],
     [join(app, ".next/static"), join(output, "apps/web/.next/static")],
     [join(app, "public"), join(output, "apps/web/public")],
-    [resolve(import.meta.dir, "../web.sh"), join(output, "infra/web.sh")],
+    [join(root, "infra/web.sh"), join(output, "infra/web.sh")],
   ] as const)
     cpSync(src, dest, { recursive: true, verbatimSymlinks: true });
+  inventory(output, "Standalone web");
+  for (const file of [
+    "apps/api",
+    "apps/runtime",
+    "apps/worker",
+    "packages/provision",
+    "circuits/release",
+    "apps/web/public/proofs/payments.zkey",
+  ])
+    assert(!existsSync(join(output, file)), file);
   const temporary = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const port = String(temporary.port);
   await temporary.stop(true);
@@ -23,10 +35,22 @@ try {
     cwd: output,
     stdout: "inherit",
     stderr: "inherit",
-    env: { PATH: process.env.PATH, PORT: port, STEED_DATABASE_KEY: "test-sentinel" },
+    env: {
+      PATH: process.env.PATH,
+      PORT: port,
+      ...publicEnv,
+      STEED_DATABASE_KEY: "test-sentinel",
+      STEED_WORKER_SECRET: "test-sentinel",
+      STEED_TESTNET_CONFIG: "test-sentinel",
+      STEED_GATEWAY_KEY: "test-sentinel",
+    },
   });
   const request = (path: string) =>
-    fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(9000) });
+    fetch(`http://127.0.0.1:${port}${path}`, {
+      signal: AbortSignal.timeout(9000),
+      redirect: "error",
+      proxy: false,
+    });
   let ready = false;
   for (let i = 0; i < 80; i++) {
     if (processHandle.exitCode !== null) break;
@@ -39,14 +63,30 @@ try {
     await Bun.sleep(100);
   }
   assert(ready, "The isolated Next.js bundle did not start");
-  for (const path of ["/", "/app", "/missions", "/payments", "/verify", "/receipts", "/r/sample"]) {
+  const pages = ["/", "/app", "/missions", "/payments", "/verify", "/receipts", "/r/sample"];
+  if (existsSync(join(app, "app/docs/page.tsx"))) pages.push("/docs");
+  for (const path of pages) {
     const response = await request(path);
     assert.equal(response.status, 200, path);
     const page = await response.text();
     assert(!page.includes("test-sentinel"));
     assert(page.includes("Steed"));
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.match(response.headers.get("content-security-policy") ?? "", /worker-src 'self'/);
+    if (publicEnv && path === "/verify")
+      assert(
+        page.includes(JSON.parse(publicEnv.STEED_PUBLIC_DEPLOYMENT).core),
+        "Missing hosted deployment",
+      );
   }
-  for (const path of ["/jobs", "/api/v1/health", "/proofs/payments.zkey"]) {
+  for (const path of [
+    "/jobs",
+    "/api/v1/health",
+    "/proofs/payments.zkey",
+    "/journal.json",
+    "/server.env",
+    "/apps/runtime/src/testnet.ts",
+  ]) {
     const response = await request(path);
     assert.equal(response.status, 404, path);
     await response.body?.cancel();
@@ -54,6 +94,9 @@ try {
   for (const path of [
     "bay/ortho.jpg",
     "exhibits/dispatch.webp",
+    "exhibits/dispatch.glb",
+    "exhibits/disbursement.glb",
+    "exhibits/disbursement.webp",
     "proofs/worker.js",
     "proofs/payments.wasm",
   ]) {
@@ -61,6 +104,12 @@ try {
     assert.equal(response.status, 200, path);
     const bytes = await response.bytes();
     assert(bytes.length > 0 && bytes.length <= 4194304);
+    assert.equal(
+      createHash("sha256").update(bytes).digest("hex"),
+      createHash("sha256")
+        .update(await Bun.file(join(app, "public", path)).bytes())
+        .digest("hex"),
+    );
   }
   const manifest = await (await request("/proofs/manifest.json")).json();
   const key = manifest.policies.payments.zkey;

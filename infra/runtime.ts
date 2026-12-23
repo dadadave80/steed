@@ -35,12 +35,38 @@ function dependency(path: string) {
 
 function copyDependencies(dir: string, optional: Record<string, { optional?: boolean }>) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    // The role processes execute JS/TS directly under Bun. Do not copy type-only packages.
+    if (entry.name === "@types" || entry.name === "bun-types") continue;
     // Neither the Next adapter nor compiler integration is used by the Bun API.
     if (optional[entry.name]?.optional && ["next", "typescript"].includes(entry.name)) continue;
     if (entry.isSymbolicLink()) dependency(join(dir, entry.name));
     else if (entry.name.startsWith("@") && entry.isDirectory())
       copyDependencies(join(dir, entry.name), optional);
   }
+}
+
+export function dependencyFile(name: string, file: string) {
+  if (!file) return true;
+  if (/(?:\.d\.[cm]?ts|\.(?:test|spec)\.[cm]?[jt]sx?|\.map)$/.test(file)) return false;
+  // Only package-root test directories. For example, viem/actions/test is real API code.
+  const root = file.split("/")[0]!;
+  if (["test", "tests", "__tests__", "benchmarks"].includes(root)) return false;
+  if (name === "circom_runtime" && root === "c") return false;
+  if (name === "@stellar/stellar-sdk" && root === "dist") return false;
+  // This Git dependency also includes integration fixtures and a demo app.
+  if (name === "@stellar/mpp")
+    return /^(dist|package\.json|LICENSE\b.*|COPYING\b.*|NOTICE\b.*|README\.md)$/i.test(root);
+  return true;
+}
+
+export function workspaceFile(path: string) {
+  return (
+    !/\.(test|spec)\.tsx?$/.test(path) &&
+    !/^apps\/runtime\/src\/(loopback|start)\.ts$/.test(path) &&
+    !/^packages\/provision\/src\/(cli|provision|transaction)\.ts$/.test(path) &&
+    path !== "packages/engine/src/local.ts" &&
+    path !== "packages/prover/src/fixtures.ts"
+  );
 }
 
 // A filtered install still materializes unrelated workspaces in Bun's virtual store.
@@ -52,12 +78,12 @@ function visit(path: string) {
   if (path.startsWith("node_modules/.bun/")) {
     const store = path.split("/").slice(0, 3).join("/");
     assert(path.startsWith(`${store}/node_modules/`));
+    const metadata = JSON.parse(readFileSync(join(path, "package.json"), "utf8"));
     cpSync(path, join(output, path), {
       recursive: true,
       verbatimSymlinks: true,
-      filter: (file) => !/(?:\.d\.[cm]?ts|\.map)$/.test(file),
+      filter: (file) => dependencyFile(metadata.name, relative(path, file)),
     });
-    const metadata = JSON.parse(readFileSync(join(path, "package.json"), "utf8"));
     copyDependencies(join(store, "node_modules"), metadata.peerDependenciesMeta ?? {});
     return;
   }
@@ -65,7 +91,10 @@ function visit(path: string) {
   const manifest = join(path, "package.json");
   const metadata = JSON.parse(readFileSync(manifest, "utf8"));
   copy(manifest);
-  cpSync(join(path, "src"), join(output, path, "src"), { recursive: true });
+  cpSync(join(path, "src"), join(output, path, "src"), {
+    recursive: true,
+    filter: (file) => workspaceFile(relative(source, file)),
+  });
   for (const name of Object.keys(metadata.dependencies ?? {}))
     dependency(join(path, "node_modules", name));
 }
