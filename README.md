@@ -27,13 +27,13 @@ A locally valid proof and a recent ledger confirmation are separate results. RPC
 
 ### Five receipts on one settlement contract
 
-| Agreement | What changed | Stellar Testnet transaction |
-| --- | --- | --- |
-| [Bay delivery](apps/web/lib/samples/delivery.json), first claim | The dock signed for the parcel. One sample went outside the corridor. 75 XLM paid, 25 held. | [Ledger 6397025](https://stellar.expert/explorer/testnet/tx/0de09a91929aa5c89fbcb14aad9c06bbe6ff317cb156ab8c59d0f1329732fab7) |
-| Same delivery, deadline passed | 25 XLM returned to the sponsor. The operator kept the original 75. | [Ledger 6397199](https://stellar.expert/explorer/testnet/tx/b35a921c4af4eaff774e205b967ba7c1320049d12560e5086caa1c5b62f1369c) |
-| [Separate compliant delivery](apps/web/lib/samples/clean.json) | The dock and route checks both passed. 100 XLM paid. | [Ledger 6397147](https://stellar.expert/explorer/testnet/tx/7b9bafea53c9048a19d6a481ba05817acf4880f321ca864ca4bbf7dd88669f5a) |
+| Agreement                                                        | What changed                                                                                           | Stellar Testnet transaction                                                                                                   |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| [Bay delivery](apps/web/lib/samples/delivery.json), first claim  | The dock signed for the parcel. One sample went outside the corridor. 75 XLM paid, 25 held.            | [Ledger 6397025](https://stellar.expert/explorer/testnet/tx/0de09a91929aa5c89fbcb14aad9c06bbe6ff317cb156ab8c59d0f1329732fab7) |
+| Same delivery, deadline passed                                   | 25 XLM returned to the sponsor. The operator kept the original 75.                                     | [Ledger 6397199](https://stellar.expert/explorer/testnet/tx/b35a921c4af4eaff774e205b967ba7c1320049d12560e5086caa1c5b62f1369c) |
+| [Separate compliant delivery](apps/web/lib/samples/clean.json)   | The dock and route checks both passed. 100 XLM paid.                                                   | [Ledger 6397147](https://stellar.expert/explorer/testnet/tx/7b9bafea53c9048a19d6a481ba05817acf4880f321ca864ca4bbf7dd88669f5a) |
 | [Four stipends](apps/web/lib/samples/payments.json), first claim | Invoice lines 03 and 04 referenced one payment. 30 XLM reached three recipients. 3 XLM earned, 1 held. | [Ledger 6397180](https://stellar.expert/explorer/testnet/tx/25d21c5c5e66be378b16859c6e82ed045200408e3b17fa70d69628a79d8a7830) |
-| Same stipends, corrected | The fourth recipient received 10 XLM. The agent earned 1 additional XLM. | [Ledger 6397184](https://stellar.expert/explorer/testnet/tx/fb42a70370156f83f20c402a413442fbe71123fe8405a854933de8002df18681) |
+| Same stipends, corrected                                         | The fourth recipient received 10 XLM. The agent earned 1 additional XLM.                               | [Ledger 6397184](https://stellar.expert/explorer/testnet/tx/fb42a70370156f83f20c402a413442fbe71123fe8405a854933de8002df18681) |
 
 The [release manifest](apps/web/lib/samples/deployment.json) identifies both verifiers and core `CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2`. Its canonical deployment digest is `ba985cffdca020c11162a51371a76f15a2885d479ba7744dcca8e2b200baca7a`.
 
@@ -85,13 +85,13 @@ The browser uses a [worker](packages/prover-worker) and [Groth16 circuits](circu
 
 ## Reproduce the checks
 
-| Command | Scope |
-| --- | --- |
-| `bun run typecheck` · `bun run lint` · `bun test` | TypeScript, Biome and workspace tests |
-| `bun run contracts:test` | Rust unit tests and compiled Wasm against proof vectors |
-| `bun run test:host` · `bun run test:journeys` | Local host, concurrent sessions, recovery, privacy and accounting |
-| `bun --no-env-file scripts/quality/demo.ts` | Production build and both guest paths in a fresh checkout after `test:host` |
-| `bun run test:postgres` | Disposable PostgreSQL integration checks with local PostgreSQL 18 tools |
+| Command                                                           | Scope                                                                        |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `bun run typecheck` · `bun run lint` · `bun test`                 | TypeScript, Biome and workspace tests                                        |
+| `bun run contracts:test`                                          | Rust unit tests and compiled Wasm against proof vectors                      |
+| `bun run test:host` · `bun run test:journeys`                     | Local host, concurrent sessions, recovery, privacy and accounting            |
+| `bun --no-env-file scripts/quality/demo.ts`                       | Production build and both guest paths in a fresh checkout after `test:host`  |
+| `bun run test:postgres`                                           | Disposable PostgreSQL integration checks with local PostgreSQL 18 tools      |
 | `bun packages/prover-worker/scripts/browser.ts --bench --vectors` | Local browser proof checks and five fresh and cached measurements per policy |
 
 See the [hosting guide](infra/README.md) for the separate read-only web build, PostgreSQL service configuration and worker delivery. The [Bay scene notes](packages/bay-scene/README.md) describe the terrain and simulated sites. The simulation provides no flight clearance or navigation advice.

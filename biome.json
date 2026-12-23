@@ -5,6 +5,7 @@
       "**",
       "!!**/node_modules",
       "!!**/.next",
+      "!!**/.vercel",
       "!!**/target",
       "!!**/.steed",
       "!!**/dist",
