@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import type { Scope } from "./scope.ts";
 import type { Actor } from "./types.ts";
 
-const recoverySeconds = 24 * 60 * 60;
+export const recoverySeconds = 24 * 60 * 60;
 
 /** Use with steed_run AS r. Scope and expiry are checked in the statement returning
  * private data, even when another process is handling logout or delaying cleanup. */

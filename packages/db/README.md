@@ -17,3 +17,9 @@ While recovery is in progress a missing ID can return `NOT_FOUND`. If a newer lo
 The log recovers a missing serving row only. It cannot recreate a deleted database, lost encryption key, missing run, missing proof or an agreement settled outside the worker. If both the original row and recovery record are absent, there is no local source to replay. Keep independent backups. The log does not replace independent verification of the proof and transaction.
 
 Terminal private run data disappears from authenticated queries 24 hours after the terminal update. Maintenance purges private run state, private events and completed effect material for the active epoch. Public receipt versions and their recovery records survive. Unresolved authorizations, including quarantined report attempts, remain available for reconciliation.
+
+## Late machine payments
+
+A trusted operator calls `reconcileCharge({ caseId, hash })` on the buyer’s paid service with its original store and deployment configuration. This in-process method has no HTTP endpoint. For an unresolved charge it checks the Testnet transaction, signed authorization and transfer event. A previously verified merchant receipt can be reused for the same hash. If neither source confirms the charge, the signed attempt stays in quarantine.
+
+After the original case, signature and expiry match, the store replaces the quarantined attempt with a confirmed effect and immediately clears the signed material. The effect’s encrypted result follows the original terminal cutoff. Reconciliation never restarts that clock or restores expired data. The unique authorization reference, operation identity and confirmed phase remain for deduplication, along with the independently sealed merchant receipt. Repeating the same call after an interruption never issues another payment. Existing quarantines require explicit reconciliation in their own deployment.
