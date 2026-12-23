@@ -4,7 +4,7 @@ import type { PublicSession, Run } from "@steed/api/client";
 import type { DeskState } from "@steed/engine/desk";
 import { parseArchive } from "@steed/sdk/check";
 import { money } from "../cases";
-import { accountMenu, button, dismiss, invoice, link, panel } from "./controls";
+import { accountMenu, button, dismiss, fits, invoice, link, panel } from "./controls";
 import type { Desk } from "./host";
 
 const privateId = (page: Page) => {
@@ -185,6 +185,11 @@ export async function receipts(page: Page, batch: Batch) {
   await page.goto(`/r/${batch.first}`);
   await expect(page.getByText(/This is a historical receipt/)).toBeVisible();
   await link(page, "See revision 2").click();
+  const prior = page.getByRole("link", { name: /^Revision 1\b/ });
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await fits(prior);
+  }
   const checks = page.getByRole("region", { name: "Settlement checks" });
   await expect(checks).toContainText("Matches release");
   await button(checks, "Verify independently").click();

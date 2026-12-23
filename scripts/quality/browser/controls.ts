@@ -18,7 +18,7 @@ export async function dismiss(page: Page) {
   await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 
-async function fits(control: Locator) {
+export async function fits(control: Locator) {
   await expect(control).toBeVisible();
   await control.scrollIntoViewIfNeeded();
   const accessible = await control.evaluate((node) => {

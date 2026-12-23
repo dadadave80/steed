@@ -408,7 +408,7 @@ body:has(.paper) .net {
   column-gap: clamp(12px, 3vw, 48px);
   font-size: 1rem;
 }
-.revision span {
+.revision > span {
   color: var(--muted);
 }
 .revision strong:last-child {
@@ -540,7 +540,7 @@ body:has(.paper) .net {
     gap: 5px 12px;
     font-size: 0.935rem;
   }
-  .revision span {
+  .revision > span {
     font-size: 0.88rem;
     order: 3;
     width: 100%;
