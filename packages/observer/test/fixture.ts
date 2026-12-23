@@ -121,7 +121,8 @@ export async function fixture() {
       oldestLedgerCloseTime: 0,
       latestLedgerCloseTime: now(),
       ledger: state.ledger,
-      createdAt: now() - 1,
+      // Public RPC returns decimal strings despite the generated number type.
+      createdAt: String(now() - 1) as unknown as number,
       applicationOrder: 1,
       feeBump: false,
       envelopeXdr: tx.toEnvelope(),

@@ -1,6 +1,7 @@
 import { asHex } from "@steed/chain";
 import { ServiceError } from "@steed/db";
 import { TERMS } from "@steed/schema";
+import { ledgerTimestamp } from "@steed/sdk/rpc";
 import { Keypair, Networks, type rpc, Transaction } from "@stellar/stellar-sdk";
 import { type ObserverPlan, type ReadRpc, type readJob, valid } from "./plan.ts";
 
@@ -49,6 +50,14 @@ export function checkPayment(tx: Transaction, plan: ObserverPlan, index: number)
   return ticket;
 }
 
+function timestamp(value: unknown) {
+  try {
+    return ledgerTimestamp(value);
+  } catch {
+    throw new ServiceError("UNTRUSTED_EVIDENCE");
+  }
+}
+
 export function decodePayment(
   result: rpc.Api.GetTransactionResponse,
   reference: PaymentReference,
@@ -66,7 +75,10 @@ export function decodePayment(
   );
   if (result.status === "NOT_FOUND")
     throw new ServiceError(
-      result.oldestLedgerCloseTime > terms.openedAt ? "HISTORY_UNAVAILABLE" : "PENDING_CHAIN",
+      String(result.oldestLedgerCloseTime) !== "0" &&
+        timestamp(result.oldestLedgerCloseTime) > terms.openedAt
+        ? "HISTORY_UNAVAILABLE"
+        : "PENDING_CHAIN",
     );
   valid(
     result.status === "SUCCESS" &&
@@ -82,22 +94,22 @@ export function decodePayment(
       operation.tr.type === "payment" &&
       operation.tr.paymentResult.type === "paymentSuccess",
   );
+  const createdAt = timestamp(result.createdAt);
   valid(
     Number.isSafeInteger(result.ledger) &&
       result.ledger > 0 &&
       result.ledger <= ledger.sequence &&
       Number.isSafeInteger(result.applicationOrder) &&
       result.applicationOrder >= 0 &&
-      Number.isSafeInteger(result.createdAt) &&
-      result.createdAt >= terms.openedAt &&
-      result.createdAt < terms.workEnd &&
-      result.createdAt <= Number(ledger.closeTime),
+      createdAt >= terms.openedAt &&
+      createdAt < terms.workEnd &&
+      createdAt <= timestamp(ledger.closeTime),
   );
-  if (job.revoked && result.createdAt >= Number(job.revoked_at)) throw new ServiceError("REVOKED");
+  if (job.revoked && createdAt >= Number(job.revoked_at)) throw new ServiceError("REVOKED");
   const tx = new Transaction(result.envelopeXdr, Networks.TESTNET);
   valid(asHex(tx.hash()) === hash);
   if (tx.timeBounds) {
-    const closedAt = BigInt(result.createdAt);
+    const closedAt = BigInt(createdAt);
     const maximum = BigInt(tx.timeBounds.maxTime);
     valid(BigInt(tx.timeBounds.minTime) <= closedAt && (maximum === 0n || closedAt <= maximum));
   }
@@ -108,7 +120,7 @@ export function decodePayment(
     operationIndex,
     ledger: result.ledger,
     position: result.applicationOrder,
-    closedAt: result.createdAt,
+    closedAt: createdAt,
     ticket,
   };
 }

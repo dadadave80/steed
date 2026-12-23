@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { NATIVE } from "@steed/chain";
 import { ServiceError } from "@steed/db";
 import { TERMS } from "@steed/schema";
+import { ledgerTimestamp } from "@steed/sdk/rpc";
 import {
   Address,
   FeeBumpTransaction,
@@ -111,14 +112,14 @@ export async function confirmTransfer(
   requirePayment(/^[0-9a-f]{64}$/.test(hash));
   const result = await server.getTransaction(hash);
   if (result.status !== "SUCCESS") throw new ServiceError("PENDING_CHAIN");
+  const closedAt = ledgerTimestamp(result.createdAt);
   requirePayment(
     result.txHash === hash &&
       result.resultXdr.result.type === "txSuccess" &&
       Number.isSafeInteger(result.ledger) &&
       result.ledger > 0 &&
-      Number.isSafeInteger(result.createdAt) &&
-      result.createdAt >= submitted.started - 30 &&
-      result.createdAt <= submitted.started + TTL + 30,
+      closedAt >= submitted.started - 30 &&
+      closedAt <= submitted.started + TTL + 30,
   );
   const envelope = TransactionBuilder.fromXDR(result.envelopeXdr.toXdr("base64"), Networks.TESTNET);
   requirePayment(

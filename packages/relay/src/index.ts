@@ -1,4 +1,5 @@
 import { type Effect, type EffectJournal, ServiceError } from "@steed/db";
+import { ledgerTimestamp } from "@steed/sdk/rpc";
 import {
   BASE_FEE,
   type Keypair,
@@ -193,12 +194,10 @@ export function createTestnetRelay(options: RelayOptions) {
         result.feeBump ||
         result.envelopeXdr.toXdr("base64") !== attempt.material ||
         !Number.isSafeInteger(result.ledger) ||
-        result.ledger < 1 ||
-        !Number.isSafeInteger(result.createdAt) ||
-        result.createdAt < 1
+        result.ledger < 1
       )
         throw pending();
-      const confirmation = { hash, ledger: result.ledger, createdAt: result.createdAt };
+      const confirmation = { hash, ledger: result.ledger, createdAt: ledgerTimestamp(result.createdAt) };
       if (result.status === "FAILED") {
         if (result.resultXdr.result.type === "txSuccess") throw pending();
         await effects.settle(effect, "rejected", {
