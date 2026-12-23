@@ -12,6 +12,8 @@ import {
   publicPair,
   type Revision,
   receiptSelection,
+  returnBreakdown,
+  returnedAmount,
   validPairIds,
 } from "../lib/receipts";
 import { CopyValue, mediumDate, Spinner, Transaction } from "./parts";
@@ -200,8 +202,8 @@ function Register({
             <div className="entry register-labels" aria-hidden="true">
               <span>Agreement</span>
               <span>Recorded</span>
-              <span>Paid</span>
-              <span>Held</span>
+              <span>Fee paid</span>
+              <span>Fee held</span>
               <span>Returned</span>
               <span>Public receipt</span>
             </div>
@@ -246,16 +248,19 @@ function Register({
                     {mediumDate(r.settledAt)}
                   </time>
                   <span>
-                    <small>Paid</small>
+                    <small>Fee paid</small>
                     {xlm(r.fees.paid)} XLM
                   </span>
                   <span className={r.fees.held === "0" ? "" : "warn"}>
-                    <small>Held</small>
+                    <small>Fee held</small>
                     {xlm(r.fees.held)} XLM
                   </span>
                   <span>
                     <small>Returned</small>
-                    {xlm(r.fees.refunded)} XLM
+                    {xlm(returnedAmount(r))} XLM
+                    {r.action === "close" && r.principal && (
+                      <span className="sr-only">, {returnBreakdown(r)}</span>
+                    )}
                   </span>
                   <Link
                     className="inline-link"
@@ -274,7 +279,7 @@ function Register({
             {saved
               ? "Testnet XLM has no monetary value. "
               : "Agreement links return to your private workspace. "}
-            Fee totals are cumulative at each revision.
+            Fees are cumulative at each revision. Returns include any unused principal.
           </p>
         </>
       )}
@@ -396,8 +401,8 @@ function summary({ mode, a, b, linked, sameCore }: Pair) {
   if (mode === "payments") {
     if (linked && b.r.action === "close")
       return [
-        "Unclaimed fees returned",
-        `The sponsor recovered ${xlm(b.r.fees.refunded)} XLM in fees. The provider kept ${xlm(b.r.fees.paid)} XLM. Completed transfers stayed paid.`,
+        "Unused funds returned",
+        `The sponsor recovered ${xlm(returnedAmount(b.r))} XLM${b.r.principal ? " (" + returnBreakdown(b.r) + ")" : ""}. The provider kept ${xlm(b.r.fees.paid)} XLM. Completed transfers stayed paid.`,
       ];
     if (linked && a.r.outcome === 3 && b.r.outcome === 4 && b.r.previous === a.r.publicId)
       return [
@@ -462,16 +467,29 @@ function ComparisonTable({ pair, saved = false }: { pair: Pair; saved?: boolean 
                 kind === "mission" ? "Handoff plus corridor bonus" : "One fee per distinct match",
             ],
           ];
+  const closing = [a, b].some(({ r }) => r.action === "close");
   const rows: Row[] = [
     ["Receipt", revision],
-    ["Evidence", ({ r }) => describe(r).sourceName],
+    [closing ? "Agreed source" : "Evidence", ({ r }) => describe(r).sourceName],
+  ];
+  if (closing)
+    rows.push([
+      "Claim proof",
+      ({ r, claim }) =>
+        !claim
+          ? "No claim"
+          : r.action === "close"
+            ? "Prior revision " + claim.revision
+            : "This revision",
+    ]);
+  rows.push(
     ...specifics,
     ["Fee funded", ({ r }) => xlm(r.fees.funded) + " XLM"],
     ["Fee paid", ({ r }) => xlm(r.fees.paid) + " XLM"],
-    ["Held", ({ r }) => xlm(r.fees.held) + " XLM"],
-    ["Returned", ({ r }) => xlm(r.fees.refunded) + " XLM"],
+    ["Fee held", ({ r }) => xlm(r.fees.held) + " XLM"],
+    ["Fee returned", ({ r }) => xlm(r.fees.refunded) + " XLM"],
     ["New fee this revision", ({ r }) => xlm(r.delta) + " XLM"],
-  ];
+  );
   if (mode !== "mission")
     rows.push([
       "Principal sent",
@@ -482,6 +500,20 @@ function ComparisonTable({ pair, saved = false }: { pair: Pair; saved?: boolean 
             ? "Outside escrow"
             : "No principal",
     ]);
+  if (closing && mode !== "mission") {
+    rows.push(
+      [
+        "Principal returned",
+        ({ r }) =>
+          r.principal
+            ? xlm(r.principal.refunded) + " XLM"
+            : r.agreement.source === "observer"
+              ? "Outside escrow"
+              : "No principal",
+      ],
+      ["Total returned", ({ r }) => xlm(returnedAmount(r)) + " XLM"],
+    );
+  }
   rows.push(
     ["Correction", ({ r }) => constraint(r)],
     ["Claim deadline", ({ r }) => mediumDate(r.agreement.claimEnd)],
@@ -539,7 +571,9 @@ function ComparisonTable({ pair, saved = false }: { pair: Pair; saved?: boolean 
         {sameCore && mode !== "mixed" && <strong>Same settlement contract. </strong>}
         {a.r.agreement.network === "local" || b.r.agreement.network === "local"
           ? "Local rehearsals have no Stellar transactions. Open each receipt for its settlement checks."
-          : "These figures come from the selected revisions. Open each receipt to check its proof and ledger record."}
+          : closing
+            ? "These figures come from the selected revisions. Open each receipt to check its ledger record and any claim proofs."
+            : "These figures come from the selected revisions. Open each receipt to check its proof and ledger record."}
       </p>
       <table
         aria-label={

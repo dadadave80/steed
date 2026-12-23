@@ -18,6 +18,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { archiveOnly } from "../lib/mode";
 import { activityLabel, paymentWindow, toolStatus, visibleTransfers } from "../lib/progress";
+import { returnedAmount } from "../lib/receipts";
 import { CaseFooter, CaseRecords, Deadline, LoadingCase } from "./cases";
 import { Details, Drawer, feedback, Spinner, Transaction } from "./parts";
 import { PaymentGraph } from "./payment-graph";
@@ -179,6 +180,7 @@ function LivePayments({ id }: { id?: string }) {
           preview={!s}
           progress={progress}
           workClosed={workExpired || !!s?.revoked || terminal}
+          feesAtClose={s?.stage === "returned" ? s.fees.paid : undefined}
         />
         <section className="fee-side" id="payment-terms" aria-label="Operator fee and next step">
           <div className="fee-budget">
@@ -188,7 +190,7 @@ function LivePayments({ id }: { id?: string }) {
               <span>{!s ? "earned" : ready ? "eligible" : "paid"}</span>
             </div>
             {s?.stage === "returned" ? (
-              <div className="fee-hold">{xlm(s.fees.refunded)} XLM returned</div>
+              <div className="fee-hold">Fee refund · {xlm(s.fees.refunded)} XLM</div>
             ) : expired && s ? (
               <div className="fee-hold">{xlm(s.fees.held)} XLM fee refund due</div>
             ) : !s || partial || (ready && total < TERMS.count) || s?.stage === "revoked" ? (
@@ -215,12 +217,15 @@ function LivePayments({ id }: { id?: string }) {
               s
                 ? [
                     "Principal paid",
-                    (progress ? String(total * 10) : xlm(s.principal?.paid ?? "0")) + " of 40 XLM",
+                    s.principal
+                      ? (progress ? String(total * 10) : xlm(s.principal.paid)) + " of 40 XLM"
+                      : "Outside escrow",
                   ]
                 : null,
-              s && s.principal?.refunded !== "0"
-                ? ["Principal returned", xlm(s.principal?.refunded ?? "0") + " XLM"]
+              s?.stage === "returned" && s.principal
+                ? ["Principal returned", xlm(s.principal.refunded) + " XLM"]
                 : null,
+              s?.stage === "returned" ? ["Total returned", xlm(returnedAmount(s)) + " XLM"] : null,
               s
                 ? [
                     "Report",

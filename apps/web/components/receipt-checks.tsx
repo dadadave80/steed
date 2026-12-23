@@ -54,6 +54,19 @@ export function revisionStatus(
   return { value: !freshness && !local ? "Unchecked" : "Unknown", tone: "plain" };
 }
 
+function proofStatus(
+  proof: Review["result"]["proof"] | undefined,
+  hasClaim: boolean,
+  missingProof: boolean,
+): { value: string; tone: Color } {
+  if (missingProof) return { value: "History missing", tone: "orange" };
+  if (!proof) return { value: hasClaim ? "Unchecked" : "No claim", tone: "plain" };
+  if (proof === "valid") return { value: "Valid", tone: "green" };
+  if (proof === "invalid") return { value: "Invalid", tone: "red" };
+  if (proof === "not-required") return { value: "Not required", tone: "plain" };
+  return { value: "Unavailable", tone: "orange" };
+}
+
 export function Checks({
   receipt: r,
   pin,
@@ -64,6 +77,9 @@ export function Checks({
   onRefresh,
 }: ChecksProps) {
   const local = r.agreement.network === "local";
+  const priorClaim = r.action === "close" && !!r.previous;
+  const missingProof = priorClaim && !complete;
+  const hasClaim = !!r.proof || priorClaim;
   const [checked, set] = useState<Review | null>(null);
   const [error, fail] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -116,29 +132,8 @@ export function Checks({
             tone={!pin ? "orange" : pinned ? "green" : "red"}
           />
           <Result
-            label="Proof"
-            value={
-              !proof
-                ? r.proof || r.previous
-                  ? "Unchecked"
-                  : "No claim"
-                : proof === "valid"
-                  ? "Valid"
-                  : proof === "not-required"
-                    ? "Not required"
-                    : proof === "invalid"
-                      ? "Invalid"
-                      : "Unavailable"
-            }
-            tone={
-              proof === "valid"
-                ? "green"
-                : proof === "invalid"
-                  ? "red"
-                  : proof === "unavailable"
-                    ? "orange"
-                    : "plain"
-            }
+            label={priorClaim ? "Prior proof" : "Proof"}
+            {...proofStatus(proof, hasClaim, missingProof)}
           />
           <Result
             label="Fee calculation"
@@ -207,7 +202,11 @@ export function Checks({
         ) : invalid ? (
           <p className="alert">The checks found a conflict. Do not rely on this receipt.</p>
         ) : busy ? (
-          <p className="muted">Checking the release, proof and settlement…</p>
+          <p className="muted">
+            {hasClaim && !missingProof
+              ? "Checking the release, proof and settlement…"
+              : "Checking the release and settlement…"}
+          </p>
         ) : checked ? (
           <p className="muted">
             Checked {mediumDate(checked.checkedAt)}
@@ -279,13 +278,19 @@ export function Checks({
         {local
           ? "Local Soroban execution uses simulated authorization. No Stellar transaction exists for this rehearsal."
           : imported && !online
-            ? "The file stays on this device. Proof checks alone cannot establish ledger settlement."
-            : "The browser checks proofs with the release keys and reads settlement from Stellar RPC."}
+            ? hasClaim && !missingProof
+              ? "The file stays on this device. Proof checks alone cannot establish ledger settlement."
+              : "The file stays on this device. An offline check cannot confirm the refund on Stellar."
+            : missingProof
+              ? "The browser can check the refund against Stellar RPC. It needs the missing revision to check the prior proof."
+              : hasClaim
+                ? "The browser checks proofs with the release keys and reads settlement from Stellar RPC."
+                : "The browser checks the refund against Stellar RPC. No claim proof is required."}
       </p>
       {checked && proof === "valid" && (
         <p className="status-line">
           <ShieldCheck size={19} />
-          Proof valid ·{" "}
+          {priorClaim ? "Prior proof valid" : "Proof valid"} ·{" "}
           {ledger === "confirmed"
             ? "ledger confirmed"
             : local

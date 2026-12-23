@@ -1,7 +1,7 @@
 "use client";
 import type { PaymentProgress } from "@steed/api/client";
 import type { PaymentView } from "@steed/engine/desk";
-import { shorten } from "@steed/schema";
+import { shorten, xlm } from "@steed/schema";
 import { Check, CornerRightUp, FileWarning, Rows3, Workflow } from "lucide-react";
 import { useId, useState } from "react";
 import { activityLabel, visibleTransfers } from "../lib/progress";
@@ -16,12 +16,14 @@ export function PaymentGraph({
   progress,
   corrected = false,
   workClosed = false,
+  feesAtClose,
 }: {
   payment: PaymentView | null;
   preview: boolean;
   progress?: PaymentProgress;
   corrected?: boolean;
   workClosed?: boolean;
+  feesAtClose?: string;
 }) {
   const [view, setView] = useState<"graph" | "list">("graph");
   const [row, setRow] = useState(3);
@@ -49,11 +51,21 @@ export function PaymentGraph({
     selected === undefined ? null : payment?.transfers.find((item) => item.index === selected);
   const repeated = (i: number) => duplicate && i === 3;
   const source = preview ? "Example payments" : "Recorded payments";
+  const closed = feesAtClose !== undefined;
+  const payout = !closed
+    ? null
+    : feesAtClose === "0"
+      ? "No provider fee was paid."
+      : `The provider received ${xlm(feesAtClose)} XLM in total fees.`;
+  const matchLabel = (i: number) => (!matched(i) ? "Missing" : repeated(i) ? "Duplicate" : "Distinct");
   const rowLabel = (i: number) => {
     const match = billed[i];
+    if (match === undefined && closed)
+      return `Recipient ${names[i]}, ${confirmed.has(i) ? "10 XLM paid" : "unpaid"}, no invoice`;
     if (match === undefined)
       return `Recipient ${names[i]}, ${confirmed.has(i) ? "10 XLM paid" : "pending"}, invoice pending`;
     if (!matched(i)) return `Invoice row ${names[i]}, no payment for ${names[match]}, 0 XLM fee`;
+    if (closed) return `Invoice row ${names[i]}, payment ${names[match]}, ${matchLabel(i)}`;
     return `Invoice row ${names[i]}, payment ${names[match]}, ${repeated(i) ? "duplicate, 0 XLM" : "1 XLM"} fee`;
   };
   return (
@@ -68,7 +80,9 @@ export function PaymentGraph({
               ? "Updating invoice"
               : billed.length
                 ? "Invoice received"
-                : "Awaiting invoice"}
+                : closed
+                  ? "No invoice"
+                  : "Awaiting invoice"}
         </span>
         <fieldset className="switch" aria-label="View invoice as">
           <button type="button" aria-pressed={view === "graph"} onClick={() => setView("graph")}>
@@ -158,7 +172,7 @@ export function PaymentGraph({
                     <i />
                     <span>
                       <span className="sr-only">Recipient {name}, </span>
-                      {billed.length && !progress ? "Unpaid" : "Pending"}
+                      {closed || (billed.length && !progress) ? "Unpaid" : "Pending"}
                     </span>
                   </div>
                 ),
@@ -171,7 +185,7 @@ export function PaymentGraph({
           <div>
             <strong>{billed.length ? "Billed" : "Recipient"}</strong>
             <strong>Payment</strong>
-            <strong>Fee</strong>
+            <strong>{closed ? "Match" : "Fee"}</strong>
           </div>
           {names.map((name, i) => (
             <button
@@ -192,10 +206,20 @@ export function PaymentGraph({
                     : "No match"
                   : confirmed.has(i)
                     ? "10 XLM paid"
-                    : "Pending"}
-                {repeated(i) ? " · duplicate" : ""}
+                    : closed
+                      ? "Unpaid"
+                      : "Pending"}
+                {!closed && repeated(i) ? " · duplicate" : ""}
               </span>
-              <span>{billed.length ? (matched(i) && !repeated(i) ? "1 XLM" : "0 XLM") : "—"}</span>
+              <span>
+                {!billed.length
+                  ? "—"
+                  : closed
+                    ? matchLabel(i)
+                    : matched(i) && !repeated(i)
+                      ? "1 XLM"
+                      : "0 XLM"}
+              </span>
             </button>
           ))}
         </div>
@@ -220,7 +244,7 @@ export function PaymentGraph({
                       : "Fees depend on distinct matches."}
                 </p>
               </>
-            ) : n === 0 && !billed.length ? (
+            ) : !closed && n === 0 && !billed.length ? (
               <>
                 <h3>Checking the mandate</h3>
                 <p>Each confirmed stipend can earn one fee.</p>
@@ -245,10 +269,10 @@ export function PaymentGraph({
                   Rows 03 and 04 point to payment 03
                 </h3>
                 <p>
-                  {workClosed
+                  {closed || workClosed
                     ? "No transfer to recipient 04 was recorded."
                     : "Recipient 04 is still owed 10 XLM."}{" "}
-                  Only one fee can count for payment 03.
+                  {payout ?? "Only one fee can count for payment 03."}
                 </p>
               </>
             ) : (
@@ -256,7 +280,7 @@ export function PaymentGraph({
                 <h3>
                   Row {names[row]} matches payment {names[selected!]}
                 </h3>
-                <p>One distinct 10 XLM stipend qualifies for a 1 XLM fee.</p>
+                <p>{payout ?? "One distinct 10 XLM stipend qualifies for a 1 XLM fee."}</p>
               </>
             )}
           </div>

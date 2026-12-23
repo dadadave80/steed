@@ -185,28 +185,50 @@ export function receiptId(value: string, origin: string): string | null {
     return null;
   }
 }
+type Reserves = Pick<Receipt, "fees" | "principal">;
+
+export function returnedAmount({ fees, principal }: Reserves) {
+  return (BigInt(fees.refunded) + BigInt(principal?.refunded ?? "0")).toString();
+}
+
+export function returnBreakdown({ fees, principal }: Reserves) {
+  const part = principal ? xlm(principal.refunded) + " XLM in principal and " : "";
+  return part + xlm(fees.refunded) + " XLM in provider fees";
+}
+
 export function describe(r: Receipt) {
   const mission = r.agreement.kind === "mission";
   const local = r.agreement.network === "local";
   const closed = r.action === "close";
   const held = r.fees.held !== "0";
-  const amount = closed ? r.fees.refunded : held ? r.fees.held : r.fees.paid;
+  const amount = closed ? returnedAmount(r) : held ? r.fees.held : r.fees.paid;
   const status = closed ? "returned" : held ? "held" : "paid";
   const source = r.agreement.source;
   const sourceName =
     source === "simulator"
-      ? "Signed simulation"
+      ? closed
+        ? "Simulator and receiving dock"
+        : "Signed simulation"
       : source === "observer"
         ? "Independent observer"
         : "Contract record";
-  const detail =
-    source === "simulator"
+  const detail = closed
+    ? r.previous
+      ? "The claim window expired. Closing the agreement required no new proof."
+      : mission
+        ? "No delivery proof is recorded. This refund does not establish whether a handoff took place."
+        : "No provider proof is recorded. The refund alone does not establish which stipends were paid."
+    : source === "simulator"
       ? "The simulator and receiving dock sign the same flight record. The proof checks that input against the agreed corridor. It cannot establish that a real aircraft flew."
       : source === "contract"
         ? "The payment contract records a transfer as it moves the funds. The proof counts distinct matches against the four agreed tickets. It does not examine invoice rows."
         : "A designated observer signs its reading of standard Stellar payments. The proof relies on that observer to report the ledger accurately.";
   const explanation = closed
-    ? "The claim window closed. The sponsor recovered the unused reserve."
+    ? r.principal
+      ? "The sponsor recovered " + returnBreakdown(r) + " at close."
+      : r.previous
+        ? "The claim window closed. The sponsor recovered the unused reserve."
+        : "The claim window closed without a recorded fee claim."
     : mission
       ? held
         ? "Delivery confirmed. The flight left the agreed corridor."
