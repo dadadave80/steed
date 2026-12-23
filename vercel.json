@@ -1,0 +1,28 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "web": {
+      "root": ".",
+      "runtime": "container",
+      "entrypoint": "infra/Dockerfile#web"
+    },
+    "api": {
+      "root": ".",
+      "runtime": "container",
+      "entrypoint": "infra/Dockerfile#api",
+      "bindings": [
+        { "type": "service", "service": "worker", "format": "url", "env": "STEED_WORKER_URL" }
+      ]
+    },
+    "worker": {
+      "root": ".",
+      "runtime": "container",
+      "entrypoint": "infra/Dockerfile#worker"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/v1", "destination": { "service": "api" } },
+    { "source": "/api/v1/(.*)", "destination": { "service": "api" } },
+    { "source": "/(.*)", "destination": { "service": "web" } }
+  ]
+}
