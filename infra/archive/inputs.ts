@@ -56,12 +56,16 @@ export const previewFiles = [
   ).map((page) => `${page}/page.tsx`),
   ...names(
     "apps/web/components/",
-    "cases diagnostics exhibit-viewer exhibits flight-replay guide-tools mission navigation pair-picker parts payment-graph payments receipt-checks receipt-index receipt verify workspace",
+    "cases diagnostics exhibit-viewer exhibits fee-example flight-replay guide-tools mission navigation pair-picker parts payment-graph payments receipt-checks receipt-index receipt verify workspace",
   ).map((name) => `${name}.tsx`),
-  ...names("apps/web/components/", "exhibit-viewer exhibits mission paper payments receipt-index").map(
-    (name) => `${name}.css`,
+  ...names(
+    "apps/web/components/",
+    "exhibit-viewer exhibits fee-example mission paper payments receipt-index",
+  ).map((name) => `${name}.css`),
+  ...names(
+    "apps/web/lib/",
+    "access.ts copied-fee.ts diagnostics.ts mode.ts progress.ts receipts.ts release.ts samples.ts",
   ),
-  ...names("apps/web/lib/", "diagnostics.ts mode.ts progress.ts receipts.ts release.ts samples.ts"),
   ...Object.keys(sampleHashes).map((name) => `apps/web/lib/samples/${name}.json`),
   ...names("apps/web/public/exhibits/", "dispatch.glb dispatch.webp disbursement.glb disbursement.webp"),
   // The web project imports a browser transport, its wire types and read-only desk types.

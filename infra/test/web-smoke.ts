@@ -131,6 +131,16 @@ try {
     }
     const id = examples.get(path);
     if (id) assert(page.includes(id), path);
+    if (path === "/verify") {
+      assert(
+        page.includes('id="fee-check"') && page.includes("Check the copy"),
+        "Interactive fee example missing",
+      );
+      for (const name of ["delivery", "payments"]) {
+        const first = examples.get("/examples/" + name + "?revision=1");
+        assert(first && page.includes(first), "Missing original claim " + name);
+      }
+    }
     if (publicEnv && path === "/verify")
       assert(
         page.includes(JSON.parse(publicEnv.STEED_PUBLIC_DEPLOYMENT).core),
