@@ -75,11 +75,22 @@ export interface Operation {
   error?: ServiceFailure;
 }
 
+/** A read-only snapshot of the active Testnet payment operation. */
+export interface PaymentProgress {
+  action: "finish" | "repair";
+  status: "queued" | "running" | "pending";
+  /** Distinct, zero-based ticket indexes with a confirmed payment. */
+  transfers: number[];
+  report: "awaiting" | "confirming" | "confirmed";
+}
+
 export interface Run<State = unknown> {
   runId: string;
   kind: RunKind;
   revision: number;
   state: State | null;
+  /** Private detail reads only. The committed state supersedes this snapshot. */
+  progress?: PaymentProgress;
   createdAt: number;
   updatedAt: number;
   terminal: boolean;

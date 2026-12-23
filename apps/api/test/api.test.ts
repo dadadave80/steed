@@ -343,3 +343,94 @@ test("A suspended delivery can be re-sent without initiating another funding int
     await store.close();
   }
 });
+
+test("T12 / T19 · live progress stays scoped to the active private payment detail", async () => {
+  const store = await openStore({
+    sqlitePath: ":memory:",
+    network: "testnet",
+    epoch: crypto.randomUUID(),
+    encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+  });
+  try {
+    const app = createApi<{ count: number; workerOnly: string }>({
+      store,
+      projectState: (state) => ({ count: state.count }),
+    });
+    const owner = browser(app);
+    const other = browser(app);
+    await owner.guest();
+    await other.guest();
+    const { runId, operationId } = await owner.client.start({ kind: "payments" });
+    const initial = await store.take(operationId);
+    if (!initial) throw new Error("Missing initial lease");
+    const secret = "signed-credential-never-projected";
+    await store.complete(initial.lease, {
+      state: { count: 0, workerOnly: secret },
+      receipt: { publicId: runId, bundle: { public: true } },
+    });
+    const path = `/runs/${runId}`;
+    expect((await owner.post(`${path}/finish`, { progress: { transfers: [3] } })).status).toBe(400);
+    const command = await owner.client.command(runId, "finish");
+    const job = await store.take(command.operationId);
+    if (!job) throw new Error("Missing payment lease");
+    const id = "7".repeat(64);
+    const transfer = {
+      name: `core.${id}.pay_once.0`,
+      source: "private-payer",
+      fingerprint: "wallet-key",
+    };
+    const attempt = { reference: "opaque-transaction", material: secret, validUntil: store.now() + 120 };
+    const journal = job.context.effects;
+    await journal.reserve(transfer);
+    await journal.prepare(transfer, attempt);
+    await journal.beginBroadcast(transfer);
+    expect((await owner.client.run(runId)).progress?.transfers).toEqual([]);
+    await journal.settle(transfer, "confirmed", { privateValue });
+    const live = await owner.fetch(`${base}${path}?transfers=3&report=confirmed`);
+    expect(live.headers.get("cache-control")).toBe("private, no-store");
+    const text = await live.text();
+    expect(JSON.parse(text)).toMatchObject({
+      revision: 1,
+      state: { count: 0 },
+      progress: { action: "finish", status: "running", transfers: [0], report: "awaiting" },
+    });
+    for (const field of [
+      secret,
+      id,
+      command.operationId,
+      transfer.source,
+      transfer.fingerprint,
+      attempt.reference,
+      privateValue,
+      job.lease.token,
+    ])
+      expect(text).not.toContain(field);
+    expect((await owner.client.runs())[0]).not.toHaveProperty("progress");
+    expect(await owner.client.operation(command.operationId)).not.toHaveProperty("progress");
+    expect(await owner.client.events(runId)).toEqual({ events: [], cursor: 0 });
+    expect(await other.client.receipt(runId)).toEqual({ public: true });
+    expect(await other.client.latestReceipt(runId)).toEqual({ public: true });
+    expect((await other.fetch(base + path)).status).toBe(404);
+    expect((await app.request(base + path)).status).toBe(401);
+    expect(
+      (await owner.fetch(base + path, { headers: { "sec-fetch-site": "cross-site" } })).status,
+    ).toBe(403);
+    const stale = new AbortController();
+    const poll = createServiceClient({
+      fetch: async (url, init) => {
+        const response = await owner.fetch(url, init);
+        await store.complete(job.lease, { state: { count: 1, workerOnly: secret } });
+        stale.abort();
+        return response;
+      },
+    });
+    await expect(poll.run(runId, stale.signal)).rejects.toMatchObject({ name: "AbortError" });
+    const result = await owner.client.run(runId);
+    expect(result).toMatchObject({ state: { count: 1 }, revision: 2 });
+    expect(result).not.toHaveProperty("progress");
+    await owner.client.logout();
+    expect((await owner.fetch(base + path)).status).toBe(401);
+  } finally {
+    await store.close();
+  }
+});

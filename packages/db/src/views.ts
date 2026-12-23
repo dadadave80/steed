@@ -3,6 +3,7 @@ import { digest } from "./private.ts";
 import type { Scope } from "./scope.ts";
 import {
   type Actor,
+  type PaymentProgress,
   type PrivateEvent,
   type Run,
   type RunEvent,
@@ -19,6 +20,33 @@ type RunRow = {
   updated_at: number | string;
   terminal: number;
 };
+
+type DetailRow = RunRow & {
+  action: PaymentProgress["action"] | null;
+  status: PaymentProgress["status"] | null;
+  tickets: string | null;
+  report_phase: string | null;
+};
+
+function paymentProgress(row: DetailRow): PaymentProgress | undefined {
+  if (row.kind !== "payments" || row.terminal || !row.action || !row.status) return;
+  const transfers = new Set<number>();
+  for (const name of row.tickets?.split(",") ?? []) {
+    const ticket = /^core\.[0-9a-f]{64}\.pay_once\.([0-3])$/.exec(name);
+    if (ticket) transfers.add(Number(ticket[1]));
+  }
+  return {
+    action: row.action,
+    status: row.status,
+    transfers: [...transfers].sort((a, b) => a - b),
+    report:
+      row.report_phase === "confirmed"
+        ? "confirmed"
+        : row.report_phase === "broadcast"
+          ? "confirming"
+          : "awaiting",
+  };
+}
 
 type EventRow = {
   id: string;
@@ -46,12 +74,39 @@ export function viewMethods(scope: Scope) {
     async getRun<T = unknown>(actor: Actor, id: string): Promise<Run<T>> {
       return db.read(async (q) => {
         await scope.authorize(q, actor);
-        const [row] = await q<RunRow>(
-          sql`SELECT id, kind, revision, state_box, created_at, updated_at, terminal FROM steed_run
-          WHERE epoch = ${epoch} AND id = ${id} AND workspace_id = ${actor.workspaceId} AND purged_at IS NULL`,
-        );
+        // One statement keeps the published revision and the active command in the same
+        // snapshot. A poll cannot pair an old operation with the worker's committed state.
+        // Journal names exclude commas. Never read the signed material or effect results.
+        const time = scope.now();
+        const [row] = await q<DetailRow>(sql`
+          SELECT r.id, r.kind, r.revision, r.state_box, r.created_at, r.updated_at, r.terminal,
+            o.kind AS action,
+            CASE WHEN o.status = 'running' AND (b.lease_token IS NULL OR b.due_at <= ${time})
+              THEN 'pending' ELSE o.status END AS status,
+            (SELECT string_agg(e.name, ',') FROM steed_effect e
+              WHERE e.epoch = o.epoch AND e.run_id = o.run_id AND e.phase = 'confirmed'
+                AND e.name LIKE 'core.%.pay_once._' AND e.result_box IS NOT NULL) AS tickets,
+            (SELECT e.phase FROM steed_effect e
+              WHERE e.epoch = o.epoch AND e.run_id = o.run_id AND e.name = 'report.v1'
+                AND e.report_quarantine_box IS NULL AND (
+                  (e.phase = 'broadcast' AND e.attempt_box IS NOT NULL) OR
+                  (e.phase = 'confirmed' AND e.result_box IS NOT NULL)
+                )) AS report_phase
+          FROM steed_run r
+          JOIN steed_session s ON s.epoch = r.epoch AND s.workspace_id = r.workspace_id
+            AND s.id = ${actor.sessionId} AND s.expires_at > ${time}
+          LEFT JOIN steed_operation o ON o.epoch = r.epoch AND o.run_id = r.id
+            AND o.workspace_id = r.workspace_id AND o.revision = r.revision
+            AND o.status IN ('queued','running','pending') AND o.kind IN ('finish','repair')
+            AND r.kind = 'payments' AND r.terminal = 0 AND ${scope.network} = 'testnet'
+          LEFT JOIN steed_outbox b ON b.epoch = o.epoch AND b.operation_id = o.id
+          WHERE r.epoch = ${epoch} AND r.id = ${id}
+            AND r.workspace_id = ${actor.workspaceId} AND r.purged_at IS NULL`);
         if (!row) throw new ServiceError("NOT_FOUND");
-        return view<T>(row);
+        const result = view<T>(row);
+        const progress = paymentProgress(row);
+        if (progress) result.progress = progress;
+        return result;
       });
     },
 

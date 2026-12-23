@@ -3,6 +3,7 @@ import type {
   Command,
   Operation,
   OwnerAuthorization,
+  PaymentProgress,
   PublicSession,
   Run,
   RunEvent,
@@ -62,16 +63,21 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
     let result: unknown;
     let response: Response;
     try {
+      const timeout = AbortSignal.timeout(input ? 195_000 : 16_000);
+      const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      active.throwIfAborted();
       response = await send(base + path, {
         method: input ? "POST" : "GET",
         ...(input ? { body: JSON.stringify(input) } : {}),
         credentials: path.startsWith("/public/") ? "omit" : "same-origin",
         headers,
-        signal: signal ?? AbortSignal.timeout(input ? 195_000 : 16_000),
+        signal: active,
         cache: "no-store",
         redirect: "error",
       });
       result = await response.json();
+      // A late response from an older poll must not replace a newer committed run.
+      active.throwIfAborted();
     } catch (error) {
       if (signal?.aborted) throw error;
       throw new ClientError(0, unavailable, requestKey);
@@ -122,7 +128,8 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
     operation: (operationId: string, signal?: AbortSignal) =>
       request<Operation>(`/operations/${id(operationId)}`, undefined, undefined, signal),
     resume: (runId: string) => post<{ operation: Operation | null }>(`/runs/${id(runId)}/resume`, {}),
-    run: (runId: string) => request<Run<State>>(`/runs/${id(runId)}`),
+    run: (runId: string, signal?: AbortSignal) =>
+      request<Run<State>>(`/runs/${id(runId)}`, undefined, undefined, signal),
     runs: async () => (await request<{ runs: Run<State>[] }>("/runs")).runs,
     events: (runId: string, after = 0) =>
       request<{ events: RunEvent[]; cursor: number }>(`/runs/${id(runId)}/events?after=${after}`),
@@ -138,6 +145,7 @@ export type {
   Command,
   Operation,
   OwnerAuthorization,
+  PaymentProgress,
   PublicSession,
   Run,
   RunEvent,

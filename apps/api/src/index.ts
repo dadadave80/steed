@@ -279,6 +279,7 @@ export type {
   Execute,
   Operation,
   OwnerAuthorization,
+  PaymentProgress,
   PublicSession,
   Run,
   StartInput,
