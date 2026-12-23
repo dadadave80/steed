@@ -2,8 +2,7 @@
 .index-tools,
 .filters,
 .entry-ref,
-.alternative,
-.compare thead a {
+.alternative {
   display: flex;
   align-items: center;
 }
@@ -95,7 +94,7 @@
   }
 }
 .entry-ref {
-  gap: 14px;
+  gap: 8px;
 }
 .entry.register-labels {
   color: var(--muted);
@@ -117,8 +116,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 33px;
-  height: 42px;
+  width: 40px;
+  height: 44px;
   flex: none;
 }
 .pick input {
@@ -129,30 +128,51 @@
   width: 100%;
   height: 100%;
 }
-.pick span {
+.pick-mark {
   width: 22px;
   height: 22px;
-  border-radius: 50%;
+  border-radius: 5px;
   border: 1px solid #73786d;
   display: grid;
   place-items: center;
   pointer-events: none;
 }
+.pick input:disabled {
+  cursor: not-allowed;
+}
+.pick input:disabled + .pick-mark {
+  border-color: var(--line);
+  background: #eeefe8;
+}
+@media (forced-colors: active) {
+  .pick input {
+    opacity: 1;
+    width: 24px;
+    height: 24px;
+    margin: auto;
+  }
+  .pick-mark {
+    display: none;
+  }
+}
 .pick svg {
   visibility: hidden;
 }
-.pick input:checked + span {
+.pick input:checked + .pick-mark {
   background: #1a4a2f;
   color: white;
   border-color: #1a4a2f;
 }
-.pick input:checked + span svg {
+.pick input:checked + .pick-mark svg {
   visibility: visible;
   stroke-width: 2.4;
 }
-.pick input:focus-visible + span {
+.pick input:focus-visible + .pick-mark {
   outline: 3px solid var(--focus);
   outline-offset: 4px;
+}
+.pick input:enabled:hover + .pick-mark {
+  border-color: #1a4a2f;
 }
 .no-receipts {
   max-width: 560px;
@@ -218,6 +238,20 @@
 .paper.compare h1 {
   font-size: clamp(2.6rem, 5vw, 5.2rem);
 }
+.comparison-note {
+  color: var(--muted);
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.comparison-note strong {
+  color: var(--text);
+}
+.compare thead small {
+  display: block;
+  font-size: 0.84rem;
+  color: var(--muted);
+  font-weight: 525;
+}
 .compare table {
   table-layout: fixed;
   width: 100%;
@@ -225,7 +259,7 @@
   margin-bottom: 23px;
   font-size: clamp(0.975rem, 1.22vw, 1.26rem);
 }
-.compare thead span {
+.comparison-title {
   font-family: var(--serif);
   font-weight: 610;
   font-size: clamp(1.6rem, 2.6vw, 2.9rem);
@@ -233,6 +267,9 @@
   letter-spacing: -0.03em;
 }
 .compare thead a {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
   gap: 6px;
   font-size: 0.875em;
   width: fit-content;
@@ -243,6 +280,9 @@
   padding: 14px 12px 14px 0;
   vertical-align: middle;
   overflow-wrap: anywhere;
+}
+.compare thead th {
+  vertical-align: top;
 }
 .compare th[scope="row"],
 .compare th:first-child {
@@ -256,10 +296,10 @@
 .compare td:last-child {
   padding-right: 0;
 }
-.compare tbody tr:nth-child(4) {
+.compare .paid-total {
   background: #e2ecd9;
 }
-.compare tbody tr:nth-child(4) th {
+.compare .paid-total th {
   padding-left: 12px;
   color: #1e291a;
 }
@@ -283,8 +323,8 @@
     flex-direction: column;
     align-items: flex-start;
   }
-  .paper.index-sheet h1,
-  .verification h1 {
+  .verification h1,
+  .paper.index-sheet h1 {
     font-size: clamp(2.65rem, 11vw, 4.6rem);
   }
   .index-heading {
@@ -325,15 +365,33 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 35px;
   }
+  .index-tools {
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .index-tools .btn,
+  .filters {
+    width: 100%;
+  }
   .filters button {
-    padding: 8px 14px;
+    flex: 1;
+    min-height: 44px;
+    padding: 8px;
+  }
+  .pick {
+    width: 44px;
+    margin-left: -6px;
+  }
+  .compare thead a {
+    min-height: 44px;
+    font-size: 0.94rem;
   }
   .compare th,
   .compare td {
     padding: 13px 8px 13px 0;
     vertical-align: top;
   }
-  .compare thead span {
+  .comparison-title {
     font-size: 1.22rem;
   }
   .compare table {
@@ -343,10 +401,10 @@
   .compare th[scope="row"] {
     width: 26%;
   }
-  .compare tbody tr:nth-child(4) th {
+  .compare .paid-total th {
     padding-left: 3px;
   }
-  .compare .copy-btn {
+  .compare button.copy-btn {
     font-size: 0.8em;
   }
   .compare .copy-btn svg {
@@ -357,23 +415,10 @@
   }
 }
 @media (max-width: 510px) {
-  .compare th[scope="row"],
-  .compare th:first-child {
-    width: 100%;
-    display: block;
-    grid-column: 1 / -1;
-    border-bottom: 0;
-    font-size: 0.79rem;
-    font-weight: 560;
-    padding: 11px 0 3px;
-  }
   .compare table,
   .compare thead,
   .compare tbody {
     display: block;
-  }
-  .compare thead th:first-child {
-    display: none;
   }
   .compare tr {
     display: grid;
@@ -381,28 +426,44 @@
     column-gap: 14px;
     border-bottom: 1px solid var(--line);
   }
-  .compare table > * td,
+  .compare td,
   .compare th {
     border: none;
     padding: 0 0 11px;
   }
-  .compare thead th {
-    padding-top: 14px;
-  }
-  .compare thead span {
-    font-size: 1.33rem;
-  }
-  .compare .copy-btn {
-    font-size: 0.84em;
-  }
   .compare td {
     font-size: 0.93rem;
   }
-  .compare tbody tr:nth-child(4) {
-    background: transparent;
+  .compare thead th {
+    padding-top: 14px;
   }
-  .compare tbody tr:nth-child(4) th {
+  .comparison-title {
+    font-size: 1.33rem;
+  }
+  .compare button.copy-btn {
+    font-size: 0.84em;
+  }
+  .compare .paid-total {
+    background: transparent;
+    color: #1a4a2f;
+  }
+  .compare th[scope="row"] {
+    width: 100%;
+    grid-column: 1 / -1;
+    font-size: 0.79rem;
+    font-weight: 560;
+    padding: 11px 0 3px;
+  }
+  .compare .paid-total th {
     padding-left: 0;
+  }
+  .compare thead th:first-child {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    padding: 0;
   }
 }
 

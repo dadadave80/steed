@@ -1,49 +1,101 @@
 "use client";
-import { publicId, type Receipt, xlm } from "@steed/schema";
+import type { ReceiptSummary } from "@steed/engine/desk";
+import { type Kind, type Receipt, TERMS, xlm } from "@steed/schema";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ArrowUpRight, Check, ChevronsLeftRight, FileCheck2, Printer } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { archiveOnly } from "../lib/mode";
-import { describe, sameReceipt } from "../lib/receipts";
+import {
+  comparison,
+  describe,
+  publicPair,
+  type Revision,
+  receiptSelection,
+  validPairIds,
+} from "../lib/receipts";
 import { CopyValue, mediumDate, Spinner, Transaction } from "./parts";
 import { runLink, useList, useWorkspace } from "./workspace";
 import "./paper.css";
 import "./receipt-index.css";
 
+type Entry = { r: ReceiptSummary; kind: Kind; agreementId: string; ref: string; run?: string };
+const refName = (r: Receipt) =>
+  (r.agreement.kind === "mission" ? "Flight " : "Payment ") + r.agreement.id.slice(0, 6).toUpperCase();
+
 export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
+  if (!saved) return <WorkspaceReceipts />;
+  const entries = saved.map((r) => ({
+    r,
+    kind: r.agreement.kind,
+    agreementId: r.agreement.id,
+    ref: refName(r),
+  }));
+  return <Register entries={entries} saved />;
+}
+
+function WorkspaceReceipts() {
   const list = useList();
   const { session, manage } = useWorkspace();
-  const [choice, choose] = useState({ mission: "", payments: "" });
-  const [filter, select] = useState<"all" | "mission" | "payments">("all");
-  const rows = (
-    saved
-      ? saved.map((r) => ({
-          r,
-          kind: r.agreement.kind,
-          run: null,
-          ref:
-            (r.agreement.kind === "mission" ? "Flight " : "Payment ") +
-            r.agreement.id.slice(0, 6).toUpperCase(),
-        }))
-      : (list.data ?? []).flatMap(
-          (run) =>
-            run.state?.receipts.map((r) => ({
-              r,
-              kind: run.state!.agreement.kind,
-              run,
-              ref: run.state!.reference,
-            })) ?? [],
-        )
-  ).sort((a, b) => b.r.settledAt - a.r.settledAt);
-  const chosen = (kind: "mission" | "payments") =>
-    rows.find((x) => x.kind === kind && x.r.publicId === choice[kind])?.r.publicId ??
-    rows.find((x) => x.kind === kind)?.r.publicId;
-  const flight = chosen("mission");
-  const payment = chosen("payments");
-  const canCompare = flight && payment;
-  const visible = rows.filter((entry) => filter === "all" || entry.kind === filter);
-  const loading = !saved && (session === undefined || list.isLoading);
+  const entries = (list.data ?? []).flatMap((run) => {
+    const s = run.state;
+    if (!s) return [];
+    return s.receipts.map((r) => ({
+      r,
+      kind: s.agreement.kind,
+      agreementId: s.agreement.id,
+      ref: s.reference,
+      run: runLink(run),
+    }));
+  });
+  return (
+    <Register
+      entries={entries}
+      loading={session === undefined || list.isLoading}
+      retry={list.isError ? () => void list.refetch() : undefined}
+      manage={!session ? manage : undefined}
+    />
+  );
+}
+
+function Register({
+  entries,
+  saved = false,
+  loading,
+  retry,
+  manage,
+}: {
+  entries: Entry[];
+  saved?: boolean;
+  loading?: boolean;
+  retry?: () => void;
+  manage?: () => void;
+}) {
+  const [choice, choose] = useState<string[] | null>(null);
+  const [filter, select] = useState<"all" | Kind>("all");
+  const hint = useId();
+  const visible = entries
+    .filter((x) => filter === "all" || x.kind === filter)
+    .sort((a, b) => b.r.settledAt - a.r.settledAt || b.r.revision - a.r.revision);
+  const { selected, ids, ready, canCompare, option } = receiptSelection(visible, choice);
+  function instructions() {
+    if (!canCompare) return null;
+    if (ready)
+      return visible.length > 2 ? "Two selected. Uncheck one to replace it." : "Both receipts selected.";
+    if (!selected.length)
+      return filter === "payments"
+        ? "Choose two receipts."
+        : "Choose two receipts. Use one revision per flight.";
+    if (selected[0]!.kind === "payments") return "Choose one more receipt.";
+    return filter === "mission" ? "Choose a different flight." : "Choose another flight or a payment.";
+  }
+  const compare = (
+    <>
+      <ChevronsLeftRight />
+      Compare selected
+    </>
+  );
+  const addFlight = filter === "mission" || (filter === "all" && entries[0]?.kind === "payments");
   return (
     <div className="paper index-sheet">
       <div className="index-heading">
@@ -51,7 +103,7 @@ export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
           <h1>{saved ? "Testnet examples" : "Receipts"}</h1>
           <p>
             {saved ? (
-              "Five revisions across three saved cases. Compare a delivery and a disbursement, or open a receipt to check the proof."
+              "Five revisions across three saved cases. Choose Missions to compare flights or Payments to see the fourth transfer."
             ) : (
               <>
                 Every settlement and correction in this workspace.{" "}
@@ -72,14 +124,14 @@ export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
           <Spinner />
           Reading the workspace…
         </p>
-      ) : !saved && list.isError ? (
+      ) : retry ? (
         <div>
           <p role="alert">We couldn’t load your receipts.</p>
-          <button className="btn ghost" type="button" onClick={() => list.refetch()}>
+          <button className="btn ghost" type="button" onClick={retry}>
             Try again
           </button>
         </div>
-      ) : rows.length === 0 ? (
+      ) : entries.length === 0 ? (
         <div className="no-receipts">
           <h2>No receipts yet</h2>
           <p>Settle a delivery or release a provider fee to create your first receipt.</p>
@@ -88,7 +140,7 @@ export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
               Open execution desk
               <ArrowRight />
             </Link>
-            {!session && (
+            {manage && (
               <button className="btn ghost" type="button" onClick={manage}>
                 Open another workspace
               </button>
@@ -100,32 +152,50 @@ export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
           <div className="index-tools">
             <fieldset className="filters" aria-label="Filter receipts">
               {(["all", "mission", "payments"] as const).map((k) => (
-                <button type="button" key={k} aria-pressed={filter === k} onClick={() => select(k)}>
+                <button
+                  type="button"
+                  key={k}
+                  aria-pressed={filter === k}
+                  onClick={() => {
+                    if (k !== filter) {
+                      select(k);
+                      choose(null);
+                    }
+                  }}
+                >
                   {k === "all" ? "All" : k === "mission" ? "Missions" : "Payments"}
                 </button>
               ))}
             </fieldset>
-            {canCompare ? (
-              <Link className="btn ink" href={"/receipts/compare?ids=" + flight + "," + payment}>
-                <ChevronsLeftRight />
-                Compare selected
+            {ready ? (
+              <Link className="btn ink" href={"/receipts/compare?ids=" + ids.join(",")} prefetch={false}>
+                {compare}
               </Link>
+            ) : canCompare ? (
+              <button type="button" className="btn ink" disabled>
+                {compare}
+              </button>
             ) : (
-              <Link className="inline-link" href={flight ? "/payments" : "/missions"}>
-                Add a {flight ? "payment" : "mission"} to compare
-                <ArrowRight size={18} />
-              </Link>
+              !saved && (
+                <Link className="inline-link" href={addFlight ? "/missions" : "/payments"}>
+                  {filter === "payments"
+                    ? "Start another payment run"
+                    : filter === "mission"
+                      ? "Add another flight"
+                      : addFlight
+                        ? "Add a mission to compare"
+                        : "Add a payment to compare"}
+                  <ArrowRight size={18} />
+                </Link>
+              )
             )}
           </div>
-          {canCompare && (
-            <p className="muted fine">
-              Select one delivery and one disbursement to compare. The latest of each is selected by
-              default.
-            </p>
-          )}
-          <span className="sr-only" role="status">
-            {visible.length} {visible.length === 1 ? "receipt" : "receipts"} shown
-          </span>
+          <p id={hint} className="muted fine" role="status">
+            <span className="sr-only">
+              {visible.length} {visible.length === 1 ? "receipt" : "receipts"} shown.{" "}
+            </span>
+            {instructions()}
+          </p>
           <div className="register">
             <div className="entry register-labels" aria-hidden="true">
               <span>Agreement</span>
@@ -135,57 +205,69 @@ export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
               <span>Returned</span>
               <span>Public receipt</span>
             </div>
-            {visible.map(({ r, kind, run, ref }) => (
-              <article className="entry" key={r.publicId} aria-label={`${ref}, revision ${r.revision}`}>
-                <div className="entry-ref">
-                  {canCompare && (
-                    <label className="pick">
-                      <input
-                        type="radio"
-                        name={kind}
-                        aria-label={"Compare " + ref + " revision " + r.revision}
-                        checked={chosen(kind) === r.publicId}
-                        onChange={() => choose({ ...choice, [kind]: r.publicId })}
-                      />
-                      <span>
-                        <Check size={14} />
-                      </span>
-                    </label>
-                  )}
-                  <div>
-                    <Link className="inline-link" href={run ? runLink(run) : "/r/" + r.publicId}>
-                      {ref}
-                      <span className="sr-only"> {run ? "agreement" : `revision ${r.revision}`}</span>
-                    </Link>
-                    <small>Revision {r.revision}</small>
-                  </div>
-                </div>
-                <time dateTime={new Date(r.settledAt * 1000).toISOString()}>
-                  <span className="sr-only">Recorded </span>
-                  {mediumDate(r.settledAt)}
-                </time>
-                <span>
-                  <small>Paid</small>
-                  {xlm(r.fees.paid)} XLM
-                </span>
-                <span className={r.fees.held === "0" ? "" : "warn"}>
-                  <small>Held</small>
-                  {xlm(r.fees.held)} XLM
-                </span>
-                <span>
-                  <small>Returned</small>
-                  {xlm(r.fees.refunded)} XLM
-                </span>
-                <Link
-                  className="inline-link"
-                  href={"/r/" + r.publicId}
-                  aria-label={"Open " + ref + " revision " + r.revision}
+            {visible.map((entry) => {
+              const { r, run, ref } = entry;
+              const { checked, blocked, next } = option(entry);
+              return (
+                <article
+                  className="entry"
+                  key={r.publicId}
+                  aria-label={`${ref}, revision ${r.revision}`}
                 >
-                  Open
-                  <ArrowUpRight size={18} />
-                </Link>
-              </article>
-            ))}
+                  <div className="entry-ref">
+                    {canCompare && (
+                      <label className="pick">
+                        <input
+                          type="checkbox"
+                          aria-label={"Compare " + ref + " revision " + r.revision}
+                          aria-describedby={hint}
+                          checked={checked}
+                          disabled={blocked}
+                          onChange={() => choose(next)}
+                        />
+                        <span className="pick-mark">
+                          <Check size={14} />
+                        </span>
+                      </label>
+                    )}
+                    <div>
+                      <Link className="inline-link" href={run ?? "/r/" + r.publicId}>
+                        {ref}
+                        <span className="sr-only"> {run ? "agreement" : `revision ${r.revision}`}</span>
+                      </Link>
+                      <small>
+                        Revision {r.revision}
+                        {r.action === "close" ? " · Return" : ""}
+                      </small>
+                    </div>
+                  </div>
+                  <time dateTime={new Date(r.settledAt * 1000).toISOString()}>
+                    <span className="sr-only">Recorded </span>
+                    {mediumDate(r.settledAt)}
+                  </time>
+                  <span>
+                    <small>Paid</small>
+                    {xlm(r.fees.paid)} XLM
+                  </span>
+                  <span className={r.fees.held === "0" ? "" : "warn"}>
+                    <small>Held</small>
+                    {xlm(r.fees.held)} XLM
+                  </span>
+                  <span>
+                    <small>Returned</small>
+                    {xlm(r.fees.refunded)} XLM
+                  </span>
+                  <Link
+                    className="inline-link"
+                    href={"/r/" + r.publicId}
+                    aria-label={"Open " + ref + " revision " + r.revision}
+                  >
+                    Open
+                    <ArrowUpRight size={18} />
+                  </Link>
+                </article>
+              );
+            })}
             {!visible.length && <p>No receipts in this category yet.</p>}
           </div>
           <p className="muted fine">
@@ -199,139 +281,260 @@ export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
     </div>
   );
 }
+type Pair = NonNullable<ReturnType<typeof comparison>>;
+type Column = Pair["a"];
+
 function constraint(r: Receipt) {
   const d = describe(r);
   if (d.closed) return "Claim window closed";
   if (!d.held) return "All fees earned";
-  return d.mission
-    ? "Cannot change a recorded flight"
-    : "Can complete missing work within the agreed window";
+  return d.mission ? "Recorded flight is final" : "Missing work allowed before the deadline";
 }
-function pair(r: Receipt) {
-  const d = describe(r);
+
+function heading({ r, historical, claim }: Column, pair: Pair) {
+  let label = describe(r).title;
+  if (pair.mode === "mission" && claim) label = claim.outcome === 1 ? "Inside" : "Off route";
+  if (pair.linked) label = r === pair.a.r ? "Before" : "After";
   return (
     <>
-      <span>{d.title}</span>
+      <span className="comparison-title">{label}</span>
+      <small>{refName(r)}</small>
       <Link href={"/r/" + r.publicId} className="inline-link">
         Revision {r.revision}
-        <span className="sr-only">, {d.title}</span>
+        <span className="sr-only">, {refName(r)}</span>
         <ArrowUpRight size={17} />
       </Link>
+      {historical && <small className="muted">Historical</small>}
     </>
   );
 }
-export function CompareReceipts({ ids, saved }: { ids: string[]; saved?: Receipt[] }) {
+
+function PairIssue({ examples }: { examples: boolean }) {
+  return (
+    <div className="paper">
+      <div className="empty-page">
+        <h1>Choose two receipts</h1>
+        <p role="alert">
+          Choose two saved examples or two public receipts. Each flight needs its own agreement.
+        </p>
+        <Link className="btn ink" href={examples ? "/examples" : "/receipts"} prefetch={false}>
+          Choose receipts
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+export function CompareReceipts({ ids, saved }: { ids: string[]; saved?: Revision[] }) {
+  if (!validPairIds(ids) || (!saved && archiveOnly))
+    return <PairIssue examples={archiveOnly || !!saved} />;
+  if (!saved) return <PublicComparison ids={ids} />;
+  const pair = comparison(ids, saved);
+  return pair ? <ComparisonTable pair={pair} saved /> : <PairIssue examples />;
+}
+
+function PublicComparison({ ids }: { ids: string[] }) {
   const { api } = useWorkspace();
-  const valid =
-    ids.length === 2 && ids[0] !== ids[1] && ids.every((id) => publicId.safeParse(id).success);
-  const { data: fetched, isError } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: ["public", "compare", ids],
-    enabled: valid && !saved && !archiveOnly,
-    queryFn: async () => Promise.all(ids.map(async (id) => sameReceipt(await api.receipt(id), id))),
+    queryFn: async () => comparison(ids, await publicPair(ids, api)),
+    retry: false,
   });
-  const data = saved ?? fetched;
-  const f = data?.find((x) => x.agreement.kind === "mission");
-  const p = data?.find((x) => x.agreement.kind === "payments");
-  if (!f || !p) {
-    const bad = !valid || isError || data || archiveOnly;
+  if (isError || data === null) return <PairIssue examples={false} />;
+  if (!data)
     return (
       <div className="paper">
         <div className="empty-page">
-          {bad ? (
-            <>
-              <h1>Choose two receipts</h1>
-              <p>Select one readable delivery receipt and one disbursement.</p>
-              <Link className="btn ink" href="/receipts">
-                Choose receipts
-              </Link>
-            </>
-          ) : (
-            <p role="status" className="row">
-              <Spinner />
-              Opening both receipts…
-            </p>
-          )}
+          <p role="status" className="row">
+            <Spinner />
+            Opening both receipts…
+          </p>
         </div>
       </div>
     );
+  return <ComparisonTable pair={data} />;
+}
+
+function summary({ mode, a, b, linked, sameCore }: Pair) {
+  if (!sameCore)
+    return [
+      "Different deployments",
+      "The network, deployment or settlement contract differs between these receipts.",
+    ];
+  if (mode === "mission") {
+    if (a.claim && b.claim && a.claim.outcome !== b.claim.outcome)
+      return [
+        "Two deliveries, one bonus",
+        "Both flights earned 75 XLM for delivery. Only the flight with all 16 samples inside the corridor earned the 25 XLM bonus.",
+      ];
+    return [
+      "Two flights",
+      "Each handoff earns 75 XLM. The 25 XLM bonus requires all 16 samples to stay within 50 metres of the route.",
+    ];
   }
-  const match =
-    f.agreement.core === p.agreement.core &&
-    f.agreement.epoch === p.agreement.epoch &&
-    f.agreement.network === p.agreement.network;
-  const rows: [string, (r: Receipt) => ReactNode][] = [
-    ["Evidence", (r) => describe(r).sourceName],
-    [
-      "Rule",
-      (r) => (describe(r).mission ? "Handoff plus corridor bonus" : "One fee per distinct match"),
-    ],
-    ["Fee funded", (r) => xlm(r.fees.funded) + " XLM"],
-    ["Fee paid", (r) => xlm(r.fees.paid) + " XLM"],
-    ["Held", (r) => xlm(r.fees.held) + " XLM"],
-    ["Returned", (r) => xlm(r.fees.refunded) + " XLM"],
-    ["New fee this revision", (r) => xlm(r.delta) + " XLM"],
-    [
+  if (mode === "payments") {
+    if (linked && a.r.outcome === 3 && b.r.outcome === 4 && b.r.previous === a.r.publicId)
+      return [
+        "One more match",
+        "The count rose from 3 of 4 to 4 of 4. The fourth match released 1 XLM, bringing the total provider fee to 4 XLM.",
+      ];
+    return linked
+      ? [
+          "Two payment revisions",
+          "The fee paid is cumulative. The new fee shows how much this revision released.",
+        ]
+      : [
+          "Two payment runs",
+          "Each agreement pays for distinct matches. The totals belong to separate runs.",
+        ];
+  }
+  return [
+    "One settlement contract",
+    "A delivery and a disbursement use the same fee rules for release, correction and expiry.",
+  ];
+}
+
+function flightBonus({ r, claim }: Column) {
+  if (!claim) return "No delivery claim";
+  if (claim.outcome === 1) return xlm(TERMS.bonus) + " XLM paid";
+  return xlm(TERMS.bonus) + (r.action === "close" ? " XLM returned" : " XLM held");
+}
+
+const transaction = (r: Receipt) =>
+  r.confirmed ? <Transaction hash={r.confirmed.hash} /> : "Local Soroban host";
+
+function ComparisonTable({ pair, saved = false }: { pair: Pair; saved?: boolean }) {
+  const { a, b, mode, sameCore } = pair;
+  const [title, detail] = summary(pair);
+  type Row = [string, (c: Column) => ReactNode];
+  const specifics: Row[] =
+    mode === "mission"
+      ? [
+          [
+            "Handoff",
+            ({ claim }) => (claim ? "Delivered · " + xlm(TERMS.delivery) + " XLM" : "No delivery claim"),
+          ],
+          [
+            "Corridor",
+            ({ claim }) =>
+              !claim ? "No result" : claim.outcome === 1 ? "All 16 within 50 m" : "Outside 50 m",
+          ],
+          ["Route bonus", flightBonus],
+        ]
+      : mode === "payments"
+        ? [
+            [
+              "Distinct matches",
+              ({ claim }) => (claim ? claim.outcome + " of " + TERMS.count : "No claim"),
+            ],
+            ["Fee per match", () => xlm(TERMS.commission) + " XLM"],
+          ]
+        : [
+            [
+              "Rule",
+              ({ kind }) =>
+                kind === "mission" ? "Handoff plus corridor bonus" : "One fee per distinct match",
+            ],
+          ];
+  const rows: Row[] = [
+    ["Evidence", ({ r }) => describe(r).sourceName],
+    ...specifics,
+    ["Fee funded", ({ r }) => xlm(r.fees.funded) + " XLM"],
+    ["Fee paid", ({ r }) => xlm(r.fees.paid) + " XLM"],
+    ["Held", ({ r }) => xlm(r.fees.held) + " XLM"],
+    ["Returned", ({ r }) => xlm(r.fees.refunded) + " XLM"],
+    ["New fee this revision", ({ r }) => xlm(r.delta) + " XLM"],
+  ];
+  if (mode !== "mission")
+    rows.push([
       "Principal sent",
-      (r) =>
+      ({ r }) =>
         r.principal
           ? xlm(r.principal.paid) + " XLM"
           : r.agreement.source === "observer"
             ? "Outside escrow"
             : "No principal",
-    ],
-    ["Correction", constraint],
-    ["Claim deadline", (r) => mediumDate(r.agreement.claimEnd)],
-    ["Core", (r) => <CopyValue label="core contract" value={r.agreement.core} />],
-    ["Verifier", (r) => <CopyValue label="verifier" value={r.agreement.verifier} />],
-    ["Network", (r) => describe(r).network],
+    ]);
+  rows.push(
+    ["Correction", ({ r }) => constraint(r)],
+    ["Claim deadline", ({ r }) => mediumDate(r.agreement.claimEnd)],
     [
-      "Settlement",
-      (r) => (r.confirmed ? <Transaction hash={r.confirmed.hash} /> : "Local Soroban host"),
+      "Core",
+      ({ r }) => (
+        <CopyValue
+          label={`core contract for ${refName(r)}, revision ${r.revision}`}
+          value={r.agreement.core}
+        />
+      ),
     ],
-  ];
+    [
+      "Verifier",
+      ({ r }) => (
+        <CopyValue
+          label={`verifier for ${refName(r)}, revision ${r.revision}`}
+          value={r.agreement.verifier}
+        />
+      ),
+    ],
+    ["Network", ({ r }) => describe(r).network],
+    ["Settlement", ({ r }) => transaction(r)],
+  );
+  if ([a, b].some(({ r, claim }) => r.action === "close" && claim))
+    rows.push([
+      "Prior claim",
+      ({ r, claim }) => (r.action === "close" && claim ? transaction(claim) : "—"),
+    ]);
   return (
     <div className="paper compare">
       <div className="crumb">
-        <Link href={saved ? "/examples" : "/receipts"}>{saved ? "Testnet examples" : "Receipts"}</Link>
+        <Link href={saved ? "/examples" : "/receipts"} prefetch={false}>
+          {saved ? "Testnet examples" : "Receipts"}
+        </Link>
         <span>/</span>
         <strong>Compare</strong>
       </div>
       <div className="index-heading">
         <div>
-          <h1>{match ? "One settlement contract" : "Different deployments"}</h1>
-          <p>
-            {match
-              ? "A delivery and a disbursement use the same fee rules for release, correction and expiry."
-              : "These receipts use different settlement contracts or deployments."}
-          </p>
+          <h1>{title}</h1>
+          <p>{detail}</p>
         </div>
         <button type="button" className="btn ghost" onClick={() => window.print()}>
           <Printer />
           Print
         </button>
       </div>
-      <table aria-label="Delivery and disbursement settlement comparison">
+      <p className="comparison-note fine">
+        {sameCore && mode !== "mixed" && <strong>Same settlement contract. </strong>}
+        {a.r.agreement.network === "local" || b.r.agreement.network === "local"
+          ? "Local rehearsals have no Stellar transactions. Open each receipt for its settlement checks."
+          : "These figures come from the selected revisions. Open each receipt to check its proof and ledger record."}
+      </p>
+      <table
+        aria-label={
+          mode === "mission"
+            ? "Flight settlement comparison"
+            : mode === "payments"
+              ? "Payment settlement comparison"
+              : "Delivery and disbursement settlement comparison"
+        }
+      >
         <thead>
           <tr>
             <th scope="col">Agreement</th>
-            <th scope="col">{pair(f)}</th>
-            <th scope="col">{pair(p)}</th>
+            <th scope="col">{heading(a, pair)}</th>
+            <th scope="col">{heading(b, pair)}</th>
           </tr>
         </thead>
         <tbody>
           {rows.map(([label, cell]) => (
-            <tr key={label}>
+            <tr key={label} className={label === "Fee paid" ? "paid-total" : undefined}>
               <th scope="row">{label}</th>
-              <td>{cell(f)}</td>
-              <td>{cell(p)}</td>
+              <td>{cell(a)}</td>
+              <td>{cell(b)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="muted fine">
-        These figures describe the selected revisions. Open each public receipt to run independent proof
-        and settlement checks.
-      </p>
     </div>
   );
 }
