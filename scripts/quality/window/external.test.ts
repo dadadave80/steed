@@ -3,13 +3,13 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Effect, openStore, ServiceError, type Store } from "@steed/db";
+import { openStore, type Store } from "@steed/db";
 import { createEngine, releaseDir, type SavedState } from "@steed/engine";
 import { checkScope, runAgent } from "@steed/payment-agent";
 import { validBundle } from "@steed/prover";
 import { prove, verifyProof } from "@steed/prover/engine";
 import type { TestnetRelease } from "@steed/provision";
-import { proofBundle, type Receipt, TESTNET, XLM } from "@steed/schema";
+import { proofBundle, type Receipt, XLM } from "@steed/schema";
 import { archiveReceipt, checkArchive } from "@steed/sdk";
 import { testnetRpc } from "@steed/sdk/rpc";
 import { createTestnetLedger } from "@steed/testnet";
@@ -290,27 +290,20 @@ test(
   30000,
 );
 
-// Broadcast a real, disposable SDK claim to a transport that never applies it.
-// The relay's authoritative expired-sequence decision is the only mocked step
-// on resumption. The worker, encrypted failure record and queue are real.
+// The transport accepts a disposable SDK envelope but never applies it.
+// Exercise the real relay's time, ledger and unused account sequence checks.
 async function interrupted(f: Fixture, store: Store) {
   const { read, worker, claim, query } = await ready(f, store);
   const state = await read(store);
-  const { server } = f.options;
-  let effect: Effect | undefined;
+  const { server, relayer } = f.options;
   let hash = "";
+  let sequence = 0n;
+  let submitted = 0;
   server.sendTransaction = async (tx) => {
+    submitted++;
     const envelope = tx.toEnvelope();
     if (envelope.type !== "envelopeTypeTx") throw Error();
-    effect = {
-      source: f.options.relayer.publicKey(),
-      name: `core.${query.jobId}.claim.0`,
-      fingerprint: JSON.stringify([
-        TESTNET,
-        envelope.value.tx.operations[0]!.toXdr("base64"),
-        state.agreement.claimEnd - 1,
-      ]),
-    };
+    sequence = envelope.value.tx.seqNum;
     hash = Buffer.from(tx.hash()).toString("hex");
     return {
       status: "PENDING",
@@ -324,6 +317,22 @@ async function interrupted(f: Fixture, store: Store) {
     status: "pending",
     error: { code: "PENDING_CHAIN" },
   });
+  expect(submitted).toBe(1);
+  const simulated = f.controls.simulated;
+  const entries = server.getLedgerEntries;
+  server.getLedgerEntries = async (...keys) => {
+    const key = keys[0];
+    if (keys.length !== 1 || key?.type !== "account") return entries(...keys);
+    const account = balance(relayer.publicKey(), 100n * XLM);
+    if (account.type !== "account") throw Error();
+    const val = xdr.LedgerEntryData.account(
+      new xdr.AccountEntry({ ...account.account, seqNum: sequence - 1n }),
+    );
+    return {
+      latestLedger: f.controls.ledger,
+      entries: [{ key, val, lastModifiedLedgerSeq: f.controls.ledger - 1 }],
+    };
+  };
   f.controls.now = state.agreement.claimEnd + 66;
   const decision: Unlanded = {
     reason: "EXPIRED_UNUSED_SEQUENCE",
@@ -331,20 +340,12 @@ async function interrupted(f: Fixture, store: Store) {
     ledger: f.controls.ledger,
     createdAt: f.controls.now,
   };
-  const resume = (db: Store, result: unknown) =>
+  const resume = (db: Store) =>
     createWorker({
       store: db,
-      async execute(ctx) {
-        expect(ctx.operationId).toBe(claim.operationId);
-        const original = await ctx.effects.reserve(effect!);
-        expect(original.phase).toBe("broadcast");
-        expect(original.attempt!.validUntil).toBeLessThan(decision.createdAt);
-        expect(decision.createdAt).toBeGreaterThanOrEqual(state.agreement.claimEnd);
-        await ctx.effects.settle(effect!, "rejected", result);
-        throw new ServiceError("PROCESSING_FAILED");
-      },
+      execute: createEngine(createTestnetLedger(f.options), { clock: f.options.clock }).execute,
     });
-  return { query, read, decision, resume, state };
+  return { query, read, decision, resume, state, simulated };
 }
 
 async function diskCase(
@@ -389,7 +390,7 @@ test(
     scenario(async (f) => {
       await diskCase(f, async (store, reopen, inspect) => {
         const send = f.options.server.sendTransaction;
-        const { query, read, decision, resume, state } = await interrupted(f, store);
+        const { query, read, decision, resume, state, simulated } = await interrupted(f, store);
         const { runId } = query;
         const end = state.agreement.claimEnd;
         f.options.server.sendTransaction = send;
@@ -398,11 +399,12 @@ test(
         await expect(inspect(store, { ...query, key: "other" })).rejects.toThrow(
           "Original claim differs",
         );
-        const run = resume(store, decision).runOnce;
+        const run = resume(store).runOnce;
         expect(await recoverClaim(inspect, store, query, run, end, true)).toBe("resuming");
         store = await reopen();
         const first = await recoverClaim(inspect, store, query, run, end, true);
         expect(first).toEqual(decision);
+        expect(f.controls.simulated).toBe(simulated);
         await expect(recoverClaim(inspect, store, query, run, end, false)).rejects.toThrow(
           "confirmed claim",
         );
@@ -495,3 +497,33 @@ test("An unrelated rejection, wrong hash or future ledger cannot authorize a zer
   );
   expect(() => checkDecision(decision, decision.hash, 299)).toThrow("Unverified claim expiry");
 });
+
+test(
+  "A crash between relay rejection and worker failure reopens only the rejected claim",
+  () =>
+    scenario(async (f) => {
+      await diskCase(f, async (store, reopen, inspect) => {
+        const { query, decision, resume, state, simulated } = await interrupted(f, store);
+        const pending = (await inspect(store, query))!;
+        const lease = (await store.take<SavedState>(pending.op.operationId))!;
+        const engine = createEngine(createTestnetLedger(f.options), { clock: f.options.clock });
+        await expect(engine.execute(lease.context)).rejects.toMatchObject({ code: "PROCESSING_FAILED" });
+        // Simulate an exit before the worker's store.fail call.
+        store = await reopen();
+        expect(await inspect(store, query)).toMatchObject({ phase: "rejected", unlanded: null });
+        f.controls.now = lease.lease.expiresAt + 1;
+        const run = resume(store).runOnce;
+        const end = state.agreement.claimEnd;
+        expect(await recoverClaim(inspect, store, query, run, end, true)).toBe("resuming");
+        expect(await recoverClaim(inspect, store, query, run, end, true)).toEqual(decision);
+        expect(f.controls.simulated).toBe(simulated);
+        expect(f.jobs.get(query.jobId)).toMatchObject({
+          closed: false,
+          revision: 0,
+          count: 3,
+          paid: 0n,
+        });
+      });
+    }),
+  30000,
+);
