@@ -99,6 +99,8 @@ export interface Run<State = unknown> {
   createdAt: number;
   updatedAt: number;
   terminal: boolean;
+  /** Exclusive server cutoff in Unix seconds for the private case after completion. */
+  privateUntil?: number;
 }
 
 export interface PrivateEvent {

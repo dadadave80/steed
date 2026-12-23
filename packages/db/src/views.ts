@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { readReceipt } from "./receipts.ts";
-import { purgePrivate, visibleRun } from "./retention.ts";
+import { purgePrivate, recoverySeconds, visibleRun } from "./retention.ts";
 import type { Scope } from "./scope.ts";
 import {
   type Actor,
@@ -69,6 +69,7 @@ export function viewMethods(scope: Scope) {
       createdAt: Number(row.created_at),
       updatedAt: Number(row.updated_at),
       terminal: row.terminal === 1,
+      ...(row.terminal === 1 ? { privateUntil: Number(row.updated_at) + recoverySeconds } : {}),
     };
   }
 

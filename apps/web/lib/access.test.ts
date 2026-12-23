@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
-import { createServiceClient, type PublicSession } from "@steed/api/client";
-import { accessEvents, acknowledgeStart, actionNotice, startKey, visibleSession } from "./access";
+import { ClientError, createServiceClient, type PublicSession } from "@steed/api/client";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import {
+  accessEvents,
+  acknowledgeStart,
+  actionNotice,
+  startKey,
+  visibleSession,
+  watchPrivateCases,
+} from "./access";
 
 const guest: PublicSession = {
   workspaceId: "first-space",
@@ -23,6 +31,103 @@ test("a private view is masked while returning from a public page and at the ins
     expect(visibleSession(s, true, "Sign in", 99)).toBeNull();
   }
   expect(visibleSession(null, true, null, 42)).toBeNull();
+});
+
+function privateTabs() {
+  let at = 99;
+  const page = new EventTarget();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const list = ["private", owner.workspaceId, "runs"];
+  const key = ["private", owner.workspaceId, "run", "finished"];
+  const ended = { runId: "finished", terminal: true, privateUntil: 100, state: { note: "private" } };
+  const open = { runId: "other", terminal: false };
+  const other = ["private", guest.workspaceId, "run", "finished"];
+  const receipt = ["public", "receipt", "finished"];
+  client.setQueryData(key, ended);
+  client.setQueryData(list, [ended, open]);
+  client.setQueryData(other, { ...ended, privateUntil: 110 });
+  client.setQueryData(receipt, { paid: 75 });
+  const stop = watchPrivateCases(client, () => at, page);
+  const assertCleared = () => {
+    expect(client.getQueryData(key)).toBeNull();
+    expect(client.getQueryData(list)).toEqual([open]);
+    expect(client.getQueryData(other)).toEqual({ ...ended, privateUntil: 110 });
+    expect(client.getQueryData(receipt)).toEqual({ paid: 75 });
+  };
+  return {
+    client,
+    key,
+    list,
+    ended,
+    open,
+    assertCleared,
+    stop,
+    wake: () => {
+      at = 100;
+      page.dispatchEvent(new Event("visibilitychange"));
+    },
+  };
+}
+
+test("private evidence expires on wake without a network read, even if a late response arrives", () => {
+  const { client, key, list, ended, open, assertCleared, wake, stop } = privateTabs();
+  try {
+    expect(client.getQueryData(key)).toEqual(ended);
+    wake();
+    assertCleared();
+    client.setQueryData(list, [ended, open]);
+    client.setQueryData(key, ended);
+    assertCleared();
+  } finally {
+    stop();
+  }
+});
+
+test("an open detail view loses its evidence at the cutoff with no focus change or poll", async () => {
+  const client = new QueryClient();
+  const queryKey = ["private", owner.workspaceId, "run", "last-second"];
+  client.setQueryData(queryKey, { runId: "last-second", state: { note: "private" }, privateUntil: 100 });
+  const expired = Promise.withResolvers<void>();
+  const observer = new QueryObserver(client, { queryKey, enabled: false });
+  const unsubscribe = observer.subscribe(({ data }) => {
+    if (data === null) expired.resolve();
+  });
+  let at = 99.99;
+  const stop = watchPrivateCases(client, () => at, new EventTarget());
+  try {
+    expect(observer.getCurrentResult().data).toHaveProperty("state");
+    at = 100;
+    await expired.promise;
+    expect(observer.getCurrentResult().data).toBeNull();
+    expect(client.isFetching()).toBe(0);
+  } finally {
+    stop();
+    unsubscribe();
+  }
+}, 1500);
+
+test("private reads distinguish a network failure from a confirmed missing case", async () => {
+  const { client, key, ended, assertCleared, stop } = privateTabs();
+  const read = async (failure: ClientError) => {
+    await expect(
+      client.fetchQuery({
+        queryKey: key,
+        queryFn: async () => {
+          throw failure;
+        },
+      }),
+    ).rejects.toBe(failure);
+  };
+  try {
+    await read(
+      new ClientError(503, { code: "SERVICE_UNAVAILABLE", message: "Unavailable", retryable: true }),
+    );
+    expect(client.getQueryData(key)).toEqual(ended);
+    await read(new ClientError(404, { code: "NOT_FOUND", message: "Unavailable", retryable: false }));
+    assertCleared();
+  } finally {
+    stop();
+  }
 });
 
 test("a pending action warning ends when the case advances, but a hard error stays actionable", () => {

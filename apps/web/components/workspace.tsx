@@ -26,7 +26,14 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { accessEvents, acknowledgeStart, actionNotice, startKey, visibleSession } from "../lib/access";
+import {
+  accessEvents,
+  acknowledgeStart,
+  actionNotice,
+  startKey,
+  visibleSession,
+  watchPrivateCases,
+} from "../lib/access";
 import { archiveOnly } from "../lib/mode";
 
 export type DeskRun = Run<DeskState>;
@@ -200,6 +207,10 @@ function Scope({ children }: { children: ReactNode }) {
   const network = net.data;
   const offset = network?.offset ?? 0;
   const clock = () => Date.now() / 1000 + offset;
+  useEffect(() => {
+    if (archiveOnly) return;
+    return watchPrivateCases(query, () => Date.now() / 1000 + offset, document);
+  }, [query, offset]);
 
   const update = useCallback(
     (fresh: PublicSession | null, mode: "restore" | "accept" | "end", reason?: string) => {
@@ -395,7 +406,20 @@ function Scope({ children }: { children: ReactNode }) {
       throw new UserNotice("Account access requires an active Testnet deployment.");
     if (!controller.current) {
       const { createSteedAccounts } = await import("@steed/accounts");
-      controller.current ??= createSteedAccounts({ core: network.core, onStep: setStep });
+      if (!controller.current) {
+        const access = createSteedAccounts({
+          core: network.core,
+          onStep: setStep,
+          onSession: (next) => {
+            // An owner change revokes prior sessions before the follow-up
+            // passkey prompt. It may be cancelled or left open indefinitely.
+            if (next || !access.confirmedChange) return;
+            if (controller.current === access) suspend();
+            peer.current?.send();
+          },
+        });
+        controller.current = access;
+      }
     }
     return controller.current;
   };
@@ -494,10 +518,11 @@ export function useList() {
 export function useRun(id?: string) {
   const { api, session, clock, network, offline } = useWorkspace();
   const query = useQueryClient();
-  const view = useQuery({
+  const view = useQuery<DeskRun | null>({
     queryKey: ["private", session?.workspaceId, "run", id],
     queryFn: ({ signal }) => api.run(id!, signal),
     enabled: !!id && !!session,
+    retry: (count, error) => count < 1 && !(error instanceof ClientError && error.status === 404),
     refetchInterval: (q) => {
       const r = q.state.data;
       if (!r || r.terminal) return false;
@@ -553,7 +578,13 @@ export function useRun(id?: string) {
       clearTimeout(timer);
     };
   }, [api, id, delegated, workspace, next, offset, query]);
-  return view;
+  return {
+    data: view.data ?? undefined,
+    error:
+      view.data === null
+        ? new UserNotice("This private case is unavailable. You can still open a saved public receipt.")
+        : view.error,
+  };
 }
 export function useNow(ms = 1000) {
   const { clock } = useWorkspace();

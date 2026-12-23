@@ -1132,6 +1132,7 @@ scenario(
     const session = await db.createSession();
     const { operationId, runId } = await db.enqueue(session.actor, start);
     const job = await lease(db, operationId);
+    expect(await db.getRun(session.actor, runId)).not.toHaveProperty("privateUntil");
     await db.complete(job.lease, {
       state: { privateNote },
       events: [{ type: "private", payload: privateNote }],
@@ -1142,7 +1143,10 @@ scenario(
     advance(86_399);
     await code(db.getRun(initial.actor, runId), "NO_SESSION");
     const { actor } = await db.upgradeSession((await db.createSession()).actor, owner);
-    expect((await db.getRun(actor, runId)).state).toEqual({ privateNote });
+    const detail = await db.getRun(actor, runId);
+    expect(detail.state).toEqual({ privateNote });
+    expect(detail.privateUntil).toBe(db.now() + 1);
+    expect(await db.listRuns(actor)).toEqual([detail]);
     expect(await db.getEvents(actor, runId)).toHaveLength(1);
     expect((await db.getOperation(actor, operationId)).status).toBe("succeeded");
     expect(await db.findStart(actor, start.key)).toMatchObject({ runId });

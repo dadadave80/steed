@@ -1,4 +1,5 @@
-import type { Operation, PublicSession, Run } from "@steed/api/client";
+import { ClientError, type Operation, type PublicSession, type Run } from "@steed/api/client";
+import type { QueryClient } from "@tanstack/react-query";
 
 // This message is a hint to discard a snapshot and ask the server again. It
 // cannot grant access and never carries the identity, CSRF value or a case ID.
@@ -44,6 +45,69 @@ export function visibleSession(
 ) {
   if (notice || (session && session.expiresAt <= at)) return null;
   return checked ? session : undefined;
+}
+
+/** Completed cases stop polling. A fresh login can outlive the private evidence
+ * it opened. Remove the list and detail copies together, including offline. */
+export function watchPrivateCases(
+  client: QueryClient,
+  clock: () => number,
+  page: Pick<Document, "addEventListener" | "removeEventListener">,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pruning = false;
+  const hide = (workspace: string, id: string) => {
+    client.setQueryData<Run | null>(["private", workspace, "run", id], (data) =>
+      data ? null : undefined,
+    );
+    client.setQueryData<Run[]>(["private", workspace, "runs"], (runs) =>
+      runs?.some((r) => r.runId === id) ? runs.filter((r) => r.runId !== id) : undefined,
+    );
+  };
+  const check = () => {
+    if (pruning) return;
+    clearTimeout(timer);
+    const now = clock();
+    let next = Infinity;
+    pruning = true;
+    try {
+      for (const [key, data] of client.getQueriesData<Run | Run[]>({ queryKey: ["private"] })) {
+        const [, workspace, kind] = key;
+        if (typeof workspace !== "string" || (kind !== "run" && kind !== "runs") || !data) continue;
+        for (const run of Array.isArray(data) ? data : [data]) {
+          if (run.privateUntil === undefined) continue;
+          if (run.privateUntil <= now) hide(workspace, run.runId);
+          else next = Math.min(next, run.privateUntil);
+        }
+      }
+    } finally {
+      pruning = false;
+    }
+    if (next < Infinity) timer = setTimeout(check, Math.ceil((next - now) * 1000));
+  };
+  const stop = client.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || pruning) return;
+    const [scope, workspace, kind, id] = event.query.queryKey;
+    if (scope !== "private" || (kind !== "run" && kind !== "runs")) return;
+    const { action } = event;
+    if (action.type === "success") check();
+    if (
+      action.type === "error" &&
+      action.error instanceof ClientError &&
+      action.error.detail.code === "NOT_FOUND" &&
+      kind === "run" &&
+      typeof workspace === "string" &&
+      typeof id === "string"
+    )
+      hide(workspace, id);
+  });
+  page.addEventListener("visibilitychange", check);
+  check();
+  return () => {
+    clearTimeout(timer);
+    stop();
+    page.removeEventListener("visibilitychange", check);
+  };
 }
 
 export function actionNotice(error: { message: string; pendingAt?: number } | null, revision?: number) {
