@@ -1,0 +1,20 @@
+{
+  "name": "@steed/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "exports": {
+    ".": "./src/index.ts",
+    "./desk": "./src/desk.ts",
+    "./local": "./src/local.ts"
+  },
+  "dependencies": {
+    "@steed/schema": "workspace:*",
+    "@steed/chain": "workspace:*",
+    "@steed/db": "workspace:*",
+    "@steed/prover": "workspace:*",
+    "@stellar/stellar-sdk": "17.5.0",
+    "zod": "4.6.7"
+  }
+}

@@ -81,27 +81,30 @@ async function checkCapacity(scope: Scope, q: Query, workspaceId: string) {
   }
 }
 
-export async function scheduleClose(scope: Scope, q: Query, time: number) {
+export async function scheduleDue(scope: Scope, q: Query, time: number) {
   const { epoch } = scope;
   const [run] = await q<{
     id: string;
     workspace_id: string;
     revision: number;
-  }>(sql`SELECT id, workspace_id, revision
-    FROM steed_run r WHERE epoch = ${epoch} AND terminal = 0 AND close_at <= ${time}
+    action: "close" | "finish";
+  }>(sql`SELECT id, workspace_id, revision, CASE WHEN close_at <= ${time} THEN 'close' ELSE 'finish' END AS action
+    FROM steed_run r WHERE epoch = ${epoch} AND terminal = 0 AND (close_at <= ${time} OR finish_at <= ${time})
     AND NOT EXISTS (SELECT id FROM steed_operation o WHERE o.epoch = r.epoch AND o.run_id = r.id
       AND o.status IN ('queued','running','pending'))
-    ORDER BY close_at, id LIMIT 1`);
+    ORDER BY CASE WHEN close_at <= ${time} THEN 0 ELSE 1 END, close_at, finish_at, id LIMIT 1`);
   if (!run) return;
+  // The durable outbox now owns retries. Scheduling a second finish could repeat a payment.
+  await q(sql`UPDATE steed_run SET finish_at = NULL WHERE epoch = ${epoch} AND id = ${run.id}`);
   await record(scope, q, {
     workspaceId: run.workspace_id,
     principalId: null,
     runId: run.id,
-    kind: "close",
+    kind: run.action,
     input: {},
     revision: run.revision,
     commandKey: "system/" + crypto.randomUUID(),
-    requestDigest: digest("close/" + run.id),
+    requestDigest: digest(run.action + "/" + run.id),
   });
 }
 

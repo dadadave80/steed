@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { claimContext, statement } from "./context";
 
 export const VERSION = 1 as const;
 export const TESTNET = "Test SDF Network ; September 2015";
@@ -71,6 +72,7 @@ export const agreement = z
     id: digest,
     kind,
     network: networks,
+    epoch: z.string().regex(/^[a-zA-Z0-9:_.-]{1,96}$/),
     core: account,
     verifier: account,
     asset: account,
@@ -125,6 +127,7 @@ export const receipt = z
   .superRefine((r, ctx) => {
     const fail = (message: string) => ctx.addIssue({ code: "custom", message });
     if ((r.agreement.network === "testnet") !== !!r.confirmed) fail("Invalid network evidence");
+    if (r.confirmed && r.confirmed.closedAt !== r.settledAt) fail("Wrong settlement time");
     if ((r.revision === 1) !== (r.previous === null)) fail("Invalid receipt linkage");
     if (r.agreement.kind === "mission" && r.principal) fail("No mission principal");
     if ((r.agreement.source === "contract") !== !!r.principal) fail("Unexpected principal source");
@@ -133,6 +136,7 @@ export const receipt = z
     const cap = feeCap(r.agreement.kind);
     if (BigInt(r.fees.funded) !== cap) fail("Invalid fee reserve");
     if (r.action === "claim") {
+      if (r.principal && r.principal.refunded !== "0") fail("Principal refunded before close");
       if (
         !r.proof ||
         !r.evidence ||
@@ -148,6 +152,20 @@ export const receipt = z
         r.settledAt < r.evidence.observedAt
       )
         fail("Claim outside window");
+      const attestation = statement(
+        r.evidence.source === "simulator"
+          ? "dock"
+          : r.evidence.source === "contract"
+            ? "book"
+            : "observer",
+        r.agreement,
+        r.evidence,
+      );
+      if (
+        attestation !== r.evidence.attestation ||
+        claimContext(r.agreement, r.revision - 1, r.evidence) !== r.context
+      )
+        fail("Mismatched agreement or evidence binding");
       const [result, policyRoot, evidenceRoot, , hi, lo] = r.proof.publicSignals;
       if (
         result !== String(r.outcome) ||
@@ -258,3 +276,33 @@ export function xlm(value: string | bigint) {
 export function shorten(value: string, edge = 6) {
   return value.length > 2 * edge + 1 ? value.slice(0, edge) + "…" + value.slice(-edge) : value;
 }
+
+const verifierRelease = z.strictObject({
+  verifier: account,
+  keyHash: digest,
+  programHash: digest,
+  provingKeyHash: digest,
+  circuitHash: digest,
+});
+export const deployment = z.strictObject({
+  version: z.literal(1),
+  network: networks,
+  epoch: z.string().regex(/^[a-zA-Z0-9:_.-]{1,96}$/),
+  networkId: digest,
+  core: account,
+  coreHash: digest,
+  verifierHash: digest,
+  asset: account,
+  scale: z.literal(7),
+  sponsor: account,
+  payee: account,
+  worker: account,
+  sensor: digest,
+  dock: digest,
+  observer: digest,
+  setup: z.literal("test-only"),
+  mission: verifierRelease,
+  payments: verifierRelease,
+});
+export type Deployment = z.infer<typeof deployment>;
+export type Confirmation = z.infer<typeof confirmation>;

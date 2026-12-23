@@ -152,6 +152,13 @@ const migrations = [
       "CREATE UNIQUE INDEX steed_funding_nonce ON steed_run(epoch, approval_nonce)",
     ],
   },
+  {
+    version: 3,
+    statements: [
+      "ALTER TABLE steed_run ADD COLUMN finish_at BIGINT",
+      "CREATE INDEX steed_run_finish ON steed_run(epoch, terminal, finish_at)",
+    ],
+  },
 ];
 
 export async function migrate(connection: Connection) {

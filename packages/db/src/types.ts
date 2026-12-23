@@ -109,6 +109,8 @@ export interface ExecutionResult<State = unknown, Bundle = unknown> {
   events?: PrivateEvent[];
   /** Unix seconds. Omit to preserve an existing deadline or use null to cancel. */
   closeAt?: number | null;
+  /** Scheduled simulator handoff or agent execution, independent of browser playback. */
+  finishAt?: number | null;
   terminal?: boolean;
 }
 

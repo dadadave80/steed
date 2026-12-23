@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { scheduleClose } from "./commands.ts";
+import { scheduleDue } from "./commands.ts";
 import type { Query } from "./connection.ts";
 import { checkLease, journal } from "./effects.ts";
 import { digest, opaque } from "./private.ts";
@@ -60,7 +60,7 @@ export function jobMethods(scope: Scope) {
     ): Promise<{ lease: Lease; context: ExecutionContext<State> } | null> {
       return scope.write(async (q) => {
         const time = now();
-        if (!operationId) await scheduleClose(scope, q, time);
+        if (!operationId) await scheduleDue(scope, q, time);
         const target = operationId ? sql`AND o.id = ${operationId}` : sql.empty();
         const [job] =
           await q<JobRow>(sql`SELECT o.id, o.run_id, o.workspace_id, o.principal, o.kind, o.revision,
@@ -110,7 +110,11 @@ export function jobMethods(scope: Scope) {
 
     async complete(lease: Lease, result: ExecutionResult): Promise<Operation> {
       const { operationId, runId } = lease;
-      if (result.state == null || (result.closeAt != null && !Number.isSafeInteger(result.closeAt))) {
+      if (
+        result.state == null ||
+        (result.finishAt != null && !Number.isSafeInteger(result.finishAt)) ||
+        (result.closeAt != null && !Number.isSafeInteger(result.closeAt))
+      ) {
         throw new ServiceError("PROCESSING_FAILED");
       }
       const state = vault.seal("run", runId, result.state);
@@ -123,9 +127,11 @@ export function jobMethods(scope: Scope) {
         const time = now();
         const events = result.events ?? [];
         const closeAt = result.terminal ? null : result.closeAt;
+        const finishAt = result.terminal ? null : result.finishAt;
+        const due = finishAt === undefined ? sql`finish_at` : sql`${finishAt}`;
         const deadline = closeAt === undefined ? sql`close_at` : sql`${closeAt}`;
         const [row] = await q<{ sequence: number }>(sql`UPDATE steed_run SET state_box = ${state},
-          close_at = ${deadline}, revision = ${revision}, updated_at = ${time},
+          close_at = ${deadline}, finish_at = ${due}, revision = ${revision}, updated_at = ${time},
           terminal = ${result.terminal ? 1 : 0}, sequence = sequence + ${events.length}
           WHERE epoch = ${epoch} AND id = ${runId} AND revision = ${lease.revision} AND terminal = 0
           RETURNING sequence`);

@@ -19,7 +19,10 @@
     "doctor": "bun scripts/doctor.ts",
     "proofs:build": "bun packages/prover/scripts/artifacts.ts",
     "contracts:build": "stellar contract build --locked",
-    "contracts:test": "cargo test --locked --workspace && bun run contracts:build && cargo test --locked --workspace -- --ignored"
+    "contracts:test": "cargo test --locked --workspace && bun run contracts:build && cargo test --locked --workspace -- --ignored",
+    "contracts:bindings": "bun scripts/bindings.ts",
+    "contracts:host": "cargo build --locked -p steed-host",
+    "contracts:fixtures": "bun scripts/contract-fixtures.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

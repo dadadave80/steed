@@ -331,3 +331,32 @@ test("T20 / T22 · private evidence survives a full process reopen but cannot ap
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+scenario(
+  "An unattended mission reaches handoff once, then refunds on its own deadline",
+  async (db, advance) => {
+    const { actor } = await db.createSession();
+    const op = await db.enqueue(actor, start);
+    const first = await lease(db, op.operationId);
+    await db.complete(first.lease, {
+      state: { started: true },
+      finishAt: db.now() + 18,
+      closeAt: db.now() + 900,
+    });
+    advance(17);
+    expect(await db.take()).toBeNull();
+    advance(1);
+    const finish = await lease(db);
+    expect(finish.context.kind).toBe("finish");
+    expect(finish.context.runId).toBe(op.runId);
+    expect(await db.take()).toBeNull();
+    await db.complete(finish.lease, { state: { finished: true } });
+    advance(880);
+    expect(await db.take()).toBeNull();
+    advance(2);
+    const close = await lease(db);
+    expect(close.context.kind).toBe("close");
+    await db.complete(close.lease, { state: { returned: true }, terminal: true });
+    expect(await db.take()).toBeNull();
+  },
+);

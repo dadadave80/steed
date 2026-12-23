@@ -17,7 +17,10 @@
     "@tailwindcss/postcss": "4.3.5",
     "@steed/schema": "workspace:*",
     "@steed/prover-worker": "workspace:*",
-    "@steed/prover": "workspace:*"
+    "@steed/prover": "workspace:*",
+    "@steed/api": "workspace:*",
+    "@steed/engine": "workspace:*",
+    "@steed/accounts": "workspace:*"
   },
   "devDependencies": {
     "@types/three": "0.188.0"
