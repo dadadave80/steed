@@ -14,6 +14,7 @@
   "dependencies": {
     "@steed/chain": "workspace:*",
     "@steed/db": "workspace:*",
+    "@steed/sdk": "workspace:*",
     "@steed/prover": "workspace:*",
     "@steed/schema": "workspace:*",
     "@stellar/stellar-sdk": "17.5.0"

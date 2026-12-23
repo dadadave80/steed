@@ -106,7 +106,8 @@ function fixture() {
           ? rpc.Api.GetTransactionStatus.SUCCESS
           : rpc.Api.GetTransactionStatus.FAILED,
         ledger: state.ledger,
-        createdAt: now + 5,
+        // Public RPC returns decimal strings despite the generated number type.
+        createdAt: String(now + 5) as unknown as number,
         applicationOrder: 1,
         feeBump: false,
         envelopeXdr: state.submitted.toEnvelope(),

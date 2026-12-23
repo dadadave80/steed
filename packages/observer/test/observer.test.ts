@@ -141,6 +141,10 @@ test("T11 · a signature, invoice row or duplicate hash cannot substitute for th
     await expect(observer.observe({ plan, references: [correct] })).rejects.toThrow();
     f.txs.set(correct.hash, { ...record, txHash: "b".repeat(64) });
     await expect(observer.observe({ plan, references: [correct] })).rejects.toThrow();
+    f.txs.set(correct.hash, { ...record, createdAt: "1e9" as unknown as number });
+    await expect(observer.observe({ plan, references: [correct] })).rejects.toMatchObject({
+      code: "UNTRUSTED_EVIDENCE",
+    });
     f.txs.set(correct.hash, { ...record, createdAt: Number(f.job.work_end) });
     await expect(observer.observe({ plan, references: [correct] })).rejects.toThrow();
     f.txs.set(correct.hash, { ...record, createdAt: Number(f.job.opened) - 1 });

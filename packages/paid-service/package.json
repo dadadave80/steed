@@ -18,6 +18,7 @@
   "dependencies": {
     "@steed/chain": "workspace:*",
     "@steed/db": "workspace:*",
+    "@steed/sdk": "workspace:*",
     "@steed/payment-agent": "workspace:*",
     "@steed/schema": "workspace:*",
     "@stellar/mpp": "github:stellar/stellar-mpp-sdk#59a6c8d9d0e46db58bc2e3cdbbd2332fbf3756b1",

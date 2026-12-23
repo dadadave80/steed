@@ -120,7 +120,8 @@ export function fixtureLedger() {
       confirmed.set(hash, {
         status: rpc.Api.GetTransactionStatus.SUCCESS,
         ledger: state.ledger,
-        createdAt: now(),
+        // Public RPC returns decimal strings despite the generated number type.
+        createdAt: String(now()) as unknown as number,
         txHash: hash,
         envelopeXdr: tx.toEnvelope(),
         resultXdr: result,
