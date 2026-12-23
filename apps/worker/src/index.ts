@@ -7,6 +7,19 @@ export interface WorkerOptions<State, Bundle> {
   execute: Execute<State, Bundle>;
 }
 
+async function pause(signal: AbortSignal, ms: number) {
+  if (signal.aborted) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    }
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
 /** The outbox owns job identity and retries. No transaction spans external I/O. */
 export function createWorker<State = unknown, Bundle = unknown>({
   store,
@@ -50,24 +63,34 @@ export function createWorker<State = unknown, Bundle = unknown>({
     return processed;
   }
 
-  /** For a standalone local worker. Hosted processes use one authenticated delivery at a time. */
-  async function poll(signal: AbortSignal, pauseMs = 500, onFailure?: () => void): Promise<void> {
-    let purgeAt = 0;
+  /** Local retention work needs neither a network connection nor a job lease. */
+  async function maintain(signal: AbortSignal, onFailure?: () => void): Promise<void> {
     while (!signal.aborted) {
       try {
-        if (purgeAt <= store.now()) {
-          await store.purge();
-          purgeAt = store.now() + 3600;
-        }
+        const removed = await store.purge();
+        await pause(signal, removed > 0 ? 1000 : 60_000);
+      } catch {
+        onFailure?.();
+        await pause(signal, 10_000);
+      }
+    }
+  }
+
+  /** A maintenance failure must never prevent due work from being leased. */
+  async function poll(signal: AbortSignal, pauseMs = 500, onFailure?: () => void): Promise<void> {
+    const cleanup = maintain(signal, onFailure);
+    while (!signal.aborted) {
+      try {
         if (await runOnce()) continue;
       } catch {
         onFailure?.();
       }
-      await Bun.sleep(pauseMs);
+      await pause(signal, pauseMs);
     }
+    await cleanup;
   }
 
-  return { runOnce, drain, poll };
+  return { runOnce, drain, poll, maintain };
 }
 
 export type Worker = ReturnType<typeof createWorker>;

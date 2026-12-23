@@ -883,3 +883,155 @@ for (const [network, kind] of [
     { network },
   );
 }
+
+scenario(
+  "T12 / T22 · expiry hides terminal work from a returning owner even before housekeeping",
+  async (db, advance) => {
+    const session = await db.createSession();
+    const { operationId, runId } = await db.enqueue(session.actor, start);
+    const job = await lease(db, operationId);
+    await db.complete(job.lease, {
+      state: { privateNote },
+      events: [{ type: "private", payload: privateNote }],
+      receipt: { publicId: "still-public", bundle: { public: "settled" } },
+      terminal: true,
+    });
+    const initial = await db.upgradeSession(session.actor, owner);
+    advance(86_399);
+    await code(db.getRun(initial.actor, runId), "NO_SESSION");
+    const { actor } = await db.upgradeSession((await db.createSession()).actor, owner);
+    expect((await db.getRun(actor, runId)).state).toEqual({ privateNote });
+    expect(await db.getEvents(actor, runId)).toHaveLength(1);
+    expect((await db.getOperation(actor, operationId)).status).toBe("succeeded");
+    expect(await db.findStart(actor, start.key)).toMatchObject({ runId });
+    advance(1);
+    const hidden = async () => {
+      expect(await db.listRuns(actor)).toHaveLength(0);
+      expect(await db.findStart(actor, start.key)).toBeNull();
+      await code(db.getRun(actor, runId), "NOT_FOUND");
+      await code(db.getEvents(actor, runId), "NOT_FOUND");
+      await code(db.getOperation(actor, operationId), "NOT_FOUND");
+      await code(db.readyOperation(actor, runId), "NOT_FOUND");
+      await code(db.enqueue(actor, start), "NOT_FOUND");
+      expect(await db.getReceipt("still-public")).toEqual({ public: "settled" });
+      expect(await db.getReceipt("still-public", "latest")).toEqual({ public: "settled" });
+      expect(await db.take()).toBeNull();
+    };
+    await hidden();
+    expect(await db.purge()).toBe(1);
+    await hidden();
+    expect(await db.purge()).toBe(0);
+  },
+  { network: "testnet" },
+);
+
+scenario(
+  "T20 / T21 · overlapping resume and status checks preserve one leased command after a backoff",
+  async (db, advance) => {
+    const { actor } = await db.createSession();
+    const command = await db.enqueue(actor, start);
+    const attempt = await lease(db, command.operationId);
+    await db.fail(attempt.lease, "SERVICE_UNAVAILABLE");
+    expect((await db.getOperation(actor, command.operationId)).error?.code).toBe("SERVICE_UNAVAILABLE");
+    expect(await db.readyOperation(actor, command.runId)).toBeNull();
+    advance(2);
+    const candidates = await Promise.all(
+      Array.from({ length: 4 }, () => db.readyOperation(actor, command.runId)),
+    );
+    expect(new Set(candidates)).toEqual(new Set([command.operationId]));
+    const replays = await Promise.all(candidates.map(() => db.take(command.operationId)));
+    const winners = replays.filter((current) => current !== null);
+    expect(winners).toHaveLength(1);
+    const job = winners[0]!;
+    expect(job.context.resuming).toBeTrue();
+    const status = { ...command, status: "running" as const };
+    await db.setPaused(true);
+    const reads = await Promise.all([
+      db.getOperation(actor, command.operationId),
+      db.findStart(actor, start.key),
+      db.enqueue(actor, start),
+    ]);
+    expect(reads).toEqual([status, status, status]);
+    expect(await db.readyOperation(actor, command.runId)).toBeNull();
+    advance(db.leaseSeconds);
+    const stale = { ...command, status: "pending" as const };
+    expect(await db.getOperation(actor, command.operationId)).toEqual(stale);
+    expect(await db.findStart(actor, start.key)).toEqual(stale);
+    expect(await db.enqueue(actor, start)).toEqual(stale);
+    await code(db.complete(job.lease, { state: { stale: true } }), "STALE_REVISION");
+    const last = await lease(db, command.operationId);
+    await db.complete(last.lease, { state: { complete: true }, terminal: true });
+    expect((await db.enqueue(actor, start)).status).toBe("succeeded");
+    expect(await db.take()).toBeNull();
+  },
+  { limits: { commandsPerMinute: 1 } },
+);
+
+scenario(
+  "T21 · system finish and exhausted start limits leave the last user command for a claim",
+  async (db, advance) => {
+    const { actor } = await db.createSession();
+    const funded = await db.enqueue(actor, start);
+    const job = await lease(db, funded.operationId);
+    await db.complete(job.lease, {
+      state: { stage: "open" },
+      finishAt: db.now() + 1,
+      closeAt: db.now() + 20,
+    });
+    await code(db.enqueue(actor, { ...start, key: "second-start" }), "LIMIT_EXCEEDED");
+    await db.setPaused(true);
+    advance(1);
+    const due = await lease(db);
+    expect(due.context.kind).toBe("finish");
+    await db.complete(due.lease, { state: { stage: "provable" } });
+    const claim = await db.enqueue(actor, {
+      kind: "claims",
+      key: "claim-earned",
+      runId: funded.runId,
+      input: {
+        revision: 0,
+        publicSignals: ["1", "2", "3", "4", "5", "6"],
+        proof: { protocol: "groth16", curve: "bn128", pi_a: [], pi_b: [], pi_c: [] },
+      },
+    });
+    const proof = await lease(db, claim.operationId);
+    await db.complete(proof.lease, { state: { stage: "held" } });
+    await code(
+      db.enqueue(actor, { kind: "close", key: "extra-command", runId: funded.runId, input: {} }),
+      "LIMIT_EXCEEDED",
+    );
+    advance(20);
+    const close = await lease(db);
+    expect(close.context.kind).toBe("close");
+    await db.complete(close.lease, { state: { stage: "returned" }, terminal: true });
+    expect((await db.getOperation(actor, claim.operationId)).status).toBe("succeeded");
+  },
+  { limits: { commandsPerMinute: 2, startsPerHour: 1, activePerWorkspace: 1 } },
+);
+
+test("T11 · an indexer restart keeps its cursor and duplicate-event boundary without queuing work", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "steed-indexer-"));
+  const connection = testDatabase();
+  const options: StoreOptions = {
+    ...(connection.postgresUrl ? connection : { sqlitePath: join(dir, "index.sqlite") }),
+    epoch: crypto.randomUUID(),
+    encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+    network: "testnet",
+  };
+  let db = await openStore(options);
+  try {
+    const event = { identity: "contract/hash/0", payload: { privateNote, count: 3 } };
+    expect(await db.commitPage("payments", null, "1", [event])).toBe(1);
+    await db.close();
+    db = await openStore(options);
+    expect(await db.getCursor("payments")).toBe("1");
+    expect(await db.commitPage("payments", "1", "2", [event, event])).toBe(0);
+    await code(db.commitPage("payments", "1", "3", [event]), "STALE_REVISION");
+    expect(await db.getCursor("payments")).toBe("2");
+    expect(await db.readRecord("payments", event.identity)).toEqual(event.payload);
+    expect(await db.take()).toBeNull();
+  } finally {
+    await db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

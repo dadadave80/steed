@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { digest } from "./private.ts";
+import { purgePrivate, visibleRun } from "./retention.ts";
 import type { Scope } from "./scope.ts";
 import {
   type Actor,
@@ -93,15 +94,13 @@ export function viewMethods(scope: Scope) {
                   (e.phase = 'confirmed' AND e.result_box IS NOT NULL)
                 )) AS report_phase
           FROM steed_run r
-          JOIN steed_session s ON s.epoch = r.epoch AND s.workspace_id = r.workspace_id
-            AND s.id = ${actor.sessionId} AND s.expires_at > ${time}
           LEFT JOIN steed_operation o ON o.epoch = r.epoch AND o.run_id = r.id
             AND o.workspace_id = r.workspace_id AND o.revision = r.revision
             AND o.status IN ('queued','running','pending') AND o.kind IN ('finish','repair')
             AND r.kind = 'payments' AND r.terminal = 0 AND ${scope.network} = 'testnet'
           LEFT JOIN steed_outbox b ON b.epoch = o.epoch AND b.operation_id = o.id
           WHERE r.epoch = ${epoch} AND r.id = ${id}
-            AND r.workspace_id = ${actor.workspaceId} AND r.purged_at IS NULL`);
+            AND ${visibleRun(actor, time)}`);
         if (!row) throw new ServiceError("NOT_FOUND");
         const result = view<T>(row);
         const progress = paymentProgress(row);
@@ -114,8 +113,8 @@ export function viewMethods(scope: Scope) {
       return db.read(async (q) => {
         await scope.authorize(q, actor);
         const rows = await q<RunRow>(
-          sql`SELECT id, kind, revision, state_box, created_at, updated_at, terminal FROM steed_run
-          WHERE epoch = ${epoch} AND workspace_id = ${actor.workspaceId} AND purged_at IS NULL
+          sql`SELECT id, kind, revision, state_box, created_at, updated_at, terminal FROM steed_run r
+          WHERE epoch = ${epoch} AND ${visibleRun(actor, scope.now())}
           ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 50`,
         );
         return rows.map((row) => view<T>(row));
@@ -126,12 +125,14 @@ export function viewMethods(scope: Scope) {
       if (!Number.isSafeInteger(after) || after < 0) throw new ServiceError("BAD_REQUEST");
       return db.read(async (q) => {
         await scope.authorize(q, actor);
-        const [run] = await q(sql`SELECT id FROM steed_run WHERE epoch = ${epoch} AND id = ${runId}
-          AND workspace_id = ${actor.workspaceId} AND purged_at IS NULL`);
-        if (!run) throw new ServiceError("NOT_FOUND");
-        const events = await q<EventRow>(sql`SELECT id, sequence, operation_id, occurred_at, payload_box
-          FROM steed_event WHERE epoch = ${epoch} AND run_id = ${runId}
-          AND sequence > ${after} ORDER BY sequence LIMIT 100`);
+        const events =
+          await q<EventRow>(sql`SELECT e.id, e.sequence, e.operation_id, e.occurred_at, e.payload_box
+          FROM steed_run r LEFT JOIN steed_event e
+            ON e.epoch = r.epoch AND e.run_id = r.id AND e.sequence > ${after}
+          WHERE r.epoch = ${epoch} AND r.id = ${runId} AND ${visibleRun(actor, scope.now())}
+          ORDER BY e.sequence LIMIT 100`);
+        if (!events.length) throw new ServiceError("NOT_FOUND");
+        if (!events[0]?.id) return [];
         return events.map((event) => {
           const { type, payload } = vault.open<PrivateEvent>("event", event.id, event.payload_box);
           return {
@@ -166,21 +167,6 @@ export function viewMethods(scope: Scope) {
       });
     },
 
-    async purge(): Promise<number> {
-      const time = scope.now();
-      return scope.write(async (q) => {
-        await q(sql`DELETE FROM steed_session WHERE epoch = ${epoch} AND expires_at <= ${time}`);
-        const rows = await q<{ id: string }>(sql`SELECT id FROM steed_run WHERE epoch = ${epoch}
-          AND terminal = 1 AND purged_at IS NULL AND updated_at <= ${time - 86400} LIMIT 100`);
-        for (const row of rows) {
-          await q(sql`DELETE FROM steed_event WHERE epoch = ${epoch} AND run_id = ${row.id}`);
-          await q(sql`UPDATE steed_run SET state_box = NULL, purged_at = ${time}
-            WHERE epoch = ${epoch} AND id = ${row.id}`);
-          await q(sql`UPDATE steed_effect SET result_box = NULL, attempt_box = NULL
-            WHERE epoch = ${epoch} AND run_id = ${row.id} AND phase IN ('confirmed','rejected')`);
-        }
-        return rows.length;
-      });
-    },
+    purge: () => purgePrivate(scope),
   };
 }

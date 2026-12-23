@@ -1,12 +1,17 @@
 import { expect, test } from "bun:test";
 import { inspect } from "node:util";
+import { createApi } from "@steed/api";
 import type { SponsorRequest } from "@steed/auth-service";
-import { openStore } from "@steed/db";
-import type { PlannerView } from "@steed/payment-agent";
-import { createDeliveryApp, createWorker } from "@steed/worker";
+import { openStore, ServiceError } from "@steed/db";
+import { type Ledger, releaseDir, type SavedState } from "@steed/engine";
+import { createGatewayPlanner, type PlannerView } from "@steed/payment-agent";
+import { prove } from "@steed/prover/engine";
+import { proofBundle } from "@steed/schema";
+import { createDeliveryApp, createWorker, signDelivery } from "@steed/worker";
 import { SQL } from "bun";
 import { provision } from "../../../packages/provision/src/provision";
 import { fixture } from "../../../packages/provision/test/fixture";
+import { scenario } from "../../../packages/testnet/test/fixture";
 import { decision, modelInput } from "../src/apple";
 import { runtimeConfig } from "../src/config";
 import {
@@ -16,7 +21,8 @@ import {
   sendDelivery,
   serializedSponsor,
 } from "../src/guard";
-import { testnetRuntime } from "../src/live";
+import { assemble, localPayments } from "../src/index";
+import { guardedServer, testnetRuntime } from "../src/live";
 import { localSettings } from "../src/loopback";
 
 const config = {
@@ -201,3 +207,249 @@ test("The read-only Testnet profile serves the deployment and refuses writes bef
     await store.close();
   }
 });
+
+test("T12 / T20 / T22 · authenticated status and logout survive an unavailable deployment check", async () => {
+  const store = await openStore({ sqlitePath: ":memory:" });
+  try {
+    let checks = 0;
+    const check = async () => {
+      checks++;
+      throw new ServiceError("SERVICE_UNAVAILABLE");
+    };
+    const app = createApi({ store });
+    const api = (writing: boolean) =>
+      guardedServer({ role: "api", writing }, check, true).route("/", app);
+    const enabled = api(true);
+    const paused = api(false);
+    const session = await store.createSession();
+    const other = await store.createSession();
+    const key = crypto.randomUUID();
+    const intent = await store.enqueue(session.actor, {
+      key,
+      kind: "start",
+      input: { kind: "payments" },
+    });
+    function headers(actor = session) {
+      return {
+        cookie: `steed_local=${actor.token}`,
+        origin: "http://localhost:4310",
+        "x-csrf-token": actor.view.csrfToken,
+        "idempotency-key": key,
+        "content-type": "application/json",
+      };
+    }
+    const lookup = { method: "POST", headers: headers(), body: "{}" };
+    const path = `/api/v1/operations/${intent.operationId}`;
+    const status = await paused.request(path, { headers: headers() });
+    expect(await status.json()).toEqual(intent);
+    expect((await paused.request(path, { headers: headers(other) })).status).toBe(404);
+    expect((await paused.request(path)).status).toBe(401);
+    expect(await (await paused.request("/api/v1/runs/lookup", lookup)).json()).toEqual({
+      operation: intent,
+    });
+    const duplicate = await enabled.request("/api/v1/runs", {
+      ...lookup,
+      body: JSON.stringify({ kind: "payments" }),
+    });
+    expect(await duplicate.json()).toEqual(intent);
+    expect((await paused.request("/api/v1/runs", lookup)).status).toBe(503);
+    expect((await paused.request("/api/v1/guest-sessions/logout", lookup)).status).toBe(200);
+    expect((await enabled.request(path, { headers: headers() })).status).toBe(401);
+    expect(checks).toBe(0);
+    const health = await enabled.request("/api/v1/health");
+    expect(health.status).toBe(503);
+    expect(health.headers.get("cache-control")).toContain("no-store");
+    expect(checks).toBe(1);
+  } finally {
+    await store.close();
+  }
+});
+
+test("T20 · invalid and duplicate signed deliveries perform no deployment or execution work", async () => {
+  const store = await openStore({ sqlitePath: ":memory:" });
+  try {
+    const { actor } = await store.createSession();
+    const op = await store.enqueue(actor, {
+      kind: "start",
+      input: { kind: "mission" },
+      key: crypto.randomUUID(),
+    });
+    const secret = crypto.getRandomValues(new Uint8Array(32));
+    let checks = 0;
+    const health = async () => {
+      checks++;
+    };
+    const worker = createWorker({
+      store,
+      execute: async () => {
+        await health();
+        return { state: { done: true }, terminal: true };
+      },
+    });
+    const server = guardedServer({ role: "worker", writing: true }, health, true).route(
+      "/",
+      createDeliveryApp({ store, worker, secret }),
+    );
+    const delivery = signDelivery(op.operationId, store.epoch, secret, store.now());
+    expect((await server.request("/jobs", { ...delivery, body: "{}" })).status).toBe(403);
+    expect(checks).toBe(0);
+    const answers = await Promise.all(
+      Array.from({ length: 5 }, async () => {
+        const response = await server.request("/jobs", delivery);
+        expect(response.status).toBe(200);
+        return response.json() as Promise<{ processed: boolean }>;
+      }),
+    );
+    expect(answers.filter((x) => x.processed)).toHaveLength(1);
+    expect(checks).toBe(1);
+  } finally {
+    await store.close();
+  }
+});
+
+for (const interrupted of [true, false]) {
+  test(
+    interrupted
+      ? "T17 / T20 · a reclaimed payment resumes with no new planner charge or duplicate transfer"
+      : "T17 / T21 · an exhausted gateway falls back without replacing prior live decisions",
+    () =>
+      scenario(async (f) => {
+        const { deployment, clock } = f.options;
+        const store = await openStore({
+          sqlitePath: ":memory:",
+          clock,
+          network: "testnet",
+          epoch: deployment.epoch,
+          encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+        });
+        try {
+          const { actor } = await store.createSession();
+          const prompts: PlannerView[] = [];
+          const budget = interrupted ? 10 : 2;
+          const planner = createGatewayPlanner({
+            model: "offline-fixture",
+            apiKey: "synthetic-gateway-only",
+            allowRequest: gatewayBudget(store, budget),
+            fetch: async (_url, init) => {
+              const payload = JSON.parse(String(init.body));
+              const view = JSON.parse(payload.messages[1].content) as PlannerView;
+              prompts.push(view);
+              const content = JSON.stringify({ step: view.step, actionId: view.actions[0]?.id });
+              return Response.json({ choices: [{ message: { content } }] });
+            },
+          });
+          let reports = 0;
+          const payments = {
+            ...localPayments(planner),
+            buy: async () => {
+              reports++;
+              return {
+                status: "confirmed",
+                rail: "x402",
+                asset: "XLM",
+                priceStroops: "100000",
+                chargedStroops: "100000",
+                provider: "Steed Reconciliation",
+                hash: "b".repeat(64),
+                ledger: 821,
+              } as const;
+            },
+          };
+          let drop = interrupted ? 0 : 3;
+          const ledger: Ledger = {
+            ...f.ledger,
+            async perform(request) {
+              const result = await f.ledger.perform(request);
+              const action = request.calls.at(-1)?.action;
+              if (action?.method === "pay_once" && action.index === drop) {
+                drop = -1;
+                throw new ServiceError("SERVICE_UNAVAILABLE");
+              }
+              return result;
+            },
+          };
+          const { worker } = assemble({ store, ledger, payments });
+          const start = await store.enqueue(actor, {
+            kind: "start",
+            input: { kind: "payments" },
+            key: crypto.randomUUID(),
+          });
+          await worker.runOnce(start.operationId);
+          const finish = await store.enqueue(actor, {
+            kind: "finish",
+            runId: start.runId,
+            input: {},
+            key: crypto.randomUUID(),
+          });
+          await worker.runOnce(finish.operationId);
+          if (interrupted) {
+            expect((await store.getOperation(actor, finish.operationId)).status).toBe("pending");
+            expect((await store.getRun(actor, start.runId)).progress?.transfers).toEqual([0]);
+            expect(prompts).toHaveLength(1);
+            f.controls.now += 2;
+            const fresh = assemble({ store, ledger, payments }).worker;
+            const results = await Promise.all([
+              worker.runOnce(finish.operationId),
+              fresh.runOnce(finish.operationId),
+            ]);
+            expect(results.filter(Boolean)).toHaveLength(1);
+          }
+          const result = await store.getRun<SavedState>(actor, start.runId);
+          expect(result).not.toHaveProperty("progress");
+          expect(result.state?.stage).toBe("provable");
+          expect(result.state?.payment?.transfers.map((t) => t.index)).toEqual([0, 1, 2]);
+          expect(f.signed).toHaveLength(4);
+          expect(reports).toBe(1);
+          expect(prompts.map((p) => p.confirmedCount)).toEqual(interrupted ? [0] : [0, 1]);
+          const steps = result.state!.payment!.steps;
+          expect(steps).toHaveLength(7);
+          const live = interrupted ? 0 : budget;
+          expect(steps.slice(0, live).every((step) => step.mode === "Live AI planner")).toBeTrue();
+          expect(steps.slice(live).every((step) => step.mode === "Deterministic fallback")).toBeTrue();
+          if (interrupted) return;
+          expect(await gatewayBudget(store, budget)()).toBeFalse();
+          // The first two labels are now committed. A later repair lease cannot rewrite them.
+          const request = result.state!.request!;
+          const proof = proofBundle.parse(
+            await prove(request, {
+              vk: ledger.keys.payments,
+              wasm: await Bun.file(`${releaseDir}/payments.wasm`).bytes(),
+              zkey: await Bun.file(`${releaseDir}/payments.zkey`).bytes(),
+            }),
+          );
+          const claim = await store.enqueue(actor, {
+            key: crypto.randomUUID(),
+            runId: start.runId,
+            kind: "claims",
+            input: {
+              revision: result.state!.revision,
+              proof: proof.proof,
+              publicSignals: proof.publicSignals,
+            },
+          });
+          await worker.runOnce(claim.operationId);
+          expect((await store.getRun<SavedState>(actor, start.runId)).state?.stage).toBe("held");
+          const repair = await store.enqueue(actor, {
+            key: crypto.randomUUID(),
+            runId: start.runId,
+            kind: "repair",
+            input: {},
+          });
+          await worker.runOnce(repair.operationId);
+          expect((await store.getOperation(actor, repair.operationId)).status).toBe("pending");
+          f.controls.now += 2;
+          await worker.runOnce(repair.operationId);
+          const repaired = (await store.getRun<SavedState>(actor, start.runId)).state!.payment!;
+          expect(repaired.transfers.map((t) => t.index)).toEqual([0, 1, 2, 3]);
+          expect(repaired.steps.slice(0, steps.length)).toEqual(steps);
+          expect(repaired.steps.at(-1)?.mode).toBe("Deterministic fallback");
+          expect(prompts).toHaveLength(2);
+          expect(f.signed).toHaveLength(6);
+          expect(reports).toBe(1);
+        } finally {
+          await store.close();
+        }
+      }),
+    10000,
+  );
+}

@@ -55,10 +55,12 @@ async function serve() {
     );
     const shutdown = () => stop.abort();
     for (const event of ["SIGINT", "SIGTERM"] as const) process.once(event, shutdown);
-    if (config.writing && config.role !== "api") {
-      await worker.poll(stop.signal, config.hosted ? 3000 : 650, () =>
-        console.warn("Checking outbox after a transient error"),
-      );
+    if (config.role !== "api") {
+      if (config.writing)
+        await worker.poll(stop.signal, config.hosted ? 3000 : 650, () =>
+          console.warn("Retrying worker maintenance or delivery after a transient error"),
+        );
+      else await worker.maintain(stop.signal, () => console.warn("Retrying private record cleanup"));
     } else
       await new Promise<void>((resolve) =>
         stop.signal.addEventListener("abort", () => resolve(), { once: true }),
