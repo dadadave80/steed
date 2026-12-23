@@ -162,7 +162,8 @@ export function exceptionLabel(frame: Frame, points: readonly ScreenPoint[]) {
   ] as const;
   const candidates = options.map(([dx, dy]) => {
     const x = clamp(sample.x + dx, 8, Math.max(8, width - w - (mobile ? 8 : 79)));
-    const y = clamp(sample.y + dy, 12, Math.max(12, usable - h - 18));
+    const minY = mobile ? 59 : 12;
+    const y = clamp(sample.y + dy, minY, Math.max(minY, usable - h - 18));
     const hits = (x0: number, y0: number, x1: number, y1: number) =>
       x0 < x + w && x1 > x && y0 < y + h && y1 > y;
     let score = !mobile && hits(0, 0, 363, 388) ? 100 : 0;

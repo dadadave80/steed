@@ -1,0 +1,357 @@
+.hall {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: calc(100svh - var(--nav));
+  background: #0e1011;
+  overflow: hidden;
+}
+.hall-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  align-self: center;
+  width: min(100%, 1770px);
+  padding: 0 var(--pad);
+}
+.hall-title {
+  text-align: center;
+  padding: clamp(37px, 6.4vh, 94px) 0 clamp(25px, 3.8vh, 58px);
+}
+.hall-title h1 {
+  font-size: clamp(2.75rem, min(5.25vw, 8.2vh), 5.6rem);
+  font-weight: 690;
+  line-height: 1.09;
+}
+.hall-title p {
+  font-size: clamp(1.02rem, 1.36vw, 1.45rem);
+  color: #b6bbbd;
+  letter-spacing: -0.012em;
+  margin: 14px auto 0;
+  font-weight: 445;
+}
+.in-desk {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  text-align: left;
+  padding: clamp(31px, 5vh, 70px) 0 30px;
+  border-bottom: 1px solid var(--line);
+}
+.in-desk h1 {
+  font-size: clamp(2.6rem, 4vw, 4.5rem);
+}
+.in-desk p {
+  font-size: 1.08rem;
+  margin-top: 8px;
+}
+.in-desk .inline-link {
+  flex-shrink: 0;
+}
+.pair {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0 auto;
+  max-width: 1536px;
+  width: 100%;
+  position: relative;
+}
+.pair::after {
+  content: "";
+  position: absolute;
+  inset: 3% auto clamp(30px, 5vh, 70px) 50%;
+  width: 1px;
+  background: #333637;
+}
+.exhibit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-width: 0;
+  padding: 0 4% clamp(38px, 6vh, 86px);
+}
+.product-object {
+  display: grid;
+  align-content: center;
+  place-items: center;
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  min-height: 210px;
+  flex: 1;
+}
+.product-object::before {
+  content: "";
+  position: absolute;
+  inset: -5% -4%;
+  background: radial-gradient(ellipse at 50% 53%, #363b3f88, transparent 68%);
+  z-index: -1;
+}
+.product-object a {
+  width: min(100%, 76vh, 800px);
+  display: block;
+}
+.product-object img {
+  height: clamp(245px, min(33.6vw, 46vh), 615px);
+  width: 100%;
+  object-fit: contain;
+  object-position: center;
+  transition: transform 0.65s var(--ease);
+}
+.exhibit:has(a:hover) img {
+  transform: translateY(-7px) scale(1.018);
+}
+.exhibit-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(17px, 2.5vh, 33px);
+  text-align: center;
+  margin-top: clamp(16px, 2.8vh, 45px);
+  z-index: 1;
+}
+.exhibit-copy h2 {
+  font-size: clamp(1.6rem, 2.25vw, 2.8rem);
+  font-weight: 670;
+}
+.exhibit-copy p {
+  margin: 7px auto 0;
+  color: #c2c6c8;
+  font-size: clamp(0.975rem, 1.17vw, 1.3rem);
+  letter-spacing: -0.01em;
+}
+.exhibit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.exhibit-actions .btn {
+  min-width: 220px;
+  font-size: 1.025rem;
+  min-height: 52px;
+  gap: 22px;
+}
+.exhibit-actions .btn.ghost {
+  border-color: #737978;
+}
+.hall-edge {
+  border-top: 1px solid #323637;
+  background: #101213;
+}
+.hall-edge > div,
+.recent {
+  max-width: 1770px;
+  margin: auto;
+  padding: 0 var(--pad);
+}
+.hall-edge > div,
+.process,
+.process span,
+.hall-links,
+.hall-links a,
+.recent a {
+  display: flex;
+  align-items: center;
+}
+.hall-edge > div {
+  justify-content: space-between;
+  min-height: 76px;
+  gap: 18px;
+  color: #d4d7d6;
+}
+.process {
+  gap: clamp(14px, 2vw, 34px);
+  font-size: 0.98rem;
+  font-weight: 560;
+}
+.process span,
+.hall-links a {
+  gap: 10px;
+}
+.process svg {
+  width: 20px;
+  height: 20px;
+}
+.process > svg {
+  width: 16px;
+  color: #81898a;
+}
+.hall-links {
+  gap: clamp(18px, 3vw, 53px);
+}
+.hall-links a {
+  padding: 10px 0;
+  font-weight: 600;
+  font-size: 0.965rem;
+}
+.hall-links a:hover,
+.recent a:hover {
+  color: var(--lime);
+}
+.hall-links svg {
+  width: 18px;
+  height: 18px;
+}
+.recent {
+  padding-block: 40px 80px;
+}
+.recent h2 {
+  font-size: 1.65rem;
+  margin: 0 0 20px;
+}
+.recent a {
+  gap: 25px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.recent a svg {
+  margin-left: auto;
+}
+.offline-strip {
+  text-align: center;
+  font-size: 0.9rem;
+  padding: 16px var(--pad);
+  color: var(--muted);
+}
+@media (min-width: 761px) and (max-height: 800px) {
+  .hall-title {
+    padding-block: 29px 16px;
+  }
+  .hall-title p {
+    margin-top: 9px;
+  }
+  .product-object img {
+    height: clamp(214px, min(31vw, 42vh), 370px);
+  }
+  .exhibit-copy {
+    margin-top: 14px;
+    gap: 15px;
+  }
+  .exhibit-copy p {
+    margin-top: 5px;
+  }
+  .exhibit {
+    padding-bottom: 28px;
+  }
+  .hall-edge > div {
+    min-height: 61px;
+  }
+  .exhibit-actions .btn {
+    min-height: 47px;
+  }
+}
+@media (max-width: 1050px) {
+  .exhibit-copy p {
+    max-width: 290px;
+    min-height: 2.9em;
+  }
+  .hall-edge > div {
+    min-height: 69px;
+  }
+  .process {
+    gap: 9px;
+  }
+  .process span,
+  .hall-links a {
+    font-size: 0.9rem;
+    gap: 6px;
+  }
+}
+@media (max-width: 760px) {
+  .hall-content {
+    padding: 0 21px;
+  }
+  .hall-title {
+    padding: 38px 0 8px;
+  }
+  .hall-title h1 {
+    font-size: clamp(2.25rem, 8.5vw, 3.2rem);
+    max-width: 520px;
+    margin: auto;
+  }
+  .hall-title p {
+    max-width: 39ch;
+    font-size: 1.01rem;
+    margin-top: 12px;
+    line-height: 1.45;
+  }
+  .hall-title.in-desk {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 26px 0 19px;
+  }
+  .in-desk h1 {
+    margin: 0;
+  }
+  .in-desk p {
+    margin-inline: 0;
+  }
+  .pair {
+    display: block;
+  }
+  .pair::after {
+    display: none;
+  }
+  .exhibit {
+    padding: 22px 0 36px;
+  }
+  .exhibit + .exhibit {
+    border-top: 1px solid var(--line);
+    padding-top: 34px;
+  }
+  .product-object a {
+    width: 100%;
+  }
+  .product-object img {
+    height: clamp(211px, 65vw, 340px);
+  }
+  .exhibit-copy {
+    margin-top: 15px;
+    gap: 18px;
+  }
+  .exhibit-copy p {
+    min-height: auto;
+    max-width: none;
+    font-size: 1rem;
+  }
+  .exhibit-actions .btn {
+    min-width: 215px;
+    min-height: 48px;
+  }
+  .hall-edge > div {
+    flex-direction: column;
+    gap: 13px;
+    padding-block: 23px 19px;
+  }
+  .hall-links {
+    gap: 25px;
+  }
+  .process span {
+    font-size: 0.84rem;
+  }
+  .process span svg {
+    width: 16px;
+  }
+  .process {
+    gap: 6px;
+  }
+  .process > svg {
+    width: 12px;
+  }
+  .recent a {
+    font-size: 0.9rem;
+    gap: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .exhibit:has(a:hover) img {
+    transform: none;
+  }
+}

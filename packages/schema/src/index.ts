@@ -30,7 +30,8 @@ export const networks = z.enum(["local", "testnet"]);
 export * from "./context";
 export const account = z.string().regex(/^[GC][A-Z2-7]{55}$/);
 export const publicId = z.string().regex(/^[a-zA-Z0-9_-]{12,100}$/);
-const sec = z.number().int().nonnegative().safe();
+// Restrict timestamps to seconds supported by the Date API in the browser and SDK.
+const sec = z.number().int().nonnegative().max(8_640_000_000_000);
 const word = z.string().regex(/^(0|[1-9][0-9]{0,77})$/, { abort: true });
 export const field = word.refine(
   (s) => BigInt(s) < 21888242871839275222246405745257275088548364400416034343698204186575808495617n,

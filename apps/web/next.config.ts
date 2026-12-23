@@ -3,20 +3,28 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { NextConfig } from "next";
 
+if (typeof Bun === "undefined" || Bun.version !== "1.5.0")
+  throw Error("Next.js must run under the pinned Bun runtime");
+console.info("Next.js configuration · Bun", Bun.version);
 const root = resolve(process.cwd(), "../..");
 const api = process.env.STEED_API_ORIGIN ?? "http://127.0.0.1:" + (process.env.STEED_API_PORT ?? "4311");
 const pin = createHash("sha256")
   .update(readFileSync(resolve(process.cwd(), "public/proofs/manifest.json")))
   .digest("hex");
 
+const hosted = process.env.STEED_HOSTED === "1";
 const config: NextConfig = {
+  ...(hosted ? { output: "standalone" as const } : {}),
   devIndicators: false,
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   poweredByHeader: false,
   reactStrictMode: true,
   outputFileTracingRoot: root,
   turbopack: { root },
   env: { NEXT_PUBLIC_PROOFS_HASH: pin },
   async rewrites() {
+    if (hosted) return [];
     return [{ source: "/api/v1/:path*", destination: api + "/api/v1/:path*" }];
   },
   async headers() {

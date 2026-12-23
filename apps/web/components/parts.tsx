@@ -1,0 +1,159 @@
+"use client";
+import { Dialog } from "@base-ui/react/dialog";
+import { shorten } from "@steed/schema";
+import { ArrowUpRight, Check, Copy, LoaderCircle, X } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import type { Actions } from "./workspace";
+
+export function Mark() {
+  return (
+    <svg viewBox="0 0 64 54" fill="currentColor" aria-hidden="true">
+      <path d="M62 4H29C22 4 18 6 14 11L5 22C1 27 4 31 10 31H26L34 21H20L25 15H53Z" />
+      <path d="M2 50H35C42 50 46 48 50 43L59 32C63 27 60 23 54 23H38L30 33H44L39 39H11Z" />
+    </svg>
+  );
+}
+export function CheckMark() {
+  return (
+    <span aria-hidden className="check-circle">
+      <Check size={14} strokeWidth={3.3} />
+    </span>
+  );
+}
+export function Spinner() {
+  return <LoaderCircle size={18} aria-hidden className="spin" />;
+}
+export function Drawer({
+  open,
+  onClose,
+  title,
+  children,
+  wide = false,
+  lock = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+  wide?: boolean;
+  lock?: boolean;
+}) {
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(value) => {
+        if (!value && !lock) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Backdrop className="dimmer" />
+        <Dialog.Popup className={"drawer" + (wide ? " wide" : "")}>
+          <header className="drawer-cap">
+            <Dialog.Title>{title}</Dialog.Title>
+            <Dialog.Close disabled={lock} className="icon-btn" aria-label="Close panel">
+              <X />
+            </Dialog.Close>
+          </header>
+          <div className="drawer-content">{children}</div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+export function CopyValue({
+  value,
+  label,
+  full = false,
+}: {
+  value: string;
+  label?: string;
+  full?: boolean;
+}) {
+  const [state, set] = useState<"copied" | "manual" | "ready">("ready");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      set("copied");
+      setTimeout(() => set("ready"), 2400);
+    } catch {
+      set("manual");
+    }
+  };
+  return (
+    <button
+      className="copy-btn"
+      title={value}
+      type="button"
+      aria-label={"Copy " + (label ?? value)}
+      onClick={copy}
+    >
+      <span>
+        {state === "copied" ? "Copied" : full || state === "manual" ? value : shorten(value, 7)}
+      </span>
+      {state === "copied" ? <Check size={14} /> : <Copy size={14} />}
+    </button>
+  );
+}
+export function Transaction({ hash, label }: { hash: string; label?: string }) {
+  return (
+    <a
+      className="inline-link"
+      href={"https://stellar.expert/explorer/testnet/tx/" + hash}
+      target="_blank"
+      rel="noreferrer"
+    >
+      {label ?? shorten(hash, 6)}
+      <ArrowUpRight size={15} />
+    </a>
+  );
+}
+export const mediumDate = (t: number) =>
+  new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZone: "UTC",
+  }).format(t * 1000) + " UTC";
+export function mmss(time: number) {
+  const s = Math.max(0, Math.round(time));
+  return [Math.floor(s / 60), s % 60].map((n) => String(n).padStart(2, "0")).join(":");
+}
+export function feedback({ busy, error, proving, cancel }: Actions) {
+  return (
+    <>
+      {busy && (
+        <p role="status" className="feedback">
+          <Spinner />
+          {busy}
+          {proving && (
+            <button type="button" className="text-btn" onClick={cancel}>
+              Cancel
+            </button>
+          )}
+        </p>
+      )}
+      {error && (
+        <p className="feedback alert" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+export function Details({ rows }: { rows: ([ReactNode, ReactNode] | null)[] }) {
+  return (
+    <dl className="details">
+      {rows.map(
+        (row) =>
+          row && (
+            <div key={String(row[0])}>
+              <dt>{row[0]}</dt>
+              <dd>{row[1]}</dd>
+            </div>
+          ),
+      )}
+    </dl>
+  );
+}

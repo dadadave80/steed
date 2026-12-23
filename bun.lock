@@ -65,6 +65,7 @@
         "@fontsource/ibm-plex-mono": "5.3.2",
         "@steed/accounts": "workspace:*",
         "@steed/api": "workspace:*",
+        "@steed/bay-scene": "workspace:*",
         "@steed/engine": "workspace:*",
         "@steed/mission": "workspace:*",
         "@steed/prover": "workspace:*",
@@ -84,7 +85,12 @@
         "zustand": "5.1.1",
       },
       "devDependencies": {
+        "@types/bun": "1.5.0",
+        "@types/node": "26.6.12",
+        "@types/react": "19.3.4",
+        "@types/react-dom": "19.3.0",
         "@types/three": "0.188.0",
+        "typescript": "6.0.3",
       },
     },
     "apps/worker": {
@@ -119,12 +125,29 @@
         "zod": "4.6.7",
       },
     },
+    "packages/bay-scene": {
+      "name": "@steed/bay-scene",
+      "version": "0.1.0",
+      "dependencies": {
+        "@steed/mission": "workspace:*",
+        "three": "0.188.0",
+      },
+      "devDependencies": {
+        "@types/three": "0.188.0",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+      },
+      "peerDependencies": {
+        "react": "^19.3.1",
+      },
+    },
     "packages/chain": {
       "name": "@steed/chain",
       "version": "0.1.0",
       "dependencies": {
         "@steed/schema": "workspace:*",
         "@stellar/stellar-sdk": "17.5.0",
+        "buffer": "6.0.3",
       },
     },
     "packages/db": {
@@ -155,6 +178,18 @@
         "@steed/telemetry": "workspace:*",
       },
     },
+    "packages/observer": {
+      "name": "@steed/observer",
+      "version": "0.1.0",
+      "dependencies": {
+        "@steed/chain": "workspace:*",
+        "@steed/db": "workspace:*",
+        "@steed/prover": "workspace:*",
+        "@steed/schema": "workspace:*",
+        "@steed/sdk": "workspace:*",
+        "@stellar/stellar-sdk": "17.5.0",
+      },
+    },
     "packages/paid-service": {
       "name": "@steed/paid-service",
       "version": "0.1.0",
@@ -163,6 +198,7 @@
         "@steed/db": "workspace:*",
         "@steed/payment-agent": "workspace:*",
         "@steed/schema": "workspace:*",
+        "@steed/sdk": "workspace:*",
         "@stellar/mpp": "github:stellar/stellar-mpp-sdk#59a6c8d9d0e46db58bc2e3cdbbd2332fbf3756b1",
         "@stellar/stellar-sdk": "17.5.0",
         "@x402/core": "2.35.0",
@@ -206,11 +242,23 @@
         "@steed/prover": "workspace:*",
       },
     },
+    "packages/provision": {
+      "name": "@steed/provision",
+      "version": "0.1.0",
+      "dependencies": {
+        "@steed/chain": "workspace:*",
+        "@steed/engine": "workspace:*",
+        "@steed/schema": "workspace:*",
+        "@stellar/stellar-sdk": "17.5.0",
+        "zod": "4.6.7",
+      },
+    },
     "packages/relay": {
       "name": "@steed/relay",
       "version": "0.1.0",
       "dependencies": {
         "@steed/db": "workspace:*",
+        "@steed/sdk": "workspace:*",
         "@stellar/stellar-sdk": "17.5.0",
       },
     },
@@ -477,6 +525,8 @@
 
     "@steed/auth-service": ["@steed/auth-service@workspace:packages/auth-service"],
 
+    "@steed/bay-scene": ["@steed/bay-scene@workspace:packages/bay-scene"],
+
     "@steed/chain": ["@steed/chain@workspace:packages/chain"],
 
     "@steed/db": ["@steed/db@workspace:packages/db"],
@@ -485,6 +535,8 @@
 
     "@steed/mission": ["@steed/mission@workspace:packages/mission"],
 
+    "@steed/observer": ["@steed/observer@workspace:packages/observer"],
+
     "@steed/paid-service": ["@steed/paid-service@workspace:packages/paid-service"],
 
     "@steed/payment-agent": ["@steed/payment-agent@workspace:packages/payment-agent"],
@@ -492,6 +544,8 @@
     "@steed/prover": ["@steed/prover@workspace:packages/prover"],
 
     "@steed/prover-worker": ["@steed/prover-worker@workspace:packages/prover-worker"],
+
+    "@steed/provision": ["@steed/provision@workspace:packages/provision"],
 
     "@steed/relay": ["@steed/relay@workspace:packages/relay"],
 

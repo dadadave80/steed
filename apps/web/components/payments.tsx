@@ -1,0 +1,478 @@
+"use client";
+import type { Rail } from "@steed/engine/desk";
+import { xlm } from "@steed/schema";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Eye,
+  FileSearch,
+  RefreshCw,
+  ShieldBan,
+  ShieldCheck,
+  TriangleAlert,
+} from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+import { CaseFooter, CaseRecords, Deadline, LoadingCase } from "./cases";
+import { Details, Drawer, feedback, Spinner, Transaction } from "./parts";
+import { PaymentGraph } from "./payment-graph";
+import { useActions, useNow, useRun, useWorkspace } from "./workspace";
+import "./payments.css";
+
+type Panel = "terms" | "repair" | "agent" | "revoke" | "history" | "preview" | null;
+export function Payments({ id }: { id?: string }) {
+  const w = useWorkspace();
+  const run = useRun(id);
+  const actions = useActions(run.data);
+  const now = useNow();
+  const [rail, setRail] = useState<Rail>("x402");
+  const [panel, setPanel] = useState<Panel>(null);
+  if (id && !run.data?.state) return <LoadingCase run={run.data} error={run.error} />;
+  const s = run.data?.state ?? undefined;
+  if (s && !s.payment)
+    return (
+      <div className="empty-page">
+        <h1>This case is a flight</h1>
+        <p>Its evidence is on the mission map.</p>
+        <Link className="btn primary" href={"/missions/" + id}>
+          Open mission
+        </Link>
+      </div>
+    );
+  const p = s?.payment;
+  const current = s?.receipts.at(-1);
+  const total = p?.transfers.length ?? 3;
+  const served = p?.report;
+  const dropped = total === 3;
+  const terminal = !!run.data?.terminal;
+  const partial = s?.stage === "held";
+  const expired = !!s && now >= s.agreement.claimEnd && !terminal;
+  const workExpired = !!s && now >= s.agreement.workEnd;
+  const ready = s?.stage === "provable";
+  const launchable = !w.offline && !w.network?.paused && w.network?.rails.includes(rail);
+  const blocked = !!actions.busy;
+  const local = w.network?.network === "local";
+  const openRail = p?.rail ?? rail;
+  const finish = () => {
+    setPanel(null);
+    void actions.start({ kind: "payments", rail });
+  };
+  const op = (kind: "repair" | "revoke" | "check-scope" | "finish") => {
+    setPanel(null);
+    void actions.command(kind);
+  };
+  const title = s ? "Payment run " + s.reference.slice(4) : "Stipend payments";
+  const paymentAction = () => {
+    if (!s)
+      return (
+        <button
+          className="btn primary"
+          disabled={blocked || !launchable}
+          type="button"
+          onClick={() => setPanel("terms")}
+        >
+          Review mandate
+          <ArrowRight />
+        </button>
+      );
+    if (expired)
+      return (
+        <button
+          className="btn primary"
+          type="button"
+          disabled={blocked}
+          onClick={() => actions.command("close")}
+        >
+          Return unearned funds
+        </button>
+      );
+    if (ready)
+      return (
+        <button className="btn primary" type="button" disabled={blocked} onClick={actions.claim}>
+          {current ? "Prove and release 1 XLM" : "Prove and settle fees"}
+          <ArrowRight />
+        </button>
+      );
+    if (partial && !s.revoked && !workExpired)
+      return (
+        <button
+          className="btn primary"
+          type="button"
+          disabled={blocked}
+          onClick={() => setPanel("repair")}
+        >
+          Review missing payment
+          <ArrowRight />
+        </button>
+      );
+    if (s.stage === "executing")
+      return now > s.agreement.openedAt + 18 ? (
+        <button type="button" className="btn primary" disabled={blocked} onClick={() => op("finish")}>
+          Check payment status
+          <RefreshCw />
+        </button>
+      ) : (
+        <div className="agent-running" role="status">
+          <Spinner />
+          Running payment agent…
+        </div>
+      );
+    return current ? (
+      <Link className="btn primary" href={"/r/" + current.publicId}>
+        Open public receipt
+        <ArrowUpRight />
+      </Link>
+    ) : (
+      <Link className="btn ghost" href="/app">
+        Back to desk
+      </Link>
+    );
+  };
+  return (
+    <div className="payment-page">
+      <section className="payment-title">
+        <div>
+          <h1>{title}</h1>
+          <p>{s ? "Autonomous agent · Operator view" : "Example · Four training stipends of 10 XLM"}</p>
+        </div>
+        <div className="row">
+          {s && (
+            <Link href="/payments" className="text-btn">
+              New run
+            </Link>
+          )}
+          {current ? (
+            <Link href={"/r/" + current.publicId} className="btn ghost small">
+              <Eye />
+              Public receipt
+            </Link>
+          ) : s ? (
+            <button type="button" className="btn ghost small" onClick={() => setPanel("preview")}>
+              <Eye />
+              Preview receipt
+            </button>
+          ) : (
+            <Link className="btn ghost small" href="/docs#payments">
+              <FileSearch />
+              How it works
+            </Link>
+          )}
+        </div>
+      </section>
+      <div className="payment-work">
+        <PaymentGraph key={s?.reference ?? "new"} payment={p ?? null} preview={!s} />
+        <section className="fee-side" aria-label="Operator fee and next step">
+          <div className="fee-budget">
+            <h2>{!s ? "Example agent fee" : ready ? "Eligible agent fee" : "Agent fee"}</h2>
+            <div className="fee-amount">
+              {s && !ready ? xlm(s.fees.paid) : total} XLM{" "}
+              <span>{!s ? "earned" : ready ? "eligible" : "paid"}</span>
+            </div>
+            {s?.stage === "returned" ? (
+              <div className="fee-hold">{xlm(s.fees.refunded)} XLM returned</div>
+            ) : !s || partial || (ready && dropped) || s?.stage === "revoked" ? (
+              <div className="fee-hold">
+                {ready ? 4 - total : s ? xlm(s.fees.held) : 1} XLM {ready ? "would remain" : "held"}
+              </div>
+            ) : ready && current ? (
+              <div className="fee-hold">1 XLM left to pay</div>
+            ) : terminal ? (
+              <div className="fee-settled">
+                <ShieldCheck size={22} />
+                All stipends paid
+              </div>
+            ) : (
+              <p className="muted">4 XLM reserved</p>
+            )}
+            {s?.revoked && <p className="warn">Authority revoked</p>}
+          </div>
+          <Details
+            rows={[
+              ["Mandate", "4 transfers"],
+              [s ? "Recorded" : "Example result", total + " of 4"],
+              ["Fee per transfer", "1 XLM"],
+              s ? ["Principal paid", xlm(s.principal?.paid ?? "0") + " of 40 XLM"] : null,
+              s && s.principal?.refunded !== "0"
+                ? ["Principal returned", xlm(s.principal?.refunded ?? "0") + " XLM"]
+                : null,
+              s
+                ? [
+                    "Report",
+                    served
+                      ? served.status === "rehearsal"
+                        ? "Rehearsal · unpaid"
+                        : xlm(served.chargedStroops) + " XLM"
+                      : "Awaiting payment",
+                  ]
+                : null,
+            ]}
+          />
+          {!s && (
+            <div className="rail-select">
+              <span>Report via</span>
+              <fieldset className="switch" aria-label="Report payment protocol">
+                {(["x402", "mpp"] as const).map((value) => (
+                  <button
+                    type="button"
+                    key={value}
+                    disabled={blocked || !w.network?.rails.includes(value)}
+                    onClick={() => setRail(value)}
+                    aria-pressed={rail === value}
+                  >
+                    {value === "mpp" ? "MPP" : "x402"}
+                  </button>
+                ))}
+              </fieldset>
+            </div>
+          )}
+          {s && p && (
+            <div className="agent-details">
+              <button className="drawer-link" type="button" onClick={() => setPanel("agent")}>
+                <span>{p.steps.at(-1)?.mode ?? "Agent activity"}</span>
+                <ChevronRight size={18} />
+              </button>
+              <button className="drawer-link" type="button" onClick={() => setPanel("history")}>
+                <span>Agreement and evidence</span>
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          )}
+          <div className="fee-actions">
+            {s && !terminal && <Deadline state={s} now={now} />}
+            {!s && (
+              <p className="muted">
+                {local
+                  ? "Local simulation. No report charge."
+                  : "Report budget up to 0.01 XLM, separate from fees."}
+              </p>
+            )}
+            {w.offline && (
+              <p role="alert" className="alert">
+                Service unavailable.{" "}
+                <button type="button" className="text-btn" onClick={w.retry}>
+                  Reconnect
+                </button>
+              </p>
+            )}
+            {w.network?.paused && !s && <p className="warn">Sponsorship is paused.</p>}
+            {paymentAction()}
+            {feedback(actions)}
+          </div>
+        </section>
+      </div>
+      <CaseFooter state={s} />
+      {s && !terminal && (
+        <div className="mandate-controls">
+          <button
+            type="button"
+            className="text-btn"
+            disabled={blocked}
+            onClick={() => op("check-scope")}
+          >
+            <ShieldBan size={17} />
+            Try exceeding the mandate
+          </button>
+          {!s.revoked && !workExpired && (
+            <button
+              type="button"
+              className="text-btn"
+              disabled={blocked}
+              onClick={() => setPanel("revoke")}
+            >
+              Revoke authority
+            </button>
+          )}
+          {p?.denied && (
+            <p className="deny" role="status">
+              <ShieldCheck size={18} />
+              {p.denied}
+            </p>
+          )}
+        </div>
+      )}
+      <Drawer
+        open={panel !== null}
+        title={
+          panel === "repair"
+            ? "Complete payment 04"
+            : panel === "agent"
+              ? "Agent activity"
+              : panel === "terms"
+                ? "Review payment mandate"
+                : panel === "revoke"
+                  ? "Revoke authority"
+                  : panel === "preview"
+                    ? "Receipt preview"
+                    : "Agreement and evidence"
+        }
+        onClose={() => setPanel(null)}
+      >
+        <div className="stack">
+          {panel === "terms" && (
+            <>
+              <p>
+                Fund four training stipends. The payment provider earns 1 XLM per distinct transfer. The
+                first invoice intentionally repeats payment 03 so you can check how the agent responds.
+              </p>
+              <Details
+                rows={[
+                  ["Execution", local ? "Local rehearsal" : "Stellar Testnet"],
+                  ["Beneficiaries", "4 × 10 XLM"],
+                  ["Operator fees", "4 × 1 XLM"],
+                  ["Total reserve", "44 XLM"],
+                  [
+                    "Report · " + (rail === "x402" ? "x402" : "MPP"),
+                    local ? "Unpaid preview" : "Up to 0.01 XLM",
+                  ],
+                  ["Evidence", "Contract recorded"],
+                  ["Work window", "10 minutes"],
+                  ["Claim window", "15 minutes from funding"],
+                ]}
+              />
+              <p className="muted">
+                Only the four approved recipients can be paid. The agent pauses before payment 04.
+                Revoking the mandate stops new payments. Unused principal and unearned fees return to the
+                sponsor when claims close.
+              </p>
+              <p className="muted">
+                {local
+                  ? "The local host simulates authorization. The planner uses deterministic rules unless a model is connected."
+                  : "The sponsor supplies Testnet funds. Transfers, their addresses, amounts and timing are visible on Stellar."}
+              </p>
+              <button
+                className="btn primary"
+                disabled={blocked || !launchable}
+                type="button"
+                onClick={finish}
+              >
+                Fund and run agent
+                <ArrowRight />
+              </button>
+            </>
+          )}
+          {panel === "preview" && s && (
+            <>
+              <p>
+                This private preview is not a settlement receipt. A public record will be created only
+                after settlement.
+              </p>
+              <Details
+                rows={[
+                  ["Provider fee", "1 XLM per transfer"],
+                  ["Recorded", total + " of 4"],
+                  ["Reserve", "4 XLM"],
+                  ["Evidence", "Contract recorded"],
+                ]}
+              />
+              <p>
+                Individual ticket labels and invoice links stay in the private view. Stellar transfers
+                remain visible on the network.
+              </p>
+            </>
+          )}
+          {panel === "repair" && s && p && (
+            <>
+              <p>
+                Invoice rows 03 and 04 refer to the same transfer. Recipient 04 has received nothing.
+                Complete the remaining authorized ticket once.
+              </p>
+              <Details
+                rows={[
+                  ["Principal left", xlm(s.principal!.held) + " XLM"],
+                  ["Additional fee after proof", "1 XLM"],
+                  ["Report", local ? "Unpaid rehearsal" : "Reuse original purchase"],
+                  ["New funding", "0 XLM"],
+                ]}
+              />
+              <p className="muted">
+                Steed checks for pending transfers before it signs. The fee stays held until the new
+                evidence is proven.
+              </p>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={blocked || workExpired || s.revoked}
+                onClick={() => op("repair")}
+              >
+                Complete payment
+                <ArrowRight />
+              </button>
+            </>
+          )}
+          {panel === "history" && s && <CaseRecords s={s} />}
+          {panel === "agent" && p && (
+            <>
+              <h3>Reconciliation report</h3>
+              <Details
+                rows={[
+                  ["Protocol", openRail === "x402" ? "x402" : "MPP Charge"],
+                  [
+                    "Status",
+                    served?.status === "confirmed" ? "Paid" : served ? "Unpaid rehearsal" : "Pending",
+                  ],
+                  ["Price cap", "0.01 XLM"],
+                  ["Charged", served ? xlm(served.chargedStroops) + " XLM" : "Pending"],
+                  served?.hash ? ["Charge", <Transaction key="charge" hash={served.hash} />] : null,
+                ]}
+              />
+              <p>
+                The report helps the agent find duplicates. Only transfers recorded by the contract count
+                towards its fee.
+              </p>
+              <h3>Actions</h3>
+              {!p.steps.length ? (
+                <p className="muted">Waiting for a complete execution record.</p>
+              ) : (
+                <ol className="agent-trace">
+                  {p.steps.map((step, i) => (
+                    <li
+                      key={
+                        step.action +
+                        step.detail +
+                        p.steps
+                          .slice(0, i)
+                          .filter((s) => s.action === step.action && s.detail === step.detail).length
+                      }
+                    >
+                      <Check size={17} />
+                      <div>
+                        <strong>{step.mode}</strong>
+                        <p>{step.detail}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <p className="muted">
+                The planner chooses from permitted actions. It cannot set an address, sign a transfer or
+                extend its own mandate.
+              </p>
+            </>
+          )}
+          {panel === "revoke" && (
+            <>
+              <TriangleAlert className="warn" />
+              <p>
+                This stops future payments under the current agreement. Confirmed stipends remain paid
+                and can still earn fees. Unspent funds return after the claim deadline.
+              </p>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={blocked}
+                onClick={() => op("revoke")}
+              >
+                Revoke this mandate
+              </button>
+              <button type="button" className="btn ghost" onClick={() => setPanel(null)}>
+                Keep mandate active
+              </button>
+            </>
+          )}
+        </div>
+      </Drawer>
+    </div>
+  );
+}

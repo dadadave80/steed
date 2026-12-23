@@ -1,0 +1,204 @@
+"use client";
+import type { DeskState } from "@steed/engine/desk";
+import { xlm } from "@steed/schema";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Check,
+  Clock3,
+  ExternalLink,
+  LockKeyhole,
+  ShieldCheck,
+} from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+import { CopyValue, Details, Drawer, mediumDate, mmss, Spinner, Transaction } from "./parts";
+import { type Actions, type DeskRun, errorMessage, useWorkspace } from "./workspace";
+
+export function LoadingCase({ run, error }: { run?: DeskRun; error?: unknown }) {
+  const { session, manage } = useWorkspace();
+  const message = error
+    ? errorMessage(error)
+    : session === null
+      ? "This run belongs to a private workspace. Return to the original session or sign in with the account that started it."
+      : run && !run.state && run.terminal
+        ? "The agreement did not start. No receipt was issued."
+        : null;
+  return (
+    <div className="empty-page">
+      <h1>{message ? "Case unavailable" : "Opening case"}</h1>
+      {message ? (
+        <>
+          <p>{message}</p>
+          <div className="row">
+            <Link className="btn primary" href="/app">
+              <ArrowLeft />
+              Execution desk
+            </Link>
+            {!session && (
+              <button className="btn ghost" type="button" onClick={manage}>
+                Sign in
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <p className="row" role="status">
+          <Spinner />
+          Checking the latest agreement…
+        </p>
+      )}
+    </div>
+  );
+}
+export function Deadline({ state, now }: { state: DeskState; now: number }) {
+  const a = state.agreement;
+  if (state.stage === "paid" || state.stage === "returned") return null;
+  const stopWork =
+    now >= a.workEnd ||
+    state.revoked ||
+    state.mission?.dockSignature ||
+    (state.stage === "provable" && state.payment?.transfers.length === 4);
+  const cutoff = stopWork ? a.claimEnd : a.workEnd;
+  const label = now >= a.claimEnd ? "Refund due" : stopWork ? "Claim deadline" : "Work ends";
+  return (
+    <span className="cutoff" title={mediumDate(cutoff)}>
+      <Clock3 size={15} />
+      {label}
+      {now && cutoff > now ? " in " + mmss(cutoff - now) : ""}
+    </span>
+  );
+}
+export function CaseFooter({ state }: { state: DeskState | undefined }) {
+  const current = state?.receipts.at(-1);
+  const proofDone =
+    !!current && state?.stage !== "provable" && !!state?.receipts.some((r) => r.action === "claim");
+  return (
+    <div className="case-steps">
+      <ol>
+        {[
+          ["Evidence checked", !!state?.evidence],
+          ["Proof verified", proofDone],
+          ["Fee paid", proofDone && state?.fees.paid !== "0"],
+        ].map(([step, done], index) => (
+          <li key={String(step)} data-done={done === true}>
+            <span className="step-dot">{done ? <Check size={15} /> : index + 1}</span>
+            {step}
+          </li>
+        ))}
+      </ol>
+      {current ? (
+        <Link className="inline-link" href={"/r/" + current.publicId}>
+          Open public receipt <ArrowUpRight size={18} />
+        </Link>
+      ) : (
+        <span className="muted row">
+          <LockKeyhole size={16} />
+          Private workspace
+        </span>
+      )}
+    </div>
+  );
+}
+export function CaseRecords({ s }: { s: DeskState }) {
+  const a = s.agreement;
+  return (
+    <>
+      <h3>Agreement</h3>
+      <Details
+        rows={[
+          ["Case", s.reference],
+          ["Network", a.network === "local" ? "Local Soroban rehearsal" : "Stellar Testnet"],
+          ["Core", <CopyValue key="core" label="Core" value={a.core} />],
+          ["Agreement ID", <CopyValue key="id" label="Agreement ID" value={a.id} />],
+          ["Policy commitment", <CopyValue key="policy" value={a.policyRoot} />],
+          ["Work ends", mediumDate(a.workEnd)],
+          ["Claims close", mediumDate(a.claimEnd)],
+          ["Fee paid", xlm(s.fees.paid) + " XLM"],
+          ["Held", xlm(s.fees.held) + " XLM"],
+          ["Returned", xlm(s.fees.refunded) + " XLM"],
+        ]}
+      />
+      <h3>Contract activity</h3>
+      <p className="muted">
+        {a.network === "local"
+          ? "The local host runs the release contracts using simulated transaction authorization. Instruction counts come from this rehearsal."
+          : "Each link opens a confirmed Stellar Testnet transaction."}
+      </p>
+      <ol className="activity-list">
+        {s.history.map((item) => (
+          <li
+            key={
+              item.confirmed?.hash ?? item.approval?.hash ?? item.method + "-" + s.history.indexOf(item)
+            }
+          >
+            <span>
+              <ShieldCheck size={16} />
+              <code>{item.method}</code>
+            </span>
+            {item.confirmed ? (
+              <Transaction hash={item.confirmed.hash} />
+            ) : item.approval ? (
+              <Transaction hash={item.approval.hash} />
+            ) : (
+              <small>{item.cpu?.toLocaleString("en-US")} instructions</small>
+            )}
+          </li>
+        ))}
+      </ol>
+      {s.receipts.length > 0 && (
+        <>
+          <h3>Public records</h3>
+          {s.receipts.map((r) => (
+            <Link className="inline-link" key={r.publicId} href={"/r/" + r.publicId}>
+              Revision {r.revision} ·{" "}
+              {r.action === "claim"
+                ? xlm(r.delta) + " XLM released"
+                : xlm(r.fees.refunded) + " XLM returned"}
+              <ExternalLink size={15} />
+            </Link>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+export function ExpiryAction({ s, now, actions }: { s: DeskState; now: number; actions: Actions }) {
+  return (
+    <>
+      {now >= s.agreement.claimEnd ? (
+        <button
+          className="btn primary"
+          disabled={!!actions.busy}
+          type="button"
+          onClick={() => actions.command("close")}
+        >
+          Return unearned funds
+        </button>
+      ) : (
+        <Deadline state={s} now={now} />
+      )}
+    </>
+  );
+}
+export function RuleButton({
+  text = "Review terms",
+  title,
+  children,
+}: {
+  title: string;
+  text?: string;
+  children: React.ReactNode;
+}) {
+  const [open, set] = useState(false);
+  return (
+    <>
+      <button type="button" className="text-btn" onClick={() => set(true)}>
+        {text}
+      </button>
+      <Drawer title={title} open={open} onClose={() => set(false)}>
+        <div className="stack">{children}</div>
+      </Drawer>
+    </>
+  );
+}

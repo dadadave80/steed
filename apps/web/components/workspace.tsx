@@ -1,0 +1,343 @@
+"use client";
+import type { Account, AccountStep, SteedAccounts } from "@steed/accounts";
+import {
+  ClientError,
+  createServiceClient,
+  type Operation,
+  type PublicSession,
+  type Run,
+  type StartInput,
+} from "@steed/api/client";
+import type { DeskState, Draft, NetworkStatus } from "@steed/engine/desk";
+import type { Receipt } from "@steed/schema";
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
+import { MotionConfig } from "motion/react";
+import { usePathname, useRouter } from "next/navigation";
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+
+export type DeskRun = Run<DeskState>;
+type API = ReturnType<typeof createServiceClient<DeskState, Receipt>>;
+type Context = {
+  api: API;
+  network: NetworkStatus | undefined;
+  offline: boolean;
+  clock: () => number;
+  session: PublicSession | null | undefined;
+  guest: () => Promise<PublicSession>;
+  account: Account | null;
+  owner: () => Promise<SteedAccounts>;
+  step: AccountStep | null;
+  manage: () => void;
+  accessOpen: boolean;
+  setAccessOpen: (open: boolean) => void;
+  signOut: () => Promise<void>;
+  syncAccount: () => Promise<void>;
+  retry: () => void;
+};
+const Desk = createContext<Context | null>(null);
+export function useWorkspace() {
+  const value = useContext(Desk);
+  if (!value) throw Error("Missing workspace");
+  return value;
+}
+export const errorMessage = (error: unknown) => {
+  if (error instanceof ClientError) return error.detail.message;
+  if (error instanceof Error && error.name === "AccountError") return error.message;
+  if (error instanceof Error && error.name === "ProofError") {
+    if (error.message === "ARTIFACT_MISMATCH")
+      return "The proving files have changed. Refresh before trying again.";
+    if (error.message === "EVIDENCE_INCOMPLETE")
+      return "The evidence is incomplete. Reload the case to check its latest state.";
+    return "The local proof could not be verified. Reload to check the proving files and try again.";
+  }
+  if (error instanceof UserNotice) return error.message;
+  return "Something interrupted this action. Refresh to check the case before trying again.";
+};
+export class UserNotice extends Error {}
+export function Workspace({ children }: { children: ReactNode }) {
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: { queries: { retry: 1, retryDelay: 600, refetchOnWindowFocus: true } },
+      }),
+  );
+  return (
+    <QueryClientProvider client={client}>
+      <MotionConfig reducedMotion="user">
+        <Scope>{children}</Scope>
+      </MotionConfig>
+    </QueryClientProvider>
+  );
+}
+function Scope({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const query = useQueryClient();
+  const [api] = useState(() => createServiceClient<DeskState, Receipt>());
+  const [accessOpen, setAccessOpen] = useState(false);
+  const [account, setAccount] = useState<Account | null>(null);
+  const [step, setStep] = useState<AccountStep | null>(null);
+  const controller = useRef<SteedAccounts | null>(null);
+  const publicPage =
+    pathname.startsWith("/r/") || pathname.startsWith("/verify") || pathname.startsWith("/docs");
+  const net = useQuery({
+    queryKey: ["network"],
+    queryFn: async () => {
+      const data = await api.network<NetworkStatus>();
+      return { ...data, offset: data.now - Date.now() / 1000 };
+    },
+    staleTime: 60000,
+    refetchInterval: 90000,
+  });
+  const sessionQuery = useQuery({
+    queryKey: ["session"],
+    enabled: !publicPage,
+    queryFn: api.restore,
+    staleTime: 15000,
+  });
+  const network = net.data;
+  const session = sessionQuery.data;
+  const clock = () => Date.now() / 1000 + (network?.offset ?? 0);
+  const syncAccount = async () => {
+    setAccount(controller.current?.account ?? null);
+    const state = await api.restore();
+    query.setQueryData(["session"], state);
+    query.removeQueries({ queryKey: ["private"] });
+    setStep(null);
+  };
+  const guest = async () => {
+    const state = await api.guest();
+    query.setQueryData(["session"], state);
+    return state;
+  };
+  const owner = async () => {
+    if (!network?.core || network.network !== "testnet")
+      throw new UserNotice("Account access requires an active Testnet deployment.");
+    if (!controller.current) {
+      const { createSteedAccounts } = await import("@steed/accounts");
+      controller.current ??= createSteedAccounts({ core: network.core, onStep: setStep });
+    }
+    return controller.current;
+  };
+  const signOut = async () => {
+    if (controller.current?.account) await controller.current.disconnect();
+    else if (session) await api.logout();
+    controller.current = null;
+    setAccount(null);
+    setStep(null);
+    query.removeQueries({ queryKey: ["private"] });
+    query.setQueryData(["session"], null);
+    setAccessOpen(false);
+    router.replace("/app");
+  };
+  return (
+    <Desk.Provider
+      value={{
+        api,
+        network,
+        offline: net.isError,
+        session,
+        account,
+        step,
+        guest,
+        clock,
+        manage: () => setAccessOpen(true),
+        accessOpen,
+        setAccessOpen,
+        owner,
+        signOut,
+        syncAccount,
+        retry: () => {
+          void net.refetch();
+          void sessionQuery.refetch();
+        },
+      }}
+    >
+      {children}
+    </Desk.Provider>
+  );
+}
+
+export function useList() {
+  const { api, session } = useWorkspace();
+  return useQuery({
+    queryKey: ["private", session?.workspaceId, "runs"],
+    queryFn: api.runs,
+    enabled: !!session,
+    refetchInterval: (q) => (q.state.data?.some((r) => !r.terminal) ? 8000 : false),
+  });
+}
+export function useRun(id?: string) {
+  const { api, session, clock } = useWorkspace();
+  return useQuery({
+    queryKey: ["private", session?.workspaceId, "run", id],
+    queryFn: () => api.run(id!),
+    enabled: !!id && !!session,
+    refetchInterval: (q) => {
+      const r = q.state.data;
+      if (!r || r.terminal) return false;
+      const s = r.state;
+      if (!s) return 1200;
+      if (s.stage === "executing") return s.mission && clock() < s.mission.endsAt - 1 ? 2400 : 850;
+      return s.agreement.claimEnd < clock() + 2 ? 1700 : 10000;
+    },
+  });
+}
+export function useNow(ms = 1000) {
+  const { clock } = useWorkspace();
+  const [local, setLocal] = useState<number | null>(null);
+  useEffect(() => {
+    setLocal(Date.now() / 1000);
+    const interval = setInterval(() => setLocal(Date.now() / 1000), ms);
+    return () => clearInterval(interval);
+  }, [ms]);
+  return local === null ? 0 : clock();
+}
+export function runLink(run: DeskRun) {
+  return (run.state?.mission ? "/missions/" : "/payments/") + encodeURIComponent(run.runId);
+}
+
+export function useActions(run?: DeskRun) {
+  const w = useWorkspace();
+  const query = useQueryClient();
+  const router = useRouter();
+  const abort = useRef<AbortController | null>(null);
+  const active = useRef(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [proving, setProving] = useState(false);
+  useEffect(() => () => abort.current?.abort(), []);
+  const guard = async (label: string, fn: () => Promise<void>) => {
+    if (active.current) return;
+    active.current = true;
+    setBusy(label);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "AbortError")) setError(errorMessage(e));
+    } finally {
+      abort.current = null;
+      active.current = false;
+      setBusy(null);
+      setProving(false);
+      await query.invalidateQueries({ queryKey: ["private"] });
+    }
+  };
+  async function resolve(job: Operation) {
+    let op = job;
+    const started = Date.now();
+    while (!["succeeded", "failed"].includes(op.status)) {
+      setBusy(op.status === "pending" ? "Checking confirmation…" : "Processing…");
+      if (Date.now() - started > 110_000)
+        throw new UserNotice(
+          "This operation is still pending. Check your execution desk before retrying.",
+        );
+      await new Promise((r) => setTimeout(r, 1050));
+      op = await w.api.operation(op.operationId);
+    }
+    if (op.status !== "succeeded")
+      throw new UserNotice(op.error?.message ?? "This action could not be completed.");
+    const updated = await w.api.run(op.runId);
+    query.setQueryData(["private", w.session?.workspaceId, "run", op.runId], updated);
+    return updated;
+  }
+  function start(input: StartInput) {
+    return guard("Funding agreement…", async () => {
+      if (!w.network || w.offline || w.network.paused)
+        throw new UserNotice("Sponsorship is unavailable. Refresh to check service status.");
+      const session = await w.guest();
+      const key = "steed.fund." + session.workspaceId + "." + input.kind;
+      const previous = sessionStorage.getItem(key);
+      const requestKey = previous ?? crypto.randomUUID();
+      if (session.principalId) {
+        const owner = await w.owner();
+        if (!owner.account) {
+          w.manage();
+          throw new UserNotice("Sign in again to authorize this agreement.");
+        }
+        const draft = await w.api.draft<Draft>(input);
+        setBusy("Approve with your account…");
+        const signed = await owner.signIntent(draft.intent);
+        input = {
+          ...input,
+          approval: {
+            ...signed,
+            owner: draft.intent.owner,
+            expires: draft.intent.expires,
+            nonce: draft.nonce,
+          },
+        };
+        setBusy("Funding agreement…");
+      }
+      sessionStorage.setItem(key, requestKey);
+      let op: Operation;
+      try {
+        op = await w.api.start(input, requestKey);
+      } catch (e) {
+        if (e instanceof ClientError && e.status > 0 && e.status < 500) sessionStorage.removeItem(key);
+        throw e;
+      }
+      sessionStorage.removeItem(key);
+      const activeRun = await resolve(op);
+      router.push(runLink(activeRun));
+    });
+  }
+  function command(kind: "deviation" | "finish" | "repair" | "check-scope" | "revoke" | "close") {
+    const prompts = {
+      deviation: "Changing course…",
+      finish: "Checking evidence…",
+      repair: "Completing transfer…",
+      "check-scope": "Checking limits…",
+      revoke: "Revoking access…",
+      close: "Returning funds…",
+    };
+    return guard(prompts[kind], async () => {
+      if (!run?.state) return;
+      if (kind === "revoke" && run.state.owner !== run.state.agreement.sponsor) {
+        const signed = await (await w.owner()).signRevocation({
+          owner: run.state.owner,
+          core: run.state.agreement.core,
+          id: run.state.agreement.id,
+        });
+        await resolve(await w.api.revoke(run.runId, signed));
+      } else await resolve(await w.api.command(run.runId, kind));
+    });
+  }
+  function claim() {
+    return guard("Preparing proof…", async () => {
+      const state = run?.state;
+      if (!run || !state?.request || state.stage !== "provable")
+        throw new UserNotice("Wait for the complete record.");
+      const controller = new AbortController();
+      abort.current = controller;
+      setProving(true);
+      const { proveInWorker } = await import("@steed/prover-worker");
+      const result = await proveInWorker(state.request, {
+        manifestSha256: process.env.NEXT_PUBLIC_PROOFS_HASH!,
+        signal: controller.signal,
+        onProgress: (p) =>
+          setBusy(
+            p.phase === "loading"
+              ? "Loading proof files…"
+              : p.phase === "proving"
+                ? "Proving in browser…"
+                : "Checking proof…",
+          ),
+      });
+      controller.signal.throwIfAborted();
+      setProving(false);
+      setBusy("Settling fee…");
+      const proof = { ...result.proof, protocol: "groth16" as const, curve: "bn128" as const };
+      await resolve(
+        await w.api.claim(run.runId, {
+          revision: state.revision,
+          proof,
+          publicSignals: result.publicSignals,
+        }),
+      );
+    });
+  }
+  return { busy, error, proving, cancel: () => abort.current?.abort(), start, command, claim };
+}
+export type Actions = ReturnType<typeof useActions>;

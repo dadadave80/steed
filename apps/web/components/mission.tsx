@@ -1,0 +1,495 @@
+"use client";
+import type { DeskState } from "@steed/engine/desk";
+import {
+  distanceTravelled,
+  EXCEPTION_PROGRESS,
+  missionTrace,
+  REFERENCE,
+  sampleDistance,
+} from "@steed/mission";
+import { xlm } from "@steed/schema";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  ChevronRight,
+  History,
+  Info,
+  MapPin,
+  Route,
+  TriangleAlert,
+} from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+import { CaseRecords, Deadline, LoadingCase } from "./cases";
+import { FlightReplay, lockFrame, replay } from "./flight-replay";
+import { CheckMark, CopyValue, Details, Drawer, feedback, mmss } from "./parts";
+import { type DeskRun, useActions, useNow, useRun, useWorkspace } from "./workspace";
+import "./mission.css";
+
+export function Mission({ id, clean = false }: { id?: string; clean?: boolean }) {
+  const run = useRun(id);
+  if (id && !run.data?.state) return <LoadingCase run={run.data} error={run.error} />;
+  if (run.data?.state && !run.data.state.mission)
+    return (
+      <div className="empty-page">
+        <h1>This case is a payment run</h1>
+        <p>Inspect its evidence on the payment graph.</p>
+        <Link className="btn primary" href={"/payments/" + id}>
+          Open payment run
+        </Link>
+      </div>
+    );
+  return <MissionDesk key={id ?? "new"} run={run.data} clean={clean} />;
+}
+function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
+  const w = useWorkspace();
+  const s = run?.state ?? undefined;
+  const live = s?.stage === "executing";
+  const m = s?.mission;
+  const now = useNow(500);
+  const [preview, setPreview] = useState(!clean);
+  const deviation = m?.deviation ?? preview;
+  const [track] = useState(() => replay(deviation ? EXCEPTION_PROGRESS : s ? 1 : 0, live));
+  const [point, setPoint] = useState(11);
+  const [panel, setPanel] = useState<"terms" | "evidence" | "records" | null>(null);
+  const a = useActions(run);
+  const ready = s?.stage === "provable";
+  const expired = s && now >= s.agreement.claimEnd && !run?.terminal;
+  const recent = s?.receipts.at(-1);
+  const closed = s?.stage === "returned";
+  const reached = !!m?.dockSignature;
+  const choose = (offset: boolean) => {
+    setPreview(offset);
+    lockFrame(track, offset ? EXCEPTION_PROGRESS : 0);
+  };
+  const inspect = (i: number) => {
+    setPoint(i);
+    lockFrame(track, (i - 1) / 15);
+    setPanel("evidence");
+  };
+  const sign = () => {
+    setPanel(null);
+    void a.start({ kind: "mission", deviation });
+  };
+  const mismatch = deviation && (reached || (!!m && now >= m.lockAt));
+  const paused = w.network?.paused;
+  const network = w.network?.network === "testnet" ? "Stellar Testnet" : "Local rehearsal";
+  const routeOption = (
+    <fieldset className="flight-choice" aria-label="Choose simulated route">
+      <button type="button" aria-pressed={deviation} onClick={() => choose(true)}>
+        Off route at 11
+      </button>
+      <button type="button" aria-pressed={!deviation} onClick={() => choose(false)}>
+        Stay inside
+      </button>
+    </fieldset>
+  );
+  const canStart = !!w.network && !paused && !w.offline && !a.busy;
+  const openReceipt = recent ? (
+    <Link className="btn primary" href={"/r/" + recent.publicId}>
+      Open public receipt
+      <ArrowUpRight />
+    </Link>
+  ) : null;
+  return (
+    <div className="flight-page">
+      <FlightReplay track={track} s={s} deviation={deviation} inspect={inspect} />
+      <section className="mission-box" aria-label="Flight status and settlement">
+        <div className="mission-heading">
+          <div>
+            <h1>{s ? "Mission " + s.reference.slice(4) : "Cross-bay delivery"}</h1>
+            <p>
+              Simulated flight
+              <span>{s ? " · " + s.reference.substring(0, 3) : " · San Francisco Bay"}</span>
+            </p>
+          </div>
+          <button
+            className="icon-btn"
+            title={s ? "View agreement" : "View flight terms"}
+            aria-label={s ? "View agreement" : "View flight terms"}
+            type="button"
+            onClick={() => setPanel(s ? "records" : "terms")}
+          >
+            {s ? <History /> : <Info />}
+          </button>
+        </div>
+        {!s ? (
+          <div className="preflight">
+            <div className="route-pair">
+              <span>
+                <MapPin size={17} />
+                West hub
+              </span>
+              <ArrowRight size={18} />
+              <span>East dock</span>
+            </div>
+            <Details
+              rows={[
+                ["Delivery fee", "75 XLM"],
+                ["Route bonus", "25 XLM"],
+              ]}
+            />
+            {routeOption}
+            <p className="flight-explain">
+              {deviation
+                ? "Point 11 will be 75 m off course. The corridor allows 50 m."
+                : "Keep all 16 samples within 50 m to earn the full bonus."}
+            </p>
+            {paused && <p className="warn">Sponsorship is paused.</p>}
+            {w.offline && (
+              <button className="text-btn" type="button" onClick={w.retry}>
+                Reconnect to service
+              </button>
+            )}
+            <button
+              className="btn primary"
+              disabled={!canStart}
+              type="button"
+              onClick={() => setPanel("terms")}
+            >
+              Review and dispatch
+              <ArrowRight />
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="flight-events">
+              <span>
+                {reached ? <CheckMark /> : <Route size={18} />}
+                {reached
+                  ? "Delivery confirmed"
+                  : live
+                    ? "En route to East dock"
+                    : s.revoked
+                      ? "Mission revoked"
+                      : "No handoff"}
+              </span>
+              {mismatch ? (
+                <button type="button" className="signal" onClick={() => inspect(11)}>
+                  <TriangleAlert size={19} />
+                  Point 11 outside corridor
+                  <ChevronRight size={16} />
+                </button>
+              ) : reached ? (
+                <span>
+                  <CheckMark />
+                  All 16 samples in corridor
+                </span>
+              ) : live ? (
+                <span className="muted">
+                  <MapPin size={17} />
+                  {deviation ? "Deviation scheduled" : "Following planned route"}
+                </span>
+              ) : null}
+            </div>
+            <div className="pay-split">
+              <p>
+                {expired
+                  ? "Refund due"
+                  : closed
+                    ? "Returned to sponsor"
+                    : live
+                      ? "Fee reserve"
+                      : ready
+                        ? deviation
+                          ? "Bonus at risk"
+                          : "Eligible fee"
+                        : s.stage === "held"
+                          ? "Bonus held"
+                          : "Operator paid"}
+              </p>
+              <strong>
+                {expired
+                  ? xlm(s.fees.held)
+                  : closed
+                    ? xlm(s.fees.refunded)
+                    : live
+                      ? "100"
+                      : ready
+                        ? deviation
+                          ? "25"
+                          : "100"
+                        : s.stage === "held"
+                          ? xlm(s.fees.held)
+                          : xlm(s.fees.paid)}{" "}
+                XLM
+              </strong>
+              {deviation && reached && (
+                <span>
+                  {s.fees.paid !== "0"
+                    ? xlm(s.fees.paid) + " XLM paid for delivery"
+                    : ready && !expired
+                      ? "75 XLM eligible for delivery"
+                      : "No delivery fee claimed"}
+                </span>
+              )}
+            </div>
+            <div className="mission-actions">
+              {expired ? (
+                <button
+                  className="btn primary"
+                  type="button"
+                  disabled={!!a.busy}
+                  onClick={() => a.command("close")}
+                >
+                  Return unearned funds
+                </button>
+              ) : ready ? (
+                <button className="btn primary" disabled={!!a.busy} type="button" onClick={a.claim}>
+                  Prove and settle {deviation ? "75" : "100"} XLM
+                  <ArrowRight />
+                </button>
+              ) : live && m && now > m.endsAt + 5 ? (
+                <button
+                  className="btn primary"
+                  type="button"
+                  disabled={!!a.busy}
+                  onClick={() => a.command("finish")}
+                >
+                  Check handoff
+                </button>
+              ) : live && !deviation && m && now < m.lockAt ? (
+                <button
+                  type="button"
+                  disabled={!!a.busy}
+                  className="btn primary"
+                  onClick={() => a.command("deviation")}
+                >
+                  Introduce deviation
+                  <ArrowRight />
+                </button>
+              ) : live ? (
+                <p role="status" className="travel">
+                  {m && now >= m.endsAt ? "Checking signed handoff…" : "Flight in progress"}
+                </p>
+              ) : (
+                openReceipt
+              )}
+              {!run?.terminal && !expired && <Deadline state={s} now={now} />}
+              <div className="mission-links">
+                {reached && (
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() => inspect(deviation ? 11 : 16)}
+                  >
+                    Inspect evidence
+                  </button>
+                )}
+                {!live && (
+                  <Link href={deviation ? "/missions?route=clean" : "/missions"} className="text-btn">
+                    {deviation ? "Try clean route" : "New mission"}
+                  </Link>
+                )}
+                {live && (
+                  <button type="button" className="text-btn" onClick={() => setPanel("records")}>
+                    Review terms
+                  </button>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+        {feedback(a)}
+      </section>
+      <Drawer
+        title={
+          panel === "terms"
+            ? "Review flight terms"
+            : panel === "evidence"
+              ? "Flight evidence"
+              : "Mission agreement"
+        }
+        open={!!panel}
+        onClose={() => setPanel(null)}
+        wide={panel === "evidence"}
+      >
+        {panel === "terms" && (
+          <div className="stack">
+            <p>
+              A dispatch company hires an independent operator to deliver one parcel from West hub to
+              East dock. Both sites are fictional.
+            </p>
+            <Details
+              rows={[
+                ["Execution", network],
+                ["Delivery with dock signature", "75 XLM"],
+                ["Route bonus", "25 XLM"],
+                ["Total reserve", "100 XLM"],
+                ["Work ends", "10 min after funding"],
+                ["Claims close", "15 min after funding"],
+              ]}
+            />
+            <p>
+              The bonus requires all 16 scheduled samples to be within 50 m of the agreed positions. A
+              deviation cannot be erased. Unearned funds return to the sponsor when claims close.
+            </p>
+            {routeOption}
+            <p className="muted">
+              {deviation
+                ? "Point 11 is 75 m from the target. Delivery can still earn 75 XLM."
+                : "All points start inside the corridor. You can introduce an exception before point 11."}
+            </p>
+            <p className="muted">
+              {w.network?.network === "testnet"
+                ? "The sponsor covers Testnet funding and transaction fees."
+                : "This runs the local Soroban contracts with simulated transaction authorization. No Testnet funds move."}{" "}
+              The simulated flight takes 18 seconds.
+            </p>
+            <button className="btn primary" type="button" disabled={!canStart} onClick={sign}>
+              Fund and dispatch
+              <ArrowRight />
+            </button>
+          </div>
+        )}
+        {panel === "evidence" && (
+          <Inspector
+            state={s}
+            point={point}
+            deviation={deviation}
+            highlight={(p) => {
+              lockFrame(track, (p - 1) / 15);
+              setPoint(p);
+            }}
+            focus={() => {
+              track.setState({ camera: "exception", zoom: 1 });
+              lockFrame(track, EXCEPTION_PROGRESS);
+              setPanel(null);
+            }}
+          />
+        )}
+        {panel === "records" && s && (
+          <div className="stack">
+            <CaseRecords s={s} />
+            <p>
+              The operator earns 75 XLM for a signed handoff and 25 XLM for all 16 samples within 50 m. A
+              held bonus cannot be earned by replaying a flight.
+            </p>
+            <p className="muted">
+              The worker continues while playback is paused. The map represents a fictional delivery,
+              with no flight clearance or navigation instructions.
+            </p>
+          </div>
+        )}
+      </Drawer>
+    </div>
+  );
+}
+function Inspector({
+  state,
+  point,
+  deviation,
+  highlight,
+  focus,
+}: {
+  state?: DeskState;
+  point: number;
+  deviation: boolean;
+  highlight: (point: number) => void;
+  focus: () => void;
+}) {
+  const w = state?.request?.witness;
+  const log = w?.policy === "mission" ? w.samples : missionTrace(deviation);
+  const pos = log[point - 1]!;
+  const off = sampleDistance(pos, REFERENCE[point - 1]!);
+  const m = state?.mission;
+  return (
+    <div className="stack">
+      <p className="muted">
+        {m?.dockSignature
+          ? "Private operator record · Signed simulation"
+          : "Simulated route preview · No signed handoff yet"}
+      </p>
+      <h2>
+        Point {point} at {mmss(pos.t)}
+      </h2>
+      <p>
+        {off > 50
+          ? "The drone was " +
+            Math.round(off) +
+            " m from its planned position. That’s " +
+            Math.round(off - 50) +
+            " m beyond the allowance. The 25 XLM bonus cannot be earned on this flight."
+          : "This observation is inside the 50 m allowance. All 16 must qualify to earn the route bonus."}
+      </p>
+      <Details
+        rows={[
+          ["Distance from plan", off.toFixed(1) + " m"],
+          ["Allowed distance", "50 m"],
+          ["Simulated distance", (distanceTravelled(deviation) / 1000).toFixed(2) + " km"],
+          [
+            "Condition",
+            <span key="pass" className={off > 50 ? "warn" : "good"}>
+              {off > 50 ? "Outside" : "Inside"}
+            </span>,
+          ],
+        ]}
+      />
+      {deviation && (
+        <button className="btn primary" type="button" onClick={focus}>
+          Focus on point 11
+          <ArrowUpRight />
+        </button>
+      )}
+      <h3>Recorded samples</h3>
+      <p className="muted">
+        Select a time to review a point. Coordinates are east and north in metres from the Bay frame
+        origin.
+      </p>
+      <table className="sample-table">
+        <thead>
+          <tr>
+            <th>Point</th>
+            <th>Time</th>
+            <th>East</th>
+            <th>North</th>
+            <th>Offset</th>
+          </tr>
+        </thead>
+        <tbody>
+          {log.map((v, i) => {
+            const distance = sampleDistance(v, REFERENCE[i]!);
+            return (
+              <tr key={v.index} data-active={v.index === point} className={distance > 50 ? "warn" : ""}>
+                <td>{v.index}</td>
+                <td>
+                  <button
+                    className="text-btn"
+                    type="button"
+                    aria-label={"Review sample " + v.index}
+                    onClick={() => highlight(v.index)}
+                  >
+                    {mmss(v.t)}
+                  </button>
+                </td>
+                <td>{v.x}</td>
+                <td>{v.y}</td>
+                <td>{distance.toFixed(1)} m</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {m?.dockSignature && m.sensorSignature && state?.evidence && (
+        <>
+          <h3>Signed handoff</h3>
+          <p>
+            The device and dock signed one committed record. The contract checked each signature. These
+            keys represent a simulator and a fictional receiving site.
+          </p>
+          <Details
+            rows={[
+              ["Commitment", <CopyValue key="root" value={state.evidence.root} />],
+              ["Device signature", <CopyValue key="sensor" value={m.sensorSignature} />],
+              ["Dock signature", <CopyValue key="dock" value={m.dockSignature} />],
+            ]}
+          />
+          <p className="muted">
+            The public receipt exposes a commitment and the outcome. These samples, coordinates and
+            signatures stay in the private workspace.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,531 @@
+"use client";
+
+import { type Deployment, publicId, type Receipt, xlm } from "@steed/schema";
+import { archiveReceipt, parseReceipt, type ReceiptArchive } from "@steed/sdk/check";
+import { useQuery } from "@tanstack/react-query";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  Download,
+  FileJson,
+  Link2,
+  LockKeyhole,
+  Pause,
+  Printer,
+  RotateCcw,
+  Share2,
+} from "lucide-react";
+import Link from "next/link";
+import { useId, useState } from "react";
+import { describe, sameReceipt, saveFile } from "../lib/receipts";
+import { CopyValue, Details, Drawer, mediumDate, Spinner, Transaction } from "./parts";
+import { Checks } from "./receipt-checks";
+import { useWorkspace } from "./workspace";
+import "./paper.css";
+
+type Props = { pin: Deployment | null };
+export function PublicReceipt({ id, pin }: { id: string } & Props) {
+  const { api } = useWorkspace();
+  const valid = publicId.safeParse(id).success;
+  const response = useQuery({
+    queryKey: ["public", "receipt", id],
+    enabled: valid,
+    queryFn: async () => sameReceipt(await api.receipt(id), id),
+    staleTime: Infinity,
+    retry: 1,
+  });
+  const r = response.data;
+  const history = useQuery({
+    queryKey: ["public", "history", id],
+    enabled: !!r && !!r.previous,
+    queryFn: () => archiveReceipt(r!, api.receipt),
+    staleTime: Infinity,
+  });
+  const latest = useQuery({
+    queryKey: ["public", "head", id],
+    enabled: !!r,
+    queryFn: async () => {
+      const latest = parseReceipt(await api.latestReceipt(id));
+      if (
+        !r ||
+        latest.revision < r.revision ||
+        JSON.stringify(r.agreement) !== JSON.stringify(latest.agreement) ||
+        (latest.revision === r.revision && latest.publicId !== id)
+      )
+        throw Error("Conflicting revision");
+      return latest;
+    },
+    refetchInterval: (q) => (q.state.data?.fees.held === "0" ? false : 20000),
+  });
+  if (!valid || response.isError)
+    return <ReceiptIssue retry={valid ? () => void response.refetch() : undefined} />;
+  if (!r) return <ReceiptIssue loading />;
+  const archive: ReceiptArchive = history.data ?? {
+    format: "steed-receipt-v1",
+    receipt: r,
+    history: [],
+  };
+  return (
+    <Statement
+      key={r.publicId}
+      archive={archive}
+      pin={pin}
+      head={latest.data}
+      refresh={() => void latest.refetch()}
+      loadingHistory={history.isLoading}
+    />
+  );
+}
+export function ReceiptIssue({ retry, loading = false }: { retry?: () => void; loading?: boolean }) {
+  return (
+    <div className="paper">
+      <div className="empty-page">
+        <h1>{loading ? "Opening receipt" : "Receipt unavailable"}</h1>
+        {loading ? (
+          <p className="row" role="status">
+            <Spinner />
+            Reading the public record…
+          </p>
+        ) : (
+          <>
+            <p>
+              Check the public ID or open a saved JSON file. Older releases may no longer be available
+              from this host.
+            </p>
+            <div className="row">
+              <Link href="/verify" className="btn ink">
+                Verify a file
+                <ArrowRight />
+              </Link>
+              {retry && (
+                <button className="btn ghost" type="button" onClick={retry}>
+                  Try again
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Allocation({ r }: { r: Receipt }) {
+  const { mission, held, closed } = describe(r);
+  const id = useId().replaceAll(":", "");
+  const paid = Number((BigInt(r.fees.paid) * 100n) / BigInt(r.fees.funded));
+  const rest = closed ? r.fees.refunded : r.fees.held;
+  const left = 100 - paid;
+  const part = (n: number, label: string, money: string, kind: string) =>
+    n > 0 ? (
+      <div className={"band-part " + kind} style={{ width: n + "%" }}>
+        <span>{label}</span>
+        <strong>
+          {xlm(money)} <small>XLM</small>
+        </strong>
+      </div>
+    ) : null;
+  return (
+    <figure className="allocation">
+      <figcaption>
+        <h2>{mission ? "Flight fee" : "Provider fee"}</h2>
+        <span>{xlm(r.fees.funded)} XLM funded</span>
+      </figcaption>
+      <div className="bands">
+        {part(paid, "Paid", r.fees.paid, "settled")}
+        {part(left, held ? "Held" : "Returned", rest, closed ? "returned" : "withheld")}
+        <svg viewBox="0 0 740 112" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <clipPath id={id}>
+              <rect width={paid * 7.4} height="112" />
+            </clipPath>
+          </defs>
+          <g strokeWidth="1" fill="none" stroke="currentColor">
+            {Array.from({ length: 38 }, (_, i) => {
+              const t = 4.9 * i;
+              return (
+                <path
+                  key={t}
+                  d={
+                    "M-5 " +
+                    (t - 47) +
+                    " C120 " +
+                    (t + 51) +
+                    " 140 " +
+                    (t - 124) +
+                    " 283 " +
+                    (t - 54) +
+                    " S460 " +
+                    (t + 75) +
+                    " 555 " +
+                    (t - 35) +
+                    " S650 " +
+                    (t - 112) +
+                    " 755 " +
+                    (t - 36)
+                  }
+                />
+              );
+            })}
+          </g>
+          <g
+            stroke="currentColor"
+            strokeWidth=".65"
+            opacity=".82"
+            clipPath={"url(#" + id + ")"}
+            fill="none"
+          >
+            {Array.from({ length: 23 }, (_, i) => {
+              const t = 6.1 * i;
+              return (
+                <path
+                  key={t}
+                  d={
+                    "M-5 " +
+                    (t - 32) +
+                    " Q116 " +
+                    (t - 102) +
+                    " 230 " +
+                    (t + 6) +
+                    " T474 " +
+                    (t - 15) +
+                    " T755 " +
+                    (t + 23)
+                  }
+                />
+              );
+            })}
+          </g>
+        </svg>
+      </div>
+      <div className="alloc-foot">
+        <span>{closed ? "Fee returned at close" : "Released this revision"}</span>
+        <strong>{xlm(closed ? r.fees.refunded : r.delta)} XLM</strong>
+      </div>
+      <Details
+        rows={[
+          ["Cumulative fee paid", xlm(r.fees.paid) + " XLM"],
+          ["Fee held", xlm(r.fees.held) + " XLM"],
+          ["Fee returned", xlm(r.fees.refunded) + " XLM"],
+        ]}
+      />
+    </figure>
+  );
+}
+function NextStep({ r, historical }: { r: Receipt; historical: boolean }) {
+  const { mission, closed, held } = describe(r);
+  const end = mediumDate(r.agreement.claimEnd);
+  const text = closed
+    ? "This agreement is closed. Earlier payouts remain final."
+    : !held
+      ? "The full fee has been released. No fee remains to claim."
+      : mission
+        ? "A signed handoff earns 75 XLM. The 25 XLM bonus requires all samples to pass, and a recorded flight cannot be changed. The sponsor can recover the balance after " +
+          end +
+          "."
+        : "Each different matched obligation earns 1 XLM. New work must finish by " +
+          mediumDate(r.agreement.workEnd) +
+          ". Claims close at " +
+          end +
+          ". Any unused reserve goes back to the sponsor at close.";
+  return (
+    <div className="next-step">
+      <h3>{historical ? "Terms at this revision" : held ? "Why funds are held" : "What changed"}</h3>
+      <p>{text}</p>
+    </div>
+  );
+}
+function Share({ r, close }: { r: Receipt; close: () => void }) {
+  const [copied, set] = useState(false);
+  const [manual, reveal] = useState(false);
+  const url = typeof window === "undefined" ? "" : window.location.origin + "/r/" + r.publicId;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      set(true);
+    } catch {
+      reveal(true);
+    }
+  };
+  const local = r.agreement.network === "local";
+  return (
+    <Drawer open title="Share public receipt" onClose={close}>
+      <div className="stack">
+        <p>
+          Anyone with this link can see the amounts, proof, agreement and revision history. Private
+          evidence stays in your workspace.
+        </p>
+        <p className="muted">
+          {local
+            ? "This address points to the local rehearsal. Open it on this device, or share the downloaded file for a portable copy."
+            : "Stellar transactions can reveal addresses, amounts and times, including the recipient of an individual transfer."}
+        </p>
+        {manual && (
+          <input
+            className="share-url"
+            aria-label="Public link"
+            readOnly
+            value={url}
+            onFocus={(e) => e.target.select()}
+          />
+        )}
+        <button type="button" className="btn primary" onClick={copy}>
+          {copied ? (
+            <>
+              <Check />
+              Link copied
+            </>
+          ) : (
+            <>
+              <Link2 />
+              Copy public link
+            </>
+          )}
+        </button>
+      </div>
+    </Drawer>
+  );
+}
+
+type StatementProps = Props & {
+  archive: ReceiptArchive;
+  head?: Receipt;
+  refresh?: () => void;
+  imported?: boolean;
+  loadingHistory?: boolean;
+};
+export function Statement({
+  archive,
+  pin,
+  head,
+  refresh,
+  imported = false,
+  loadingHistory = false,
+}: StatementProps) {
+  const [share, setShare] = useState(false);
+  const { receipt: r, history } = archive;
+  const a = r.agreement;
+  const { mission, sourceName, local, network, held, closed, title, heading, explanation, detail } =
+    describe(r);
+  const latest = head && head.revision > r.revision ? head : null;
+  const completeness = r.revision === history.length + 1;
+  const Icon = held ? Pause : closed ? RotateCcw : Check;
+  const historyRows = [r, ...history];
+  return (
+    <article className="paper statement">
+      <div className="crumb">
+        <Link href={imported ? "/verify" : "/receipts"}>{imported ? "Verification" : "Receipts"}</Link>
+        <span>/</span>
+        <strong>
+          {title} {a.id.slice(0, 6).toUpperCase()}
+        </strong>
+        <span className="rev">
+          Revision {r.revision} · {network}
+        </span>
+      </div>
+      {latest && (
+        <p className="superseded" role="status">
+          This is a historical receipt.{" "}
+          <Link className="inline-link" href={"/r/" + latest.publicId}>
+            See revision {latest.revision}
+            <ArrowRight size={16} />
+          </Link>
+        </p>
+      )}
+      {imported && (
+        <p className="superseded">
+          Opened from a file. Check the proof and settlement before relying on the amounts.
+        </p>
+      )}
+      <div className="headline">
+        <h1>
+          <span className={"seal " + (held ? "held" : closed ? "returned" : "")}>
+            <Icon size={36} fill={held ? "currentColor" : "none"} />
+          </span>
+          {heading}
+        </h1>
+        <div className="row output-tools">
+          {!imported && (
+            <button type="button" className="btn ghost" onClick={() => setShare(true)}>
+              <Share2 />
+              Share public receipt
+            </button>
+          )}
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label="Print or save PDF"
+            title="Print or save PDF"
+            onClick={() => window.print()}
+          >
+            <Printer />
+          </button>
+        </div>
+        <p>{explanation}</p>
+      </div>
+      <div className="receipt-body">
+        <div className="receipt-ledger">
+          <Allocation r={r} />
+          <NextStep r={r} historical={!!latest} />
+          {r.principal && (
+            <section className="principal-sheet">
+              <h3>Beneficiary funds</h3>
+              <p>These transfers are separate from the provider fee.</p>
+              <Details
+                rows={[
+                  ["Funded", xlm(r.principal.funded) + " XLM"],
+                  ["Transferred", xlm(r.principal.paid) + " XLM"],
+                  ["Available at revision", xlm(r.principal.held) + " XLM"],
+                  ["Returned", xlm(r.principal.refunded) + " XLM"],
+                ]}
+              />
+            </section>
+          )}
+          {a.source === "observer" && (
+            <p className="muted">
+              Beneficiary funds move outside escrow on this path. Only the provider fee is escrowed.
+            </p>
+          )}
+        </div>
+        <div className="receipt-result">
+          {loadingHistory ? (
+            <p className="row" role="status">
+              <Spinner />
+              Collecting revision history…
+            </p>
+          ) : (
+            <Checks
+              key={String(completeness)}
+              receipt={r}
+              pin={pin}
+              prior={history}
+              complete={completeness}
+              localHead={head?.revision}
+              imported={imported}
+              onRefresh={refresh}
+            />
+          )}
+          {!completeness && !loadingHistory && (
+            <p className="warn">Earlier receipts are missing. The full fee history cannot be checked.</p>
+          )}
+          <div className="paper-tools">
+            <button
+              type="button"
+              className="inline-link"
+              disabled={!completeness}
+              onClick={() => saveFile(archive, "receipt-" + r.publicId)}
+            >
+              <Download size={17} />
+              Download JSON
+            </button>
+            <button type="button" className="inline-link" onClick={() => window.print()}>
+              <Printer size={17} />
+              Print or save PDF
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="disclosure">
+        <LockKeyhole size={19} />
+        <p>
+          {mission
+            ? "Flight coordinates, sample details and site identities are omitted."
+            : "The roster, invoice mapping and individual payment references are omitted."}
+          {local
+            ? " This is a local rehearsal."
+            : " Public transactions may reveal addresses, amounts and timing."}
+        </p>
+      </div>
+      <div className="receipt-body technical">
+        <section>
+          <h2>Evidence</h2>
+          <h3>{sourceName}</h3>
+          <p>{detail}</p>
+          {!r.evidence && <p>Deadline close. No new proof was required for this revision.</p>}
+          <Details
+            rows={[
+              ["Policy", (mission ? "Delivery corridor" : "Distinct payments") + " v" + r.version],
+              ["Proof system", "Groth16 · test setup"],
+              r.evidence ? ["Observed", mediumDate(r.evidence.observedAt)] : null,
+              r.evidence
+                ? [
+                    "Evidence root",
+                    <CopyValue key="root" value={r.evidence.root} label="evidence root" />,
+                  ]
+                : null,
+              ["Policy root", <CopyValue key="rule" value={a.policyRoot} label="policy root" />],
+              ["Verifier", <CopyValue key="verifier" value={a.verifier} label="verifier address" />],
+              ["Verification key hash", <CopyValue key="hash" value={r.keyHash} label="key hash" />],
+            ]}
+          />
+        </section>
+        <section>
+          <h2>Settlement</h2>
+          <Details
+            rows={[
+              ["Recorded", mediumDate(r.settledAt)],
+              ["Receipt", <CopyValue key="public" value={r.publicId} label="public ID" />],
+              ["Agreement", <CopyValue key="id" value={a.id} label="agreement ID" />],
+              ["Core contract", <CopyValue key="core" value={a.core} label="core contract" />],
+              ["Source", sourceName],
+              ["Action", r.action === "claim" ? "Claim" : "Close"],
+              r.confirmed ? ["Transaction", <Transaction hash={r.confirmed.hash} key="tx" />] : null,
+              r.confirmed
+                ? ["Ledger and event", r.confirmed.ledger + " · " + r.confirmed.eventIndex]
+                : null,
+              ["Work deadline", mediumDate(a.workEnd)],
+              ["Claim deadline", mediumDate(a.claimEnd)],
+              ["Deployment", <CopyValue key="epoch" value={a.epoch} label="epoch" />],
+            ]}
+          />
+        </section>
+      </div>
+      {r.revision > 1 && (
+        <section className="revision-log">
+          <h2>Revision history</h2>
+          {historyRows.map((item) => (
+            <div className="revision" key={item.publicId}>
+              {imported || item === r ? (
+                <strong>Revision {item.revision}</strong>
+              ) : (
+                <Link className="inline-link" href={"/r/" + item.publicId}>
+                  Revision {item.revision}
+                  <ArrowUpRight size={16} />
+                </Link>
+              )}
+              <span>{mediumDate(item.settledAt)}</span>
+              <strong>
+                {item.action === "close"
+                  ? xlm(item.fees.refunded) + " XLM returned"
+                  : xlm(item.delta) + " XLM released"}
+              </strong>
+            </div>
+          ))}
+          {!completeness && !imported && r.previous && (
+            <Link className="inline-link" href={"/r/" + r.previous}>
+              Previous revision
+            </Link>
+          )}
+        </section>
+      )}
+      <div className="paper-foot">
+        <Link href="/docs#verification" className="inline-link">
+          How to verify with the SDK
+          <ArrowUpRight size={16} />
+        </Link>
+        {pin && (
+          <button
+            className="inline-link"
+            type="button"
+            onClick={() => saveFile(pin, "deployment-" + pin.epoch)}
+          >
+            <FileJson size={17} />
+            Download release manifest
+          </button>
+        )}
+      </div>
+      {share && <Share r={r} close={() => setShare(false)} />}
+    </article>
+  );
+}
