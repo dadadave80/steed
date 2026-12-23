@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { isDeepStrictEqual } from "node:util";
-import type { Effect, EffectJournal, EffectState, Store } from "@steed/db";
+import { ServiceError, type Store } from "@steed/db";
 import { digest, type SavedState } from "@steed/engine";
 import type { TestnetRelease } from "@steed/provision";
 import { type Confirmation, type Receipt, XLM } from "@steed/schema";
@@ -11,9 +11,9 @@ import { accountKey } from "../../../packages/provision/src/health";
 import { verifyOperation } from "../../../packages/testnet/src/confirmation";
 import { check, windows } from "./case";
 import type { Unlanded } from "./claim";
+import { independentJournal } from "./close-journal";
 import { visits } from "./payments";
 
-type Entry = { effect: Effect; state: EffectState };
 type Accounts = Record<string, { balance: string; seq: string }>;
 type Independent = {
   runId: string;
@@ -23,69 +23,11 @@ type Independent = {
   confirmed: Confirmation;
   feeStroops: string;
   unlanded?: Unlanded;
+  expiredClose?: Unlanded;
 };
 
 export const externalRecord = (store: Store) => store.cas<Independent>("window.external.receipt");
 const fingerprint = (value: unknown) => digest(JSON.stringify(value));
-
-// Separate from the application's close operation. The directory lock serializes
-// command invocations. The encrypted slot commits its send marker before I/O.
-// No progress() hook: this payer must establish its own original transaction.
-function independentJournal(store: Store, id: string, source: string): EffectJournal {
-  const box = store.cas<Entry>("window.external.attempt");
-  return {
-    async reserve(effect) {
-      check(effect.source === source && effect.name === `core.${id}.close`, "Unexpected close intent");
-      return box.update("only", (saved) => {
-        if (saved) {
-          check(isDeepStrictEqual(saved.effect, effect), "Independent close changed");
-          return { op: "noop", result: saved.state };
-        }
-        const state: EffectState = { operationId: id, phase: "reserved" };
-        return { op: "set", value: { effect, state }, result: state };
-      });
-    },
-    async prepare(effect, attempt) {
-      return box.update("only", (saved) => {
-        check(
-          saved?.state.phase === "reserved" && isDeepStrictEqual(saved.effect, effect),
-          "Second signature blocked",
-        );
-        const state: EffectState = { operationId: id, phase: "prepared", attempt };
-        return { op: "set", value: { effect, state }, result: state };
-      });
-    },
-    async beginBroadcast(effect) {
-      return box.update("only", (saved) => {
-        check(
-          saved?.state.phase === "prepared" &&
-            isDeepStrictEqual(saved.effect, effect) &&
-            saved.state.attempt &&
-            saved.state.attempt.validUntil > store.now(),
-          "Second send blocked",
-        );
-        return {
-          op: "set",
-          value: { effect, state: { ...saved.state, phase: "broadcast" } },
-          result: true,
-        };
-      });
-    },
-    async settle(effect, phase, result) {
-      await box.update("only", (saved) => {
-        check(
-          saved?.state.phase === "broadcast" && isDeepStrictEqual(saved.effect, effect),
-          "Unknown close",
-        );
-        return {
-          op: "set",
-          value: { effect, state: { operationId: id, phase, result } },
-          result: undefined,
-        };
-      });
-    },
-  };
-}
 
 async function accounts(
   server: TestnetServer,
@@ -283,9 +225,10 @@ export async function closeSeparately(
   const baseline = store.cas<{ runId: string; claim: string; balances: Accounts }>(
     "window.external.accounts",
   );
+  const journal = independentJournal(store, id, payer.publicKey(), a.claimEnd);
   let original = await baseline.get("only");
   if (!original) {
-    check(open, "Case was already closed");
+    check(open && !(await journal.exists()), "Missing the original open case or account baseline");
     original = {
       runId,
       claim: anchor,
@@ -295,17 +238,45 @@ export async function closeSeparately(
   }
   check(original.runId === runId && original.claim === anchor, "Different original claim");
   const before = original.balances;
-  const result = await ledger.perform({
-    id,
-    history: [],
-    calls: [{ action: { method: "close", id } }],
-    context: {
-      runId,
-      operationId: id,
-      now: store.now(),
-      effects: independentJournal(store, id, payer.publicKey()),
-    },
+  const expiredClose = await journal.resume(async (decision) => {
+    check(
+      open && head.sequence >= decision.ledger && ledgerTimestamp(head.closeTime) >= decision.createdAt,
+      "Cannot confirm an open job after the close expired",
+    );
+    const job = await testnetRpc(server, deployment).readJob(id, head.sequence);
+    check(
+      !job.closed &&
+        job.revision === (expired ? 0 : 1) &&
+        job.count === 3 &&
+        job.mask === 7 &&
+        job.paid === 4n * XLM - feeRefund &&
+        job.claim_end === BigInt(a.claimEnd) &&
+        isDeepStrictEqual(before, await accounts(server, release, head.sequence)),
+      "Job, payer sequence or balances changed after close expiry",
+    );
   });
+  const result = await ledger
+    .perform({
+      id,
+      history: [],
+      calls: [{ action: { method: "close", id } }],
+      context: {
+        runId,
+        operationId: id,
+        now: store.now(),
+        effects: journal.effects,
+      },
+    })
+    .catch(async (error) => {
+      if (
+        error instanceof ServiceError &&
+        error.code === "PROCESSING_FAILED" &&
+        (await journal.eligible())
+      )
+        return null;
+      throw error;
+    });
+  if (!result) return null;
   const confirmed = result.effects[0]?.confirmed;
   check(
     confirmed &&
@@ -350,6 +321,7 @@ export async function closeSeparately(
     reportVisits: fingerprint(await visits(store).get("http")),
     confirmed,
     feeStroops: String(fee),
+    ...(expiredClose ? { expiredClose } : {}),
     ...(expired ? { unlanded: basis.unlanded } : {}),
   };
   await externalRecord(store).put("only", record);
@@ -402,6 +374,7 @@ export async function watchAdoption(
     return {
       payer: "mppPayer",
       unlandedClaim: record.unlanded,
+      expiredClose: record.expiredClose,
       confirmed: record.confirmed,
       feeStroops: record.feeStroops,
       unchangedProjectAccounts: true,

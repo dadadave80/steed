@@ -4,7 +4,7 @@ import { type ClaimInput, ServiceError, type Store } from "@steed/db";
 import { checkClaimReplay } from "@steed/engine";
 import { validBundle } from "@steed/prover";
 import { prove, verifyProof } from "@steed/prover/engine";
-import { type TestnetRelease, testnetServer } from "@steed/provision";
+import type { TestnetRelease } from "@steed/provision";
 import { archiveReceipt, checkArchive } from "@steed/sdk";
 import {
   CheckFailure,
@@ -13,6 +13,7 @@ import {
   openCase,
   type PaymentScenario,
   separateClose,
+  windowServer,
   windows,
 } from "./case";
 import { type ClaimReader, recoverClaim, type Unlanded } from "./claim";
@@ -250,7 +251,7 @@ export async function exercise(
         const closed = await closeSeparately(
           store,
           release,
-          testnetServer(),
+          windowServer(),
           runId,
           unlanded ? { state: s, unlanded } : await fetchReceipt(s.receipts[0]!.publicId),
         ).catch((error) => {

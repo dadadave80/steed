@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openStore, type Store } from "@steed/db";
+import { type EffectState, openStore, type Store } from "@steed/db";
 import { createEngine, releaseDir, type SavedState } from "@steed/engine";
 import { checkScope, runAgent } from "@steed/payment-agent";
 import { validBundle } from "@steed/prover";
@@ -20,6 +20,7 @@ import { balance } from "../../../packages/sdk/test/fixture";
 import { type Fixture, scenario } from "../../../packages/testnet/test/fixture";
 import { readOnlyAdoption, windows } from "./case";
 import { checkDecision, claimReader, recoverClaim, type Unlanded } from "./claim";
+import { independentJournal } from "./close-journal";
 import { closeSeparately, externalRecord, watchAdoption } from "./external";
 import { visits } from "./payments";
 
@@ -131,7 +132,7 @@ function externalTransport(f: Fixture, refund = 11n) {
     },
   };
   let close = "";
-  const controls = { hidden: true, wrongDebit: false, submissions: 0, signatures: 0 };
+  const controls = { hidden: true, wrongDebit: false, submissions: 0, signatures: 0, withhold: false };
   for (const key of Object.values(release.accounts)) {
     const sign = key.sign.bind(key);
     key.sign = (data) => {
@@ -164,6 +165,13 @@ function externalTransport(f: Fixture, refund = 11n) {
   };
   server.sendTransaction = async (tx) => {
     controls.submissions++;
+    if (controls.withhold)
+      return {
+        status: "PENDING",
+        hash: Buffer.from(tx.hash()).toString("hex"),
+        latestLedger: f.controls.ledger,
+        latestLedgerCloseTime: f.controls.now,
+      };
     const result = await sendTransaction(tx);
     close = result.hash;
     throw Error("Dropped the independent payer's response after commit");
@@ -384,9 +392,9 @@ async function diskCase(
   }
 }
 
-test(
-  "Expired, unlanded claim returns 14 XLM exactly once without publishing a claim",
-  () =>
+test.each([false, true])(
+  "Expired, unlanded claim returns 14 XLM exactly once without publishing a claim (first close expired=%s)",
+  (expireClose) =>
     scenario(async (f) => {
       await diskCase(f, async (store, reopen, inspect) => {
         const send = f.options.server.sendTransaction;
@@ -422,12 +430,32 @@ test(
             count: 3,
           },
         ]);
+        let expiredClose: Unlanded | undefined;
+        if (expireClose) {
+          controls.withhold = true;
+          await expect(close()).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+          store = await reopen();
+          const slot = await store.cas<{ state: EffectState }>("window.external.attempt").get("only");
+          const attempt = slot!.state.attempt!;
+          f.controls.now = attempt.validUntil + 1;
+          expiredClose = {
+            reason: "EXPIRED_UNUSED_SEQUENCE",
+            hash: attempt.reference,
+            ledger: f.controls.ledger,
+            createdAt: f.controls.now,
+          };
+          expect(await close()).toBeNull();
+          expect(controls.signatures).toBe(1);
+          store = await reopen();
+          controls.withhold = false;
+        }
         await expect(close()).rejects.toMatchObject({ code: "PENDING_CHAIN" });
         store = await reopen();
         expect(await recoverClaim(inspect, store, query, run, end, true)).toEqual(decision);
         controls.hidden = false;
         const result = await close();
         expect(result?.unlanded).toEqual(decision);
+        expect(result?.expiredClose).toEqual(expiredClose);
         expect(result?.confirmed.hash).not.toBe(decision.hash);
         store = await reopen();
         const verify = await watchAdoption(store, release, server, runId, result!);
@@ -457,6 +485,7 @@ test(
           principal: { paid: String(30n * XLM), refunded: String(10n * XLM) },
         });
         expect(JSON.stringify(archive)).not.toContain(decision.hash);
+        if (expiredClose) expect(JSON.stringify(archive)).not.toContain(expiredClose.hash);
         expect(
           await checkArchive(archive, {
             pin: release.deployment,
@@ -477,8 +506,8 @@ test(
             archive.receipt,
           ),
         ).rejects.toThrow("Adopted receipt");
-        expect(controls.signatures).toBe(1);
-        expect(controls.submissions).toBe(1);
+        expect(controls.signatures).toBe(expireClose ? 2 : 1);
+        expect(controls.submissions).toBe(expireClose ? 2 : 1);
       });
     }),
   30000,
@@ -523,6 +552,101 @@ test(
           count: 3,
           paid: 0n,
         });
+      });
+    }),
+  30000,
+);
+
+// The actual relay checks the original signed envelope, unused payer sequence,
+// available history and on-chain job against the in-memory SDK transport.
+test.each([false, true])(
+  "An expired close permits only one independently signed replacement (second expired=%s)",
+  (secondExpires) =>
+    scenario(async (f) => {
+      await diskCase(f, async (store, reopen) => {
+        const { read, runId, receipt } = await partial(f, store);
+        const { server, release, controls } = externalTransport(f);
+        const { claimEnd, id } = receipt.agreement;
+        f.controls.now = claimEnd;
+        controls.withhold = true;
+        const close = () => closeSeparately(store, release, server, runId, receipt);
+        const journal = () =>
+          independentJournal(store, id, release.accounts.mppPayer.publicKey(), claimEnd);
+        const row = async () =>
+          (await store
+            .cas<{
+              state: EffectState;
+              previous?: { decision: Unlanded; validUntil: number };
+            }>("window.external.attempt")
+            .get("only"))!;
+        const expire = async () => {
+          const { state, previous } = await row();
+          expect(state.phase).toBe("broadcast");
+          const attempt = state.attempt!;
+          f.controls.now = attempt.validUntil + 1;
+          const decision: Unlanded = {
+            reason: "EXPIRED_UNUSED_SEQUENCE",
+            hash: attempt.reference,
+            ledger: f.controls.ledger,
+            createdAt: f.controls.now,
+          };
+          if (previous) await expect(close()).rejects.toMatchObject({ code: "PROCESSING_FAILED" });
+          else expect(await close()).toBeNull();
+          expect((await row()).state).toEqual({
+            operationId: id,
+            phase: "rejected",
+            result: decision,
+          });
+          return { decision, validUntil: attempt.validUntil };
+        };
+        await expect(close()).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+        store = await reopen();
+        await expect(close()).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+        expect(controls.signatures).toBe(1);
+        const previous = await expire();
+        expect(await journal().eligible()).toBeTrue();
+        store = await reopen();
+        controls.wrongDebit = true;
+        await expect(close()).rejects.toThrow("balances changed");
+        expect(controls.submissions).toBe(1);
+        controls.wrongDebit = false;
+        controls.withhold = secondExpires;
+        controls.hidden = false;
+        if (secondExpires) {
+          await expect(close()).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+          const last = await expire();
+          expect(last.decision.hash).not.toBe(previous.decision.hash);
+          expect(await journal().eligible()).toBeFalse();
+          store = await reopen();
+          await expect(close()).rejects.toMatchObject({ code: "PROCESSING_FAILED" });
+          expect((await row()).state.result).toEqual(last.decision);
+          expect(await externalRecord(store).get("only")).toBeNull();
+        } else {
+          const result = await close();
+          expect(result?.expiredClose).toEqual(previous.decision);
+          expect(result?.confirmed.hash).not.toBe(previous.decision.hash);
+          expect((await row()).state.phase).toBe("confirmed");
+          store = await reopen();
+          expect(await close()).toEqual(result);
+          const verify = await watchAdoption(store, release, server, runId, result!);
+          const checkReadOnly = readOnlyAdoption(server);
+          const worker = createWorker({
+            store,
+            execute: createEngine(createTestnetLedger(f.options), { clock: f.options.clock }).execute,
+          });
+          expect(await worker.runOnce()).toBeTrue();
+          expect(await worker.runOnce()).toBeFalse();
+          checkReadOnly();
+          const s = await read(store);
+          const refund = await store.getReceipt<Receipt>(s.receipts[1]!.publicId);
+          const summary = await verify(s, receipt, refund);
+          expect(summary.expiredClose).toEqual(previous.decision);
+          expect(JSON.stringify(summary)).not.toMatch(/attempt|material|validUntil/i);
+          expect(JSON.stringify(refund)).not.toContain(previous.decision.hash);
+        }
+        expect((await row()).previous).toEqual(previous);
+        expect(controls.signatures).toBe(2);
+        expect(controls.submissions).toBe(2);
       });
     }),
   30000,
