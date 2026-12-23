@@ -1,13 +1,28 @@
-# Short payment deadlines on Stellar Testnet
+# Short deadlines on Stellar Testnet
 
-This integration check uses the same settlement contract as the app. Only the local synthetic guest harness sets a shorter payment window. It allows 120 seconds for work and 60 more seconds for filing. The app keeps its standard 600 and 300 seconds. The check uses actual Testnet time and valueless native XLM.
+This integration check uses the same settlement contract as the app. Only the local synthetic guest harness sets shorter windows. Flights allow 50 seconds for work and 90 more for filing. Payments allow 120 and 60 seconds. The app keeps its standard 600 and 300 seconds. The check uses actual Testnet time and valueless native XLM.
 
 | Case      | Principal delivered | Fees earned | Principal returned | Fees returned |
 | --------- | ------------------: | ----------: | -----------------: | ------------: |
+| `missing-dock` | — | 0 | — | 100 |
+| `late-dock` | — | 75 | — | 25 |
 | `partial` |                  30 |           3 |                 10 |             1 |
 | `unfiled` |                  40 |           3 |                  0 |             1 |
 
-Both cases require a provisioned, disposable [Testnet release](../../../README.md#try-fresh-testnet-settlement). Each reserves 44 Testnet XLM, pays one 0.01 XLM report and incurs network fees. They use an isolated local database per case. Run one at a time with the same private directory and the same sponsor configuration. Leave competing jobs on the same project identities idle. To use an [admission policy](../../../packages/provision/README.md), set the reviewed `STEED_FUNDING_GATEWAY` before starting.
+All cases require a provisioned, disposable [Testnet release](../../../README.md#try-fresh-testnet-settlement). A flight reserves 100 Testnet XLM. A payment case reserves 44 and pays for a 0.01 XLM report. Each case incurs network fees. They use an isolated local database per case. Run one at a time with the same private directory and the same sponsor configuration. Leave competing jobs on the same project identities idle. To use an [admission policy](../../../packages/provision/README.md), set the reviewed `STEED_FUNDING_GATEWAY` before starting.
+
+## File a delayed handoff or leave it missing
+
+```sh
+bun --no-env-file scripts/quality/window/index.ts missing-dock --confirm-testnet-writes
+bun --no-env-file scripts/quality/window/index.ts late-dock --confirm-testnet-writes
+```
+
+Both flights use the same simulated deviation and distinct agreements. In the first case the dock record never arrives. Without an accepted handoff the operator earns nothing. Two simultaneous worker calls try to close the job. Only one can lease it and the sponsor recovers all 100 XLM.
+
+In the second case the synthetic dock records a handoff 18 seconds after opening. The sponsor revokes future authority and the harness withholds filing until the work window has closed. A record carrying the earlier observation is still admissible. The harness proves delivery, sends the same claim twice to the local queue and attempts a competing claim with another key. The duplicate resolves to the same operation. The competing request is refused while that operation is pending. The operator earns the delivery fee. At the deadline two workers race to return only the unearned route bonus.
+
+The CLI reports unsigned RPC simulations separately from confirmed transactions. It checks the precise failure of an incomplete record, a new observation at revocation, a signature from the wrong dock, a clean route submitted to replace the first record, a proof from a different flight, and a repeated close. A timeout or an unrelated RPC error cannot count as a rejection. The comparison proof is the separately saved clean Testnet example. All accepted operations use the regular ledger and proof checks.
 
 ## Recover an interrupted submission
 
@@ -32,7 +47,7 @@ With `STEED_APPLE_PLANNER=1` and the local Apple planner built, each agent phase
 
 ## Inspect evidence
 
-Each case writes `payment-window-CASE.json` and `payment-window-CASE-summary.json` in the private Testnet directory. Use the first file as the receipt archive. The second records public transaction hashes and local observations, including status codes, presence of challenge and authorization headers, dropped results and replay simulation. It omits header values, signers’ secrets, roster and invoice details. HTTP instrumentation is local evidence. Only transactions and their effects can be rechecked on Stellar.
+Each case writes `flight-window-CASE.json` and `flight-window-CASE-summary.json` for flights, or `payment-window-CASE.json` and `payment-window-CASE-summary.json` for payments in the private Testnet directory. Use the first file as the receipt archive. The second records public transaction hashes and local observations, including unsigned control results for flights or HTTP status codes, presence of challenge and authorization headers, dropped responses and replay simulation for payments. It omits header values, signers’ secrets, roster and invoice details. HTTP instrumentation is local evidence. Only transactions and their effects can be rechecked on Stellar.
 
 ```sh
 bun --no-env-file scripts/quality/trace.ts --pin "$STEED_TESTNET_DIR/deployment.json" \

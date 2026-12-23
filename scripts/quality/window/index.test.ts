@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { expect, test } from "bun:test";
+import { flightWindows, windows } from "./case";
 import { options } from "./index";
-import { expected, windows } from "./run";
+import { expected } from "./run";
 
-test("The short-window CLI accepts only two fixed, explicitly authorized scenarios", () => {
+test("The short-window CLI accepts only fixed, explicitly authorized scenarios", () => {
   const confirm = "--confirm-testnet-writes",
     stop = "--stop-after-submit";
   for (const args of [
@@ -14,10 +15,17 @@ test("The short-window CLI accepts only two fixed, explicitly authorized scenari
     ["partial", stop, confirm, stop],
     ["partial", confirm, "--rpc"],
     ["live", confirm],
+    ["late-dock"],
+    ["missing-dock", confirm, stop],
+    ["late-dock", confirm, "--work", "1"],
+    ["unfiled", confirm, stop],
     ["unfiled", "--amount", "5", confirm],
     ["unfiled", confirm, "--network", "mainnet"],
   ])
     expect(() => options(args)).toThrow();
+  for (const scenario of ["late-dock", "missing-dock"] as const)
+    expect(options([scenario, confirm])).toEqual({ scenario, stopAfterSubmit: false });
+  expect(flightWindows).toEqual({ work: 50, filing: 90 });
   expect(options(["partial", confirm, stop])).toEqual({ scenario: "partial", stopAfterSubmit: true });
   expect(options(["unfiled", confirm])).toEqual({ scenario: "unfiled", stopAfterSubmit: false });
 });

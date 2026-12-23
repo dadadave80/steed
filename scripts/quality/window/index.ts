@@ -6,22 +6,33 @@ import { derive } from "@steed/engine";
 import { defaultDirectory, loadTestnet, ProvisionError } from "@steed/provision";
 import { fundingGateway } from "../../../apps/runtime/src/config";
 import { withDirectory, writePrivateFile } from "../../../packages/provision/src/files";
-import { CheckFailure, exercise, type Scenario } from "./run";
+import { CheckFailure, type Scenario } from "./case";
+import { flightCase } from "./flight";
+import { exercise } from "./run";
 
-const usage = `Steed · short-window payment checks · separate local Testnet journal
+const usage = `Steed · short-window agreement checks · separate local Testnet journal
 bun --no-env-file scripts/quality/window/index.ts partial --confirm-testnet-writes [--stop-after-submit]
 bun --no-env-file scripts/quality/window/index.ts unfiled --confirm-testnet-writes
 
-Synthetic actors only. Each case funds one 44 Testnet XLM agreement, a 0.01 XLM report and network fees.
+bun --no-env-file scripts/quality/window/index.ts late-dock --confirm-testnet-writes
+bun --no-env-file scripts/quality/window/index.ts missing-dock --confirm-testnet-writes
+
+Synthetic actors only. Each flight reserves 100 Testnet XLM for 50 seconds of work and 90 of filing.
+Late-dock files a timely record after revocation. Missing-dock leaves the job without a handoff.
+Each payment case funds one 44 Testnet XLM agreement, a 0.01 XLM report and network fees.
 Partial sends three stipends and drops one successful x402 response. Unfiled sends four and omits the final proof.
-Work lasts 120 seconds. Filing lasts 60 seconds. Resume an interrupted case in the original directory.
+Payment work lasts 120 seconds. Filing lasts 60 seconds. Resume an interrupted case in the original directory.
 Stop-after-submit intentionally exits 75 after sending funding. Run the same case again without that flag.
 No custom destination, credential input, claim amount, clock, host or short-window option in the public API.`;
 
 export function options(args: string[]) {
   const [scenario, ...rest] = args;
   if (
-    (scenario !== "partial" && scenario !== "unfiled") ||
+    (scenario !== "partial" &&
+      scenario !== "unfiled" &&
+      scenario !== "late-dock" &&
+      scenario !== "missing-dock") ||
+    (scenario !== "partial" && rest.includes("--stop-after-submit")) ||
     rest.filter((v) => v === "--confirm-testnet-writes").length !== 1 ||
     rest.filter((v) => v === "--stop-after-submit").length > 1 ||
     rest.some((v) => v !== "--stop-after-submit" && v !== "--confirm-testnet-writes")
@@ -43,7 +54,8 @@ async function run(args: string[]) {
   const gateway = fundingGateway(process.env.STEED_FUNDING_GATEWAY);
   const release = loadTestnet({ directory, pin: process.env.STEED_TESTNET_PIN });
   const epoch = release.deployment.epoch;
-  const name = "payment-window-" + flags.scenario;
+  const flight = flags.scenario === "late-dock" || flags.scenario === "missing-dock";
+  const name = (flight ? "flight-window-" : "payment-window-") + flags.scenario;
   await withDirectory(directory, async (_, dir) => {
     const sqlitePath = join(dir, name + ".sqlite");
     const fd = openSync(
@@ -67,7 +79,7 @@ async function run(args: string[]) {
       encryptionKey: Buffer.from(derive(release.authorities.secret, "window", name, epoch), "hex"),
     });
     try {
-      const result = await exercise(store, release, {
+      const result = await (flight ? flightCase : exercise)(store, release, {
         ...flags,
         gateway,
         apple: process.env.STEED_APPLE_PLANNER === "1",
