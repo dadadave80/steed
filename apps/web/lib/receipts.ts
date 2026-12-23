@@ -199,7 +199,7 @@ export function describe(r: Receipt) {
     source === "simulator"
       ? "The simulator and receiving dock sign the same flight record. The proof checks that input against the agreed corridor. It cannot establish that a real aircraft flew."
       : source === "contract"
-        ? "The payment contract commits to a transfer in the same transaction that moves the funds. The proof checks distinct matches against a private roster."
+        ? "The payment contract records a transfer as it moves the funds. The proof counts distinct matches against the four agreed tickets. It does not examine invoice rows."
         : "A designated observer signs its reading of standard Stellar payments. The proof relies on that observer to report the ledger accurately.";
   const explanation = closed
     ? "The claim window closed. The sponsor recovered the unused reserve."

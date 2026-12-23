@@ -459,11 +459,13 @@ export function Statement({
         <LockKeyhole size={19} />
         <p>
           {mission
-            ? "Flight coordinates, sample details and site identities are omitted."
-            : "The roster, invoice mapping and individual payment references are omitted."}
+            ? "The receipt omits flight coordinates, sample details and site identities."
+            : "The receipt omits the roster, invoice mapping and individual payment references."}
           {local
             ? " This is a local rehearsal."
-            : " Public transactions may reveal addresses, amounts and timing."}
+            : mission
+              ? " Stellar shows addresses, amounts and timing."
+              : " Stellar shows addresses, amounts and timing. Paid tickets can be linked to their recipients."}
         </p>
       </div>
       <div className="receipt-body technical">

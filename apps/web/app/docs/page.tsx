@@ -99,6 +99,17 @@ export default function Guide() {
           </section>
           <section id="local">
             <h2>Run locally</h2>
+            {archiveOnly && (
+              <p>
+                To run this read-only site,{" "}
+                <a href="/licenses/steed-source.tar.gz" download>
+                  download the archive source
+                </a>{" "}
+                and follow its README. It includes the saved examples and browser verifier. The full
+                rehearsal, CLI, SDK and observer commands below require the complete Steed repository.
+              </p>
+            )}
+            <h3>Full project checkout</h3>
             <p>
               Use Bun 1.5.0, Rust 1.100.0 with the <code>wasm32v1-none</code> target and Stellar CLI
               30.1.0. Run these commands from the checkout root. The workspace pins Stellar JS SDK 17.5.0
@@ -116,14 +127,14 @@ export default function Guide() {
             <h3>Try both policies</h3>
             <ol>
               <li>
-                <Link href="/missions">Missions</Link> · Choose the off-route branch. Review the terms
-                and dispatch the flight. Inspect sample 11, prove the result and open the receipt.
-                Compare with a new run inside the corridor.
+                {archiveOnly ? <strong>Missions</strong> : <Link href="/missions">Missions</Link>} ·
+                Choose the off-route branch. Review the terms and dispatch the flight. Inspect sample 11,
+                prove the result and open the receipt. Compare with a new run inside the corridor.
               </li>
               <li>
-                <Link href="/payments">Payments</Link> · Review the mandate, run the agent and select row
-                04. Prove the three distinct transfers. Approve the missing payment and file a second
-                proof. Confirm the new fee is 1 XLM.
+                {archiveOnly ? <strong>Payments</strong> : <Link href="/payments">Payments</Link>} ·
+                Review the mandate, run the agent and select row 04. Prove the three distinct transfers.
+                Approve the missing payment and file a second proof. Confirm the new fee is 1 XLM.
               </li>
             </ol>
             <p className="fine">
@@ -151,7 +162,8 @@ export default function Guide() {
                 <dd>
                   The simulator and dock sign one flight commitment. Delivery earns 75 XLM. The remaining
                   25 requires every one of 16 samples to fall within 50 m of its target. At sample 11 the
-                  off-route flight is 75 m away.
+                  off-route flight is 75 m away. The proof reports whether every sample passed. It does
+                  not identify a particular point or cover the path between samples.
                 </dd>
               </div>
               <div>
@@ -164,9 +176,8 @@ export default function Guide() {
               <div>
                 <dt>Receipt</dt>
                 <dd>
-                  The contract calculates the newly earned amount, moves the funds and records the
-                  revision. Each public receipt links to its predecessor, so a second claim cannot earn
-                  an earlier payment again.
+                  The contract rejects a stale revision and pays only the increase in earned fees. Each
+                  receipt links to the previous one so anyone can check the amounts.
                 </dd>
               </div>
               <div>
@@ -196,9 +207,10 @@ export default function Guide() {
             <h3>Contract record</h3>
             <p>
               In the app, <code>pay_once</code> moves each stipend and records a commitment in one
-              transaction. A proof checks distinct matches against the private roster. A separate
-              reconciliation report costs up to 0.01 XLM on Testnet through x402 or MPP. A repair reuses
-              the original purchase. A charge alone earns no fee.
+              transaction. The proof counts distinct matches between the confirmed records and the four
+              tickets in the agreement. Invoice rows illustrate the billing error and never enter the
+              proof. A separate reconciliation report costs up to 0.01 XLM on Testnet through x402 or
+              MPP. A repair reuses the original purchase. A charge alone earns no fee.
             </p>
             <h3>Observer record</h3>
             <p>
@@ -207,7 +219,7 @@ export default function Guide() {
               source is fixed when the agreement is funded.
             </p>
             <details>
-              <summary>Run the observer example on Testnet</summary>
+              <summary>Full checkout · run the observer example on Testnet</summary>
               <p>
                 These commands make public transactions. Provision a separate disposable release first,
                 as described in <code>examples/observer-run/README.md</code>. Set{" "}
@@ -237,7 +249,7 @@ export default function Guide() {
               its digest with the deployment you trust. A receipt cannot choose its own verification
               keys.
             </p>
-            <Snippet label="Check the saved payment example">{verify}</Snippet>
+            <Snippet label="Full checkout · verify the saved payment">{verify}</Snippet>
             <p>
               This checks the proof, agreement and fee history locally. To request a ledger check, add
               the RPC argument to the same command.
@@ -252,6 +264,11 @@ export default function Guide() {
             </p>
             <p>
               For a visual check, <Link href="/verify">open a JSON archive</Link> or paste its contents.
+              Check that the trusted release matches the one that issued the receipt. A local rehearsal
+              and a saved Testnet example use different deployments. You can check each saved example
+              directly on its own page.
+            </p>
+            <p>
               A saved proof does not establish finality. If the RPC is unavailable or its history has
               expired, ledger status stays unconfirmed. If the release or amounts conflict, stop and
               obtain an independent copy.
@@ -260,9 +277,9 @@ export default function Guide() {
           <section id="sdk">
             <h2>Use the SDK</h2>
             <p>
-              Set <code>origin</code> to a running service, <code>publicId</code> to the identifier in a
-              public receipt link and <code>pin</code> to the trusted deployment. This read-only example
-              needs no private session.
+              In the full checkout, set <code>origin</code> to a running live or rehearsal API,{" "}
+              <code>publicId</code> to the identifier in a public receipt link and <code>pin</code> to
+              the trusted deployment. This read-only example needs no private session.
             </p>
             <Snippet label="TypeScript · public reader">{check}</Snippet>
             <p>
@@ -293,9 +310,11 @@ export default function Guide() {
               flew.
             </p>
             <p>
-              The public archive omits the raw route, private roster and invoice mapping. Stellar
-              transactions expose addresses, amounts, timing, commitments and submitted signatures. Use
-              synthetic data only.
+              Downloaded receipt JSON omits raw coordinates, the roster and invoice rows. The public
+              examples illustrate the route and billing error with synthetic data. Stellar exposes
+              addresses, amounts, times and signatures. Contract calls reveal the paid ticket’s index,
+              recipient and salt. The observer example puts a ticket digest in the payment memo. Payments
+              can be linked to tickets on the public ledger. Use synthetic data only.
             </p>
             <dl className="guide-defs releases">
               {[

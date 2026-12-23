@@ -17,7 +17,7 @@ bun install --frozen-lockfile
 bun run verify check --pin apps/web/lib/samples/deployment.json --file apps/web/lib/samples/payments.json
 ```
 
-The payment archive contains the original claim and its correction. The verifier reports 40,000,000 stroops paid in total and a 10,000,000-stroop increase, equivalent to 4 XLM and 1 XLM. For a second opinion, query Stellar with the read-only trace tool. It checks the ledger record and tries altered copies locally.
+The payment archive contains the original claim and its correction. The verifier reports 40,000,000 stroops paid in total and a 10,000,000-stroop increase, equivalent to 4 XLM and 1 XLM. For a second opinion, query Stellar with the read-only trace tool. It checks the ledger and tests altered copies locally. With `--network`, it also sends the public proof with both the original and modified inputs to Stellar RPC for unsigned verifier simulations. These checks submit no transactions and charge no fees.
 
 ```sh
 bun scripts/quality/trace.ts --pin apps/web/lib/samples/deployment.json --receipt apps/web/lib/samples/delivery.json --network
@@ -81,18 +81,18 @@ The [settlement contract](contracts/settlement) holds the reserve and pays only 
 
 The browser uses a [worker](packages/prover-worker) and [Groth16 circuits](circuits/README.md) to prove a policy result. The [Soroban verifier](contracts/verifier) checks the claim with its public inputs. The [receipt SDK](packages/sdk/README.md) lets a reviewer check the evidence without operating the app. The [receipt example](examples/verify-receipt/README.md) explains offline and network checks.
 
-**Trust boundaries.** A proof checks the supplied evidence. A simulated dock signature only attests to the simulation. The observer introduces a trusted signer. Private views contain operational data such as the sampled route, roster and invoice mapping. The service processes that data. Public receipts omit those records. Stellar still exposes addresses, amounts, timing, commitments and submitted signatures. The proof setup had a single local contributor and is for testing only. This code has no production security audit.
+**Trust boundaries.** A proof checks the supplied evidence. A simulated dock signature only attests to the simulation. The observer introduces a trusted signer. Private views contain operational data such as the sampled route, roster and invoice mapping. The service processes that data. Receipt JSON omits those records. Public examples illustrate the route and invoice error with synthetic data. The proof checks 16 samples or counts matched tickets. It does not certify a continuous flight path or verify invoice rows. Stellar exposes addresses, amounts, timing, commitments and signatures. A `pay_once` call discloses the paid ticket index, recipient and salt. The observer example puts a ticket digest in a public memo. Paid tickets can be linked to recipients. The proof setup had a single local contributor and is for testing only. This code has no production security audit.
 
 ## Reproduce the checks
 
-| Command                                                           | Scope                                                                        |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `bun run typecheck` · `bun run lint` · `bun test`                 | TypeScript, Biome and workspace tests                                        |
-| `bun run contracts:test`                                          | Rust unit tests and compiled Wasm against proof vectors                      |
-| `bun run test:host` · `bun run test:journeys`                     | Local host, concurrent sessions, recovery, privacy and accounting            |
-| `bun --no-env-file scripts/quality/demo.ts`                       | Production build and both guest paths in a fresh checkout after `test:host`  |
-| `bun run test:postgres`                                           | Disposable PostgreSQL integration checks with local PostgreSQL 18 tools      |
-| `bun packages/prover-worker/scripts/browser.ts --bench --vectors` | Local browser proof checks and five fresh and cached measurements per policy |
+| Command                                                           | Scope                                                                                                                         |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `bun run typecheck` · `bun run lint` · `bun test`                 | TypeScript, Biome and workspace tests                                                                                         |
+| `bun run contracts:test`                                          | Rust unit tests and compiled Wasm against proof vectors                                                                       |
+| `bun run test:host` · `bun run test:journeys`                     | Local host, concurrent sessions, recovery, privacy and accounting                                                             |
+| `bun --no-env-file scripts/quality/demo.ts`                       | Production build and both guest paths in a fresh checkout after `test:host`                                                   |
+| `bun run test:postgres`                                           | Disposable PostgreSQL integration checks with local PostgreSQL 18 tools                                                       |
+| `bun packages/prover-worker/scripts/browser.ts --bench --vectors` | Run `bun run proofs:build` first. Open the [browser benchmark](circuits/README.md#run-the-frozen-release) at the printed URL. |
 
 See the [hosting guide](infra/README.md) for the separate read-only web build, PostgreSQL service configuration and worker delivery. The [Bay scene notes](packages/bay-scene/README.md) describe the terrain and simulated sites. Run `bun examples/telemetry-run/index.ts` for a [synthetic MAVLink log](examples/telemetry-run/README.md) that exercises both outcomes and rejects a missing reading. The simulation provides no flight clearance or navigation advice.
 
