@@ -76,6 +76,7 @@ async function main() {
             console.info("Testnet simulation", method, fee?.toString() ?? "unavailable", "stroops")
         : undefined,
     );
+    if (!worker) throw Error("Loopback requires a combined worker");
     const stop = new AbortController();
     for (const event of ["SIGINT", "SIGTERM"] as const) process.once(event, () => stop.abort());
     if (writing) await health();

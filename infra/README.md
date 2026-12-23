@@ -1,14 +1,19 @@
 # Running Steed on Vercel Services
 
-Use the repository root as the Vercel project directory. All three HTTP services build from this directory. The shared [service configuration](../vercel.json) selects three targets in [one Dockerfile](Dockerfile).
+Use the repository root as the Vercel project directory. The shared [service configuration](../vercel.json) selects four targets in [one Dockerfile](Dockerfile).
 
 | Service | Public traffic                                          | Process                                              |
 | ------- | ------------------------------------------------------- | ---------------------------------------------------- |
 | web     | All paths after the API rules                           | Standalone Next.js under Bun                         |
-| api     | `/api/v1` and `/api/v1/*`, including payment challenges | Hono under Bun                                       |
+| api     | `/api/v1` and `/api/v1/*`                                | Hono under Bun                                       |
 | worker  | None                                                    | Signed, bounded `POST /jobs` deliveries from the API |
+| paid    | None                                                    | Signed x402 and MPP report requests from the worker |
 
-The API receives the private worker base URL in `STEED_WORKER_URL` through a [service binding](https://vercel.com/docs/services/bindings). Leave this variable unset in project settings. Each delivery still requires its signature. The worker polls its PostgreSQL outbox while active. Instances can scale to zero, so polling cannot guarantee an exact automatic close time. A later authenticated request can resume due work for its own run.
+[Service bindings](https://vercel.com/docs/services/bindings) supply `STEED_WORKER_URL` to the API and `STEED_PAID_URL` to the worker. Leave both unset in project settings. Each service requires its binding at startup. The worker sends report requests only through the paid binding. It never follows redirects or retries against the public site.
+
+The worker and paid service authenticate the same HTTPS report URL under `STEED_ORIGIN` even when the internal transport uses another host. Keep the public origin, release, database and keys identical across services. Deploy the new worker and paid service together. Their request signatures cover the canonical URL. Existing report authorizations and receipts keep the original resource identity.
+
+The worker polls its PostgreSQL outbox while active. Instances can scale to zero, so polling cannot guarantee an exact automatic close time. A later authenticated request can resume due work for its own run.
 
 ## Build and check locally
 
@@ -21,6 +26,7 @@ bun run --bun tsc -p infra/tsconfig.json --noEmit
 docker build --platform linux/amd64 -f infra/Dockerfile --target web -t steed-web .
 docker build --platform linux/amd64 -f infra/Dockerfile --target api -t steed-api .
 docker build --platform linux/amd64 -f infra/Dockerfile --target worker -t steed-worker .
+docker build --platform linux/amd64 -f infra/Dockerfile --target paid -t steed-paid .
 docker run --rm -p 127.0.0.1:8080:8080 steed-web
 ```
 
@@ -38,7 +44,7 @@ Omit `--offline` to allow dependency installation on a new machine. The command 
 
 The check runs standalone Next.js on a loopback port, confirms the public deployment is rendered, reassembles the split payment proving key and verifies image and model downloads. It follows the guide links to all three saved Testnet examples and their earlier revisions, confirms each public receipt ID and compares the license notices served by Next.js and included in the runtime to the originals. It checks browser assets for server configuration references and enforces a 4 MiB budget per static file to stay under the [buffered response limit](https://vercel.com/docs/errors/function_response_payload_too_large).
 
-The API and worker share one runtime image. The check imports the Testnet entry point outside the build tree, creates synthetic Testnet settings and exercises both services using in-memory SQLite with outbound HTTP blocked. It verifies the read-only guard, public release and private worker routes. It does not exercise PostgreSQL, Linux binaries, Docker's ignore parser, Vercel ingress or the live Stellar ledger. Native contract builds belong to provisioning. The runtime loads the public proof manifest and both verifier keys.
+The API, worker and paid service share one runtime image. The check imports the Testnet entry point outside the build tree, creates synthetic Testnet settings and exercises these roles using in-memory SQLite with outbound HTTP blocked. It verifies the read-only guard, public release and private worker and report routes. Run `bun test apps/runtime/test/paid-recovery.test.ts` to exercise both payment rails across separate Hono instances with mocked ledger access and lost responses. These checks exclude PostgreSQL, Linux binaries, Docker's ignore parser, Vercel ingress and the live Stellar ledger. Native contract builds belong to provisioning. The runtime loads the public proof manifest and both verifier keys.
 
 ## Package the saved Testnet examples separately
 
@@ -72,7 +78,7 @@ In archive mode, `/docs` links to the [source build instructions](archive/README
 
 During staging, Bun reads only the sorted packet index and creates a reproducible tarball at `apps/web/steed-source.tar.gz`. The tarball contains the reduced frozen lockfile, the exact site inputs and the included license files. It excludes generated artifacts, itself and installed dependencies. The server streams this prebuilt download directly. This avoids buffering the archive inside the function and keeps ordinary public files within the existing file-size budget. To serve the source separately, copy that same tarball to the desired static download location.
 
-For an authorized preview, upload **only the contents of the exported web directory** to a separate Vercel Services project without secrets, service bindings, integrations or custom build commands. Keep the build inputs private. The generated `vercel.json` routes every request to `Dockerfile#web`. The Linux build and launcher both pin archive mode. The server defaults to port 80 and honors `PORT=8080` when configured. Check for the **Testnet archive** label at `/examples`, open a receipt and verify it. Confirm `/api/v1/health` and `/jobs` return 404. The repository's root configuration still targets all three services.
+For an authorized preview, upload **only the contents of the exported web directory** to a separate Vercel Services project without secrets, service bindings, integrations or custom build commands. Keep the build inputs private. The generated `vercel.json` routes every request to `Dockerfile#web`. The Linux build and launcher both pin archive mode. The server defaults to port 80 and honors `PORT=8080` when configured. Check for the **Testnet archive** label at `/examples`, open a receipt and verify it. Confirm `/api/v1/health` and `/jobs` return 404. The repository's root configuration still targets all four services.
 
 ## Configure an authorized release
 
@@ -95,7 +101,7 @@ Select one stable HTTPS origin. Use a separate database, keys and passkey origin
 
 For a gateway rollout, drain existing starts and update every worker before enabling a pinned API. Each new start records its server-selected route inside the existing encrypted operation. A worker with a different pin can reconcile a submitted transaction by its original hash. It cannot sign a fresh start for that route. Keep both governance keys outside all hosted services. Updating the gateway policy also requires deliberately updating the sponsor pin. Unset means direct funding, so keep a previously required gateway configured during a pause.
 
-The Dockerfile sets `STEED_HOSTED` and the API and worker roles. Do not override `STEED_SERVICE` at project level. Vercel Services share project environment variables. The web launcher passes only public release data and runtime settings into Next.js. A shared project still places the containers within one trust boundary.
+The Dockerfile sets `STEED_HOSTED` and the API, worker and paid roles. Do not override `STEED_SERVICE` at project level. Vercel Services share project environment variables. The web launcher passes only public release data and runtime settings into Next.js. A shared project still places the containers within one trust boundary.
 
 Read `bun packages/provision/src/cli.ts --help` for release configuration and reset handling. Confirm the public pin, API health at `/api/v1/health`, rejection of a public `POST /jobs` and the correct passkey origin before permitting test activity. A failed or stale deployment pin requires investigation before enabling new funding.
 

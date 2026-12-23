@@ -11,6 +11,7 @@ import { Hono } from "hono";
 import type { RuntimeConfig } from "./config";
 import { healthGuard, selectPlanner, sendDelivery, serializedSponsor } from "./guard";
 import { assemble } from "./index";
+import { privateReports, reportTransport } from "./reports";
 
 export function testnetRuntime(
   config: Omit<RuntimeConfig, "postgresUrl">,
@@ -22,7 +23,8 @@ export function testnetRuntime(
   const { deployment, accounts, authorities, keys } = release;
   if (store.network !== "testnet" || store.epoch !== deployment.epoch)
     throw Error("Testnet profile and database do not match");
-  if (!accountSql && config.role !== "worker") throw Error("The API needs a durable account store");
+  if (!accountSql && (config.role === "api" || config.role === "combined"))
+    throw Error("The API needs a durable account store");
   const ledger = createTestnetLedger({
     deployment,
     authorities,
@@ -39,7 +41,6 @@ export function testnetRuntime(
     await testnetHealth(release);
     await ledger.verifyDeployment();
   }, store.now);
-  const planner = selectPlanner(store, config);
   // On loopback both routes execute in the same process. Use an HTTPS resource identity for the
   // signed HTTP challenge, without sending a credential over a cleartext connection.
   const reportOrigin = config.origin.startsWith("http://localhost")
@@ -54,13 +55,17 @@ export function testnetRuntime(
       .digest(),
     origin: reportOrigin,
     mppFeePayer: accounts.mppPayer,
-    ...(config.hosted && config.role === "worker"
-      ? {
-          transport: (request: Request) =>
-            fetch(request, { signal: AbortSignal.timeout(55_000), redirect: "error" }),
-        }
-      : {}),
+    transport: config.role === "worker" ? reportTransport(reportOrigin, config.paidUrl) : undefined,
+    beforeReport: config.role === "paid" ? health : undefined,
   });
+  if (config.role === "paid") {
+    const app = guardedServer(config, health, true).route(
+      "/",
+      privateReports(reportOrigin, paid.router),
+    );
+    return { app, health, worker: undefined, reconcileCharge: paid.reconcileCharge };
+  }
+  const planner = selectPlanner(store, config);
   const submit =
     accountSql && config.writing
       ? createTestnetSponsor({ feePayer: accounts.passkeyPayer, maxFeeStroops: 1_000_000 })
@@ -75,6 +80,7 @@ export function testnetRuntime(
     ? createAuthRouter({ origin: config.origin, db: accountSql, epoch: deployment.epoch, sponsor })
     : undefined;
   const queue = config.workerUrl ? sendDelivery(config.workerUrl, store, config.deliveryKey) : undefined;
+  const direct = config.role === "combined" && reportOrigin === config.origin;
   const { app, worker } = assemble({
     store,
     ledger,
@@ -91,9 +97,9 @@ export function testnetRuntime(
       reportExpiry: paid.reportExpiry,
       run: (input) => runAgent({ ...input, planner }),
     },
-    paid: paid.router,
+    paid: direct ? paid.router : undefined,
   });
-  const server = guardedServer(config, health, reportOrigin === config.origin);
+  const server = guardedServer(config, health, direct);
   if (config.role === "worker")
     server.route("/", createDeliveryApp({ store, worker, secret: config.deliveryKey }));
   else server.route("/", app);
@@ -118,10 +124,10 @@ export function guardedServer(
       return c.json({ error: new ServiceError("SPONSOR_PAUSED").asFailure() }, 503);
     if (paidRoute && !allowsPaid)
       return c.json({ error: new ServiceError("NOT_FOUND").asFailure() }, 404);
-    // The worker checks deployment after verifying delivery and leasing actual work.
+    // Private roles check deployment after verifying the delivery or paid request.
     // Starting or resuming a session, replaying an intent and logging out are local.
     if (
-      config.role !== "worker" &&
+      (config.role === "api" || config.role === "combined") &&
       (paidRoute || path === "/api/v1/health" || path === "/api/v1/network")
     )
       await health();

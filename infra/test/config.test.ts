@@ -10,7 +10,7 @@ const read = (path: string) => readFileSync(resolve(root, path), "utf8");
 const config = JSON.parse(read("vercel.json"));
 const dockerfile = read("infra/Dockerfile");
 
-test("service routes preserve the API path and never select the worker", () => {
+test("only the API can reach the worker, and only the worker binds to the paid service", () => {
   const route = (path: string) =>
     config.rewrites.find((r: { source: string }) => new RegExp(`^${r.source}$`).test(path))?.destination;
   for (const p of ["/api/v1", "/api/v1/", "/api/v1/health", "/api/v1/auth/login", "/api/v1/paid/report"])
@@ -25,23 +25,26 @@ test("service routes preserve the API path and never select the worker", () => {
     "/r/receipt",
   ])
     expect(route(p)).toEqual({ service: "web" });
-  expect(Object.keys(config.services).sort()).toEqual(["api", "web", "worker"]);
+  expect(Object.keys(config.services).sort()).toEqual(["api", "paid", "web", "worker"]);
   expect(config.services.api.bindings).toEqual([
     { type: "service", service: "worker", format: "url", env: "STEED_WORKER_URL" },
   ]);
-  expect(config.services.worker.bindings).toBeUndefined();
+  expect(config.services.worker.bindings).toEqual([
+    { type: "service", service: "paid", format: "url", env: "STEED_PAID_URL" },
+  ]);
+  expect(config.services.paid.bindings).toBeUndefined();
   expect(config.services.web.bindings).toBeUndefined();
   expect(config.rewrites).toHaveLength(3);
   expect(Object.keys(config).sort()).toEqual(["$schema", "rewrites", "services"]);
 });
 
-test("three independent targets share one immutable Bun compiler and install", () => {
+test("four independent targets share one immutable Bun compiler and install", () => {
   const version = read(".bun-version").trim();
   expect(JSON.parse(read("package.json")).packageManager).toBe(`bun@${version}`);
   expect(dockerfile.split("\n")[0]).toMatch(
     new RegExp(`^FROM oven/bun:${version}-slim@sha256:[a-f0-9]{64} AS base$`),
   );
-  for (const service of ["web", "api", "worker"]) {
+  for (const service of ["web", "api", "worker", "paid"]) {
     expect(config.services[service]).toMatchObject({
       root: ".",
       runtime: "container",
@@ -59,6 +62,7 @@ test("three independent targets share one immutable Bun compiler and install", (
   expect(dockerfile).toContain("apps/runtime/src/testnet.ts");
   expect(dockerfile).toContain("STEED_SERVICE=worker");
   expect(dockerfile).toContain("STEED_SERVICE=api");
+  expect(dockerfile).toContain("STEED_SERVICE=paid");
   expect(dockerfile.match(/^USER bun$/gm)).toHaveLength(2);
 });
 
@@ -179,6 +183,7 @@ test("the web launcher strips runtime credentials before Next runs", () => {
         STEED_TESTNET_CONFIG: "private",
         STEED_DATABASE_KEY: "private",
         STEED_WORKER_URL: "private",
+        STEED_PAID_URL: "private",
         STEED_WORKER_SECRET: "private",
         STEED_GATEWAY_KEY: "private",
         STEED_PUBLIC_DEPLOYMENT: "public-test",

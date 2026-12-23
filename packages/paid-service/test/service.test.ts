@@ -74,6 +74,45 @@ async function setup(options?: Parameters<typeof fixtureLedger>[0]) {
   return { store, fixture, controls, service, api, operation, actor, job, purchase, reclaim };
 }
 for (const rail of ["x402", "mpp"] as const) {
+  test(`T18 · ${rail} requires the same signed HTTPS identity before the seller checks deployment`, async () => {
+    await scenario(async ({ fixture, store, operation, job }) => {
+      const other = "https://other.invalid";
+      let checked = 0;
+      const seller = createPaidService({
+        ...fixture.config,
+        store,
+        origin: other,
+        beforeReport: async () => {
+          checked++;
+        },
+      });
+      const app = new Hono().route("/api/v1/paid", seller.router);
+      const statuses: number[] = [];
+      const buyer = createPaidService({
+        ...fixture.config,
+        store,
+        async transport(request) {
+          const response = await app.request(other + new URL(request.url).pathname, {
+            headers: request.headers,
+          });
+          statuses.push(response.status);
+          return response;
+        },
+      });
+      await expect(
+        buyer.buy({
+          caseId: operation.runId,
+          rail,
+          confirmed: [0, 1, 2],
+          effects: job.context.effects,
+        }),
+      ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+      expect(statuses).toEqual([403]);
+      expect(checked).toBe(0);
+      expect(fixture.state.broadcasts).toBe(0);
+    });
+  });
+
   test(`T18 / T32 · ${rail} obtains a signed service report over Hono and refreshes it after repair`, async () => {
     await scenario(async ({ fixture, controls, api, store, operation, purchase, job, actor }) => {
       const denied = await api.request(`https://case.invalid/api/v1/paid/v1/reports/${"a".repeat(64)}`);

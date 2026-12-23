@@ -39,3 +39,6 @@ ENV STEED_SERVICE=api
 
 FROM runtime AS worker
 ENV STEED_SERVICE=worker
+
+FROM runtime AS paid
+ENV STEED_SERVICE=paid

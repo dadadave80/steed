@@ -10,9 +10,10 @@ import { fixtureLedger } from "../../../packages/paid-service/test/ledger";
 import { scenario } from "../../../packages/testnet/test/fixture";
 import { assemble, localPayments } from "../src/index";
 import { guardedServer } from "../src/live";
+import { privateReports, reportTransport } from "../src/reports";
 
 test(
-  "T16 / T18 / T20 / T32 · mounted x402-only service recovers a paid MPP case and a fee-bumped x402 response",
+  "T16 / T18 / T20 / T32 · private report binding recovers MPP and fee-bumped x402 on new instances",
   () =>
     scenario(async (f) => {
       const store = await openStore({
@@ -26,15 +27,38 @@ test(
       const { origin } = machine.config;
       const dropped = new Set(["mpp", "x402"]);
       const exchanges: string[] = [];
+      let verified = 0;
       let cookie = "";
       function mount(mpp: boolean) {
-        const app = guardedServer({ role: "api", writing: true }, async () => {}, true);
-        const paid = createPaidService({
+        const app = guardedServer({ role: "api", writing: true }, async () => {}, false);
+        const config = {
           ...machine.config,
           store,
           mppFeePayer: mpp ? machine.config.mppFeePayer : undefined,
-          transport: async (request) => {
-            const response = await app.request(request);
+        };
+        const seller = createPaidService({
+          ...config,
+          beforeReport: async () => {
+            verified++;
+          },
+        });
+        const merchant = guardedServer({ role: "paid", writing: true }, async () => {}, true).route(
+          "/",
+          privateReports(origin, seller.router),
+        );
+        const binding = new URL("http://paid.internal:8080/service/reports/");
+        const paid = createPaidService({
+          ...config,
+          transport: reportTransport(origin, binding, async (request) => {
+            expect(request.url.startsWith(binding.href)).toBe(true);
+            expect(request.redirect).toBe("error");
+            expect(request.headers.has("cookie")).toBe(false);
+            const path = "/" + request.url.slice(binding.href.length);
+            expect(path).toMatch(/^\/api\/v1\/paid\/v1\/reports\/[a-f0-9]{64}$/);
+            const headers = new Headers(request.headers);
+            headers.set("x-forwarded-host", "incorrect.invalid");
+            headers.set("x-forwarded-proto", "http");
+            const response = await merchant.request("http://container.internal" + path, { headers });
             const [rail, count] = request.headers.get("x-steed-case")!.split(".");
             const credential = request.headers.has(
               rail === "mpp" ? "authorization" : "payment-signature",
@@ -47,13 +71,12 @@ test(
             if (response.ok && dropped.delete(rail!))
               throw Error("Interrupted after provider settlement");
             return response;
-          },
+          }),
         });
         const api = assemble({
           store,
           ledger: f.ledger,
           origins: [origin],
-          paid: paid.router,
           payments: {
             ...localPayments(),
             rails: mpp ? ["x402", "mpp"] : ["x402"],
@@ -142,6 +165,7 @@ test(
         expect(f.signed).toHaveLength(signatures);
         await interrupt("x402");
         expect(machine.state).toMatchObject({ broadcasts: 2, verifies: 1, settles: 1 });
+        expect(verified).toBe(exchanges.length);
         expect(exchanges).toEqual([
           "mpp/3/402/challenge",
           "mpp/3/200/charge",
