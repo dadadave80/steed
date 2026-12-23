@@ -1,0 +1,76 @@
+{
+  "schema": "steed.proofs.v1",
+  "protocol": "groth16",
+  "curve": "bn128",
+  "setup": "test-only",
+  "signalOrder": [
+    "outcome",
+    "policyRoot",
+    "evidenceRoot",
+    "binding",
+    "contextHi",
+    "contextLo"
+  ],
+  "phaseOne": {
+    "url": "https://circom.info/powersOfTau28_hez_final_13.ptau",
+    "blake2b": "58efc8bf2834d04768a3d7ffcd8e1e23d461561729beaac4e3e7a47829a1c9066d5320241e124a1a8e8aa6c75be0ba66f65bc8239a0542ed38e11276f6fdb4d9"
+  },
+  "tools": {
+    "circom": "2.2.3",
+    "circomlib": "2.0.5",
+    "snarkjs": "0.8.1"
+  },
+  "sharedSourceSha256": "68fc1593aee7678d4132e3ef7985f31bb05b9c3eddfae76dc0efd063f8eb14c1",
+  "policies": {
+    "mission": {
+      "sourceSha256": "97ad432e14c25a852996927fda81e2f00e27df41f9a66b5f93288449d9db8fba",
+      "r1csSha256": "de449f052ec8e2ef88a9b62be9d64acd3afa2a065a070de2e642fabec3033f54",
+      "contributionBlake2b": "81d55047df3c728c484a24e88b275a41e76e37bb1a2a98317694b7711e3dbdeac3c585480cf2df3dc1d181d092552eb5d2c199af420f1267a8383765682ed261",
+      "wasm": {
+        "file": "mission.wasm",
+        "bytes": 3368688,
+        "sha256": "fc63a97ba10e983c3503e84b3fcdb11fdc88185b50cff600531f78e989936b2e"
+      },
+      "zkey": {
+        "file": "mission.zkey",
+        "bytes": 3857572,
+        "sha256": "c3a8672b88114cf5e2b0b92c4cef1e3617ee7d0a2cb065ce03fb783ef18f3a7f"
+      },
+      "vk": {
+        "file": "mission.vk.json",
+        "bytes": 4136,
+        "sha256": "c53f899a3d2093cb54d47ba3c6a0da513bcccd098e587ab9b57fae4b8b098e0f"
+      },
+      "vector": {
+        "file": "mission.vector.json",
+        "bytes": 1332,
+        "sha256": "b869027e76febbc982f7535d9f30357538bb882e90f4e7c3c9f37a7a55f3b23f"
+      }
+    },
+    "payments": {
+      "sourceSha256": "cacd529e23cf31ddd792db8510c3d8be9b837f3b34485cb63ca5b1629a07ed49",
+      "r1csSha256": "43ba356e96de165141c016963b8cda1c223f5f84f6abd3842c1b4e8dd0267c50",
+      "contributionBlake2b": "1f9086c41dc3f68402db8f3049ce34bf2a502d8ba686820f4d0c947646265f12d31a5026bf4b1e0dfd1379e642eb6cbf464fdcf2717ef711a18cd552b45b2f50",
+      "wasm": {
+        "file": "payments.wasm",
+        "bytes": 4127697,
+        "sha256": "1fdd77671765df9eb40d1fef96349fee37fd3a43ad8edcabb3923bdd3ec0a576"
+      },
+      "zkey": {
+        "file": "payments.zkey",
+        "bytes": 4833237,
+        "sha256": "e92a4d2724436d176e91e17a008ef44781ab8b3e0a3f7b715f30e1c328a801d1"
+      },
+      "vk": {
+        "file": "payments.vk.json",
+        "bytes": 4134,
+        "sha256": "70f3823a8699b2e4e6a90766774f0cd3bfe3256bc8e9f8449d0e010823d1cc17"
+      },
+      "vector": {
+        "file": "payments.vector.json",
+        "bytes": 1330,
+        "sha256": "5ced9b7e6118ec1d1e393df28e96e27a956233ad92a0d2d4b9097fcf6568fa37"
+      }
+    }
+  }
+}
