@@ -57,7 +57,7 @@ async function run(bin: string) {
         { env },
       );
       if (ready.success) {
-        const tests = Bun.spawn([process.execPath, "test", "packages/db"], {
+        const tests = Bun.spawn([process.execPath, "test", "packages/db", "apps/api/test/api.test.ts"], {
           env: { ...env, STEED_DISPOSABLE_PG_SOCKET: dir },
           stdout: "inherit",
           stderr: "inherit",

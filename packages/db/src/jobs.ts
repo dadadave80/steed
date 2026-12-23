@@ -53,6 +53,9 @@ async function commitOperation(
 
 export function jobMethods(scope: Scope) {
   const { epoch, now, vault, leaseSeconds } = scope;
+  // This poller's ordering preference is advisory. Every fifth lease remains FIFO
+  // so a steady stream of active work cannot indefinitely strand accepted starts.
+  let preferredLeases = 0;
 
   return {
     /** Lease a command. The owner token changes on every delivery, including crash recovery. */
@@ -63,13 +66,25 @@ export function jobMethods(scope: Scope) {
         const time = now();
         if (!operationId) await scheduleDue(scope, q, time);
         const target = operationId ? sql`AND o.id = ${operationId}` : sql.empty();
+        // A backlog of unsent starts must not delay a deadline or a known transaction.
+        // Explicit signed deliveries still lease only the named operation.
+        const priority =
+          operationId || preferredLeases === 4
+            ? sql.empty()
+            : sql`CASE
+          WHEN o.kind IN ('claims', 'close', 'revoke') THEN 0
+          WHEN b.attempts > 0 AND EXISTS (SELECT 1 FROM steed_effect e
+            WHERE e.epoch = o.epoch AND e.run_id = o.run_id AND e.operation_id = o.id
+              AND e.phase IN ('broadcast','confirmed')) THEN 0
+          WHEN o.kind = 'start' THEN 2 ELSE 1 END,`;
         const [job] =
           await q<JobRow>(sql`SELECT o.id, o.run_id, o.workspace_id, o.principal, o.kind, o.revision,
           o.input_box, r.state_box, b.attempts FROM steed_outbox b
           JOIN steed_operation o ON o.epoch = b.epoch AND o.id = b.operation_id
           JOIN steed_run r ON r.epoch = o.epoch AND r.id = o.run_id AND r.revision = o.revision
           WHERE b.epoch = ${epoch} AND b.due_at <= ${time} ${target}
-          ORDER BY b.due_at, o.created_at, o.id LIMIT 1`);
+          ORDER BY ${priority} b.due_at, o.created_at, o.id LIMIT 1`);
+        if (!operationId) preferredLeases = job && preferredLeases < 4 ? preferredLeases + 1 : 0;
         if (!job) return null;
         const lease: Lease = {
           operationId: job.id,

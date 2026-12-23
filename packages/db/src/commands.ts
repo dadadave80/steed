@@ -184,6 +184,8 @@ export function commandMethods(scope: Scope) {
         let revision = 0;
         if (command.kind === "start") {
           if (runId) throw new ServiceError("BAD_REQUEST");
+          // The sponsor pause gates admission. Already accepted starts retain their
+          // original authorization, recovery path and position in the durable queue.
           if (paused) throw new ServiceError("SPONSOR_PAUSED");
           const approval = command.input.approval;
           if ((approval?.owner ?? null) !== principalId) throw new ServiceError("NOT_AUTHORIZED");
