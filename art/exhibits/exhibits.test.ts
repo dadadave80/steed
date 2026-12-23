@@ -2,11 +2,23 @@ import { expect, test } from "bun:test";
 
 const assemblies = {
   dispatch: [
-    "Dispatch aircraft", "Parcel", "Rotor 0", "Rotor 1", "Rotor 2", "Rotor 3",
-    "Port of departure", "Flight path",
+    "Dispatch aircraft",
+    "Parcel",
+    "Rotor 0",
+    "Rotor 1",
+    "Rotor 2",
+    "Rotor 3",
+    "Port of departure",
+    "Flight path",
   ],
   disbursement: [
-    "Disbursement", "Printer", "Thermal feed", "Output 01", "Output 02", "Output 03", "Output 04",
+    "Disbursement",
+    "Printer",
+    "Thermal feed",
+    "Output 01",
+    "Output 02",
+    "Output 03",
+    "Output 04",
   ],
 };
 

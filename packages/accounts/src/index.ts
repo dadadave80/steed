@@ -1,6 +1,6 @@
-export * from "./protocol";
-export { createSteedAccounts, SteedAccounts } from "./controller";
 export type { AccountOptions, AccountStep, ConfirmOwnership, SignInOptions } from "./controller";
-export type { StellarWallet } from "./wallet";
+export { createSteedAccounts, SteedAccounts } from "./controller";
 export type { BrowserPasskeys } from "./passkey";
+export * from "./protocol";
+export type { StellarWallet } from "./wallet";
 export type { ConfirmedChange } from "./wire";

@@ -1,17 +1,23 @@
 import {
-  generateAuthenticationOptions, generateRegistrationOptions,
-  verifyAuthenticationResponse, verifyRegistrationResponse,
-  type AuthenticationResponseJSON, type RegistrationResponseJSON,
+  type AuthenticationResponseJSON,
+  generateAuthenticationOptions,
+  generateRegistrationOptions,
+  type RegistrationResponseJSON,
+  verifyAuthenticationResponse,
+  verifyRegistrationResponse,
 } from "@simplewebauthn/server";
 import { convertCOSEtoPKCS } from "@simplewebauthn/server/helpers";
-import { AccountError, relyingParty, requireAccount, type OwnerRole } from "@steed/accounts/protocol";
+import { AccountError, type OwnerRole, relyingParty, requireAccount } from "@steed/accounts/protocol";
 import type { Ceremony, ChallengeResponse } from "@steed/accounts/wire";
 import type { Candidate, Challenge } from "./store";
 
 const timeout = 120_000;
 
 export async function issueChallenge(
-  ceremony: Ceremony, origin: string, now: number, enrolled: string[] = [],
+  ceremony: Ceremony,
+  origin: string,
+  now: number,
+  enrolled: string[] = [],
 ): Promise<{ stored: Challenge; response: ChallengeResponse }> {
   const { rpId, rpName } = relyingParty(origin);
   const base = { challengeId: crypto.randomUUID(), expires: now + timeout / 1000 };
@@ -24,7 +30,9 @@ export async function issueChallenge(
     };
   }
   const authentication = await generateAuthenticationOptions({
-    rpID: rpId, userVerification: "required", timeout,
+    rpID: rpId,
+    userVerification: "required",
+    timeout,
   });
   if (purpose === "login") {
     // Never enumerate credentials for an unauthenticated address lookup.
@@ -34,38 +42,63 @@ export async function issueChallenge(
     };
   }
   const registration = await generateRegistrationOptions({
-    rpName, rpID: rpId, userName: "Steed " + (purpose === "create" ? "owner" : purpose) +
-      " " + base.challengeId.slice(0, 6),
-    supportedAlgorithmIDs: [-7], timeout, attestationType: "none",
+    rpName,
+    rpID: rpId,
+    userName: "Steed " + (purpose === "create" ? "owner" : purpose) + " " + base.challengeId.slice(0, 6),
+    supportedAlgorithmIDs: [-7],
+    timeout,
+    attestationType: "none",
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
-    excludeCredentials: enrolled.map(id => ({ id })),
+    excludeCredentials: enrolled.map((id) => ({ id })),
   });
   return {
-    stored: { ...ceremony, ...base, nonce: registration.challenge, possession: authentication.challenge },
+    stored: {
+      ...ceremony,
+      ...base,
+      nonce: registration.challenge,
+      possession: authentication.challenge,
+    },
     response: { ...base, purpose, registration, possession: authentication },
   };
 }
 
-function validateClient(response: AuthenticationResponseJSON | RegistrationResponseJSON, origin: string) {
+function validateClient(
+  response: AuthenticationResponseJSON | RegistrationResponseJSON,
+  origin: string,
+) {
   const raw = Buffer.from(response.id, "base64url");
-  requireAccount(response.type === "public-key" && raw.length > 0 && raw.length <= 191 &&
-    response.id === response.rawId && response.id === raw.toString("base64url"));
+  requireAccount(
+    response.type === "public-key" &&
+      raw.length > 0 &&
+      raw.length <= 191 &&
+      response.id === response.rawId &&
+      response.id === raw.toString("base64url"),
+  );
   const data = JSON.parse(Buffer.from(response.response.clientDataJSON, "base64url").toString("utf8"));
-  requireAccount(data?.origin === origin &&
-    (data.crossOrigin === undefined || data.crossOrigin === false), "ORIGIN");
+  requireAccount(
+    data?.origin === origin && (data.crossOrigin === undefined || data.crossOrigin === false),
+    "ORIGIN",
+  );
 }
 
 export async function authenticate(
-  candidate: Candidate, response: AuthenticationResponseJSON, nonce: string, origin: string,
+  candidate: Candidate,
+  response: AuthenticationResponseJSON,
+  nonce: string,
+  origin: string,
 ) {
   try {
     validateClient(response, origin);
     requireAccount(response.id === candidate.credentialId, "SIGN_IN");
     const result = await verifyAuthenticationResponse({
-      response, expectedChallenge: nonce, expectedOrigin: origin, expectedRPID: relyingParty(origin).rpId,
+      response,
+      expectedChallenge: nonce,
+      expectedOrigin: origin,
+      expectedRPID: relyingParty(origin).rpId,
       requireUserVerification: true,
       credential: {
-        id: candidate.credentialId, publicKey: Uint8Array.from(Buffer.from(candidate.cose, "base64url")),
+        id: candidate.credentialId,
+        publicKey: Uint8Array.from(Buffer.from(candidate.cose, "base64url")),
         counter: candidate.counter,
       },
     });
@@ -78,14 +111,21 @@ export async function authenticate(
 }
 
 export async function verifyCandidate(
-  origin: string, challenge: Challenge, registration: RegistrationResponseJSON,
-  possession: AuthenticationResponseJSON, role: OwnerRole,
+  origin: string,
+  challenge: Challenge,
+  registration: RegistrationResponseJSON,
+  possession: AuthenticationResponseJSON,
+  role: OwnerRole,
 ): Promise<Candidate> {
   try {
     validateClient(registration, origin);
     const result = await verifyRegistrationResponse({
-      response: registration, expectedChallenge: challenge.nonce, expectedOrigin: origin,
-      expectedRPID: relyingParty(origin).rpId, requireUserVerification: true, requireUserPresence: true,
+      response: registration,
+      expectedChallenge: challenge.nonce,
+      expectedOrigin: origin,
+      expectedRPID: relyingParty(origin).rpId,
+      requireUserVerification: true,
+      requireUserPresence: true,
       supportedAlgorithmIDs: [-7],
     });
     requireAccount(result.verified && result.registrationInfo.userVerified && challenge.possession);
@@ -93,8 +133,11 @@ export async function verifyCandidate(
     const key = convertCOSEtoPKCS(credential.publicKey);
     requireAccount(credential.id === registration.id && key.length === 65 && key[0] === 4);
     const candidate: Candidate = {
-      credentialId: credential.id, publicKey: Buffer.from(key).toString("base64url"),
-      cose: Buffer.from(credential.publicKey).toString("base64url"), counter: credential.counter, role,
+      credentialId: credential.id,
+      publicKey: Buffer.from(key).toString("base64url"),
+      cose: Buffer.from(credential.publicKey).toString("base64url"),
+      counter: credential.counter,
+      role,
     };
     // A "none" attestation carries no independent proof of key possession.
     candidate.counter = await authenticate(candidate, possession, challenge.possession, origin);

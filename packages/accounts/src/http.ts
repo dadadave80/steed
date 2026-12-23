@@ -1,6 +1,11 @@
 import {
-  AccountError, PROBLEMS, requireAccount, type AccountErrorCode,
-  type AccountResult, type Capabilities, type Session,
+  AccountError,
+  type AccountErrorCode,
+  type AccountResult,
+  type Capabilities,
+  PROBLEMS,
+  requireAccount,
+  type Session,
 } from "./protocol";
 import type { AuthRequest, Ceremony, ChallengeResponse, ConfirmedChange, RelayRequest } from "./wire";
 
@@ -23,16 +28,23 @@ export class SessionApi {
       if (this.csrf && !createGuest) headers.set("X-CSRF-Token", this.csrf);
     }
     const response = await this.request(this.origin + "/api/v1/" + path, {
-      method: data === undefined ? "GET" : "POST", headers, credentials: "same-origin",
-      body: data === undefined ? undefined : JSON.stringify(data), cache: "no-store", redirect: "error",
+      method: data === undefined ? "GET" : "POST",
+      headers,
+      credentials: "same-origin",
+      body: data === undefined ? undefined : JSON.stringify(data),
+      cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(60_000),
     });
     if (response.status === 204 && response.ok) return undefined as T;
     const body = await response.json().catch(() => null);
     if (!response.ok) {
       const code = body?.code ?? body?.error?.code;
-      if (typeof code === "string" && Object.hasOwn(PROBLEMS, code)) throw new AccountError(code as AccountErrorCode);
-      throw new AccountError(response.status === 401 || response.status === 403 ? "SIGN_IN" : "UNAVAILABLE");
+      if (typeof code === "string" && Object.hasOwn(PROBLEMS, code))
+        throw new AccountError(code as AccountErrorCode);
+      throw new AccountError(
+        response.status === 401 || response.status === 403 ? "SIGN_IN" : "UNAVAILABLE",
+      );
     }
     const rotated = response.headers.get("X-CSRF-Token");
     if (rotated) this.csrf = rotated;
@@ -40,7 +52,10 @@ export class SessionApi {
   }
 
   private remember(session: Session) {
-    requireAccount(session?.csrfToken && session.workspaceId && session.expiresAt > Date.now() / 1000, "SIGN_IN");
+    requireAccount(
+      session?.csrfToken && session.workspaceId && session.expiresAt > Date.now() / 1000,
+      "SIGN_IN",
+    );
     this.csrf = session.csrfToken;
     this.onSession?.({ ...session });
     return session;
@@ -97,7 +112,10 @@ export class SessionApi {
 
   async verify(body: AuthRequest) {
     const result = await this.send<AccountResult>("auth/verify", body);
-    requireAccount(result?.account?.address && result.session?.principalId === result.account.address, "SIGN_IN");
+    requireAccount(
+      result?.account?.address && result.session?.principalId === result.account.address,
+      "SIGN_IN",
+    );
     this.remember(result.session);
     await this.requirePrincipal(result.account.address);
     return result;

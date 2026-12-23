@@ -1,19 +1,29 @@
-import { SQL } from "bun";
-import type { Ceremony } from "@steed/accounts/wire";
 import {
-  requireAccount, type Birth, type Enrollment, type OwnerRole, type VerifiedOwner,
+  type Birth,
+  type Enrollment,
+  type OwnerRole,
+  requireAccount,
+  type VerifiedOwner,
 } from "@steed/accounts/protocol";
+import type { Ceremony } from "@steed/accounts/wire";
+import type { SQL } from "bun";
 
 export type Candidate = Enrollment & { cose: string; counter: number; role: OwnerRole };
 export type StoredOwner = Candidate & VerifiedOwner & { verified: boolean };
 
 export type Challenge = Ceremony & {
-  challengeId: string; nonce: string; expires: number; possession?: string;
+  challengeId: string;
+  nonce: string;
+  expires: number;
+  possession?: string;
 };
 
 export type PendingAction = {
-  operationId: string; workspaceId: string; contractId: string;
-  payloadHash: string; expiryLedger: number;
+  operationId: string;
+  workspaceId: string;
+  contractId: string;
+  payloadHash: string;
+  expiryLedger: number;
 } & (
   | { type: "create"; candidate: Candidate; birthConstructorArgsHash: string }
   | { type: "add"; candidate: Candidate; birth: Birth }
@@ -21,7 +31,10 @@ export type PendingAction = {
 );
 
 export type ActionStatus = {
-  action: PendingAction; hash?: string; state: "pending" | "confirmed" | "failed"; ruleId?: number;
+  action: PendingAction;
+  hash?: string;
+  state: "pending" | "confirmed" | "failed";
+  ruleId?: number;
 };
 
 export type Limits = { globalPerDay: number; perWorkspacePerDay: number; concurrent: number };
@@ -34,8 +47,24 @@ function ownerFromRow(row: OwnerRow): StoredOwner {
 }
 
 export function publicBinding(owner: StoredOwner): VerifiedOwner {
-  const { address, credentialId, publicKey, ruleId, creationTransactionHash, creationLedger, birthConstructorArgsHash } = owner;
-  return { address, credentialId, publicKey, ruleId, creationTransactionHash, creationLedger, birthConstructorArgsHash };
+  const {
+    address,
+    credentialId,
+    publicKey,
+    ruleId,
+    creationTransactionHash,
+    creationLedger,
+    birthConstructorArgsHash,
+  } = owner;
+  return {
+    address,
+    credentialId,
+    publicKey,
+    ruleId,
+    creationTransactionHash,
+    creationLedger,
+    birthConstructorArgsHash,
+  };
 }
 
 /**
@@ -45,7 +74,10 @@ export function publicBinding(owner: StoredOwner): VerifiedOwner {
 export class AccountStore {
   private readonly ready: Promise<void>;
 
-  constructor(private readonly db: SQL, readonly scope: string) {
+  constructor(
+    private readonly db: SQL,
+    readonly scope: string,
+  ) {
     requireAccount(scope.length > 0);
     this.ready = this.initialize();
   }
@@ -118,10 +150,11 @@ export class AccountStore {
   async reserve(action: PendingAction, limits: Limits, now: number) {
     await this.ready;
     const day = Math.floor(now / 86400);
-    await this.db.begin(async db => {
+    await this.db.begin(async (db) => {
       // Acquire the shared daily counter first, serializing concurrent budget checks.
       for (const [bucket, cap] of [
-        ["global", limits.globalPerDay], ["workspace-" + action.workspaceId, limits.perWorkspacePerDay],
+        ["global", limits.globalPerDay],
+        ["workspace-" + action.workspaceId, limits.perWorkspacePerDay],
       ] as const) {
         requireAccount(Number.isSafeInteger(cap) && cap > 0, "DISABLED");
         const [spent] = await db`INSERT INTO steed_auth_limits(scope, bucket, day, spent)
@@ -142,12 +175,15 @@ export class AccountStore {
           WHERE scope=${this.scope} AND state='pending'`;
         for (const row of pending) {
           const prior: PendingAction = JSON.parse(row.action);
-          requireAccount(prior.type === "remove" ||
-            (prior.candidate.credentialId !== credentialId && prior.candidate.publicKey !== publicKey),
-          "DUPLICATE");
+          requireAccount(
+            prior.type === "remove" ||
+              (prior.candidate.credentialId !== credentialId && prior.candidate.publicKey !== publicKey),
+            "DUPLICATE",
+          );
         }
       }
-      const [claimed] = await db`INSERT INTO steed_auth_actions(scope, id, workspace_id, address, state, action, created_at)
+      const [claimed] =
+        await db`INSERT INTO steed_auth_actions(scope, id, workspace_id, address, state, action, created_at)
         VALUES (${this.scope}, ${action.operationId}, ${action.workspaceId}, ${action.contractId},
           'pending', ${JSON.stringify(action)}, ${now})
         ON CONFLICT DO NOTHING RETURNING id`;
@@ -161,7 +197,9 @@ export class AccountStore {
       WHERE scope=${this.scope} AND workspace_id=${workspaceId} AND id=${operationId}`;
     requireAccount(row, "SCOPE");
     return {
-      action: JSON.parse(row.action), state: row.state, hash: row.tx_hash ?? undefined,
+      action: JSON.parse(row.action),
+      state: row.state,
+      hash: row.tx_hash ?? undefined,
       ruleId: row.rule_id == null ? undefined : Number(row.rule_id),
     };
   }
@@ -185,7 +223,7 @@ export class AccountStore {
     await this.ready;
     const ruleId = action.type === "remove" ? action.targetRuleId : owner?.ruleId;
     requireAccount(ruleId !== undefined);
-    await this.db.begin(async db => {
+    await this.db.begin(async (db) => {
       const [claimed] = await db`UPDATE steed_auth_actions SET state='confirmed', rule_id=${ruleId}
         WHERE scope=${this.scope} AND id=${action.operationId}
         AND state='pending' AND tx_hash IS NOT NULL RETURNING id`;

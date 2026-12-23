@@ -1,12 +1,30 @@
 import { rpc } from "@stellar/stellar-sdk";
+import { type AccountTransport, SessionApi } from "./http";
+import { type BrowserPasskeys, browserPasskeys, Passkeys } from "./passkey";
 import {
-  AccountError, assertApproval, assertRevocation, MAX_AUTH_LEDGERS,
-  relyingParty, requireAccount, TESTNET, unsignedApproval, unsignedRevocation,
-  type Account, type ApprovalIntent, type RelayPayload, type RevocationIntent, type Session,
+  type Account,
+  AccountError,
+  type ApprovalIntent,
+  assertApproval,
+  assertRevocation,
+  MAX_AUTH_LEDGERS,
+  type RelayPayload,
+  type RevocationIntent,
+  relyingParty,
+  requireAccount,
+  type Session,
+  TESTNET,
+  unsignedApproval,
+  unsignedRevocation,
 } from "./protocol";
-import { SessionApi, type AccountTransport } from "./http";
-import { browserPasskeys, Passkeys, type BrowserPasskeys } from "./passkey";
-import { connectWallet, requireWallet, signLogin, signWithWallet, varial, type StellarWallet } from "./wallet";
+import {
+  connectWallet,
+  requireWallet,
+  type StellarWallet,
+  signLogin,
+  signWithWallet,
+  varial,
+} from "./wallet";
 import type { RelayRequest } from "./wire";
 
 export type AccountStep = "enroll" | "sign-in" | "wallet" | "authorize" | "confirm" | "revoke" | "ready";
@@ -36,9 +54,14 @@ async function latestLedger() {
 function normalize(error: unknown) {
   if (error instanceof AccountError) return error;
   if (error instanceof Error && error.cause instanceof DOMException) return normalize(error.cause);
-  if (error instanceof Error && (error.name === "NotAllowedError" || error.name === "AbortError" ||
+  if (
+    error instanceof Error &&
+    (error.name === "NotAllowedError" ||
+      error.name === "AbortError" ||
       (error instanceof DOMException && error.name === "TimeoutError") ||
-      ("code" in error && String(error.code) === "ERROR_CEREMONY_ABORTED"))) return new AccountError("CANCELLED");
+      ("code" in error && String(error.code) === "ERROR_CEREMONY_ABORTED"))
+  )
+    return new AccountError("CANCELLED");
   if (error instanceof Error && error.name === "InvalidStateError") return new AccountError("DUPLICATE");
   if (error instanceof Error && error.name === "SecurityError") return new AccountError("ORIGIN");
   return new AccountError("UNAVAILABLE");
@@ -61,14 +84,24 @@ export class SteedAccounts {
     relyingParty(origin);
     this.origin = origin;
     this.core = options.core;
-    this.api = new SessionApi(origin, options.fetch ?? ((url, init) => fetch(url, init)), options.onSession);
+    this.api = new SessionApi(
+      origin,
+      options.fetch ?? ((url, init) => fetch(url, init)),
+      options.onSession,
+    );
     this.latest = options.latestLedger ?? latestLedger;
     this.passkeys = new Passkeys(origin, options.passkeys ?? browserPasskeys, this.latest);
   }
 
-  get account() { return this.current ? structuredClone(this.current) : null; }
-  get pendingOperationId() { return this.pending ?? null; }
-  get isBusy() { return this.busy; }
+  get account() {
+    return this.current ? structuredClone(this.current) : null;
+  }
+  get pendingOperationId() {
+    return this.pending ?? null;
+  }
+  get isBusy() {
+    return this.busy;
+  }
 
   private async clearLocal() {
     this.current = undefined;
@@ -112,10 +145,19 @@ export class SteedAccounts {
     const challenge = await this.api.challenge({ purpose: "login", address, ruleId });
     requireAccount(challenge.purpose === "login", "SCOPE");
     const assertion = await this.passkeys.authenticate(challenge.authentication, credentialId);
-    const { account, binding } = await this.api.verify({ challengeId: challenge.challengeId, assertion });
-    requireAccount(account.mode === "passkey" && binding?.credentialId === assertion.id &&
-      binding.address === account.address && binding.ruleId === account.ruleId &&
-      (!address || address === account.address) && (ruleId === undefined || ruleId === account.ruleId), "SIGN_IN");
+    const { account, binding } = await this.api.verify({
+      challengeId: challenge.challengeId,
+      assertion,
+    });
+    requireAccount(
+      account.mode === "passkey" &&
+        binding?.credentialId === assertion.id &&
+        binding.address === account.address &&
+        binding.ruleId === account.ruleId &&
+        (!address || address === account.address) &&
+        (ruleId === undefined || ruleId === account.ruleId),
+      "SIGN_IN",
+    );
     await this.clearLocal();
     try {
       await this.passkeys.connect(binding);
@@ -170,7 +212,8 @@ export class SteedAccounts {
         await this.clearLocal();
         return result;
       } catch (error) {
-        if (error instanceof AccountError && ["INVALID", "SCOPE"].includes(error.code)) this.pending = undefined;
+        if (error instanceof AccountError && ["INVALID", "SCOPE"].includes(error.code))
+          this.pending = undefined;
         throw error;
       }
     });
@@ -190,7 +233,10 @@ export class SteedAccounts {
     this.options.onStep?.("enroll");
     const request = await this.passkeys.register(challenge);
     const result = await this.relay(request);
-    requireAccount(result.type === "add" && result.address === address && result.ruleId !== ruleId, "SCOPE");
+    requireAccount(
+      result.type === "add" && result.address === address && result.ruleId !== ruleId,
+      "SCOPE",
+    );
     await this.clearLocal();
     this.api.forget();
     // Fresh session and fresh proof with the new credential, independent of the first one.
@@ -201,8 +247,13 @@ export class SteedAccounts {
     return this.perform(async () => {
       this.requireRemovable(lostRuleId);
       const replacement = await this.enrollOwner("replacement", consent);
-      requireAccount(replacement.owners.some(owner => owner.verified &&
-        owner.ruleId === replacement.ruleId && owner.role === "replacement"), "SIGN_IN");
+      requireAccount(
+        replacement.owners.some(
+          (owner) =>
+            owner.verified && owner.ruleId === replacement.ruleId && owner.role === "replacement",
+        ),
+        "SIGN_IN",
+      );
       return this.remove(lostRuleId);
     });
   }
@@ -213,9 +264,15 @@ export class SteedAccounts {
 
   private requireRemovable(targetRuleId: number) {
     const { owner } = this.passkeys.active;
-    requireAccount(targetRuleId !== owner.ruleId && this.current?.owners.some(o =>
-      o.ruleId === owner.ruleId && o.verified), "LAST_OWNER");
-    requireAccount(this.current?.owners.some(o => o.ruleId === targetRuleId), "REVOKED");
+    requireAccount(
+      targetRuleId !== owner.ruleId &&
+        this.current?.owners.some((o) => o.ruleId === owner.ruleId && o.verified),
+      "LAST_OWNER",
+    );
+    requireAccount(
+      this.current?.owners.some((o) => o.ruleId === targetRuleId),
+      "REVOKED",
+    );
   }
 
   private async remove(targetRuleId: number) {
@@ -227,7 +284,10 @@ export class SteedAccounts {
     this.options.onStep?.("revoke");
     const payload = await this.passkeys.remove(targetRuleId);
     const result = await this.relay({ challengeId: challenge.challengeId, payload });
-    requireAccount(result.type === "remove" && result.address === address && result.ruleId === targetRuleId, "SCOPE");
+    requireAccount(
+      result.type === "remove" && result.address === address && result.ruleId === targetRuleId,
+      "SCOPE",
+    );
     await this.clearLocal();
     this.api.forget();
     return this.login({ address, ruleId }, credentialId);
@@ -236,11 +296,17 @@ export class SteedAccounts {
   async connectVarial() {
     return this.perform(async () => {
       this.options.onStep?.("wallet");
-      const wallet = this.options.wallet ?? await varial();
+      const wallet = this.options.wallet ?? (await varial());
       const address = await connectWallet(wallet);
       const challenge = await this.api.challenge({ purpose: "external", address });
       requireAccount(challenge.purpose === "external", "SCOPE");
-      const signature = await signLogin(wallet, this.origin, address, challenge.nonce, challenge.expires);
+      const signature = await signLogin(
+        wallet,
+        this.origin,
+        address,
+        challenge.nonce,
+        challenge.expires,
+      );
       const { account } = await this.api.verify({ challengeId: challenge.challengeId, signature });
       requireAccount(account.mode === "external" && account.address === address, "ACCOUNT_CHANGED");
       await requireWallet(wallet, address);
@@ -252,12 +318,19 @@ export class SteedAccounts {
     });
   }
 
-  connectFreighter() { return this.connectVarial(); }
+  connectFreighter() {
+    return this.connectVarial();
+  }
 
   async signIntent(intent: ApprovalIntent) {
-    return this.perform(() => this.sign({
-      core: intent.core, owner: intent.owner, mandateHash: intent.mandateHash, expires: intent.expires,
-    }));
+    return this.perform(() =>
+      this.sign({
+        core: intent.core,
+        owner: intent.owner,
+        mandateHash: intent.mandateHash,
+        expires: intent.expires,
+      }),
+    );
   }
 
   async signRevocation(intent: RevocationIntent) {
@@ -271,7 +344,8 @@ export class SteedAccounts {
     this.options.onStep?.("authorize");
     const latest = await this.latest();
     const expiration = latest + MAX_AUTH_LEDGERS;
-    const { func, entry } = "id" in intent ? unsignedRevocation(intent, latest) : unsignedApproval(intent, latest);
+    const { func, entry } =
+      "id" in intent ? unsignedRevocation(intent, latest) : unsignedApproval(intent, latest);
     const signed = this.extension
       ? await signWithWallet(this.extension, intent.owner, entry, expiration)
       : await this.passkeys.sign(entry, expiration);

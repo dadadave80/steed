@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test";
-import { hash, Keypair, Networks, StrKey } from "@stellar/stellar-sdk";
 import {
-  assertApproval, assertRevocation, createSteedAccounts, PROBLEMS, walletMessage,
-  type ApprovalIntent, type StellarWallet,
+  type ApprovalIntent,
+  assertApproval,
+  assertRevocation,
+  createSteedAccounts,
+  PROBLEMS,
+  type StellarWallet,
+  walletMessage,
 } from "@steed/accounts";
+import { hash, Keypair, Networks, StrKey } from "@stellar/stellar-sdk";
 import { authHarness, ORIGIN } from "./harness";
 
 function fixture() {
@@ -16,23 +21,33 @@ function fixture() {
     requestAccess: async () => ({ address: current.address }),
     getNetwork: async () => ({ networkPassphrase: current.network }),
     getAddress: async () => ({ address: current.address }),
-    signMessage: async message => ({
+    signMessage: async (message) => ({
       signerAddress: owner,
       signedMessage: current.cancel ? null : Buffer.from(key.signMessage(message)).toString("base64"),
     }),
-    signAuthEntry: async preimage => ({
+    signAuthEntry: async (preimage) => ({
       signerAddress: owner,
-      signedAuthEntry: current.cancel ? null :
-        Buffer.from(key.sign(hash(Buffer.from(preimage, "base64")))).toString("base64"),
+      signedAuthEntry: current.cancel
+        ? null
+        : Buffer.from(key.sign(hash(Buffer.from(preimage, "base64")))).toString("base64"),
     }),
-    disconnect: async () => { current.connected = false; },
+    disconnect: async () => {
+      current.connected = false;
+    },
   };
   const profile = authHarness().profile();
   const controller = createSteedAccounts({
-    core, wallet, origin: ORIGIN, fetch: profile.fetch, latestLedger: async () => 760,
+    core,
+    wallet,
+    origin: ORIGIN,
+    fetch: profile.fetch,
+    latestLedger: async () => 760,
   });
   const intent: ApprovalIntent = {
-    core, owner, expires: Math.floor(Date.now() / 1000) + 300, mandateHash: "88".repeat(32),
+    core,
+    owner,
+    expires: Math.floor(Date.now() / 1000) + 300,
+    mandateHash: "88".repeat(32),
   };
   return { controller, current, wallet, intent, profile };
 }
@@ -93,7 +108,10 @@ test("sign-in rejects challenge replay, another guest, wrong origin, expiry, and
   expect((await first.post("challenges", body, "https://preview.vercel.app")).status).toBe(403);
   const challenge = await (await first.post("challenges", body)).json();
   const message = walletMessage(ORIGIN, address, challenge.nonce, challenge.expires);
-  const login = { challengeId: challenge.challengeId, signature: Buffer.from(key.signMessage(message)).toString("base64") };
+  const login = {
+    challengeId: challenge.challengeId,
+    signature: Buffer.from(key.signMessage(message)).toString("base64"),
+  };
   expect((await second.post("verify", login)).ok).toBeFalse();
   expect((await first.post("verify", login)).ok).toBeTrue();
   expect((await first.post("verify", login)).ok).toBeFalse();
@@ -102,7 +120,11 @@ test("sign-in rejects challenge replay, another guest, wrong origin, expiry, and
   const expired = await first.post("verify", { ...login, challengeId: late.challengeId });
   expect((await expired.json()).code).toBe("EXPIRED");
   const auth = createSteedAccounts({ origin: ORIGIN, fetch: second.fetch });
-  expect(await auth.capabilities()).toMatchObject({ passkey: false, sponsorship: false, external: true });
+  expect(await auth.capabilities()).toMatchObject({
+    passkey: false,
+    sponsorship: false,
+    external: true,
+  });
   await expect(auth.createPasskey()).rejects.toThrow(PROBLEMS.UNSUPPORTED);
   await expect(auth.signIn()).rejects.toThrow(PROBLEMS.UNSUPPORTED);
 });

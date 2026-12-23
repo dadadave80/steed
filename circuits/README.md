@@ -35,13 +35,13 @@ The optional `probe` command runs a small interoperability circuit. The optional
 
 `@steed/prover-worker` exposes `proveInWorker(request, options)` and `verifyInWorker(bundle, options)`. Pass the trusted `manifestSha256`, an optional `AbortSignal` as `signal`, and an optional `onProgress` callback. A returned bundle contains exactly `policy`, a snarkjs JSON `proof`, and six decimal strings in `publicSignals`.
 
-| Index | Meaning |
-| --- | --- |
-| 0 | Mission compliance bit or count of qualifying payments |
-| 1 | Salted policy commitment |
-| 2 | Committed sample log or cumulative payment root |
-| 3 | Circuit-computed Poseidon binding over the policy salt, both roots and context |
-| 4, 5 | High and low 128-bit limbs of the full claim digest, big-endian |
+| Index | Meaning                                                                        |
+| ----- | ------------------------------------------------------------------------------ |
+| 0     | Mission compliance bit or count of qualifying payments                         |
+| 1     | Salted policy commitment                                                       |
+| 2     | Committed sample log or cumulative payment root                                |
+| 3     | Circuit-computed Poseidon binding over the policy salt, both roots and context |
+| 4, 5  | High and low 128-bit limbs of the full claim digest, big-endian                |
 
 `matchesStatement` checks externally determined fields, while `verifyInWorker` checks the proof against the pinned key for that policy. A receipt reader also needs the funded terms, authenticated evidence source, expected claim revision and ledger result. A proof by itself says nothing about whether a transfer settled.
 
