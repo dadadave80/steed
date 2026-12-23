@@ -19,6 +19,7 @@
 !apps/web/components/**/*.ts
 !apps/web/components/**/*.css
 !apps/web/lib/**/*.ts
+!apps/web/lib/samples/*.json
 !apps/web/public/exhibits/*.glb
 !apps/web/public/exhibits/*.webp
 !packages/*/package.json

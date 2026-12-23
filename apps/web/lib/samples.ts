@@ -1,0 +1,55 @@
+import { createHash } from "node:crypto";
+import { deployment } from "@steed/schema";
+import { parseArchive, type ReceiptArchive, trusted } from "@steed/sdk/check";
+import clean from "./samples/clean.json";
+import delivery from "./samples/delivery.json";
+import release from "./samples/deployment.json";
+import payments from "./samples/payments.json";
+
+// This digest comes from the independently provisioned Testnet release.
+// Never derive a deployment or verification key from an imported receipt.
+export const sampleDigest = "ba985cffdca020c11162a51371a76f15a2885d479ba7744dcca8e2b200baca7a";
+export const samplePin = deployment.parse(release);
+if (
+  samplePin.network !== "testnet" ||
+  createHash("sha256").update(JSON.stringify(samplePin)).digest("hex") !== sampleDigest
+)
+  throw new Error("Testnet example release changed");
+
+const ids = new Set<string>();
+function sample(raw: unknown): ReceiptArchive {
+  const { receipt, history } = parseArchive(raw);
+  for (const row of [receipt, ...history]) {
+    if (!row.confirmed || !trusted(row, samplePin) || ids.has(row.publicId)) {
+      throw new Error("Unexpected example receipt");
+    }
+    ids.add(row.publicId);
+  }
+  return { format: "steed-receipt-v1", receipt, history };
+}
+const samples = new Map([
+  ["delivery", sample(delivery)],
+  ["clean", sample(clean)],
+  ["payments", sample(payments)],
+]);
+export function example(name: string, revision?: string | string[]) {
+  const archive = samples.get(name);
+  if (!archive) return null;
+  const { receipt: head, history } = archive;
+  const chain = [head, ...history];
+  const index = revision === undefined ? 0 : chain.findIndex((r) => String(r.revision) === revision);
+  if (index < 0) return null;
+  return {
+    head,
+    archive: { format: archive.format, receipt: chain[index]!, history: chain.slice(index + 1) },
+  };
+}
+
+export function sampleLink(publicId: string) {
+  for (const [key, archive] of samples) {
+    if (archive.receipt.publicId === publicId) return "/examples/" + key;
+    const prior = archive.history.find((r) => r.publicId === publicId);
+    if (prior) return "/examples/" + key + "?revision=" + prior.revision;
+  }
+  return null;
+}

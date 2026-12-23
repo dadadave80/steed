@@ -89,7 +89,10 @@ function Scope({ children }: { children: ReactNode }) {
   const [step, setStep] = useState<AccountStep | null>(null);
   const controller = useRef<SteedAccounts | null>(null);
   const publicPage =
-    pathname.startsWith("/r/") || pathname.startsWith("/verify") || pathname.startsWith("/docs");
+    pathname.startsWith("/r/") ||
+    pathname.startsWith("/verify") ||
+    pathname.startsWith("/docs") ||
+    pathname.startsWith("/examples/");
   const net = useQuery({
     queryKey: ["network"],
     queryFn: async () => {

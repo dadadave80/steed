@@ -485,8 +485,8 @@ function Inspector({
             ]}
           />
           <p className="muted">
-            The public receipt exposes a commitment and the outcome. These samples, coordinates and
-            signatures stay in the private workspace.
+            The public receipt shows a commitment and the outcome. Raw coordinates stay in the private
+            workspace. On Testnet, the signatures are visible in the transaction.
           </p>
         </>
       )}

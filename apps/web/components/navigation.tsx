@@ -28,11 +28,13 @@ const destinations = [
 export function Navigation() {
   const path = usePathname();
   const [show, setShow] = useState(false);
+  const sample = path.startsWith("/examples/");
   const w = useWorkspace();
   const who = w.account?.address ?? w.session?.principalId;
   const links = destinations.map(([to, label]) => {
     const current =
       path === to ||
+      (sample && to === "/docs") ||
       path.startsWith(to + "/") ||
       (to === "/receipts" && (path.startsWith("/r/") || path === "/verify"));
     return (
@@ -59,22 +61,26 @@ export function Navigation() {
         <div className="access-group">
           <span
             title={
-              w.network?.network === "local"
-                ? "Local Soroban host with simulated authorization"
-                : "Stellar Testnet"
+              sample
+                ? "Saved receipt from Stellar Testnet"
+                : w.network?.network === "local"
+                  ? "Local Soroban host with simulated authorization"
+                  : "Stellar Testnet"
             }
-            className={"net " + (w.offline ? "offline" : "")}
+            className={"net " + (!sample && w.offline ? "offline" : "")}
           >
             <i />
-            {w.offline
-              ? "Offline"
-              : !w.network
-                ? "Connecting"
-                : w.network.paused
-                  ? "Paused"
-                  : w.network.network === "testnet"
-                    ? "Testnet"
-                    : "Local rehearsal"}
+            {sample
+              ? "Testnet archive"
+              : w.offline
+                ? "Offline"
+                : !w.network
+                  ? "Connecting"
+                  : w.network.paused
+                    ? "Paused"
+                    : w.network.network === "testnet"
+                      ? "Testnet"
+                      : "Local rehearsal"}
           </span>
           <button
             className="account-toggle"

@@ -16,20 +16,20 @@ export function VerifyReceipt({ pin }: { pin: Deployment | null }) {
   const [error, fail] = useState("");
   const [opening, setOpening] = useState(false);
   const [raw, change] = useState("");
+  const [pasted, paste] = useState("");
   const choose = useRef<HTMLInputElement>(null);
   const router = useRouter();
-  const read = async (file: File) => {
+  const read = async (file: Blob) => {
     fail("");
     if (file.size > 256 * 1024) return fail("Choose a Steed JSON receipt smaller than 256 KB.");
     setOpening(true);
     try {
       const parts = parseArchive(JSON.parse(await file.text()));
       set({ format: "steed-receipt-v1", ...parts });
+      paste("");
       window.scrollTo(0, 0);
     } catch {
-      fail(
-        "This file is not a valid Steed receipt. Check the file format, amounts and revision history.",
-      );
+      fail("Invalid Steed receipt. Check the JSON format, amounts and revision history.");
     } finally {
       setOpening(false);
     }
@@ -106,13 +106,41 @@ export function VerifyReceipt({ pin }: { pin: Deployment | null }) {
           >
             {opening ? <Spinner /> : <Upload />}Open JSON file
           </button>
+          <details className="verify-paste">
+            <summary>Paste receipt JSON</summary>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void read(new Blob([pasted]));
+              }}
+            >
+              <label className="form-label">
+                Public receipt or complete archive
+                <textarea
+                  value={pasted}
+                  rows={6}
+                  spellCheck={false}
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  placeholder='{"format":"steed-receipt-v1", …}'
+                  onChange={(e) => {
+                    paste(e.currentTarget.value);
+                    fail("");
+                  }}
+                />
+              </label>
+              <button type="submit" disabled={opening || !pasted.trim()} className="btn ink">
+                Check pasted receipt <ArrowRight />
+              </button>
+            </form>
+          </details>
           {error && (
             <p role="alert" className="alert">
               {error}
             </p>
           )}
           <p className="muted fine">
-            Your file stays on this device. A saved receipt can be checked without contacting the receipt
+            Your JSON stays on this device. A saved receipt can be checked without contacting the receipt
             service. Its proof alone cannot confirm a transfer.
           </p>
         </div>

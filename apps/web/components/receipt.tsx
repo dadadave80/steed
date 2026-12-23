@@ -293,6 +293,7 @@ type StatementProps = Props & {
   head?: Receipt;
   refresh?: () => void;
   imported?: boolean;
+  samplePath?: string;
   loadingHistory?: boolean;
 };
 export function Statement({
@@ -301,6 +302,7 @@ export function Statement({
   head,
   refresh,
   imported = false,
+  samplePath,
   loadingHistory = false,
 }: StatementProps) {
   const [share, setShare] = useState(false);
@@ -315,7 +317,9 @@ export function Statement({
   return (
     <article className="paper statement">
       <div className="crumb">
-        <Link href={imported ? "/verify" : "/receipts"}>{imported ? "Verification" : "Receipts"}</Link>
+        <Link href={samplePath ? "/docs#examples" : imported ? "/verify" : "/receipts"}>
+          {samplePath ? "Testnet examples" : imported ? "Verification" : "Receipts"}
+        </Link>
         <span>/</span>
         <strong>
           {title} {a.id.slice(0, 6).toUpperCase()}
@@ -327,7 +331,7 @@ export function Statement({
       {latest && (
         <p className="superseded" role="status">
           This is a historical receipt.{" "}
-          <Link className="inline-link" href={"/r/" + latest.publicId}>
+          <Link className="inline-link" href={samplePath ?? "/r/" + latest.publicId}>
             See revision {latest.revision}
             <ArrowRight size={16} />
           </Link>
@@ -335,7 +339,9 @@ export function Statement({
       )}
       {imported && (
         <p className="superseded">
-          Opened from a file. Check the proof and settlement before relying on the amounts.
+          {samplePath
+            ? "Saved Testnet run. Use the settlement checks to verify this revision against Stellar."
+            : "Imported archive. Check the proof and settlement before relying on these amounts."}
         </p>
       )}
       <div className="headline">
@@ -402,7 +408,7 @@ export function Statement({
               prior={history}
               complete={completeness}
               localHead={head?.revision}
-              imported={imported}
+              imported={imported && !samplePath}
               onRefresh={refresh}
             />
           )}
@@ -486,10 +492,13 @@ export function Statement({
           <h2>Revision history</h2>
           {historyRows.map((item) => (
             <div className="revision" key={item.publicId}>
-              {imported || item === r ? (
+              {(imported && !samplePath) || item === r ? (
                 <strong>Revision {item.revision}</strong>
               ) : (
-                <Link className="inline-link" href={"/r/" + item.publicId}>
+                <Link
+                  className="inline-link"
+                  href={samplePath ? samplePath + "?revision=" + item.revision : "/r/" + item.publicId}
+                >
                   Revision {item.revision}
                   <ArrowUpRight size={16} />
                 </Link>

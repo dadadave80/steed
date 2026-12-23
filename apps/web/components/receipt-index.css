@@ -397,3 +397,33 @@
     padding-left: 0;
   }
 }
+
+.verify-paste {
+  margin-block: 20px;
+  color: var(--text);
+}
+.verify-paste summary {
+  font-weight: 650;
+  color: var(--accent);
+}
+.verify-paste form {
+  margin-top: 16px;
+}
+.verify-paste textarea {
+  resize: vertical;
+  min-height: 92px;
+  padding: 12px;
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  font: 500 0.88rem / 1.5 var(--mono);
+  background: #fff;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.verify-paste textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
