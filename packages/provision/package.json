@@ -1,0 +1,19 @@
+{
+  "name": "@steed/provision",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "bun run --bun tsc --noEmit -p tsconfig.json",
+    "provision": "bun src/cli.ts"
+  },
+  "dependencies": {
+    "@steed/chain": "workspace:*",
+    "@steed/engine": "workspace:*",
+    "@steed/schema": "workspace:*",
+    "@stellar/stellar-sdk": "17.5.0",
+    "zod": "4.6.7"
+  }
+}
