@@ -24,7 +24,7 @@ export type Step =
   | { kind: "observe"; snapshot: Observation }
   | { kind: "claim"; bundle: ProofBundle }
   | { kind: "close" };
-type Slot = { actor: Actor; plan: ObserverPlan; mixed?: MixedProgram };
+export type Slot = { actor: Actor; plan: ObserverPlan; mixed?: MixedProgram };
 export type Intent = { key: string; command: Command; step: Step };
 
 // Once a transaction may have reached Stellar, recovery can only read that same

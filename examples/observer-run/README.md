@@ -84,6 +84,29 @@ The observer checks each confirmed operation and signs all the records in ledger
 
 Keep the same name, directory and `--mixed` flag on retries, status checks and close. The journal rejects attempts to switch modes. A pending transfer appears under `pending` and stays out of the confirmed totals until its original hash resolves. If the work window ends early, only completed eligible stipends can earn fees. After filing ends use `bun examples/observer-run/index.ts close --mixed --run mixed-01 --confirm-testnet-writes` to return the unearned fee balance.
 
+## Audit a completed payment run
+
+The local operator can reconcile a completed `initial` and `repair` run against Stellar Testnet. Stop other commands using this journal first. Use the original private provisioning directory and the same run name and mode.
+
+```sh
+bun --no-env-file --no-install examples/observer-run/audit.ts \
+  --directory "$STEED_TESTNET_DIR" --run mixed-01 --mixed --network
+```
+
+For the four-stipend example, omit `--mixed` and use its original name. The command requires `--network` and a local directory. It loads the local test release to unlock the journal and check the provisioned roles. It opens SQLite read-only and never signs, submits, simulates, retries payments or writes an archive. Testnet RPC receives public lookup identifiers, including transaction hashes. Those queries can be correlated. Neither the private roster nor ticket openings are sent to RPC.
+
+The checker validates the observer's signed cumulative record and both receipt proofs, then compares the two claims and all referenced payments with the funded agreement and ledger results. It checks the worker signature, memo, recipient, native amount, operation identity, ordering, time limits and both account balance changes. The report contains aggregate totals only.
+
+| Check          | Mixed run result in Testnet XLM                                              |
+| -------------- | ---------------------------------------------------------------------------- |
+| First claim    | 4 observed, 3 matched, 30 in stipends and 3 earned                           |
+| Final claim    | 5 observed, 4 matched, 40 in stipends and 1 additional fee                   |
+| Provider debit | 40 in stipends plus 0.1 unrelated plus actual fees for five classic payments |
+
+`paymentFeesStroops` sums the five transaction results in mixed mode or four in standard mode. `totalDebitXlm` covers those payments and their network fees only. Sponsor funding, contract calls and unrelated account activity fall outside this total. The audit covers the signed records for this run. It cannot establish that the provider never sent any other transfer.
+
+Exit 0 with `ledger: "confirmed"` means the checks passed. Exit 1 means an incomplete, busy, inconsistent or unreadable run. Exit 2 means RPC or transaction history was unavailable. Exit 64 indicates unsupported options. On failure the stage identifies the local journal, provider payments or settlement claims without revealing a payment reference. Use the existing public receipt verifier for proof-only checks when ledger history expires.
+
 ## Resume and verify
 
 After interruption, repeat the same command and name. A reclaimed lease can take up to 45 seconds after a crash. Pending transactions back off for up to 120 seconds. The encrypted journal saves the proof and exact payment intent before submission. A lost reply is reconciled by the original transaction hash. An unresolved transfer blocks a replacement and the refund until its outcome can be checked. Keep the journal and avoid switching directories or run names to retry.

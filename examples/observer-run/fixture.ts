@@ -19,10 +19,33 @@ import {
 import { withDirectory } from "../../packages/provision/src/files";
 import { provision } from "../../packages/provision/src/provision";
 import { fixture as provisionFixture } from "../../packages/provision/test/fixture";
+import { balance, entry } from "../../packages/sdk/test/fixture";
 import { setup } from "../../packages/testnet/test/fixture";
 import type { Command } from "./journal";
 import { runObserver } from "./run";
 import { withJournal } from "./storage";
+
+export function paymentMeta(sender: string, recipient: string, amount: bigint, credit = amount) {
+  const { ledgerEntryState: before, ledgerEntryUpdated: after } = xdr.LedgerEntryChange;
+  const ext = xdr.ExtensionPoint.v0();
+  const changes = [
+    before(entry(balance(sender, 1_000_000_000n))),
+    after(entry(balance(sender, 1_000_000_000n - amount))),
+    before(entry(balance(recipient, 20_000_000n))),
+    after(entry(balance(recipient, 20_000_000n + credit))),
+  ];
+  return xdr.TransactionMeta.v4(
+    new xdr.TransactionMetaV4({
+      ext,
+      txChangesBefore: [],
+      txChangesAfter: [],
+      events: [],
+      diagnosticEvents: [],
+      operations: [new xdr.OperationMetaV2({ ext, changes, events: [] })],
+      sorobanMeta: null,
+    }),
+  );
+}
 
 async function fakeTestnet(dir: string) {
   const roles = await withDirectory(dir, async (store) => {
@@ -86,7 +109,11 @@ async function fakeTestnet(dir: string) {
         feeCharged: 100n,
         ext: xdr.TransactionResultExt.v0(),
       }),
-      resultMetaXdr: xdr.TransactionMeta.operations([]),
+      resultMetaXdr: paymentMeta(
+        tx.source,
+        op.destination,
+        op.destination === unrelated ? 1_000_000n : 100_000_000n,
+      ),
       events: { transactionEventsXdr: [], contractEventsXdr: [] },
     });
     return {
@@ -207,6 +234,7 @@ async function fakeTestnet(dir: string) {
   };
   return {
     release,
+    server,
     dir,
     base: join(dir, "observer", release.pin),
     signed,
