@@ -231,6 +231,61 @@
   --focus: #195fad;
   --accent: #1a3926;
 }
+.verify-release {
+  color-scheme: light;
+  color: #111510;
+  min-inline-size: 0;
+  margin-bottom: 18px;
+}
+.verify-release legend,
+.verify-selected {
+  font-weight: 680;
+}
+.verify-release > div {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 24px;
+}
+.verify-release label {
+  display: inline-flex;
+  gap: 10px;
+  min-height: 44px;
+  align-items: center;
+  cursor: pointer;
+}
+.verify-release input[type="radio"] {
+  accent-color: #235537;
+  cursor: inherit;
+  flex: 0 0 18px;
+  height: 18px;
+}
+.verify-release p {
+  color: #51564e;
+  font-size: 0.94rem;
+}
+.verify-selected {
+  color: var(--accent);
+}
+.another .verify-release {
+  margin: 14px 0 0;
+}
+.verify-pin {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.verify-pin code {
+  font: 500 0.9em var(--mono);
+  user-select: all;
+}
+.verify-pin strong {
+  display: block;
+  color: #a3261e;
+}
+@media print {
+  .another .verify-release {
+    display: none;
+  }
+}
 .compare .index-heading {
   padding-top: 0;
   margin: 0;
