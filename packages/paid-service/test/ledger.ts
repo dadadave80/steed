@@ -30,6 +30,7 @@ export function fixtureLedger({ feeBump = false } = {}) {
   const url = "https://ledger.invalid";
   const state = {
     ledger: 9500,
+    closeTime: String(now()),
     nonce: 1n,
     broadcasts: 0,
     verifies: 0,
@@ -40,6 +41,7 @@ export function fixtureLedger({ feeBump = false } = {}) {
     delay: false,
     missing: false,
     lostSettlement: false,
+    reportInnerHash: false,
     authorized: "",
   };
   const confirmed = new Map<string, rpc.Api.GetSuccessfulTransactionResponse>();
@@ -88,7 +90,8 @@ export function fixtureLedger({ feeBump = false } = {}) {
       protocolVersion: "30",
     })),
     spyOn(rpc.Server.prototype, "getLatestLedger").mockImplementation(
-      async () => ({ sequence: state.ledger }) as rpc.Api.GetLatestLedgerResponse,
+      async () =>
+        ({ sequence: state.ledger, closeTime: state.closeTime }) as rpc.Api.GetLatestLedgerResponse,
     ),
     spyOn(rpc.Server.prototype, "getAccount").mockImplementation(
       async (addr) => new Account(addr, String(state.ledger)),
@@ -186,6 +189,11 @@ export function fixtureLedger({ feeBump = false } = {}) {
       state.authorized = authorized.value.tx.operations[0]!.toXdr("hex");
       const response = await sdk.settle(payload, req);
       if (state.lostSettlement) throw new Error("Facilitator reply lost after submission");
+      if (state.reportInnerHash && response.success) {
+        const result = confirmed.get(response.transaction)?.resultXdr.result;
+        if (result?.type !== "txFeeBumpInnerSuccess") throw new Error("Missing fee bump");
+        return { ...response, transaction: result.innerResultPair.transactionHash.toXdr("hex") };
+      }
       if (state.delay) state.missing = true;
       return response;
     },

@@ -13,6 +13,7 @@ import { ExactStellarScheme as Seller } from "@x402/stellar/exact/server";
 import { Hono } from "hono";
 import { PRICE, PROVIDER } from "./receipt.ts";
 import {
+  type AuthorizationWindow,
   inspectXdr,
   NETWORK,
   now,
@@ -33,6 +34,18 @@ function terms(required: PaymentRequirements, parties: Parties) {
       required.maxTimeoutSeconds === TTL &&
       required.extra?.areFeesSponsored === true,
   );
+}
+
+export function x402Authorization(
+  credential: string,
+  url: string,
+  parties: Parties,
+  window: AuthorizationWindow,
+) {
+  const signed = decodePaymentSignatureHeader(credential);
+  requirePayment(signed.x402Version === 2 && signed.resource?.url === url);
+  terms(signed.accepted, parties);
+  return inspectXdr(signed.payload.transaction, parties, window);
 }
 
 export function x402Rail(config: {
@@ -69,12 +82,9 @@ export function x402Rail(config: {
       )
       .get("*", (c) => c.json({ authorized: true }));
   let route: ReturnType<typeof createRoute> | undefined;
-  const credentialHash = async (credential: string, url: string) => {
-    const signed = decodePaymentSignatureHeader(credential);
-    requirePayment(signed.x402Version === 2 && signed.resource?.url === url);
-    terms(signed.accepted, parties);
-    return inspectXdr(signed.payload.transaction, parties, (await server.getLatestLedger()).sequence);
-  };
+  const credentialHash = async (credential: string, url: string) =>
+    x402Authorization(credential, url, parties, { ledger: (await server.getLatestLedger()).sequence })
+      .authHash;
   return {
     credentialHash,
     accept(request: Request) {

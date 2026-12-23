@@ -7,6 +7,7 @@ import { Challenge, Credential, Receipt } from "mppx";
 import { z } from "zod";
 import { PRICE, PROVIDER } from "./receipt.ts";
 import {
+  type AuthorizationWindow,
   inspectXdr,
   NETWORK,
   now,
@@ -30,6 +31,57 @@ const charge = z.object({
   }),
 });
 const caseOf = (url: string) => new URL(url).pathname.split("/").at(-1)!;
+
+function terms(
+  challenge: Challenge.Challenge,
+  url: string,
+  parties: Parties,
+  realm: string,
+  storedExpiry?: number,
+) {
+  requirePayment(
+    challenge.intent === "charge" &&
+      challenge.method === "stellar" &&
+      challenge.realm === realm &&
+      challenge.expires,
+  );
+  const request = charge.parse(challenge.request);
+  const issued = Math.floor(Date.parse(request.methodDetails.issuedAt) / 1000);
+  const expires = Math.floor(Date.parse(challenge.expires) / 1000);
+  const at = now();
+  requirePayment(
+    expires > issued &&
+      expires <= issued + TTL + 1 &&
+      (storedExpiry === undefined
+        ? issued >= at - TTL && issued <= at + 1 && expires > at
+        : expires === storedExpiry) &&
+      request.recipient === parties.to &&
+      request.externalId === caseOf(url),
+  );
+  return expires;
+}
+
+export function mppAuthorization(
+  credential: string,
+  url: string,
+  parties: Parties,
+  realm: string,
+  window: AuthorizationWindow,
+) {
+  const signed = Credential.deserialize(credential);
+  terms(
+    signed.challenge,
+    url,
+    parties,
+    realm,
+    "storedExpiry" in window ? window.storedExpiry : undefined,
+  );
+  requirePayment(signed.source === `did:pkh:${NETWORK}:${parties.from}`);
+  const data = z
+    .strictObject({ type: z.literal("transaction"), transaction: z.string().max(32768) })
+    .parse(signed.payload);
+  return inspectXdr(data.transaction, parties, window);
+}
 
 export function mppRail(config: {
   parties: Parties;
@@ -71,35 +123,10 @@ export function mppRail(config: {
       }),
     ],
   });
-  function terms(challenge: Challenge.Challenge, url: string) {
-    requirePayment(
-      challenge.intent === "charge" &&
-        challenge.method === "stellar" &&
-        challenge.realm === realm &&
-        challenge.expires,
-    );
-    const request = charge.parse(challenge.request);
-    const issued = Math.floor(Date.parse(request.methodDetails.issuedAt) / 1000);
-    const expires = Math.floor(Date.parse(challenge.expires) / 1000);
-    requirePayment(
-      issued >= now() - TTL &&
-        issued <= now() + 1 &&
-        expires > now() &&
-        expires <= issued + TTL + 1 &&
-        request.recipient === parties.to &&
-        request.externalId === caseOf(url),
-    );
-    return expires;
-  }
-  const credentialHash = async (credential: string, url: string) => {
-    const signed = Credential.deserialize(credential);
-    terms(signed.challenge, url);
-    requirePayment(signed.source === `did:pkh:${NETWORK}:${parties.from}`);
-    const data = z
-      .strictObject({ type: z.literal("transaction"), transaction: z.string().max(32768) })
-      .parse(signed.payload);
-    return inspectXdr(data.transaction, parties, (await server.getLatestLedger()).sequence);
-  };
+  const credentialHash = async (credential: string, url: string) =>
+    mppAuthorization(credential, url, parties, realm, {
+      ledger: (await server.getLatestLedger()).sequence,
+    }).authHash;
   return {
     credentialHash,
     async accept(request: Request) {
@@ -120,7 +147,7 @@ export function mppRail(config: {
       requirePayment(response.status === 402 && header && header.length <= 16384);
       const challenges = Challenge.deserializeList(header);
       requirePayment(challenges.length === 1 && challenges[0]);
-      const expires = terms(challenges[0], url);
+      const expires = terms(challenges[0], url, parties, realm);
       const credential = await buyer.createCredential(response);
       return { rail: "mpp", credential, authHash: await credentialHash(credential, url), expires };
     },
