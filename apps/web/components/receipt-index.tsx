@@ -123,6 +123,9 @@ export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
               default.
             </p>
           )}
+          <span className="sr-only" role="status">
+            {visible.length} {visible.length === 1 ? "receipt" : "receipts"} shown
+          </span>
           <div className="register">
             <div className="entry register-labels" aria-hidden="true">
               <span>Agreement</span>
@@ -133,7 +136,7 @@ export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
               <span>Public receipt</span>
             </div>
             {visible.map(({ r, kind, run, ref }) => (
-              <div className="entry" key={r.publicId}>
+              <article className="entry" key={r.publicId} aria-label={`${ref}, revision ${r.revision}`}>
                 <div className="entry-ref">
                   {canCompare && (
                     <label className="pick">
@@ -152,11 +155,13 @@ export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
                   <div>
                     <Link className="inline-link" href={run ? runLink(run) : "/r/" + r.publicId}>
                       {ref}
+                      <span className="sr-only"> {run ? "agreement" : `revision ${r.revision}`}</span>
                     </Link>
                     <small>Revision {r.revision}</small>
                   </div>
                 </div>
                 <time dateTime={new Date(r.settledAt * 1000).toISOString()}>
+                  <span className="sr-only">Recorded </span>
                   {mediumDate(r.settledAt)}
                 </time>
                 <span>
@@ -179,7 +184,7 @@ export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
                   Open
                   <ArrowUpRight size={18} />
                 </Link>
-              </div>
+              </article>
             ))}
             {!visible.length && <p>No receipts in this category yet.</p>}
           </div>
@@ -209,6 +214,7 @@ function pair(r: Receipt) {
       <span>{d.title}</span>
       <Link href={"/r/" + r.publicId} className="inline-link">
         Revision {r.revision}
+        <span className="sr-only">, {d.title}</span>
         <ArrowUpRight size={17} />
       </Link>
     </>
@@ -304,7 +310,7 @@ export function CompareReceipts({ ids, saved }: { ids: string[]; saved?: Receipt
           Print
         </button>
       </div>
-      <table>
+      <table aria-label="Delivery and disbursement settlement comparison">
         <thead>
           <tr>
             <th scope="col">Agreement</th>

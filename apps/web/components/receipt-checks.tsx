@@ -44,12 +44,18 @@ export function Checks({
   const [busy, setBusy] = useState(false);
   const [online, setOnline] = useState(!imported);
   const cancel = useRef<AbortController | null>(null);
+  const verifyButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const [cancelled, setCancelled] = useState(false);
   useEffect(() => () => cancel.current?.abort(), []);
+  const pinned = pin && trusted(r, pin);
   const run = async () => {
-    if (!pin || busy) return;
+    if (!pin || busy || !pinned) return;
     const controller = new AbortController();
     cancel.current = controller;
     fail(false);
+    set(null);
+    setCancelled(false);
     setBusy(true);
     try {
       onRefresh?.();
@@ -58,7 +64,10 @@ export function Checks({
     } catch {
       if (!controller.signal.aborted) fail(true);
     } finally {
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) {
+        if (document.activeElement === cancelButton.current) verifyButton.current?.focus();
+        setBusy(false);
+      }
     }
   };
   const result = checked?.result;
@@ -66,7 +75,6 @@ export function Checks({
   const economics = result?.economics;
   const ledger = result?.ledger;
   const head = result?.freshness;
-  const pinned = pin && trusted(r, pin);
   const historical = head === "historical" || (local && !!localHead && localHead > r.revision);
   const current = head === "latest" || (local && localHead === r.revision);
   const invalid =
@@ -74,7 +82,6 @@ export function Checks({
     ledger === "mismatch" ||
     economics === "invalid" ||
     result?.source === "untrusted";
-  const disabled = !pinned || busy;
   return (
     <section className="receipt-checks" id="check" aria-labelledby="check-heading">
       <h2 id="check-heading">Settlement checks</h2>
@@ -176,7 +183,9 @@ export function Checks({
             tone={historical ? "orange" : current ? "green" : "plain"}
           />
         </dl>
-        {error ? (
+        {cancelled ? (
+          <p className="muted">Verification cancelled.</p>
+        ) : error ? (
           <p className="alert">Verification stopped. Check the release files and try again.</p>
         ) : !pin ? (
           <p className="warn">
@@ -208,13 +217,22 @@ export function Checks({
             disabled={busy}
             onChange={(e) => {
               set(null);
+              fail(false);
+              setCancelled(false);
               setOnline(e.currentTarget.checked);
             }}
           />
           Check Testnet too. Sends public transaction and contract IDs to Stellar RPC.
         </label>
       )}
-      <button type="button" className="btn ink" disabled={disabled} onClick={run}>
+      <button
+        type="button"
+        className="btn ink"
+        ref={verifyButton}
+        disabled={!pinned}
+        aria-disabled={!pinned || busy}
+        onClick={run}
+      >
         {busy ? (
           <>
             <Spinner />
@@ -236,9 +254,12 @@ export function Checks({
         <button
           type="button"
           className="text-btn"
+          ref={cancelButton}
           onClick={() => {
             cancel.current?.abort();
             setBusy(false);
+            setCancelled(true);
+            verifyButton.current?.focus();
           }}
         >
           Cancel check
@@ -259,9 +280,11 @@ export function Checks({
             ? "ledger confirmed"
             : local
               ? "local rehearsal"
-              : ledger === "mismatch"
-                ? "ledger mismatch"
-                : "ledger unavailable"}
+              : !online
+                ? "ledger not checked"
+                : ledger === "mismatch"
+                  ? "ledger mismatch"
+                  : "ledger unavailable"}
         </p>
       )}
     </section>

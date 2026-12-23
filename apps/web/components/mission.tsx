@@ -22,7 +22,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { archiveOnly } from "../lib/mode";
 import { CaseRecords, Deadline, LoadingCase } from "./cases";
-import { FlightReplay, lockFrame, replay } from "./flight-replay";
+import { availableFrame, FlightReplay, lockFrame, replay } from "./flight-replay";
 import { CheckMark, CopyValue, Details, Drawer, feedback, mmss } from "./parts";
 import { type DeskRun, useActions, useNow, useRun, useWorkspace } from "./workspace";
 import "./mission.css";
@@ -50,7 +50,10 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
   const now = useNow(500);
   const [preview, setPreview] = useState(!clean);
   const deviation = m?.deviation ?? preview;
-  const [track] = useState(() => replay(deviation ? EXCEPTION_PROGRESS : s ? 1 : 0, live));
+  const available = live && m ? availableFrame(now || w.clock(), m.endsAt) : 1;
+  const [track] = useState(() =>
+    replay(live ? available : deviation ? EXCEPTION_PROGRESS : s ? 1 : 0, live),
+  );
   const [point, setPoint] = useState(11);
   const [panel, setPanel] = useState<"terms" | "evidence" | "records" | null>(null);
   const a = useActions(run);
@@ -104,7 +107,13 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
   ) : null;
   return (
     <div className="flight-page">
-      <FlightReplay track={track} s={s} deviation={deviation} inspect={inspect} />
+      <FlightReplay
+        clock={w.clock}
+        track={track}
+        endsAt={live ? m?.endsAt : undefined}
+        deviation={deviation}
+        inspect={inspect}
+      />
       <section className="mission-box" aria-label="Flight status and settlement">
         <div className="mission-heading">
           <div>
@@ -118,6 +127,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             className="icon-btn"
             title={s ? "View agreement" : "View flight terms"}
             aria-label={s ? "View agreement" : "View flight terms"}
+            aria-haspopup="dialog"
             type="button"
             onClick={() => setPanel(s ? "records" : "terms")}
           >
@@ -141,7 +151,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
               ]}
             />
             {routeOption}
-            <p className="flight-explain">
+            <p className="flight-explain" aria-live="polite">
               {archiveOnly
                 ? deviation
                   ? "Sample 11 missed the 50 m corridor by 25 m. The delivery still earned 75 XLM."
@@ -150,7 +160,11 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                   ? "Point 11 will be 75 m off course. The corridor allows 50 m."
                   : "Keep all 16 samples within 50 m to earn the full bonus."}
             </p>
-            {paused && <p className="warn">Sponsorship is paused.</p>}
+            {paused && (
+              <p role="status" className="warn">
+                Sponsorship is paused.
+              </p>
+            )}
             {w.offline && (
               <button className="text-btn" type="button" onClick={w.retry}>
                 Reconnect to service
@@ -163,6 +177,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 className="btn primary"
                 disabled={!canStart}
                 type="button"
+                aria-haspopup="dialog"
                 onClick={() => setPanel("terms")}
               >
                 Review and dispatch
@@ -172,7 +187,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
           </div>
         ) : (
           <>
-            <div className="flight-events">
+            <div className="flight-events" aria-live="polite" aria-atomic="true">
               <span>
                 {reached ? <CheckMark /> : <Route size={18} />}
                 {reached
@@ -184,7 +199,12 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                       : "No handoff"}
               </span>
               {mismatch ? (
-                <button type="button" className="signal" onClick={() => inspect(11)}>
+                <button
+                  type="button"
+                  className="signal"
+                  aria-haspopup="dialog"
+                  onClick={() => inspect(11)}
+                >
                   <TriangleAlert size={19} />
                   Point 11 outside corridor
                   <ChevronRight size={16} />
@@ -201,7 +221,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 </span>
               ) : null}
             </div>
-            <div className="pay-split">
+            <div className="pay-split" aria-live="polite" aria-atomic="true">
               <p>
                 {expired
                   ? "Refund due"
@@ -290,6 +310,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                   <button
                     type="button"
                     className="text-btn"
+                    aria-haspopup="dialog"
                     onClick={() => inspect(deviation ? 11 : 16)}
                   >
                     Inspect evidence
@@ -301,7 +322,12 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                   </Link>
                 )}
                 {live && (
-                  <button type="button" className="text-btn" onClick={() => setPanel("records")}>
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    className="text-btn"
+                    onClick={() => setPanel("records")}
+                  >
                     Review terms
                   </button>
                 )}
@@ -371,6 +397,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
         )}
         {panel === "evidence" && (
           <Inspector
+            available={available}
             state={s}
             point={point}
             deviation={deviation}
@@ -403,6 +430,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
   );
 }
 function Inspector({
+  available,
   state,
   point,
   deviation,
@@ -410,6 +438,7 @@ function Inspector({
   focus,
 }: {
   state?: DeskState;
+  available: number;
   point: number;
   deviation: boolean;
   highlight: (point: number) => void;
@@ -427,8 +456,12 @@ function Inspector({
           ? "Private operator record · Signed simulation"
           : "Simulated route preview · No signed handoff yet"}
       </p>
-      <h2>
+      <h2 aria-live="polite" aria-atomic="true">
         Point {point} at {mmss(pos.t)}
+        <span className="sr-only">
+          . {off.toFixed(1)} metres from plan,{" "}
+          {off > 50 ? "outside the corridor" : "inside the corridor"}.
+        </span>
       </h2>
       <p>
         {off > 50
@@ -453,24 +486,29 @@ function Inspector({
         ]}
       />
       {deviation && (
-        <button className="btn primary" type="button" onClick={focus}>
+        <button
+          className="btn primary"
+          type="button"
+          disabled={available < EXCEPTION_PROGRESS}
+          onClick={focus}
+        >
           Focus on point 11
           <ArrowUpRight />
         </button>
       )}
-      <h3>Recorded samples</h3>
+      <h3>{m?.dockSignature ? "Recorded" : "Scheduled"} samples</h3>
       <p className="muted">
         Select a time to review a point. Coordinates are east and north in metres from the Bay frame
         origin.
       </p>
-      <table className="sample-table">
+      <table className="sample-table" aria-label="Flight positions and corridor offsets">
         <thead>
           <tr>
-            <th>Point</th>
-            <th>Time</th>
-            <th>East</th>
-            <th>North</th>
-            <th>Offset</th>
+            <th scope="col">Point</th>
+            <th scope="col">Time</th>
+            <th scope="col">East</th>
+            <th scope="col">North</th>
+            <th scope="col">Offset</th>
           </tr>
         </thead>
         <tbody>
@@ -478,12 +516,14 @@ function Inspector({
             const distance = sampleDistance(v, REFERENCE[i]!);
             return (
               <tr key={v.index} data-active={v.index === point} className={distance > 50 ? "warn" : ""}>
-                <td>{v.index}</td>
+                <th scope="row">{v.index}</th>
                 <td>
                   <button
                     className="text-btn"
                     type="button"
-                    aria-label={"Review sample " + v.index}
+                    aria-label={`Review sample ${v.index} at ${mmss(v.t)}, ${distance > 50 ? "outside" : "inside"} corridor`}
+                    aria-pressed={point === v.index}
+                    disabled={i / (log.length - 1) > available}
                     onClick={() => highlight(v.index)}
                   >
                     {mmss(v.t)}
@@ -506,9 +546,18 @@ function Inspector({
           </p>
           <Details
             rows={[
-              ["Commitment", <CopyValue key="root" value={state.evidence.root} />],
-              ["Device signature", <CopyValue key="sensor" value={m.sensorSignature} />],
-              ["Dock signature", <CopyValue key="dock" value={m.dockSignature} />],
+              [
+                "Commitment",
+                <CopyValue key="root" label="evidence commitment" value={state.evidence.root} />,
+              ],
+              [
+                "Device signature",
+                <CopyValue key="sensor" label="device signature" value={m.sensorSignature} />,
+              ],
+              [
+                "Dock signature",
+                <CopyValue key="dock" label="dock signature" value={m.dockSignature} />,
+              ],
             ]}
           />
           <p className="muted">

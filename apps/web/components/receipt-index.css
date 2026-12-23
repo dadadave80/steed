@@ -83,8 +83,16 @@
   font-size: 0.925rem;
   font-weight: 470;
 }
-.entry > span > small {
-  display: none;
+/* Preserve the spoken column names when the visual headings replace them. */
+@media (min-width: 760px) {
+  .entry > span > small {
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    white-space: nowrap;
+  }
 }
 .entry-ref {
   gap: 14px;
@@ -416,7 +424,7 @@
   display: block;
   width: 100%;
   margin-top: 8px;
-  font: 500 0.88rem / 1.5 var(--mono);
+  font: 500 1rem / 1.5 var(--mono);
   background: #fff;
   color: var(--text);
   border: 1px solid var(--line);

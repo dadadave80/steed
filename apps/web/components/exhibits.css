@@ -351,6 +351,10 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .product-object {
+    transform: none !important;
+    opacity: 1 !important;
+  }
   .exhibit:has(a:hover) img {
     transform: none;
   }

@@ -15,6 +15,7 @@ type Props = {
   airspace: boolean;
   onAirspace: (enabled: boolean) => void;
   onSeek?: (progress: number) => void;
+  availableProgress: number;
   state: SceneState;
   flat: boolean;
   onFlat: (flat: boolean) => void;
@@ -26,6 +27,7 @@ export function SourcePanel({
   airspace,
   onAirspace,
   onSeek,
+  availableProgress,
   state,
   flat,
   onFlat,
@@ -138,6 +140,7 @@ export function SourcePanel({
           <p>
             Only the sixteen sampled distances affect the {ALLOWANCE_METRES} m test. Weather and airspace
             are context only.
+            {availableProgress < 1 && " Each point opens when the flight reaches it."}
           </p>
           <table>
             <caption>Distances from reference in metres</caption>
@@ -158,7 +161,9 @@ export function SourcePanel({
                       {onSeek ? (
                         <button
                           type="button"
-                          aria-label={`Inspect point ${p.index}`}
+                          aria-label={`Inspect point ${p.index}, ${distance.toFixed(1)} metres from plan`}
+                          aria-haspopup="dialog"
+                          disabled={p.t / DURATION_SECONDS > availableProgress}
                           onClick={() => {
                             dialog.current?.close();
                             onSeek(p.t / DURATION_SECONDS);

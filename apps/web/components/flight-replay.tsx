@@ -1,6 +1,6 @@
 "use client";
 import { type BayCamera, BayScene } from "@steed/bay-scene";
-import { type DeskState, FLIGHT_SECONDS } from "@steed/engine/desk";
+import { FLIGHT_SECONDS } from "@steed/engine/desk";
 import { DURATION_SECONDS, EXCEPTION_INDEX, EXCEPTION_PROGRESS, REFERENCE } from "@steed/mission";
 import {
   Crosshair,
@@ -14,11 +14,9 @@ import {
   StepBack,
   StepForward,
 } from "lucide-react";
-import { useReducedMotion } from "motion/react";
-import { type CSSProperties, useEffect, useRef } from "react";
+import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { createStore, useStore } from "zustand";
 import { mmss } from "./parts";
-import { useWorkspace } from "./workspace";
 
 type ReplayState = {
   progress: number;
@@ -35,31 +33,58 @@ export const replay = (initial: number, live: boolean) =>
   }));
 export type Replay = ReturnType<typeof replay>;
 const bounded = (p: number) => Math.max(0, Math.min(p, 1));
+export const availableFrame = (now: number, endsAt: number) =>
+  bounded((now - endsAt + FLIGHT_SECONDS) / FLIGHT_SECONDS);
+const lastIndex = REFERENCE.length - 1;
 export function lockFrame(track: Replay, p: number) {
   track.setState({ progress: bounded(p), mode: "pause" });
 }
+export function followMotionPreference(
+  preference: EventTarget & { readonly matches: boolean },
+  track: Replay,
+  change: (reduced: boolean) => void,
+) {
+  const sync = () => {
+    change(preference.matches);
+    // Pause the view only. Changing preferences never restarts playback or stops the flight.
+    if (preference.matches) track.setState({ mode: "pause" });
+  };
+  sync();
+  preference.addEventListener("change", sync);
+  return () => preference.removeEventListener("change", sync);
+}
+
 export function FlightReplay({
+  clock,
   track,
-  s,
+  endsAt,
   deviation,
   inspect,
 }: {
+  clock: () => number;
   track: Replay;
-  s?: DeskState;
+  endsAt?: number;
   deviation: boolean;
   inspect: (index: number) => void;
 }) {
   const { progress, mode, zoom, camera } = useStore(track);
-  const { clock } = useWorkspace();
-  const reduced = useReducedMotion();
-  const m = s?.mission;
+  const instructions = useId();
+  const [reduced, setReduced] = useState<boolean | null>(null);
+  useEffect(
+    () =>
+      followMotionPreference(window.matchMedia("(prefers-reduced-motion: reduce)"), track, setReduced),
+    [track],
+  );
   const duration = FLIGHT_SECONDS;
   const clockRef = useRef(clock);
   useEffect(() => {
     clockRef.current = clock;
   }, [clock]);
-  const live = s?.stage === "executing";
-  const max = () => (live && m ? bounded((clockRef.current() - (m.endsAt - duration)) / duration) : 1);
+  const live = endsAt !== undefined;
+  const max = () => (live ? availableFrame(clock(), endsAt) : 1);
+  const available = max();
+  const latest = Math.floor(available * lastIndex);
+  const index = Math.min(latest, Math.round(progress * lastIndex)) + 1;
   const seek = (p: number) => lockFrame(track, Math.min(p, max()));
   const toggle = () => {
     if (mode === "pause") {
@@ -67,18 +92,21 @@ export function FlightReplay({
       else track.setState({ mode: "replay", progress: progress >= 0.999 ? 0 : progress });
     } else seek(progress);
   };
-  const next = (delta: number) => seek((Math.round(progress * 15) + delta) / 15);
+  const next = (delta: number) => {
+    const target = index - 1 + delta;
+    if (target <= latest) seek(target / lastIndex);
+  };
   const rewatch = () => track.setState({ mode: "replay", progress: 0 });
   const fit = () => track.setState({ camera: "overview", zoom: 1 });
   const select = (p: number) => {
-    const point = Math.round(p * 15) + 1;
+    const point = Math.round(p * lastIndex) + 1;
     if (p > max()) return;
     seek(p);
     inspect(point);
   };
   useEffect(() => {
-    if (mode === "pause") return;
-    const useClock = mode === "run" && m;
+    if (mode === "pause" || reduced === null) return;
+    const useClock = mode === "run";
     const start = performance.now(),
       initial = track.getState().progress;
     let frame = 0,
@@ -90,18 +118,21 @@ export function FlightReplay({
       }
       last = time;
       const now = clockRef.current();
-      const actual = m ? bounded((now - m.endsAt + duration) / duration) : 1;
+      const actual = endsAt !== undefined ? availableFrame(now, endsAt) : 1;
       const p = useClock
         ? actual
         : Math.min(actual, bounded(initial + (time - start) / 1000 / duration));
       const atEnd = p >= 1 || (mode === "replay" && p >= actual);
-      track.setState({ progress: p, mode: atEnd ? "pause" : mode });
+      const frameProgress = reduced ? Math.floor(p * lastIndex) / lastIndex : p;
+      track.setState({ progress: frameProgress, mode: atEnd ? "pause" : mode });
       if (!atEnd) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [mode, reduced, track, m]);
-  const index = Math.round(progress * 15) + 1;
+  }, [mode, reduced, track, endsAt]);
+  const sample = `Point ${index} of ${REFERENCE.length}, ${deviation && index === EXCEPTION_INDEX ? "outside corridor" : "inside corridor"}`;
+  const time = mmss(progress * DURATION_SECONDS);
+  const inspectCurrent = () => select((index - 1) / lastIndex);
   return (
     <>
       <div className="scene">
@@ -111,10 +142,14 @@ export function FlightReplay({
           camera={camera}
           zoom={zoom}
           onSeek={select}
-          reducedMotion={!!reduced}
+          reducedMotion={reduced ?? true}
+          availableProgress={available}
         />
       </div>
-      <div className="map-tools">
+      <fieldset className="map-tools" aria-label="Map controls">
+        <span className="sr-only" role="status">
+          Map zoom {zoom} times
+        </span>
         <div>
           <button
             type="button"
@@ -154,7 +189,7 @@ export function FlightReplay({
             type="button"
             aria-label="Focus on point 11"
             title="Focus on point 11"
-            disabled={live && max() < EXCEPTION_PROGRESS}
+            disabled={available < EXCEPTION_PROGRESS}
             aria-pressed={camera === "exception"}
             onClick={() => {
               if (camera === "exception") return fit();
@@ -165,8 +200,13 @@ export function FlightReplay({
             <Focus />
           </button>
         </div>
-      </div>
+      </fieldset>
       <fieldset className="replay" aria-label="Playback controls">
+        <span className="sr-only" role="status">
+          {mode === "pause"
+            ? `Paused at ${time}. ${sample}.${live ? " The flight continues." : ""}`
+            : ""}
+        </span>
         <div className="transport">
           <button
             type="button"
@@ -192,7 +232,7 @@ export function FlightReplay({
             className="icon-btn smaller"
             aria-label="Next sample"
             onClick={() => next(1)}
-            disabled={progress >= max()}
+            disabled={index - 1 >= latest}
           >
             <StepForward />
           </button>
@@ -204,6 +244,10 @@ export function FlightReplay({
               <i key={r.index} className={deviation && r.index === EXCEPTION_INDEX ? "breach" : ""} />
             ))}
           </div>
+          <span className="sr-only" id={instructions}>
+            Use arrow keys to move between samples, Space to play or pause and Enter to inspect.
+            {live && " Playback controls do not stop the flight."}
+          </span>
           <input
             type="range"
             min={0}
@@ -211,14 +255,19 @@ export function FlightReplay({
             step={1}
             value={Math.round(progress * DURATION_SECONDS)}
             aria-label="Simulated flight time"
-            aria-valuetext={mmss(progress * DURATION_SECONDS) + ", nearest sample " + index}
+            aria-valuetext={`${time}. ${sample}`}
+            aria-describedby={instructions}
+            aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Space Enter"
             onKeyDown={(e) => {
-              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+              if (e.altKey || e.ctrlKey || e.metaKey) return;
+              if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
                 e.preventDefault();
-                next(e.key === "ArrowRight" ? 1 : -1);
-              } else if (e.key === " ") {
+                next(e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : -1);
+              } else if (e.key === " " || e.key === "Enter") {
                 e.preventDefault();
-                toggle();
+                if (e.repeat) return;
+                if (e.key === " ") toggle();
+                else inspectCurrent();
               }
             }}
             onChange={(e) => seek(Number(e.currentTarget.value) / DURATION_SECONDS)}
@@ -228,12 +277,16 @@ export function FlightReplay({
           className="frame-readout"
           type="button"
           title="Inspect nearest sample"
-          onClick={() => select((index - 1) / 15)}
+          aria-label={`Inspect ${sample} at ${time}`}
+          aria-haspopup="dialog"
+          onClick={inspectCurrent}
         >
           <span>
             {mmss(progress * DURATION_SECONDS)} <span className="muted">/ {mmss(DURATION_SECONDS)}</span>
           </span>
-          <small>Point {index} of 16</small>
+          <small>
+            Point {index} of {REFERENCE.length}
+          </small>
         </button>
         <button
           className="btn ghost small replay-btn"

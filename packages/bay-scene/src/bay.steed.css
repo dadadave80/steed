@@ -119,8 +119,12 @@
   transform: translate(-50%, -50%);
   touch-action: manipulation;
 }
-.steed-bay .sb-target:hover,
-.steed-bay .sb-target:active {
+.steed-bay button:disabled {
+  cursor: not-allowed;
+}
+.steed-bay .sb-target:enabled:hover,
+.steed-bay .sb-target:enabled:active {
+  transform: translate(-50%, -50%);
   box-shadow: inset 0 0 0 2px #fff;
   background: #fff2;
 }
@@ -141,10 +145,10 @@
   padding: 0 10px;
   box-shadow: 0 4px 12px #0003;
 }
-.steed-bay button.sb-callout:hover {
+.steed-bay button.sb-callout:enabled:hover {
   background: #ffac57;
 }
-.steed-bay button.sb-callout:active {
+.steed-bay button.sb-callout:enabled:active {
   background: #ff7615;
 }
 .steed-bay .sb-drone {
@@ -199,6 +203,7 @@
   padding: 0;
   text-align: left;
   overflow: auto;
+  scroll-padding-block: 70px 10px;
   scrollbar-color: #505d58 #0e1514;
   scrollbar-width: thin;
 }

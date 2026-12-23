@@ -17,7 +17,7 @@ import {
   Share2,
 } from "lucide-react";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { type Ref, useEffect, useId, useRef, useState } from "react";
 import { describe, sameReceipt, saveFile } from "../lib/receipts";
 import { CopyValue, Details, Drawer, mediumDate, Spinner, Transaction } from "./parts";
 import { Checks } from "./receipt-checks";
@@ -89,7 +89,7 @@ export function ReceiptIssue({ retry, loading = false }: { retry?: () => void; l
           </p>
         ) : (
           <>
-            <p>
+            <p role="alert">
               Check the public ID or open a saved JSON file. Older releases may no longer be available
               from this host.
             </p>
@@ -239,13 +239,20 @@ function NextStep({ r, historical }: { r: Receipt; historical: boolean }) {
 function Share({ r, close }: { r: Receipt; close: () => void }) {
   const [copied, set] = useState(false);
   const [manual, reveal] = useState(false);
+  const fallback = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (manual) fallback.current?.focus();
+  }, [manual]);
   const url = typeof window === "undefined" ? "" : window.location.origin + "/r/" + r.publicId;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(url);
+      reveal(false);
       set(true);
     } catch {
-      reveal(true);
+      set(false);
+      if (manual) fallback.current?.focus();
+      else reveal(true);
     }
   };
   const local = r.agreement.network === "local";
@@ -263,6 +270,7 @@ function Share({ r, close }: { r: Receipt; close: () => void }) {
         </p>
         {manual && (
           <input
+            ref={fallback}
             className="share-url"
             aria-label="Public link"
             readOnly
@@ -283,6 +291,9 @@ function Share({ r, close }: { r: Receipt; close: () => void }) {
             </>
           )}
         </button>
+        <span role="status" className="sr-only">
+          {copied ? "Public link copied" : manual ? "Copy the selected link manually." : ""}
+        </span>
       </div>
     </Drawer>
   );
@@ -294,6 +305,7 @@ type StatementProps = Props & {
   refresh?: () => void;
   imported?: boolean;
   samplePath?: string;
+  headingRef?: Ref<HTMLHeadingElement>;
   loadingHistory?: boolean;
 };
 export function Statement({
@@ -303,9 +315,11 @@ export function Statement({
   refresh,
   imported = false,
   samplePath,
+  headingRef,
   loadingHistory = false,
 }: StatementProps) {
   const [share, setShare] = useState(false);
+  const warningId = useId();
   const { receipt: r, history } = archive;
   const a = r.agreement;
   const { mission, sourceName, local, network, held, closed, title, heading, explanation, detail } =
@@ -338,14 +352,18 @@ export function Statement({
         </p>
       )}
       {imported && (
-        <p className="superseded">
+        <p className="superseded" id={warningId}>
           {samplePath
             ? "Saved Testnet run. Use the settlement checks to verify this revision against Stellar."
             : "Imported archive. Check the proof and settlement before relying on these amounts."}
         </p>
       )}
       <div className="headline">
-        <h1>
+        <h1
+          ref={headingRef}
+          tabIndex={headingRef ? -1 : undefined}
+          aria-describedby={imported ? warningId : undefined}
+        >
           <span className={"seal " + (held ? "held" : closed ? "returned" : "")}>
             <Icon size={36} fill={held ? "currentColor" : "none"} />
           </span>
@@ -353,7 +371,12 @@ export function Statement({
         </h1>
         <div className="row output-tools">
           {!imported && (
-            <button type="button" className="btn ghost" onClick={() => setShare(true)}>
+            <button
+              type="button"
+              className="btn ghost"
+              aria-haspopup="dialog"
+              onClick={() => setShare(true)}
+            >
               <Share2 />
               Share public receipt
             </button>
@@ -500,6 +523,9 @@ export function Statement({
                   href={samplePath ? samplePath + "?revision=" + item.revision : "/r/" + item.publicId}
                 >
                   Revision {item.revision}
+                  <span className="sr-only">
+                    , {title} at {mediumDate(item.settledAt)}
+                  </span>
                   <ArrowUpRight size={16} />
                 </Link>
               )}
