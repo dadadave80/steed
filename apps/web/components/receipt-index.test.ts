@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { comparison, initialPair, publicPair, receiptSelection } from "../lib/receipts";
 import { comparisonRequest, example, sampleReceipts } from "../lib/samples";
+import { mediumDate } from "./parts";
 import { CompareReceipts, ReceiptIndex } from "./receipt-index";
 
 const clean = example("clean")!.head;
@@ -128,6 +129,17 @@ test("a refund is the second revision of one flight, separate from an independen
   const broken = savedPair(off, close).saved!;
   broken[1]!.history = [];
   expect(comparison(ids, broken)).toBeNull();
+});
+
+test("a partial payment shows the earlier transfer cutoff separately from the claim deadline", () => {
+  for (const other of [four, clean]) {
+    const html = page(three, other);
+    const timing = (label: string) => html.match(new RegExp(label + "</th>(.*?)</tr>"))![1];
+    expect(html).toContain("Transfers must finish before the work deadline");
+    expect(timing("Work deadline")).toContain(mediumDate(three.agreement.workEnd));
+    expect(timing("Claim deadline")).toContain(mediumDate(three.agreement.claimEnd));
+    expect(three.agreement.claimEnd - three.agreement.workEnd).toBe(300);
+  }
 });
 
 test("the repair is chronological in either URL order and labels cumulative and new fees", () => {

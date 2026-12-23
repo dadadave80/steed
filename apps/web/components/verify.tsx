@@ -5,7 +5,8 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, FileJson, Upload } from "lucide-re
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type Ref, useEffect, useId, useRef, useState } from "react";
-import { receiptId, saveFile } from "../lib/receipts";
+import { archiveOnly } from "../lib/mode";
+import { receiptLink, type SavedLink, saveFile } from "../lib/receipts";
 import { CopyValue, Details, Spinner } from "./parts";
 import { Statement } from "./receipt";
 import "./paper.css";
@@ -100,7 +101,7 @@ export function ImportedReceipt({
   );
 }
 
-export function VerifyReceipt(pins: Pins) {
+export function VerifyReceipt({ saved = [], ...pins }: Pins & { saved?: SavedLink[] }) {
   const [source, select] = useState<Source>("active");
   const release = importRelease(pins, source);
   const { pin } = release;
@@ -157,14 +158,16 @@ export function VerifyReceipt(pins: Pins) {
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const id = receiptId(raw, window.location.origin);
-    if (!id)
+    const link = receiptLink(raw, window.location.origin, saved);
+    if (!link)
       return fail({
         field: "link",
         message: "Enter a public receipt ID or a receipt link from this Steed site.",
       });
+    if (archiveOnly && !link.saved)
+      return fail({ field: "link", message: "The archive can only open saved Testnet examples." });
     fail(null);
-    router.push("/r/" + id);
+    router.push(link.href);
   };
   if (loaded)
     return (
