@@ -12,11 +12,11 @@ import {
   TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
-import { data, entry, event, mockSuccess } from "../../packages/sdk/test/fixture";
+import { data, entry, event, fixture, mockSuccess, pin } from "../../packages/sdk/test/fixture";
 import gateway from "./fixtures/funding-gateway.json";
 import history from "./fixtures/history.json";
 import { checkChange, type Success } from "./governance";
-import { run } from "./index";
+import { claimRevision, localChecks, run, transactionPlan } from "./index";
 
 test("the default example checks three real public proofs without creating a network client", async () => {
   const result = await run([], () => {
@@ -29,7 +29,21 @@ test("the default example checks three real public proofs without creating a net
       proofs: "3 valid",
       waitSeconds: 80,
       cancelledRevision: 1,
-      payment: { beforeXlm: "3", additionalXlm: "1", totalXlm: "4" },
+      networkScope: {
+        transactions: 9,
+        sponsorFundings: 2,
+        governanceActions: 4,
+        feeClaims: 3,
+        individualBeneficiaryTransfers: 0,
+      },
+      payment: {
+        beforeXlm: "3",
+        additionalXlm: "1",
+        totalXlm: "4",
+        principalBeforeXlm: "30",
+        principalXlm: "40",
+        principalSource: "receipt counts and amounts",
+      },
       mission: { earnedXlm: "100" },
     },
   });
@@ -46,6 +60,38 @@ test("the default example checks three real public proofs without creating a net
       ).code,
     ).toBe(64);
   }
+});
+
+test("the nine unique transactions label each claim as a fee for the provider or delivery", async () => {
+  const local = await localChecks();
+  const { steps } = transactionPlan(local);
+  expect(steps.size).toBe(9);
+  expect(steps.get(history.payment)).toBe("fund-v1");
+  expect(steps.get(history.mission)).toBe("fund-v2");
+  for (const change of history.changes) expect(steps.get(change.hash)).toBe(change.intent);
+  expect(steps.get(local.partial.confirmed!.hash)).toBe("claim-provider-fee-3-xlm");
+  expect(steps.get(local.repair.confirmed!.hash)).toBe("claim-provider-fee-1-xlm");
+  expect(steps.get(local.mission.confirmed!.hash)).toBe("claim-delivery-fee-100-xlm");
+  expect(() => transactionPlan({ ...local, repair: local.partial })).toThrow(LedgerError);
+});
+
+test("a failed claim snapshot remains distinct from missing history or an incorrect fee transfer", async () => {
+  const ok = fixture();
+  expect(await claimRevision(ok.reader, pin, ok.bundle)).toBe(1);
+  ok.reader.getLedgerEntries = async () => {
+    throw Error("private endpoint diagnostic");
+  };
+  await expect(claimRevision(ok.reader, pin, ok.bundle)).rejects.toMatchObject({
+    code: "RPC_UNAVAILABLE",
+  });
+  const missing = fixture({ mutation: "missing" });
+  await expect(claimRevision(missing.reader, pin, missing.bundle)).rejects.toMatchObject({
+    code: "HISTORY_UNAVAILABLE",
+  });
+  const incorrect = fixture({ mutation: "transfer" });
+  await expect(claimRevision(incorrect.reader, pin, incorrect.bundle)).rejects.toMatchObject({
+    code: "SETTLEMENT_MISMATCH",
+  });
 });
 
 test("history, unavailable RPC, mismatches and other networks have distinct outcomes", async () => {
@@ -79,8 +125,13 @@ test("history, unavailable RPC, mismatches and other networks have distinct outc
     const result = await run(["--network"], () => reader);
     expect(result).toMatchObject({
       code,
-      output: { reason, ledger: code === 2 ? "unavailable" : "mismatch" },
+      output: {
+        reason,
+        ledger: code === 2 ? "unavailable" : "mismatch",
+        payment: { principalSource: "receipt counts and amounts" },
+      },
     });
+    expect(result.output).not.toHaveProperty("transactions");
     expect(JSON.stringify(result)).not.toContain("private debug message");
   }
 });
