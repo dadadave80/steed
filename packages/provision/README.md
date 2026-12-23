@@ -6,10 +6,10 @@ The sponsor signs the exact agreement and expected policy hash. The gateway call
 
 Only [the admission rule](../../contracts/admission/src/policy.rs) can change. It receives an evidence source identifier and two durations in seconds. Stellar [executable references](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0085.md) resolve the child's `admission` tag to a Wasm hash controlled by the fixed gateway. The gateway checks the actual resolved code and original settlement code before and after the call. The gateway and child keep their addresses.
 
-| Testnet policy | Work | Flight filing | Contract and observer payment filing |
-| --- | --- | --- | --- |
-| v1 | 10–600 s | 10–300 s | 10–300 s |
-| v2 | 10–600 s | 10–300 s | 60–300 s |
+| Testnet policy | Work     | Flight filing | Contract and observer payment filing |
+| -------------- | -------- | ------------- | ------------------------------------ |
+| v1             | 10–600 s | 10–300 s      | 10–300 s                             |
+| v2             | 10–600 s | 10–300 s      | 60–300 s                             |
 
 The app's standard 600-second work and 300-second filing windows pass both versions. A 30-second payment filing window passes v1 and fails v2. The change does not amend any funded agreement.
 

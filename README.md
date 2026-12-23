@@ -106,6 +106,8 @@ The browser uses a [worker](packages/prover-worker) and [Groth16 circuits](circu
 | `bun run test:postgres`                                           | Disposable PostgreSQL integration checks with local PostgreSQL 18 tools                                                       |
 | `bun packages/prover-worker/scripts/browser.ts --bench --vectors` | Run `bun run proofs:build` first. Open the [browser benchmark](circuits/README.md#run-the-frozen-release) at the printed URL. |
 
+The [short Testnet payment checks](scripts/quality/window/README.md) exercise two deadline outcomes. The [missing fourth transfer](https://stellar.expert/explorer/testnet/tx/19cd135c04b8473287e01d4946a8010c99653afc848e9cefcb15d69381bd555d) returned 10 XLM principal plus 1 XLM fee to the sponsor. When the [fourth transfer landed but its proof was never filed](https://stellar.expert/explorer/testnet/tx/1e3b0081ec7cc52114f9184b616ec7c8aaeb8f0d222dd6b4316302da4735053d), only 1 XLM returned. The test CLI uses 120 seconds for work and 60 for filing.
+
 See the [hosting guide](infra/README.md) for the separate read-only web build, PostgreSQL service configuration and worker delivery. The [Bay scene notes](packages/bay-scene/README.md) describe the terrain and simulated sites. Run `bun examples/telemetry-run/index.ts` for a [synthetic MAVLink log](examples/telemetry-run/README.md) that exercises both outcomes and rejects a missing reading. The simulation provides no flight clearance or navigation advice.
 
 ## License

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import { closeSync, constants, fstatSync, openSync } from "node:fs";
+import { join } from "node:path";
+import { openStore, ServiceError } from "@steed/db";
+import { derive } from "@steed/engine";
+import { defaultDirectory, loadTestnet, ProvisionError } from "@steed/provision";
+import { fundingGateway } from "../../../apps/runtime/src/config";
+import { withDirectory, writePrivateFile } from "../../../packages/provision/src/files";
+import { CheckFailure, exercise, type Scenario } from "./run";
+
+const usage = `Steed · short-window payment checks · separate local Testnet journal
+bun --no-env-file scripts/quality/window/index.ts partial --confirm-testnet-writes [--stop-after-submit]
+bun --no-env-file scripts/quality/window/index.ts unfiled --confirm-testnet-writes
+
+Synthetic actors only. Each case funds one 44 Testnet XLM agreement, a 0.01 XLM report and network fees.
+Partial sends three stipends and drops one successful x402 response. Unfiled sends four and omits the final proof.
+Work lasts 120 seconds. Filing lasts 60 seconds. Resume an interrupted case in the original directory.
+Stop-after-submit intentionally exits 75 after sending funding. Run the same case again without that flag.
+No custom destination, credential input, claim amount, clock, host or short-window option in the public API.`;
+
+export function options(args: string[]) {
+  const [scenario, ...rest] = args;
+  if (
+    (scenario !== "partial" && scenario !== "unfiled") ||
+    rest.filter((v) => v === "--confirm-testnet-writes").length !== 1 ||
+    rest.filter((v) => v === "--stop-after-submit").length > 1 ||
+    rest.some((v) => v !== "--stop-after-submit" && v !== "--confirm-testnet-writes")
+  )
+    throw new CheckFailure(usage);
+  return { scenario: scenario as Scenario, stopAfterSubmit: rest.includes("--stop-after-submit") };
+}
+
+async function run(args: string[]) {
+  if (!args.length || args[0] === "--help") return console.log(usage);
+  const flags = options(args);
+  if (
+    process.env.STEED_HOSTED ||
+    process.env.STEED_TESTNET_CONFIG ||
+    (process.env.STEED_NETWORK && process.env.STEED_NETWORK !== "testnet")
+  )
+    throw new CheckFailure("Requires local Testnet profile");
+  const directory = process.env.STEED_TESTNET_DIR ?? defaultDirectory();
+  const gateway = fundingGateway(process.env.STEED_FUNDING_GATEWAY);
+  const release = loadTestnet({ directory, pin: process.env.STEED_TESTNET_PIN });
+  const epoch = release.deployment.epoch;
+  const name = "payment-window-" + flags.scenario;
+  await withDirectory(directory, async (_, dir) => {
+    const sqlitePath = join(dir, name + ".sqlite");
+    const fd = openSync(
+      sqlitePath,
+      constants.O_CREAT | constants.O_NOFOLLOW | constants.O_WRONLY | constants.O_NONBLOCK,
+      0o600,
+    );
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.nlink !== 1 || st.uid !== process.getuid?.() || st.mode & 0o077)
+        throw new CheckFailure("Private journal required");
+    } finally {
+      closeSync(fd);
+    }
+    const store = await openStore({
+      sqlitePath,
+      network: "testnet",
+      epoch,
+      sessionSeconds: 86400,
+      leaseSeconds: 10,
+      encryptionKey: Buffer.from(derive(release.authorities.secret, "window", name, epoch), "hex"),
+    });
+    try {
+      const result = await exercise(store, release, {
+        ...flags,
+        gateway,
+        apple: process.env.STEED_APPLE_PLANNER === "1",
+      });
+      writePrivateFile(dir, name + ".json", JSON.stringify(result.archive, null, 2));
+      writePrivateFile(dir, name + "-summary.json", JSON.stringify(result.summary, null, 2));
+      console.info(JSON.stringify(result.summary, null, 2));
+    } finally {
+      await store.close();
+    }
+  });
+}
+if (import.meta.main) {
+  process.umask(0o077);
+  try {
+    await run(Bun.argv.slice(2));
+  } catch (error) {
+    console.error(
+      error instanceof CheckFailure
+        ? error.message
+        : error instanceof ServiceError || error instanceof ProvisionError
+          ? error.code
+          : "Testnet drill stopped. Check the original private journal, pin, service and network.",
+    );
+    process.exitCode = 1;
+  } finally {
+    process.exit(process.exitCode ?? 0);
+  }
+}
