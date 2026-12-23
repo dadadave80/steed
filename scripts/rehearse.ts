@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { createServiceClient } from "@steed/api/client";
+import { ClientError, createServiceClient } from "@steed/api/client";
 import { openStore } from "@steed/db";
 import type { DeskState } from "@steed/engine/desk";
 import { localLedger } from "@steed/engine/local";
@@ -172,6 +172,23 @@ async function flight(offset: boolean, trigger: boolean) {
     assert.equal(await worker.runOnce(), false);
   }
 }
+const notFound = (e: unknown) => e instanceof ClientError && e.detail.code === "NOT_FOUND";
+async function repeat(first: ReturnType<typeof device>, id: string, state: DeskState) {
+  const ref = state.receipts.at(-1)!.publicId;
+  const before = JSON.stringify(await first.run(id));
+  const events = JSON.stringify(await first.events(id));
+  await assert.rejects(second.checkRepeat(id, ref), notFound);
+  assert.deepEqual(await first.checkRepeat(id, ref), {
+    publicId: ref,
+    network: "local",
+    revision: state.revision,
+    ledger: null,
+    reason: "STALE_REVISION",
+    additionalStroops: "0",
+  });
+  assert(before === JSON.stringify(await first.run(id)), "Repeat changed the run");
+  assert(events === JSON.stringify(await first.events(id)), "Repeat changed the event stream");
+}
 async function payments(rail: "x402" | "mpp") {
   const first = device();
   await first.guest();
@@ -195,6 +212,8 @@ async function payments(rail: "x402" | "mpp") {
   const partial = await submit(first, id, true);
   assert.equal(partial.fees.held, "10000000");
   assert.equal(partial.fees.paid, "30000000");
+  await assert.rejects(first.checkRepeat(id, "unrelated-receipt"), notFound);
+  await repeat(first, id, partial);
   if (rail === "mpp") {
     assert.equal((await first.command(id, "revoke")).status, "succeeded");
     assert.equal((await first.command(id, "repair")).error?.code, "REVOKED");
@@ -218,6 +237,8 @@ async function payments(rail: "x402" | "mpp") {
   assert.equal(full.fees.held, "0");
   assert.equal(full.fees.paid, "40000000");
   assert.equal(full.principal?.paid, "400000000");
+  await assert.rejects(first.checkRepeat(id, partial.receipts[0]!.publicId), notFound);
+  await repeat(first, id, full);
   const final = await anonymous.receipt(full.receipts.at(-1)!.publicId);
   assert.equal(final.delta, "10000000");
   assert.equal(final.previous, partial.receipts[0]!.publicId);
@@ -233,7 +254,7 @@ try {
   await payments("x402");
   await payments("mpp");
   console.log(
-    "Both flight outcomes, fee-only repair, denied overspend, revocation, independent receipt reads, retry protection and scheduled close passed.",
+    "Both flight outcomes, fee-only repair, denied overspend, revocation, independent receipt reads, retry protection, exact claim replay simulations and scheduled close passed.",
   );
 } finally {
   await store.close();

@@ -434,3 +434,77 @@ test("T12 / T19 · live progress stays scoped to the active private payment deta
     await store.close();
   }
 });
+
+test("repeat checks need an explicit same-session click, accept no invocation and never queue work", async () => {
+  let now = 1_800_000_000;
+  const store = await openStore({ sqlitePath: ":memory:", clock: () => now });
+  const started = Promise.withResolvers<void>();
+  const complete = Promise.withResolvers<void>();
+  let duringCheck: (() => Promise<unknown>) | undefined;
+  let checks = 0;
+  try {
+    const app = createApi({
+      store,
+      execute,
+      async checkRepeat(_state, publicId) {
+        checks++;
+        started.resolve();
+        await complete.promise;
+        await duringCheck?.();
+        return {
+          publicId,
+          network: "local",
+          revision: 1,
+          ledger: null,
+          reason: "STALE_REVISION",
+          additionalStroops: "0",
+        };
+      },
+    });
+    const first = browser(app);
+    const second = browser(app);
+    await first.guest();
+    await second.client.guest();
+    const { runId } = await first.client.start({ kind: "payments" });
+    const ref = "payment-claim-01";
+    const path = `/runs/${runId}/claim-replay/${ref}`;
+    const run = await first.client.run(runId);
+    const stream = await first.client.events(runId);
+    expect((await first.fetch(base + path)).status).toBe(404);
+    expect((await browser(app).post(path, {})).status).toBe(401);
+    await expect(second.client.checkRepeat(runId, ref)).rejects.toMatchObject({ status: 404 });
+    expect((await first.post(path, { proof: fakeProof })).status).toBe(400);
+    expect((await first.post(path, {}, "check-repeat", { "x-csrf-token": "wrong" })).status).toBe(403);
+    const other = await first.client.start({ kind: "mission" });
+    await expect(first.client.checkRepeat(other.runId, ref)).rejects.toMatchObject({ status: 404 });
+    expect(checks).toBe(0);
+
+    const check = () => first.client.checkRepeat(runId, ref);
+    const pending = check();
+    await started.promise;
+    await expect(check()).rejects.toMatchObject({ status: 429 });
+    complete.resolve();
+    expect(await pending).toEqual({
+      publicId: ref,
+      network: "local",
+      revision: 1,
+      ledger: null,
+      reason: "STALE_REVISION",
+      additionalStroops: "0",
+    });
+    for (let i = 0; i < 3; i++) await check();
+    await expect(check()).rejects.toMatchObject({ status: 429 });
+    expect(checks).toBe(4);
+    now += 60;
+    await check();
+    expect(checks).toBe(5);
+    expect(await first.client.run(runId)).toEqual(run);
+    expect(await first.client.events(runId)).toEqual(stream);
+
+    duringCheck = () => first.client.command(runId, "check-scope");
+    await expect(check()).rejects.toMatchObject({ detail: { code: "STALE_REVISION" } });
+  } finally {
+    complete.resolve();
+    await store.close();
+  }
+});

@@ -70,6 +70,51 @@ export function localLedger(secret: Uint8Array = directorySecret()): Ledger {
   };
   return {
     ...release,
+    async simulateRepeat(r, history, now) {
+      const index = history.findLastIndex((item) => item.method === "claim");
+      if (
+        index < 0 ||
+        history.length > 23 ||
+        !r.proof ||
+        r.agreement.network !== "local" ||
+        now < history.at(-1)!.at
+      )
+        throw new ServiceError("UNTRUSTED_EVIDENCE");
+      const claim = toInvocation({
+        method: "claim",
+        id: r.agreement.id,
+        prior: r.revision - 1,
+        bundle: r.proof,
+      });
+      // First validate the entire prefix. Otherwise an earlier failing call might be
+      // mistaken for the appended claim's Stale error in the fail-fast Rust host.
+      const accepted = await replay({
+        ...base,
+        calls: [...history, { ...toInvocation({ method: "get", id: r.agreement.id }), at: now }],
+      });
+      const row = nativeValue(accepted.results[index]!.value) as ChainRow;
+      const job = nativeValue(accepted.results.at(-1)!.value) as ChainJob;
+      if (
+        accepted.results.length !== history.length + 1 ||
+        row.revision !== r.revision ||
+        job.revision !== r.revision ||
+        row.paid !== BigInt(r.fees.paid) ||
+        row.paid !== job.paid ||
+        row.delta !== BigInt(r.delta) ||
+        asHex(row.context) !== r.context ||
+        row.at !== BigInt(r.settledAt) ||
+        row.outcome !== r.outcome
+      )
+        throw new ServiceError("UNTRUSTED_EVIDENCE");
+      try {
+        await replay({ ...base, calls: [...history, { ...claim, at: now }] });
+      } catch (error) {
+        if (error instanceof ServiceError && error.code === "STALE_REVISION")
+          return { error: 9, ledger: null };
+        throw error;
+      }
+      throw new ServiceError("UNTRUSTED_EVIDENCE");
+    },
     async perform({ id, history, calls, context }) {
       const at = context.now;
       const incoming = calls.map(({ action }) => ({ ...toInvocation(action), at }));

@@ -17,6 +17,7 @@ import { type Context, type Env, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { assertJson, claims, draft, empty, parseBody, revision, revoke, start } from "./body.ts";
+import type { ClaimReplay } from "./client.ts";
 
 export type ServiceEnv = {
   Variables: {
@@ -46,6 +47,8 @@ export interface ApiOptions<
   mount?: (router: Hono<ServiceEnv>) => void;
   draft?: (actor: Actor, input: StartInput) => MaybePromise<unknown>;
   networkStatus?: () => MaybePromise<unknown>;
+  /** Evaluate a previously successful claim only. No command or worker job is created. */
+  checkRepeat?: (state: State, publicId: string) => Promise<ClaimReplay>;
   deployment?: (version: string) => MaybePromise<unknown>;
   /** Strip worker-only fields from both private run views. */
   projectState?: (state: State) => MaybePromise<unknown>;
@@ -239,6 +242,40 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
   app.get("/runs/:id", async (c) =>
     json(c, await project(await store.getRun<State>(c.get("actor"), c.req.param("id")))),
   );
+  // An explicit CSRF-protected action so prefetchers cannot launch an expensive
+  // simulation. Per-process limits cap both concurrent checks and retained counters.
+  const running = new Set<string>();
+  const recent: { workspace: string; at: number }[] = [];
+  app.post("/runs/:id/claim-replay/:publicId", async (c) => {
+    const actor = c.get("actor");
+    const { id, publicId } = c.req.param();
+    if (!options.checkRepeat || !isPublicId(id) || !isPublicId(publicId))
+      throw new ServiceError("NOT_FOUND");
+    await parseBody(c, empty);
+    const run = await store.getRun<State>(actor, id);
+    if (run.kind !== "payments" || !run.state) throw new ServiceError("NOT_FOUND");
+    if (run.progress) throw new ServiceError("OPERATION_PENDING");
+    const workspace = actor.workspaceId;
+    const at = store.now();
+    while (recent[0] && recent[0].at <= at - 60) recent.shift();
+    if (
+      running.has(workspace) ||
+      running.size >= 2 ||
+      recent.length >= 20 ||
+      recent.filter((item) => item.workspace === workspace).length >= 4
+    )
+      throw new ServiceError("LIMIT_EXCEEDED");
+    recent.push({ workspace, at });
+    running.add(workspace);
+    try {
+      const result = await options.checkRepeat(run.state, publicId);
+      const after = await store.getRun<State>(actor, id);
+      if (after.revision !== run.revision || after.progress) throw new ServiceError("STALE_REVISION");
+      return c.json(result);
+    } finally {
+      running.delete(workspace);
+    }
+  });
   app.get("/runs/:id/events", async (c) => {
     const after = c.req.query("after") ?? "0";
     if (!/^\d+$/.test(after)) throw new ServiceError("BAD_REQUEST");

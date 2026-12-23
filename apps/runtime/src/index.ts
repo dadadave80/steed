@@ -1,6 +1,12 @@
 import { createApi } from "@steed/api";
 import { ServiceError, type Store } from "@steed/db";
-import { createEngine, type Disbursements, type Ledger, type SavedState } from "@steed/engine";
+import {
+  checkClaimReplay,
+  createEngine,
+  type Disbursements,
+  type Ledger,
+  type SavedState,
+} from "@steed/engine";
 import type { NetworkStatus } from "@steed/engine/desk";
 import { runAgent } from "@steed/payment-agent";
 import { type Receipt, receipt } from "@steed/schema";
@@ -53,6 +59,8 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
     origins,
     draft,
     projectState,
+    checkRepeat: (state, publicId) =>
+      checkClaimReplay(ledger, state, publicId, () => store.getReceipt(publicId), store.now()),
     ...(queue ? { onEnqueued: queue } : { execute }),
     networkStatus: async (): Promise<NetworkStatus> => ({
       network: d.network,

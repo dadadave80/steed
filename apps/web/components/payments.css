@@ -359,6 +359,27 @@
   width: 100%;
   gap: 14px;
 }
+.repeat-check {
+  color: var(--muted);
+  line-height: 1.45;
+}
+.repeat-check .drawer-link {
+  min-height: 44px;
+  text-align: left;
+  font-size: 1rem;
+}
+.repeat-check strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 3px 0 4px;
+  color: var(--lime);
+  font-weight: 660;
+  font-size: 1.09rem;
+}
+.repeat-check p + p {
+  margin-top: 4px;
+}
 .fee-actions .feedback {
   margin-top: 0;
 }

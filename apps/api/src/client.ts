@@ -25,6 +25,15 @@ export class ClientError extends Error {
   }
 }
 
+export type ClaimReplay = {
+  network: "local" | "testnet";
+  publicId: string;
+  revision: number;
+  ledger: number | null;
+  reason: "STALE_REVISION";
+  additionalStroops: "0";
+};
+
 export interface ClientOptions {
   baseUrl?: string;
   fetch?: Transport;
@@ -123,6 +132,8 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
       post<Operation>(`/runs/${id(runId)}/${kind}`, {}, key),
     revoke: (runId: string, approval?: OwnerAuthorization, key?: string) =>
       post<Operation>(`/runs/${id(runId)}/revoke`, approval ?? {}, key),
+    checkRepeat: (runId: string, publicId: string) =>
+      post<ClaimReplay>(`/runs/${id(runId)}/claim-replay/${id(publicId)}`, {}),
     claim: (runId: string, input: ClaimInput, key?: string) =>
       post<Operation>(`/runs/${id(runId)}/claims`, input, key),
     operation: (operationId: string, signal?: AbortSignal) =>

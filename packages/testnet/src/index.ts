@@ -14,6 +14,7 @@ import {
   requireScope,
   type Signers,
 } from "./policy.ts";
+import { simulateRepeat as simulatePaymentRepeat } from "./replay.ts";
 
 export type TestnetServer = LedgerReader &
   Pick<rpc.Server, "getLatestLedger" | "getAccount" | "simulateTransaction" | "sendTransaction"> &
@@ -212,5 +213,16 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
       throw failure(error);
     }
   }
-  return { ...release, perform, verifyDeployment };
+  return {
+    ...release,
+    perform,
+    verifyDeployment,
+    async simulateRepeat(receipt) {
+      try {
+        return await simulatePaymentRepeat(server, pin, receipt);
+      } catch (error) {
+        throw failure(error);
+      }
+    },
+  };
 }
