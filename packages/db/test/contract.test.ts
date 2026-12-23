@@ -11,6 +11,7 @@ import {
   type StoreOptions,
 } from "../src/index.ts";
 import { vault } from "../src/private.ts";
+import { testDatabase } from "./database.ts";
 
 const owner = "G" + "A".repeat(55);
 const secondOwner = "C" + "B".repeat(55);
@@ -23,16 +24,6 @@ const route = {
   wasmHash: "0a".repeat(32),
   policyHash: "ab".repeat(32),
 };
-
-function testDatabase(): Pick<StoreOptions, "sqlitePath" | "postgresUrl"> {
-  // PostgreSQL tests use an explicitly enabled, isolated socket. Never use the application's DB.
-  const socket = process.env.STEED_DISPOSABLE_PG_SOCKET;
-  if (!socket) return { sqlitePath: ":memory:" };
-  if (!socket.startsWith("/") || !socket.includes("steed-")) throw new Error("Invalid test socket");
-  return {
-    postgresUrl: "postgres://steed_test@localhost:55819/postgres?path=" + encodeURIComponent(socket),
-  };
-}
 
 function scenario(
   name: string,
@@ -1093,6 +1084,92 @@ scenario(
     expect(await db.take()).toBeNull();
   },
   { limits: { commandsPerMinute: 1 } },
+);
+
+scenario(
+  "T20 / T21 · older unsent starts yield to claims, sent confirmations and due refunds",
+  async (db, advance) => {
+    const { actor } = await db.createSession();
+    const enqueue = (key: string) => db.enqueue(actor, { ...start, key });
+    const untouched = await enqueue("oldest-queued-start");
+    const retry = await enqueue("older-unsent-retry");
+    await db.fail((await lease(db, retry.operationId)).lease, "SERVICE_UNAVAILABLE");
+    const payable = await enqueue("ready-for-claim");
+    await db.complete((await lease(db, payable.operationId)).lease, { state: { stage: "provable" } });
+    const overdue = await enqueue("pending-refund");
+    await db.complete((await lease(db, overdue.operationId)).lease, {
+      state: { stage: "held" },
+      closeAt: db.now() + 4,
+    });
+    advance(1);
+    const sent = await enqueue("confirm-by-hash");
+    const first = await lease(db, sent.operationId);
+    const journal = first.context.effects;
+    await journal.reserve(effect);
+    await journal.prepare(effect, attempt);
+    expect(await journal.beginBroadcast(effect)).toBeTrue();
+    await db.fail(first.lease, "PENDING_CHAIN");
+    advance(1);
+    const claim = await db.enqueue(actor, {
+      kind: "claims",
+      key: "timely-claim",
+      runId: payable.runId,
+      input: {
+        revision: 0,
+        publicSignals: ["1", "2", "3", "4", "5", "6"],
+        proof: { protocol: "groth16", curve: "bn128", pi_a: [], pi_b: [], pi_c: [] },
+      },
+    });
+    advance(2);
+    const proof = await lease(db);
+    expect(proof.context.operationId).toBe(claim.operationId);
+    await db.complete(proof.lease, { state: { stage: "paid" }, terminal: true });
+    const recovered = await lease(db);
+    expect(recovered.context.operationId).toBe(sent.operationId);
+    expect((await recovered.context.effects.reserve(effect)).attempt).toEqual(attempt);
+    expect(await recovered.context.effects.beginBroadcast(effect)).toBeFalse();
+    await recovered.context.effects.settle(effect, "confirmed", { hash: attempt.reference });
+    await db.complete(recovered.lease, { state: { stage: "funded" } });
+    const refund = await lease(db);
+    expect(refund.context).toMatchObject({ runId: overdue.runId, kind: "close" });
+    await db.complete(refund.lease, { state: { stage: "returned" }, terminal: true });
+    expect((await lease(db)).context.operationId).toBe(untouched.operationId);
+    expect((await lease(db)).context.operationId).toBe(retry.operationId);
+  },
+  { network: "testnet" },
+);
+
+scenario(
+  "T21 · steady follow-up work cannot starve the oldest already accepted start after pause",
+  async (db, advance) => {
+    const { actor } = await db.createSession();
+    const oldest = await db.enqueue(actor, start);
+    const financed = await db.enqueue(actor, { ...start, key: "prior-agreement" });
+    await db.complete((await lease(db, financed.operationId)).lease, { state: { stage: "held" } });
+    await db.setPaused(true);
+    await code(db.enqueue(actor, { ...start, key: "paused-funding" }), "SPONSOR_PAUSED");
+    for (let i = 0; i < 5; i++) {
+      advance(1);
+      const next = await db.enqueue(actor, {
+        kind: "claims",
+        key: `next-claim-${i}`,
+        runId: financed.runId,
+        input: {
+          revision: 0,
+          publicSignals: ["1", "2", "3", "4", "5", "6"],
+          proof: { protocol: "groth16", curve: "bn128", pi_a: [], pi_b: [], pi_c: [] },
+        },
+      });
+      if (i === 4) {
+        const admitted = await lease(db);
+        expect(admitted.context.operationId).toBe(oldest.operationId);
+        await db.complete(admitted.lease, { state: { stage: "funded" } });
+      }
+      const claim = await lease(db);
+      expect(claim.context.operationId).toBe(next.operationId);
+      await db.fail(claim.lease, "INVALID_PROOF");
+    }
+  },
 );
 
 scenario(

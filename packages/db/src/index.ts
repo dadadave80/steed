@@ -22,6 +22,7 @@ export async function openStore(options: StoreOptions = {}) {
     epoch: scope.epoch,
     network: scope.network,
     dialect: scope.db.dialect,
+    saturated: scope.db.saturated,
     leaseSeconds: scope.leaseSeconds,
     now: scope.now,
     async health() {

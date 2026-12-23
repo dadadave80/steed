@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { type Execute, openStore, type PublicSession } from "@steed/db";
+import { type Execute, openStore, type PublicSession, ServiceError, type Store } from "@steed/db";
+import { SQL } from "bun";
 import { Hono } from "hono";
+import { testDatabase } from "../../../packages/db/test/database.ts";
 import { ClientError, createServiceClient } from "../src/client.ts";
 import { createApi, type ServiceEnv } from "../src/index.ts";
 
@@ -61,6 +63,136 @@ function browser(app: { request: (url: string, init?: RequestInit) => Response |
   }
   return { fetch, post, guest, cookie: () => cookie, client: createServiceClient({ fetch }) };
 }
+
+// Hold the test epoch row from a sixth connection until PostgreSQL confirms all
+// five application connections are waiting. This fixture only runs on the private socket.
+async function saturate(url: string, store: Store, exercise: () => Promise<void>) {
+  const holder = new SQL(url, { max: 1 });
+  let blockers: Promise<void>[] = [];
+  try {
+    await holder.begin(async (q) => {
+      await q`SELECT epoch FROM steed_epoch WHERE epoch=${store.epoch} FOR UPDATE`;
+      blockers = Array.from({ length: 5 }, () => store.setPaused(true));
+      let waiting = 0;
+      for (let i = 0; i < 150 && waiting < blockers.length; i++) {
+        const [locks] = await q`SELECT COUNT(*) AS waiting FROM pg_locks WHERE NOT granted`;
+        waiting = Number(locks.waiting);
+        if (waiting < blockers.length) await Bun.sleep(10);
+      }
+      expect(waiting).toBe(5);
+      expect(store.saturated()).toBeTrue();
+      // Fail the test and release the held connections if admission ever starts waiting.
+      const timeout = Promise.withResolvers<never>();
+      const timer = setTimeout(() => timeout.reject(Error("Admission queued under pressure")), 1500);
+      try {
+        await Promise.race([exercise(), timeout.promise]);
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+  } finally {
+    await Promise.all(blockers);
+    await holder.close();
+  }
+}
+
+const connection = testDatabase();
+test(`T20 / T21 · ${connection.postgresUrl ? "PostgreSQL pool saturation" : "simulated pressure"} limits admission but preserves confirmation, claims and refunds`, async () => {
+  let now = 1_800_000_000;
+  const store = await openStore({
+    ...connection,
+    clock: () => now,
+    epoch: crypto.randomUUID(),
+    network: "testnet",
+    encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+    limits: { activeGlobal: 3 },
+  });
+  try {
+    let simulated = false;
+    let broadcasts = 0;
+    const app = createApi({
+      store: { ...store, saturated: () => simulated || store.saturated() },
+      execute: async (ctx) => {
+        if (ctx.kind === "start" && ctx.input.kind === "payments") {
+          const effect = { name: "funding", source: "test-sponsor", fingerprint: ctx.runId };
+          const prior = await ctx.effects.reserve(effect);
+          if (prior.phase === "reserved") {
+            await ctx.effects.prepare(effect, {
+              reference: "original-id",
+              material: "fixture",
+              validUntil: now + 30,
+            });
+            if (await ctx.effects.beginBroadcast(effect)) broadcasts++;
+            throw new ServiceError("PENDING_CHAIN");
+          }
+          if (prior.phase !== "broadcast" || prior.attempt?.reference !== "original-id")
+            throw Error("Wrong attempt");
+          await ctx.effects.settle(effect, "confirmed", { hash: prior.attempt.reference });
+        }
+        return {
+          state: { action: ctx.kind },
+          terminal: ctx.kind === "claims" || ctx.kind === "close",
+          closeAt: ctx.kind === "start" && ctx.input.deviation ? now + 2 : undefined,
+        };
+      },
+    });
+    const user = browser(app);
+    const session = await user.guest();
+    const client = user.client;
+    const funded = await client.start({ kind: "mission" });
+    const held = await client.start({ kind: "mission", deviation: true });
+    const broadcast = await client.start({ kind: "payments" }, "find-broadcast");
+    expect(broadcast.status).toBe("pending");
+    await store.setPaused(true);
+    now += 3;
+    const restore = () =>
+      Promise.all([
+        client.findStart("find-broadcast"),
+        client.resume(broadcast.runId),
+        client.claim(funded.runId, claim),
+        client.resume(held.runId),
+        user.guest(),
+      ]);
+    let recovered!: ReturnType<typeof restore>;
+    async function exercise() {
+      for (const res of await Promise.all([
+        user.post("/runs", { kind: "mission" }, "must-never-enqueue"),
+        user.post("/draft", { kind: "mission" }),
+        browser(app).post("/guest-sessions", {}),
+      ])) {
+        expect(res.status).toBe(429);
+        expect(res.headers.get("Retry-After")).toBe("1");
+        expect(res.headers.get("Cache-Control")).toContain("no-store");
+        expect(await res.json()).toMatchObject({ error: { code: "LIMIT_EXCEEDED", retryable: true } });
+      }
+      // Start the recovery requests while the pool is full, then release it before awaiting.
+      recovered = restore();
+    }
+    if (connection.postgresUrl) await saturate(connection.postgresUrl, store, exercise);
+    else {
+      simulated = true;
+      await exercise();
+      simulated = false;
+    }
+    const [lookup, confirmed, paid, refund, restored] = await recovered;
+    expect(lookup.operation?.operationId).toBe(broadcast.operationId);
+    expect(confirmed.operation?.status).toBe("succeeded");
+    expect(paid.status).toBe("succeeded");
+    expect(refund.operation?.status).toBe("succeeded");
+    expect(restored.workspaceId).toBe(session.workspaceId);
+    expect((await client.run(held.runId)).state).toEqual({ action: "close" });
+    expect(broadcasts).toBe(1);
+    expect(store.saturated()).toBeFalse();
+    expect((await client.findStart("must-never-enqueue")).operation).toBeNull();
+    expect((await client.start({ kind: "payments" }, "find-broadcast")).operationId).toBe(
+      broadcast.operationId,
+    );
+    await store.setPaused(false);
+    expect((await client.start({ kind: "mission" })).status).toBe("succeeded");
+  } finally {
+    await store.close();
+  }
+});
 
 test("T12 / T22 · a private run can be resumed, while a public link reads only its explicit bundle", async () => {
   const store = await openStore({ sqlitePath: ":memory:" });
@@ -312,6 +444,66 @@ test("A new tab can locate its interrupted funding by request key and wake only 
     await store.close();
   }
 });
+test("T20 / T21 · concurrent retries do not flood hosted delivery or strand a suspended notification", async () => {
+  let now = 1_800_000_000;
+  const store = await openStore({ sqlitePath: ":memory:", clock: () => now, leaseSeconds: 5 });
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const stalled = Promise.withResolvers<void>();
+  const retry = Promise.withResolvers<void>();
+  const notices: string[] = [];
+  let executions = 0;
+  const app = createApi({
+    store,
+    async onEnqueued(id) {
+      notices.push(id);
+      if (notices.length === 1) {
+        first.resolve();
+        return stalled.promise;
+      }
+      if (notices.length === 2) {
+        second.resolve();
+        return retry.promise;
+      }
+      const job = await store.take(id);
+      if (!job) throw Error("Expected a single active operation");
+      await store.complete(job.lease, { state: { count: ++executions } });
+    },
+  });
+  try {
+    const { client } = browser(app);
+    await client.guest();
+    const start = () => client.start({ kind: "payments" }, "one-start");
+    const original = start();
+    await first.promise;
+    const op = (await client.findStart("one-start")).operation!;
+    const resume = () => client.resume(op.runId).then(({ operation }) => operation);
+    const responses = await Promise.all(
+      Array.from({ length: 10 }, (_, i) => (i % 2 ? start() : resume())),
+    );
+    expect(responses.every((item) => item?.operationId === op.operationId)).toBeTrue();
+    expect(notices).toEqual([op.operationId]);
+    now += store.leaseSeconds;
+    const replacement = resume();
+    await second.promise;
+    stalled.resolve();
+    expect(await original).toEqual(op);
+    // The first callback must not clear its newer replacement's in-flight marker.
+    expect(await resume()).toEqual(op);
+    expect(notices).toHaveLength(2);
+    retry.reject(Error("Queue temporarily unavailable"));
+    expect(await replacement).toEqual(op);
+    expect(await resume()).toMatchObject({ operationId: op.operationId, status: "succeeded" });
+    expect(await resume()).toBeNull();
+    expect(notices).toEqual(Array(3).fill(op.operationId));
+    expect(executions).toBe(1);
+  } finally {
+    stalled.resolve();
+    retry.resolve();
+    await store.close();
+  }
+});
+
 test("A suspended delivery can be re-sent without initiating another funding intent", async () => {
   const store = await openStore({
     sqlitePath: ":memory:",

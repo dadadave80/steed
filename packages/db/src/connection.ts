@@ -12,6 +12,7 @@ export type Query = <T extends Record<string, unknown> = Record<string, unknown>
 
 export interface Connection {
   dialect: "sqlite" | "postgres";
+  saturated(): boolean;
   read<T>(work: (q: Query) => Promise<T>): Promise<T>;
   write<T>(work: (q: Query) => Promise<T>): Promise<T>;
   close(): Promise<void>;
@@ -23,25 +24,39 @@ export function pgConnection(url: string): Connection {
     throw new Error("Expected a PostgreSQL URL");
   }
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+  const max = 5;
   const client = new BunSQL(url, {
-    max: 5,
+    max,
     connectionTimeout: 6,
     idleTimeout: 20,
     ...(loopback ? {} : { tls: { rejectUnauthorized: true } }),
   });
   const db = postgres({ client });
+  // Count actual query/transaction demand, including calls waiting for a pool slot.
+  // Never race a write against a timer: the database might commit it after a timeout.
+  let demand = 0;
+  async function track<T>(work: () => Promise<T>): Promise<T> {
+    demand++;
+    try {
+      return await work();
+    } finally {
+      demand--;
+    }
+  }
   return {
     dialect: "postgres",
+    saturated: () => demand >= max,
     read: (work) =>
-      work(
-        async <T extends Record<string, unknown>>(statement: SQL) =>
-          (await db.execute(statement)) as T[],
+      work(<T extends Record<string, unknown>>(statement: SQL) =>
+        track(async () => (await db.execute(statement)) as T[]),
       ),
     write: (work) =>
-      db.transaction((tx) =>
-        work(
-          async <T extends Record<string, unknown>>(statement: SQL) =>
-            (await tx.execute(statement)) as T[],
+      track(() =>
+        db.transaction((tx) =>
+          work(
+            async <T extends Record<string, unknown>>(statement: SQL) =>
+              (await tx.execute(statement)) as T[],
+          ),
         ),
       ),
     close: () => client.close(),
@@ -73,6 +88,7 @@ export function sqliteConnection(path: string): Connection {
   const query: Query = async <T extends Record<string, unknown>>(stmt: SQL) => db.all<T>(stmt);
   return {
     dialect: "sqlite",
+    saturated: () => false,
     read: (work) => serialized(key, () => work(query)),
     write: (work) =>
       serialized(key, async () => {

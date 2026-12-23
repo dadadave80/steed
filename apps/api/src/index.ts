@@ -89,6 +89,24 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
   const cookie = secure ? "__Host-steed" : store.network === "testnet" ? "steed_testnet" : "steed_local";
   const cookieOptions = { secure, path: "/", httpOnly: true, sameSite: "Strict" as const };
   const worker = execute ? createWorker({ store, execute }) : null;
+  // An API retry can arrive before the first hosted delivery acquires a worker lease.
+  // Coalesce only concurrent notifications. The outbox remains the source of truth.
+  const notifying = new Map<string, number>();
+  async function deliver(id: string) {
+    if (worker) return worker.runOnce(id);
+    if (!onEnqueued) return;
+    const now = store.now();
+    if ((notifying.get(id) ?? 0) > now) return;
+    const until = now + store.leaseSeconds;
+    notifying.set(id, until);
+    try {
+      await onEnqueued(id);
+    } catch {
+      // A failed notification still leaves a durable command for polling or explicit resume.
+    } finally {
+      if (notifying.get(id) === until) notifying.delete(id);
+    }
+  }
   const app = new Hono<ServiceEnv>().basePath("/api/v1");
   const writeCookie = (c: Context, session: Session) => {
     setCookie(c, cookie, session.token, {
@@ -97,6 +115,11 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
     });
   };
   const getSession = (c: Context) => store.getSession(getCookie(c, cookie));
+  function requireCapacity(c: Context) {
+    if (!store.saturated()) return;
+    c.header("Retry-After", "1");
+    throw new ServiceError("LIMIT_EXCEEDED");
+  }
   function requireOrigin(c: Context) {
     const origin = c.req.header("origin");
     const site = c.req.header("sec-fetch-site");
@@ -164,13 +187,20 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
   app.post("/guest-sessions", async (c) => {
     requireOrigin(c);
     await parseBody(c, empty);
-    const session = (await getSession(c)) ?? (await store.createSession());
+    const current = await getSession(c);
+    if (!current) requireCapacity(c);
+    const session = current ?? (await store.createSession());
     writeCookie(c, session);
     return c.json(session.view);
   });
 
   app.use("*", async (c, next) => {
     requireOrigin(c);
+    // Stop admitting new funding work before queuing another authentication query.
+    // Session restore, /runs/lookup, signed claims and recovery remain available.
+    if (c.req.method === "POST" && (c.req.path === "/api/v1/runs" || c.req.path === "/api/v1/draft")) {
+      requireCapacity(c);
+    }
     const session = await getSession(c);
     if (!session) throw new ServiceError("NO_SESSION");
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
@@ -215,6 +245,7 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
 
   async function submit(c: Context<ServiceEnv>, command: ExecutionInput, runId?: string) {
     const actor = c.get("actor");
+    if (command.kind === "start") requireCapacity(c);
     let result = await store.enqueue(
       actor,
       {
@@ -225,10 +256,9 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
       },
       command.kind === "start" ? options.fundingRoute : undefined,
     );
-    if (result.status === "queued") {
-      if (worker) await worker.runOnce(result.operationId);
-      else if (onEnqueued) await onEnqueued(result.operationId).catch(() => {});
-      if (worker || onEnqueued) result = await store.getOperation(actor, result.operationId);
+    if (result.status === "queued" && (worker || onEnqueued)) {
+      await deliver(result.operationId);
+      result = await store.getOperation(actor, result.operationId);
     }
     return c.json(result, ["succeeded", "failed"].includes(result.status) ? 200 : 202);
   }
@@ -300,8 +330,7 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
     const actor = c.get("actor");
     const operationId = await store.readyOperation(actor, c.req.param("id"));
     if (!operationId) return c.json({ operation: null });
-    if (worker) await worker.runOnce(operationId);
-    else if (onEnqueued) await onEnqueued(operationId).catch(() => {});
+    await deliver(operationId);
     return c.json({ operation: await store.getOperation(actor, operationId) });
   });
   app.post("/runs/:id/revoke", async (c) =>

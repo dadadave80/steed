@@ -3,20 +3,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStore } from "../src/index.ts";
+import { testDatabase } from "./database.ts";
 
 test("T19 / T32 · atomic claims survive concurrency across connections, error rollback and process restart", async () => {
-  const socket = process.env.STEED_DISPOSABLE_PG_SOCKET;
-  if (socket && (!socket.startsWith("/") || !socket.includes("steed-")))
-    throw new Error("Invalid test socket");
   const dir = mkdtempSync(join(tmpdir(), "steed-cas-"));
   const config = {
     encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
     epoch: crypto.randomUUID(),
-    ...(socket
-      ? {
-          postgresUrl: `postgres://steed_test@localhost:55819/postgres?path=${encodeURIComponent(socket)}`,
-        }
-      : { sqlitePath: join(dir, "store.sqlite") }),
+    ...testDatabase(join(dir, "store.sqlite")),
   };
   try {
     const first = await openStore(config);
