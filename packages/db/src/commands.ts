@@ -1,0 +1,204 @@
+import { sql } from "drizzle-orm";
+import type { Query } from "./connection.ts";
+import { canonicalInput, digest } from "./private.ts";
+import type { Scope } from "./scope.ts";
+import {
+  type Actor,
+  type Command,
+  type ErrorCode,
+  type ExecutionInput,
+  isRequestKey,
+  type JobStatus,
+  type Operation,
+  type RunKind,
+  ServiceError,
+} from "./types.ts";
+
+type OperationRow = {
+  id: string;
+  run_id: string;
+  status: JobStatus;
+  revision: number;
+  error_code: ErrorCode | null;
+  request_digest: string;
+};
+
+function view(row: OperationRow): Operation {
+  return {
+    operationId: row.id,
+    runId: row.run_id,
+    status: row.status,
+    revision: row.revision,
+    ...(row.error_code ? { error: new ServiceError(row.error_code).asFailure() } : {}),
+  };
+}
+
+type Enqueue = ExecutionInput & { key: string; runId?: string; expectedRevision?: number };
+
+interface Intent {
+  workspaceId: string;
+  principalId: string | null;
+  runId: string;
+  kind: Command;
+  input: object;
+  commandKey: string;
+  requestDigest: string;
+  revision: number;
+}
+
+async function record(scope: Scope, q: Query, intent: Intent): Promise<Operation> {
+  const { epoch, vault } = scope;
+  const time = scope.now();
+  const id = crypto.randomUUID();
+  await q(sql`INSERT INTO steed_operation
+    (epoch, id, run_id, workspace_id, principal, kind, command_key, request_digest, input_box,
+      revision, status, created_at, updated_at)
+    VALUES (${epoch}, ${id}, ${intent.runId}, ${intent.workspaceId}, ${intent.principalId},
+      ${intent.kind}, ${intent.commandKey}, ${intent.requestDigest}, ${vault.seal("input", id, intent.input)},
+      ${intent.revision}, 'queued', ${time}, ${time})`);
+  await q(sql`INSERT INTO steed_outbox(epoch, operation_id, due_at) VALUES (${epoch}, ${id}, ${time})`);
+  return { operationId: id, runId: intent.runId, status: "queued", revision: intent.revision };
+}
+
+async function checkCapacity(scope: Scope, q: Query, workspaceId: string) {
+  const { epoch, limits } = scope;
+  const since = scope.now() - 3600;
+  type Counts = { active: number; starts: number; own_active: number; own_starts: number };
+  const [counts] = await q<Counts>(sql`SELECT
+    COUNT(*) FILTER (WHERE terminal = 0) AS active,
+    COUNT(*) FILTER (WHERE created_at > ${since}) AS starts,
+    COUNT(*) FILTER (WHERE terminal = 0 AND workspace_id = ${workspaceId}) AS own_active,
+    COUNT(*) FILTER (WHERE created_at > ${since} AND workspace_id = ${workspaceId}) AS own_starts
+    FROM steed_run WHERE epoch = ${epoch} AND (terminal = 0 OR created_at > ${since})`);
+  if (
+    !counts ||
+    Number(counts.active) >= limits.activeGlobal ||
+    Number(counts.starts) >= limits.globalStartsPerHour ||
+    Number(counts.own_active) >= limits.activePerWorkspace ||
+    Number(counts.own_starts) >= limits.startsPerHour
+  ) {
+    throw new ServiceError("LIMIT_EXCEEDED");
+  }
+}
+
+export async function scheduleClose(scope: Scope, q: Query, time: number) {
+  const { epoch } = scope;
+  const [run] = await q<{
+    id: string;
+    workspace_id: string;
+    revision: number;
+  }>(sql`SELECT id, workspace_id, revision
+    FROM steed_run r WHERE epoch = ${epoch} AND terminal = 0 AND close_at <= ${time}
+    AND NOT EXISTS (SELECT id FROM steed_operation o WHERE o.epoch = r.epoch AND o.run_id = r.id
+      AND o.status IN ('queued','running','pending'))
+    ORDER BY close_at, id LIMIT 1`);
+  if (!run) return;
+  await record(scope, q, {
+    workspaceId: run.workspace_id,
+    principalId: null,
+    runId: run.id,
+    kind: "close",
+    input: {},
+    revision: run.revision,
+    commandKey: "system/" + crypto.randomUUID(),
+    requestDigest: digest("close/" + run.id),
+  });
+}
+
+export function commandMethods(scope: Scope) {
+  const { epoch, db, now, limits } = scope;
+  return {
+    enqueue(actor: Actor, command: Enqueue): Promise<Operation> {
+      if (!isRequestKey(command.key)) throw new ServiceError("BAD_REQUEST");
+      const { workspaceId, principalId } = actor;
+      const key = digest(command.key);
+      const requestDigest = digest(
+        canonicalInput([command.kind, command.runId, command.input, command.expectedRevision]),
+      );
+      return scope.write(async (q, paused) => {
+        await scope.authorize(q, actor);
+        const [existing] =
+          await q<OperationRow>(sql`SELECT id, run_id, status, revision, error_code, request_digest
+          FROM steed_operation WHERE epoch = ${epoch} AND workspace_id = ${workspaceId} AND command_key = ${key}`);
+        if (existing) {
+          if (existing.request_digest !== requestDigest) throw new ServiceError("IDEMPOTENCY_CONFLICT");
+          return view(existing);
+        }
+        const time = now();
+        const [volume] = await q<{
+          total: string | number;
+        }>(sql`SELECT COUNT(*) AS total FROM steed_operation
+          WHERE epoch = ${epoch} AND workspace_id = ${workspaceId} AND created_at > ${time - 60}`);
+        if (Number(volume?.total) >= limits.commandsPerMinute) throw new ServiceError("LIMIT_EXCEEDED");
+        let runId = command.runId;
+        let revision = 0;
+        if (command.kind === "start") {
+          if (runId) throw new ServiceError("BAD_REQUEST");
+          if (paused) throw new ServiceError("SPONSOR_PAUSED");
+          const approval = command.input.approval;
+          if ((approval?.owner ?? null) !== principalId) throw new ServiceError("NOT_AUTHORIZED");
+          if (approval && approval.expires <= time) throw new ServiceError("EXPIRED");
+          const nonce = approval ? digest(approval.nonce) : null;
+          if (nonce) {
+            const [used] = await q(
+              sql`SELECT id FROM steed_run WHERE epoch = ${epoch} AND approval_nonce = ${nonce}`,
+            );
+            if (used) throw new ServiceError("ALREADY_APPLIED");
+          }
+          await checkCapacity(scope, q, workspaceId);
+          runId = crypto.randomUUID();
+          await q(sql`INSERT INTO steed_run(epoch, id, workspace_id, kind, created_at, updated_at, approval_nonce)
+            VALUES (${epoch}, ${runId}, ${workspaceId}, ${command.input.kind}, ${time}, ${time}, ${nonce})`);
+        } else {
+          if (!runId) throw new ServiceError("BAD_REQUEST");
+          const [run] = await q<{ revision: number; terminal: number; kind: RunKind }>(
+            sql`SELECT revision, terminal, kind FROM steed_run
+              WHERE epoch = ${epoch} AND id = ${runId} AND workspace_id = ${workspaceId}`,
+          );
+          if (!run) throw new ServiceError("NOT_FOUND");
+          if (run.terminal) throw new ServiceError("ALREADY_APPLIED");
+          revision = run.revision;
+          if (command.expectedRevision !== undefined && command.expectedRevision !== revision) {
+            throw new ServiceError("STALE_REVISION");
+          }
+          if (
+            (command.kind === "deviation" && run.kind !== "mission") ||
+            (["repair", "check-scope"].includes(command.kind) && run.kind !== "payments")
+          ) {
+            throw new ServiceError("BAD_REQUEST");
+          }
+          const [pending] = await q(sql`SELECT id FROM steed_operation WHERE epoch = ${epoch}
+            AND run_id = ${runId} AND status IN ('queued','running','pending')`);
+          if (pending) throw new ServiceError("OPERATION_PENDING");
+        }
+        return record(scope, q, {
+          workspaceId,
+          principalId,
+          runId,
+          revision,
+          commandKey: key,
+          requestDigest,
+          kind: command.kind,
+          input: command.input,
+        });
+      });
+    },
+
+    async getOperation(actor: Actor, id: string): Promise<Operation> {
+      return db.read(async (q) => {
+        await scope.authorize(q, actor);
+        const [operation] =
+          await q<OperationRow>(sql`SELECT id, run_id, status, revision, error_code, request_digest
+          FROM steed_operation WHERE epoch = ${epoch} AND workspace_id = ${actor.workspaceId} AND id = ${id}`);
+        if (!operation) throw new ServiceError("NOT_FOUND");
+        return view(operation);
+      });
+    },
+
+    async setPaused(paused: boolean): Promise<void> {
+      await scope.write(async (q) => {
+        await q(sql`UPDATE steed_epoch SET paused = ${paused ? 1 : 0} WHERE epoch = ${epoch}`);
+      });
+    },
+  };
+}

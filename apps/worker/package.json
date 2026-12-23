@@ -1,0 +1,16 @@
+{
+  "name": "@steed/worker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "bun run --bun tsc --noEmit --project tsconfig.json"
+  },
+  "dependencies": {
+    "@steed/db": "workspace:*",
+    "hono": "4.13.28"
+  }
+}

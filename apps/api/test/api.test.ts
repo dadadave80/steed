@@ -1,0 +1,246 @@
+import { expect, test } from "bun:test";
+import { type Execute, openStore, type PublicSession } from "@steed/db";
+import { Hono } from "hono";
+import { ClientError, createServiceClient } from "../src/client.ts";
+import { createApi, type ServiceEnv } from "../src/index.ts";
+
+const origin = "http://localhost:4310";
+const base = "/api/v1";
+const privateValue = "synthetic-private-location";
+const fakeProof = {
+  protocol: "groth16" as const,
+  curve: "bn128" as const,
+  pi_a: ["1", "2", "1"],
+  pi_b: [
+    ["1", "2"],
+    ["3", "4"],
+    ["1", "0"],
+  ],
+  pi_c: ["1", "2", "1"],
+};
+const claim = { revision: 0, proof: fakeProof, publicSignals: ["1", "2", "3", "4", "5", "6"] };
+const execute: Execute = ({ kind, runId }) => ({
+  state: { privateValue, action: kind },
+  events: [{ type: kind, payload: privateValue }],
+  ...(kind === "claims" ? { receipt: { publicId: runId, bundle: { sample: true } } } : {}),
+});
+
+function browser(app: { request: (url: string, init?: RequestInit) => Response | Promise<Response> }) {
+  let cookie = "";
+  let csrf = "";
+  const fetch = async (url: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    if (!headers.has("origin")) headers.set("origin", origin);
+    if (cookie) headers.set("cookie", cookie);
+    const response = await app.request(url, { ...init, headers });
+    const incoming = response.headers.get("set-cookie");
+    if (incoming) cookie = incoming.split(";")[0] ?? "";
+    return response;
+  };
+  const post = (
+    path: string,
+    data: object,
+    key = "request-key-1",
+    custom: Record<string, string> = {},
+  ) =>
+    fetch(base + path, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "idempotency-key": key,
+        "x-csrf-token": csrf,
+        ...custom,
+      },
+      body: JSON.stringify(data),
+    });
+  async function guest() {
+    const response = await post("/guest-sessions", {});
+    const session = (await response.json()) as PublicSession;
+    csrf = session.csrfToken;
+    return session;
+  }
+  return { fetch, post, guest, cookie: () => cookie, client: createServiceClient({ fetch }) };
+}
+
+test("T12 / T22 · a private run can be resumed, while a public link reads only its explicit bundle", async () => {
+  const store = await openStore({ sqlitePath: ":memory:" });
+  try {
+    const app = createApi({ store, execute });
+    const first = browser(app);
+    const second = browser(app);
+    const actor = await first.client.guest();
+    expect((await first.client.session()).workspaceId).toBe(actor.workspaceId);
+    expect((await second.client.guest()).workspaceId).not.toBe(actor.workspaceId);
+    const start = await first.client.start({ kind: "mission" }, "first-request");
+    expect(start.status).toBe("succeeded");
+    expect(await first.client.start({ kind: "mission" }, "first-request")).toEqual(start);
+    const fresh = createServiceClient({ fetch: first.fetch });
+    expect((await fresh.runs()).length).toBe(1);
+    expect((await fresh.run(start.runId)).state).toEqual({ privateValue, action: "start" });
+    expect((await second.client.runs()).length).toBe(0);
+    for (const route of [
+      "/runs/" + start.runId,
+      "/runs/" + start.runId + "/events",
+      "/operations/" + start.operationId,
+    ]) {
+      const response = await second.fetch(base + route);
+      expect(response.status).toBe(404);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(await response.text()).not.toContain(privateValue);
+    }
+    const completed = await fresh.claim(start.runId, claim);
+    expect(completed.status).toBe("succeeded");
+    expect((await fresh.events(start.runId, 1)).cursor).toBe(2);
+    const guest = browser(app);
+    expect(await guest.client.receipt(start.runId)).toEqual({ sample: true });
+    const link = await app.request(base + "/public/receipts/" + start.runId);
+    expect(await link.json()).toEqual({ sample: true });
+    await first.client.logout();
+    await expect(first.client.session()).rejects.toBeInstanceOf(ClientError);
+  } finally {
+    await store.close();
+  }
+});
+
+test("T16 · reject cross-origin, missing CSRF, untyped extra fields, claim witnesses and irrelevant options", async () => {
+  const store = await openStore({ sqlitePath: ":memory:" });
+  try {
+    const app = createApi({ store, execute });
+    const user = browser(app);
+    expect(
+      (await user.post("/guest-sessions", {}, "guest-session", { origin: "https://untrusted.invalid" }))
+        .status,
+    ).toBe(403);
+    await user.guest();
+    const start = { kind: "payments" };
+    const badHeaders: Record<string, string>[] = [
+      { origin: "null" },
+      { "x-csrf-token": "no" },
+      { "sec-fetch-site": "cross-site" },
+    ];
+    for (const bad of badHeaders) {
+      expect((await user.post("/runs", start, "guest-start", bad)).status).toBe(403);
+    }
+    for (const body of [
+      { kind: "other" },
+      { ...start, deviation: true },
+      { ...start, payee: "bad" },
+      { kind: "mission", rail: "x402" },
+      { ...start, fee: -1 },
+    ]) {
+      expect((await user.post("/runs", body)).status).toBe(400);
+    }
+    expect((await user.post("/runs", start, "")).status).toBe(400);
+    const valid = await user.post("/runs", start);
+    expect(valid.status).toBe(200);
+    expect((await user.post("/runs", { kind: "mission" })).status).toBe(409);
+    const op = (await valid.json()) as { runId: string };
+    const path = "/runs/" + op.runId;
+    expect((await user.post(path + "/deviation", {}, "invalid-action")).status).toBe(400);
+    for (const body of [
+      { ...claim, witness: [1, 2] },
+      { ...claim, publicSignals: ["1"] },
+      { ...claim, proof: { ...fakeProof, privateValue } },
+    ]) {
+      expect((await user.post(path + "/claims", body, "invalid-claim")).status).toBe(400);
+    }
+    expect((await user.post(path + "/finish", {}, "stale-request", { "if-match": "0" })).status).toBe(
+      409,
+    );
+  } finally {
+    await store.close();
+  }
+});
+
+test("T13 · authenticated draft, principal-bound sponsorship and session revocation", async () => {
+  const store = await openStore({ sqlitePath: ":memory:" });
+  try {
+    const owner = "G" + "A".repeat(55);
+    const auth = new Hono<ServiceEnv>();
+    auth.post("/verify", async (c) => c.json(await c.get("upgradeSession")(owner)));
+    auth.post("/revoke", async (c) => {
+      await c.get("revokeSessions")(owner);
+      return c.json({ ok: true });
+    });
+    const app = createApi({
+      store,
+      auth,
+      execute,
+      draft: (actor, input) => ({ user: actor.principalId, kind: input.kind }),
+    });
+    const user = browser(app);
+    await user.guest();
+    const oldCookie = user.cookie();
+    const login = await user.post("/auth/verify", {});
+    expect(login.headers.get("x-csrf-token")).toBeTruthy();
+    expect(user.cookie()).not.toBe(oldCookie);
+    const fresh = await user.guest();
+    expect(fresh.principalId).toBe(owner);
+    const draft = await user.post("/draft", { kind: "mission" });
+    expect(await draft.json()).toEqual({ kind: "mission", user: owner });
+    expect(await user.client.runs()).toEqual([]);
+    const approval = {
+      nonce: "c".repeat(64),
+      owner,
+      expires: store.now() + 30,
+      func: "YQ==",
+      auth: ["YQ=="],
+    };
+    expect((await user.post("/runs", { kind: "mission" })).status).toBe(403);
+    expect((await user.post("/runs", { kind: "mission", approval })).status).toBe(200);
+    expect((await user.post("/runs", { kind: "mission", approval }, "replayed-approval")).status).toBe(
+      409,
+    );
+    expect((await user.post("/auth/revoke", {})).status).toBe(200);
+    expect((await user.fetch(base + "/guest-sessions")).status).toBe(401);
+  } finally {
+    await store.close();
+  }
+});
+
+test("T20 · a failed queue notification preserves the original operation and never leaks internal errors", async () => {
+  const store = await openStore({ sqlitePath: ":memory:" });
+  try {
+    const app = createApi({
+      store,
+      onEnqueued: async () => {
+        throw new Error(privateValue);
+      },
+      networkStatus: () => {
+        throw new Error(privateValue);
+      },
+    });
+    const b = browser(app);
+    await b.guest();
+    const first = await b.post("/runs", { kind: "mission" });
+    const repeat = await b.post("/runs", { kind: "mission" });
+    expect(first.status).toBe(202);
+    expect(await repeat.json()).toEqual(await first.json());
+    expect(await store.take()).toBeTruthy();
+    expect(await store.take()).toBeNull();
+    const status = await app.request(base + "/network");
+    expect(status.status).toBe(503);
+    expect(await status.text()).not.toContain(privateValue);
+  } finally {
+    await store.close();
+  }
+});
+
+test("HTTPS uses host-only Secure session cookies", async () => {
+  const store = await openStore({ sqlitePath: ":memory:" });
+  try {
+    expect(() => createApi({ store, origins: ["http://demo.invalid"] })).toThrow();
+    const app = createApi({ store, origins: ["https://demo.invalid"] });
+    const response = await app.request(base + "/guest-sessions", {
+      method: "POST",
+      headers: { origin: "https://demo.invalid", "content-type": "application/json" },
+      body: "{}",
+    });
+    const cookie = response.headers.get("set-cookie")!;
+    for (const part of ["__Host-steed=", "Path=/", "Secure", "HttpOnly", "SameSite=Strict"])
+      expect(cookie).toContain(part);
+    expect(cookie).not.toContain("Domain=");
+  } finally {
+    await store.close();
+  }
+});

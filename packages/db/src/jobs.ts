@@ -1,0 +1,196 @@
+import { sql } from "drizzle-orm";
+import { scheduleClose } from "./commands.ts";
+import type { Query } from "./connection.ts";
+import { checkLease, journal } from "./effects.ts";
+import { digest, opaque } from "./private.ts";
+import type { Scope } from "./scope.ts";
+import {
+  type Command,
+  type ErrorCode,
+  type ExecutionContext,
+  type ExecutionInput,
+  type ExecutionResult,
+  isPublicId,
+  type Lease,
+  type Operation,
+  ServiceError,
+} from "./types.ts";
+
+interface JobRow extends Record<string, unknown> {
+  id: string;
+  run_id: string;
+  workspace_id: string;
+  principal: string | null;
+  revision: number;
+  kind: Command;
+  attempts: number;
+  input_box: string;
+  state_box: string | null;
+}
+
+async function commitOperation(
+  scope: Scope,
+  q: Query,
+  lease: Lease,
+  status: "succeeded" | "failed",
+  error?: ErrorCode,
+) {
+  const { epoch, now } = scope;
+  const { operationId, runId } = lease;
+  const revision = lease.revision + (status === "succeeded" ? 1 : 0);
+  await q(sql`UPDATE steed_operation SET status = ${status}, revision = ${revision}, input_box = NULL,
+    error_code = ${error ?? null}, updated_at = ${now()} WHERE epoch = ${epoch} AND id = ${operationId}`);
+  await q(sql`DELETE FROM steed_outbox WHERE epoch = ${epoch} AND operation_id = ${operationId}`);
+  return {
+    operationId,
+    runId,
+    status,
+    revision,
+    ...(error ? { error: new ServiceError(error).asFailure() } : {}),
+  };
+}
+
+export function jobMethods(scope: Scope) {
+  const { epoch, now, vault, leaseSeconds } = scope;
+
+  return {
+    /** Lease a command. The owner token changes on every delivery, including crash recovery. */
+    take<State = unknown>(
+      operationId?: string,
+    ): Promise<{ lease: Lease; context: ExecutionContext<State> } | null> {
+      return scope.write(async (q) => {
+        const time = now();
+        if (!operationId) await scheduleClose(scope, q, time);
+        const target = operationId ? sql`AND o.id = ${operationId}` : sql.empty();
+        const [job] =
+          await q<JobRow>(sql`SELECT o.id, o.run_id, o.workspace_id, o.principal, o.kind, o.revision,
+          o.input_box, r.state_box, b.attempts FROM steed_outbox b
+          JOIN steed_operation o ON o.epoch = b.epoch AND o.id = b.operation_id
+          JOIN steed_run r ON r.epoch = o.epoch AND r.id = o.run_id AND r.revision = o.revision
+          WHERE b.epoch = ${epoch} AND b.due_at <= ${time} ${target}
+          ORDER BY b.due_at, o.created_at, o.id LIMIT 1`);
+        if (!job) return null;
+        const lease: Lease = {
+          operationId: job.id,
+          runId: job.run_id,
+          workspaceId: job.workspace_id,
+          revision: job.revision,
+          token: opaque(),
+          attempt: job.attempts + 1,
+          expiresAt: time + leaseSeconds,
+        };
+        await q(sql`UPDATE steed_outbox SET due_at = ${lease.expiresAt}, lease_token = ${lease.token},
+          attempts = ${lease.attempt} WHERE epoch = ${epoch} AND operation_id = ${job.id}`);
+        await q(sql`UPDATE steed_operation SET status = 'running', updated_at = ${time}
+          WHERE epoch = ${epoch} AND id = ${job.id}`);
+        const input = vault.open<ExecutionInput["input"]>("input", job.id, job.input_box);
+        const context: ExecutionContext<State> = {
+          ...({ kind: job.kind, input } as ExecutionInput),
+          runId: job.run_id,
+          workspaceId: job.workspace_id,
+          principalId: job.principal,
+          operationId: job.id,
+          revision: job.revision,
+          current: job.state_box ? vault.open<State>("run", job.run_id, job.state_box) : null,
+          now: time,
+          resuming: job.attempts > 0,
+          effects: journal(scope, lease),
+        };
+        return { lease, context };
+      });
+    },
+
+    async heartbeat(lease: Lease): Promise<void> {
+      await scope.write(async (q) => {
+        await checkLease(scope, q, lease);
+        await q(sql`UPDATE steed_outbox SET due_at = ${now() + leaseSeconds}
+          WHERE epoch = ${epoch} AND operation_id = ${lease.operationId}`);
+      });
+    },
+
+    async complete(lease: Lease, result: ExecutionResult): Promise<Operation> {
+      const { operationId, runId } = lease;
+      if (result.state == null || (result.closeAt != null && !Number.isSafeInteger(result.closeAt))) {
+        throw new ServiceError("PROCESSING_FAILED");
+      }
+      const state = vault.seal("run", runId, result.state);
+      const revision = lease.revision + 1;
+      return scope.write(async (q) => {
+        await checkLease(scope, q, lease);
+        const [unresolved] = await q(sql`SELECT name FROM steed_effect WHERE epoch = ${epoch}
+          AND operation_id = ${operationId} AND phase IN ('reserved','prepared','broadcast')`);
+        if (unresolved) throw new ServiceError("PENDING_CHAIN");
+        const time = now();
+        const events = result.events ?? [];
+        const closeAt = result.terminal ? null : result.closeAt;
+        const deadline = closeAt === undefined ? sql`close_at` : sql`${closeAt}`;
+        const [row] = await q<{ sequence: number }>(sql`UPDATE steed_run SET state_box = ${state},
+          close_at = ${deadline}, revision = ${revision}, updated_at = ${time},
+          terminal = ${result.terminal ? 1 : 0}, sequence = sequence + ${events.length}
+          WHERE epoch = ${epoch} AND id = ${runId} AND revision = ${lease.revision} AND terminal = 0
+          RETURNING sequence`);
+        if (!row) throw new ServiceError("STALE_REVISION");
+        for (const [index, event] of events.entries()) {
+          const id = crypto.randomUUID();
+          const sequence = row.sequence - events.length + index + 1;
+          await q(sql`INSERT INTO steed_event(epoch, id, run_id, sequence, operation_id, occurred_at, payload_box)
+            VALUES (${epoch}, ${id}, ${runId}, ${sequence}, ${operationId},
+              ${time}, ${vault.seal("event", id, event)})`);
+        }
+        if (result.receipt) {
+          const { publicId, bundle } = result.receipt;
+          if (!isPublicId(publicId) || !bundle || typeof bundle !== "object")
+            throw new ServiceError("PROCESSING_FAILED");
+          const json = JSON.stringify(bundle);
+          const [created] = await q(sql`INSERT INTO steed_receipt
+            (epoch, public_id, run_id, revision, bundle, bundle_digest, created_at)
+            VALUES (${epoch}, ${publicId}, ${runId}, ${revision}, ${json}, ${digest(json)}, ${time})
+            ON CONFLICT(epoch, public_id) DO NOTHING RETURNING public_id`);
+          if (!created) throw new ServiceError("ALREADY_APPLIED");
+        }
+        return commitOperation(scope, q, lease, "succeeded");
+      });
+    },
+
+    async fail(lease: Lease, error: ErrorCode): Promise<Operation> {
+      return scope.write(async (q) => {
+        await checkLease(scope, q, lease);
+        const time = now();
+        const { operationId, runId, revision, attempt } = lease;
+        const [sent] = await q(sql`SELECT name FROM steed_effect WHERE epoch = ${epoch}
+          AND operation_id = ${operationId} AND phase IN ('broadcast','confirmed')`);
+        // Once an effect could have left this process the command is never unlocked for replacement.
+        const uncertain = Boolean(sent) || error === "PENDING_CHAIN";
+        const retry = ["OPERATION_PENDING", "SERVICE_UNAVAILABLE"].includes(error) && attempt < 5;
+        if (uncertain || retry) {
+          const code = uncertain ? "PENDING_CHAIN" : error;
+          const delay = Math.min(120, 2 ** Math.min(attempt, 7));
+          await q(sql`UPDATE steed_outbox SET lease_token = NULL, due_at = ${time + delay}
+            WHERE epoch = ${epoch} AND operation_id = ${operationId}`);
+          await q(sql`UPDATE steed_operation SET status = 'pending', error_code = ${code}, updated_at = ${time}
+            WHERE epoch = ${epoch} AND id = ${operationId}`);
+          return {
+            operationId,
+            runId,
+            status: "pending",
+            revision,
+            error: new ServiceError(code).asFailure(),
+          };
+        }
+        await q(sql`DELETE FROM steed_effect WHERE epoch = ${epoch} AND operation_id = ${operationId}
+          AND phase IN ('reserved','prepared')`);
+        // Failed starts own no budget. Do not occupy an active-run slot indefinitely.
+        if (revision === 0) {
+          await q(
+            sql`UPDATE steed_run SET terminal = 1, updated_at = ${time} WHERE epoch = ${epoch} AND id = ${runId}`,
+          );
+        } else {
+          // A too-early time check or temporary ledger error must not create a tight refund loop.
+          await q(sql`UPDATE steed_run SET close_at = ${time + 30} WHERE epoch = ${epoch}
+            AND id = ${runId} AND close_at <= ${time}`);
+        }
+        return commitOperation(scope, q, lease, "failed", error);
+      });
+    },
+  };
+}
