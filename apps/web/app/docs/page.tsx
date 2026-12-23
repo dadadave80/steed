@@ -231,6 +231,9 @@ export default function Guide() {
               the funds. Neither settlement nor the proof verifiers has an upgrade function. Other
               sponsors can still fund the contract directly.
             </p>
+            <Snippet label="Check nine Testnet transactions from the full checkout">
+              {"bun --no-env-file --no-install examples/policy-change/index.ts --network"}
+            </Snippet>
           </section>
           <section id="payments">
             <h2>Payment evidence</h2>

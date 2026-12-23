@@ -13,6 +13,15 @@ Only [the admission rule](../../contracts/admission/src/policy.rs) can change. I
 
 The app's standard 600-second work and 300-second filing windows pass both versions. A 30-second payment filing window passes v1 and fails v2. The change does not amend any funded agreement.
 
+## Check an actual upgrade without signing
+
+From a trusted checkout with dependencies installed, use the [public example](../../examples/policy-change/README.md). The first command checks the saved proofs. The second reads Testnet to verify the signed funding transactions, governance history, delays and settlements. Neither reads a private profile.
+
+```sh
+bun --no-env-file --no-install examples/policy-change/index.ts
+bun --no-env-file --no-install examples/policy-change/index.ts --network
+```
+
 ## Inspect before signing
 
 Use the [full checkout and Testnet prerequisites](../../README.md#try-fresh-testnet-settlement). From the repository root, build the pinned Rust release and inspect its public entry points and exact hashes.
@@ -44,7 +53,7 @@ bun run testnet:gateway probe
 
 Deployment creates two disposable keys with 5 Testnet XLM each from the project sponsor, uploads missing Wasm builds and creates the gateway at v1. Network fees are additional. The CLI writes a public `funding-gateway.json` and private local credentials and activity journal. **Never publish the directory, journals, environment files, databases or secrets.** On interruption, repeat the exact command with the same directory. The tool checks the submitted hash before attempting any next step. A pending transaction requires reconciliation.
 
-After comparing `fundingPin` with the independent build and intended release, pass the approved value to the API and worker. For example, use a shell variable containing that exact public value.
+After comparing `fundingPin` with the independent build and intended release, pass the approved value to the API and worker. Use the same public value in terminals that start a new CLI journey. The CLI compares its value to the configured service before opening a fresh agreement.
 
 ```sh
 export STEED_FUNDING_GATEWAY="GATEWAY_ADDRESS:GATEWAY_WASM_SHA256:POLICY_WASM_SHA256"

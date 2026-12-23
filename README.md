@@ -81,6 +81,12 @@ A sponsor can use the [funding gateway](packages/provision/README.md) to change 
 
 In one Testnet run, the [first claim](https://stellar.expert/explorer/testnet/tx/8e5830d6cb59f23e901d6706029f1b486b8028a86aa415fb895b2a06f5ad4843) paid 3 XLM. Two separate Testnet keys [proposed](https://stellar.expert/explorer/testnet/tx/2ace0baa2f5cd7bc53b1cec59b3a1f0c98507132028e55eacc7e97eb777501af) and [activated](https://stellar.expert/explorer/testnet/tx/54704a7ea56d8be452a7ea4e681fdd0ee0008fcd6d266554079b6e5b76855a24) a stricter minimum filing period for new payments. The original agreement [paid its final 1 XLM](https://stellar.expert/explorer/testnet/tx/3ba22d14e0b20b2d13f21fdfc8640c2215f99802c0724e32e7cc92f7d0b12d79) after the fourth transfer, under its original terms.
 
+The [policy change reader](examples/policy-change/README.md) checks all three proofs without a wallet. Add `--network` to independently verify the nine public transactions behind this example.
+
+```sh
+bun --no-env-file --no-install examples/policy-change/index.ts --network
+```
+
 ## How the decision works
 
 The [settlement contract](contracts/settlement) holds the reserve and pays only the increase in proven entitlement. It rejects a stale revision. After the claim window closes, the unearned balance can return to the sponsor. A correction can cover missing work. It cannot rewrite signed flight history.
