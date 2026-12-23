@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
+import { createServiceClient } from "@steed/api/client";
 import { type FundingRoute, type Operation, openStore, ServiceError, type Store } from "@steed/db";
 import type { Ledger, SavedState } from "@steed/engine";
+import type { DeskState, NetworkStatus } from "@steed/engine/desk";
 import { createDeliveryApp, signDelivery } from "@steed/worker";
 import { type Fixture, scenario } from "../../../packages/testnet/test/fixture";
 import { admission, gateway, upgraded } from "../../../packages/testnet/test/gateway";
+import { beginJourney, verifyJourneyFunding } from "../../../scripts/testnet-journey";
 import { assemble } from "../src/index";
 
 function service(task: (f: Fixture, store: Store) => Promise<void>) {
@@ -40,6 +43,145 @@ async function guest(store: Store) {
     });
   }
   return { actor, post };
+}
+
+type Progress = Parameters<typeof beginJourney>[0]["state"];
+const encode = (route: FundingRoute) => [route.address, route.wasmHash, route.policyHash].join(":");
+function loopback(app: ReturnType<typeof assemble>["app"], state: Progress, drop = false) {
+  const calls: string[] = [];
+  const api = createServiceClient<DeskState>({
+    fetch: async (path, init) => {
+      calls.push(path);
+      const headers = new Headers(init?.headers);
+      headers.set("origin", "http://localhost:4310");
+      if (state.cookie) headers.set("cookie", state.cookie);
+      const res = await app.request(path, { ...init, headers });
+      const cookie = res.headers.get("set-cookie")?.split(";")[0];
+      if (cookie) state.cookie = cookie;
+      if (drop && path === "/api/v1/runs") throw new Error("Lost start response");
+      return res;
+    },
+  });
+  return { api, calls };
+}
+
+test("T21 · only the public configured route reaches Testnet status, without reading mutable admission", () =>
+  service(async (f, store) => {
+    const a = admission(f);
+    a.controls.offline = true;
+    const route = { ...gateway, provider: "private-provider", metadata: "operator only" };
+    const pinned = assemble({ store, ledger: a.ledger, fundingRoute: route });
+    const direct = assemble({ store, ledger: f.ledger });
+    const { api } = loopback(pinned.app, { keys: {} });
+    const status = await api.network<NetworkStatus>();
+    expect(status.fundingRoute).toEqual(gateway);
+    expect(JSON.stringify(status)).not.toContain("private-provider");
+    expect(await api.health()).toEqual({ network: "testnet", ok: true, paused: false });
+    const plain = loopback(direct.app, { keys: {} });
+    expect((await plain.api.network<NetworkStatus>()).fundingRoute).toBeNull();
+    expect(a.controls.reads).toBe(0);
+  }));
+
+test("T21 · a new journey requires the independently configured pin before session creation or funding", () =>
+  service(async (f, store) => {
+    const pin = f.options.deployment;
+    const state: Progress = { keys: {} };
+    const { api, calls } = loopback(assemble({ store, ledger: f.ledger }).app, state);
+    const status = await api.network<NetworkStatus>();
+    const args = { api, state, pin, input: { kind: "mission" } as const, save: () => {} };
+    for (const [fundingRoute, configured] of [
+      [undefined, undefined],
+      [null, encode(gateway)],
+      [gateway, undefined],
+      [gateway, encode(upgraded)],
+      [gateway, encode({ ...gateway, wasmHash: "42".repeat(32) })],
+      [gateway, encode({ ...gateway, address: pin.core })],
+    ] as const) {
+      await expect(
+        beginJourney({ ...args, status: { ...status, fundingRoute }, configured }),
+      ).rejects.toThrow("STEED_FUNDING_GATEWAY");
+    }
+    await expect(beginJourney({ ...args, status: { ...status, paused: true } })).rejects.toThrow(
+      "paused",
+    );
+    expect(calls).toEqual(["/api/v1/network"]);
+    expect(state.keys.start).toBeUndefined();
+    expect(f.signed).toHaveLength(0);
+    await api.guest();
+    state.fundingRoute = gateway;
+    state.keys.start = crypto.randomUUID();
+    await expect(beginJourney({ ...args, status })).rejects.toThrow("original sponsor policy");
+    expect(calls).not.toContain("/api/v1/runs");
+  }));
+
+for (const pinned of [true, false]) {
+  test(`T20 · a lost ${pinned ? "gateway" : "direct"} start response recovers its original funding under a changed service`, () =>
+    service(async (f, store) => {
+      const pin = f.options.deployment;
+      const a = admission(f);
+      const direct = assemble({ store, ledger: f.ledger });
+      const gated = assemble({ store, ledger: a.ledger, fundingRoute: gateway });
+      const state: Progress = { keys: {} };
+      let checkpoint: Progress = { keys: {} };
+      const first = loopback((pinned ? gated : direct).app, state, true);
+      const input = { kind: "mission" } as const;
+      await expect(
+        beginJourney({
+          pin,
+          state,
+          input,
+          api: first.api,
+          configured: pinned ? encode(gateway) : undefined,
+          status: await first.api.network<NetworkStatus>(),
+          save: () => {
+            checkpoint = structuredClone(state);
+          },
+        }),
+      ).rejects.toMatchObject({ status: 0 });
+      expect(checkpoint.keys.start).toBeDefined();
+      expect(checkpoint.runId).toBeUndefined();
+      expect(checkpoint.fundingRoute).toEqual(pinned ? gateway : null);
+      expect(f.signed).toHaveLength(1);
+      await store.setPaused(true);
+      a.controls.offline = true;
+      const { api, calls } = loopback((pinned ? direct : gated).app, checkpoint);
+      const restart = async () =>
+        beginJourney({
+          pin,
+          input,
+          api,
+          state: checkpoint,
+          save: () => {},
+          configured: pinned ? undefined : encode(gateway),
+          status: await api.network<NetworkStatus>(),
+        });
+      const { job, original } = await restart();
+      expect(job.status).toBe("succeeded");
+      expect(checkpoint.runId).toBe(job.runId);
+      expect(original).toEqual(pinned ? gateway : null);
+      expect(await restart()).toEqual({ job, original });
+      expect(calls).not.toContain("/api/v1/runs");
+      const run = (await api.run(job.runId)).state!;
+      const id = run.agreement.id;
+      const funding = run.history.find((item) => item.method === "fund")!.confirmed!;
+      const tx = f.transactions.get(funding.hash)!;
+      const snapshot = f.jobs.get(id)!;
+      verifyJourneyFunding(pin, id, snapshot, tx, funding, original);
+      expect(() =>
+        verifyJourneyFunding(pin, id, snapshot, tx, funding, pinned ? upgraded : gateway),
+      ).toThrow();
+      expect(() =>
+        verifyJourneyFunding(
+          pin,
+          id,
+          snapshot,
+          tx,
+          { ...funding, ledger: funding.ledger + 1 },
+          original,
+        ),
+      ).toThrow();
+      expect(f.signed).toHaveLength(1);
+    }));
 }
 
 test("T20 · signed delivery and background polling both honor the API's original sponsor", () =>

@@ -12,15 +12,7 @@ import { runAgent } from "@steed/payment-agent";
 import { type Receipt, receipt } from "@steed/schema";
 import { createWorker } from "@steed/worker";
 import type { Env, Hono } from "hono";
-
-function matchesRoute(expected: FundingRoute | null | undefined, configured?: FundingRoute) {
-  if (!configured) return expected === null;
-  return (
-    expected?.address === configured.address &&
-    expected.wasmHash === configured.wasmHash &&
-    expected.policyHash === configured.policyHash
-  );
-}
+import { matchesFundingRoute } from "./config";
 
 export function assemble<A extends Env = Env, P extends Env = Env>({
   store,
@@ -48,7 +40,13 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
   const d = ledger.deployment;
   if (store.network !== d.network || store.epoch !== d.epoch)
     throw new Error("Ledger and database must use the same epoch");
-  const configured = fundingRoute ? Object.freeze({ ...fundingRoute }) : undefined;
+  const configured = fundingRoute
+    ? Object.freeze({
+        address: fundingRoute.address,
+        wasmHash: fundingRoute.wasmHash,
+        policyHash: fundingRoute.policyHash,
+      })
+    : undefined;
   const { execute: run, draft, projectState } = createEngine(ledger, { clock: store.now, payments });
   // Reclaimed work reuses journaled transfers and any previously committed steps.
   // Planning a second time would spend another model allowance on the same command.
@@ -61,7 +59,7 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
   const execute: typeof run = async (context) => {
     if (!enabled) throw new ServiceError("SPONSOR_PAUSED");
     const start = d.network === "testnet" && context.kind === "start";
-    if (start && !matchesRoute(context.fundingRoute, configured)) {
+    if (start && !matchesFundingRoute(context.fundingRoute, configured)) {
       // During a rollout, a matching worker may still lease a fresh start on retry.
       // Already sent effects need the ledger's reconciliation-only path on the original route.
       const prior = context.resuming ? await context.effects.progress?.() : undefined;
@@ -98,6 +96,7 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
     ...(queue ? { onEnqueued: queue } : { execute }),
     networkStatus: async (): Promise<NetworkStatus> => ({
       network: d.network,
+      ...(d.network === "testnet" ? { fundingRoute: configured ?? null } : {}),
       epoch: d.epoch,
       core: d.core,
       paused: !enabled || (await store.health()).paused,

@@ -8,15 +8,31 @@ import {
   type Operation,
   type StartInput,
 } from "@steed/api/client";
-import { releaseKeys } from "@steed/engine";
+import type { ChainJob } from "@steed/chain";
+import { type FundingRoute, releaseKeys } from "@steed/engine";
 import type { DeskState, NetworkStatus } from "@steed/engine/desk";
 import { validBundle } from "@steed/prover";
 import { prove, verifyProof } from "@steed/prover/engine";
 import { defaultDirectory, deploymentPin, RPC_URL, testnetServer } from "@steed/provision";
-import { deployment, type Receipt, xlm } from "@steed/schema";
+import {
+  type Confirmation,
+  type Deployment,
+  deployment,
+  feeCap,
+  type Receipt,
+  TERMS,
+  xlm,
+} from "@steed/schema";
 import { archiveReceipt, checkArchive } from "@steed/sdk";
-import { gatewayFundingEffects, planFor, testnetRpc } from "@steed/sdk/rpc";
-import { fundingGateway } from "../apps/runtime/src/config";
+import {
+  gatewayFundingEffects,
+  gatewayFundingKeys,
+  invocationEffects,
+  planFor,
+  testnetRpc,
+  transferEffect,
+} from "@steed/sdk/rpc";
+import { fundingGateway, matchesFundingRoute } from "../apps/runtime/src/config";
 import { localSettings } from "../apps/runtime/src/loopback";
 
 class Failure extends Error {}
@@ -30,7 +46,100 @@ const cases = {
   mpp: { kind: "payments", rail: "mpp" },
 } as const satisfies Record<string, StartInput>;
 type Case = keyof typeof cases;
-type Progress = { cookie?: string; runId?: string; proof?: ClaimInput; keys: Record<string, string> };
+type Progress = {
+  cookie?: string;
+  runId?: string;
+  proof?: ClaimInput;
+  keys: Record<string, string>;
+  /** Locally reviewed CLI pin, never copied from the API. Null records a direct start. */
+  fundingRoute?: FundingRoute | null;
+};
+type JourneyStart = {
+  api: Pick<
+    ReturnType<typeof createServiceClient>,
+    "session" | "guest" | "findStart" | "start" | "resume"
+  >;
+  status: NetworkStatus;
+  state: Progress;
+  save: () => void;
+  input: StartInput;
+  pin: Deployment;
+  configured?: string;
+};
+
+/** Look up an ambiguous submission first. A recovered run never needs another start. */
+export async function beginJourney({ api, status, state, save, input, pin, configured }: JourneyStart) {
+  ensure(
+    status.network === "testnet" && status.core === pin.core && status.epoch === pin.epoch,
+    "Loopback API does not match Testnet pin",
+  );
+  const key = state.keys.start;
+  ensure(
+    !(key || state.runId) || (key && state.cookie),
+    "Missing original journey session or request key",
+  );
+  if (state.cookie) await api.session();
+  if (key) {
+    const { operation } = await api.findStart(key);
+    if (operation) {
+      ensure(!state.runId || state.runId === operation.runId, "Journey checkpoint mismatch");
+      const original =
+        state.fundingRoute === undefined ? (fundingGateway(configured) ?? null) : state.fundingRoute;
+      state.runId = operation.runId;
+      save();
+      if (operation.status === "pending" || operation.status === "queued")
+        await api.resume(operation.runId);
+      return { job: operation, original };
+    }
+    ensure(!state.runId, "The original journey is unavailable");
+  }
+  ensure(!status.paused, "Loopback sponsorship is paused");
+  const expected = fundingGateway(configured);
+  ensure(
+    matchesFundingRoute(status.fundingRoute, expected),
+    "Check STEED_FUNDING_GATEWAY against the loopback service before starting a new journey",
+  );
+  ensure(
+    state.fundingRoute === undefined || matchesFundingRoute(state.fundingRoute, expected),
+    "Use the original sponsor policy or a new journey name",
+  );
+  if (expected) gatewayFundingKeys(pin, expected);
+  if (!state.cookie) await api.guest();
+  state.fundingRoute = expected ?? null;
+  state.keys.start = key ?? crypto.randomUUID();
+  save();
+  const job = await api.start(input, state.keys.start);
+  state.runId = job.runId;
+  save();
+  return { job, original: state.fundingRoute };
+}
+
+export function verifyJourneyFunding(
+  pin: Deployment,
+  id: string,
+  job: ChainJob,
+  tx: Parameters<typeof invocationEffects>[0],
+  funding: Confirmation,
+  original: FundingRoute | null,
+) {
+  const plan = planFor(pin, id, job);
+  const action = { method: "fund", plan } as const;
+  const effects = original
+    ? gatewayFundingEffects(tx, pin, action, original)
+    : invocationEffects(tx, pin, action);
+  if (!original) {
+    const fees = feeCap(plan.source === "simulator" ? "mission" : "payments");
+    const principal = plan.source === "contract" ? BigInt(TERMS.count) * TERMS.beneficiary : 0n;
+    transferEffect(effects, pin, pin.sponsor, pin.core, fees + principal);
+  }
+  ensure(
+    effects.hash === funding.hash &&
+      effects.ledger === funding.ledger &&
+      effects.closedAt === funding.closedAt,
+    "Funding record mismatch",
+  );
+}
+
 const start = performance.now();
 function log(...args: unknown[]) {
   console.info(Math.round((performance.now() - start) / 100) / 10 + "s", ...args);
@@ -50,8 +159,6 @@ async function main() {
     flags.filter((flag) => flag !== "--pause-after-claim"),
     process.env,
   );
-  // A resumed agreement keeps the policy the sponsor originally signed.
-  const original = fundingGateway(process.env.STEED_FUNDING_GATEWAY);
   ensure(
     writing,
     "This synthetic journey needs --confirm-testnet-writes and the loopback Testnet service",
@@ -156,57 +263,39 @@ async function main() {
     });
   };
   try {
-    const status = await api.network<NetworkStatus>();
-    ensure(
-      status.network === "testnet" &&
-        status.core === pin.core &&
-        status.epoch === pin.epoch &&
-        !status.paused,
-      "Loopback API does not match Testnet pin or is paused",
-    );
-    if (state.cookie) await api.session();
-    else await api.guest();
-    log(scenario, run, state.runId ? "resuming" : "starting");
-    if (!state.runId) {
-      const job = await api.start(input, key("start"));
-      state.runId = job.runId;
-      save();
-      await ready(job);
-    }
-    const id = state.runId;
+    log(scenario, run, state.keys.start ? "resuming" : "starting");
+    const { job, original } = await beginJourney({
+      api,
+      state,
+      input,
+      save,
+      pin,
+      configured: process.env.STEED_FUNDING_GATEWAY,
+      status: await api.network<NetworkStatus>(),
+    });
+    await ready(job);
+    const id = job.runId;
     const deadline = Date.now() + 200_000;
     let last = "";
     while (true) {
       const view = await api.run(id);
       const s = view.state;
-      if (!s) {
-        await ready(await api.start(input, key("start")));
-        continue;
-      }
+      ensure(s, "The confirmed start has no run state");
       if (last !== s.stage) {
         if (!last) {
           const funding = s.history.find((entry) => entry.method === "fund")?.confirmed;
           ensure(funding, "Missing funding record");
           log("funding", funding.hash, "ledger", funding.ledger);
-          if (original) {
-            const [job, tx] = await Promise.all([
-              network.readJob(s.agreement.id),
-              testnetServer().getTransaction(funding.hash),
-            ]);
-            const effects = gatewayFundingEffects(
-              tx,
-              pin,
-              { method: "fund", plan: planFor(pin, s.agreement.id, job) },
-              original,
-            );
-            ensure(
-              effects.hash === funding.hash &&
-                effects.ledger === funding.ledger &&
-                effects.closedAt === funding.closedAt,
-              "Funding record mismatch",
-            );
-            log("verified sponsor policy", original.policyHash);
+          const [snapshot, tx] = await Promise.all([
+            network.readJob(s.agreement.id),
+            testnetServer().getTransaction(funding.hash),
+          ]);
+          verifyJourneyFunding(pin, s.agreement.id, snapshot, tx, funding, original);
+          if (state.fundingRoute === undefined) {
+            state.fundingRoute = original;
+            save();
           }
+          if (original) log("verified sponsor policy", original.policyHash);
         }
         last = s.stage;
         log(

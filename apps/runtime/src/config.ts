@@ -1,4 +1,5 @@
 import { inspect } from "node:util";
+import type { FundingRoute } from "@steed/db";
 import type { FundingGateway } from "@steed/testnet";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -19,6 +20,15 @@ export type RuntimeConfig = {
 };
 function missing(field: string): never {
   throw new Error("Missing or invalid Steed setting " + field);
+}
+/** Missing queue or status metadata cannot authorize a fresh Testnet start. */
+export function matchesFundingRoute(route: FundingRoute | null | undefined, pin?: FundingRoute) {
+  if (!pin) return route === null;
+  return (
+    route?.address === pin.address &&
+    route.wasmHash === pin.wasmHash &&
+    route.policyHash === pin.policyHash
+  );
 }
 /** This pin is supplied by the sponsor operator, never by a receipt, agent or RPC. */
 export function fundingGateway(input: string | undefined): FundingGateway | undefined {
