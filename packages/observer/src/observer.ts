@@ -14,6 +14,7 @@ import {
 } from "@steed/schema";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { canonical, type PaymentFact, type PaymentReference, paymentFact } from "./facts.ts";
+import { type MixedProgram, mixedProgram, UNRELATED_INDEX, unrelatedTicket } from "./mixed.ts";
 import {
   deployment,
   type ObserverPlan,
@@ -76,12 +77,26 @@ function auditMessage(snapshot: Audit) {
   );
 }
 
-export function verifyObservation(snapshot: Observation, manifest: Deployment): boolean {
+function validOrder(records: PaymentFact[], mixed?: MixedProgram) {
+  if (!mixed) return records.length <= 4 && records.every((r) => r.index < UNRELATED_INDEX);
+  // Initial filing may stop at a timely prefix, including immediately after
+  // the unrelated transfer. Repair can append only the last obligation.
+  const order = [0, 1, UNRELATED_INDEX, 2, 3];
+  return records.length <= order.length && records.every((r, i) => r.index === order[i]);
+}
+
+export function verifyObservation(
+  snapshot: Observation,
+  manifest: Deployment,
+  supplied?: MixedProgram,
+): boolean {
   try {
     const d = deployment(manifest);
     const { agreement: a, evidence, action, records, witness } = snapshot;
     const key = Keypair.fromPublicKey(StrKey.encodeEd25519PublicKey(rawDigest(d.observer)));
-    const observed = note(canonical(records));
+    const mixed = mixedProgram(d, supplied);
+    const ordered = canonical(records);
+    const observed = note(ordered);
     const expected = statement("observer", a, observed);
     return (
       a.source === "observer" &&
@@ -108,8 +123,16 @@ export function verifyObservation(snapshot: Observation, manifest: Deployment): 
       witness.policy === "payments" &&
       paymentPolicyRoot(witness.tickets, witness.policySalt) === a.policyRoot &&
       witness.records.length === records.length &&
+      validOrder(ordered, mixed) &&
       records.every(
-        (r, i) => r.ticket === witness.records[i] && r.ticket === witness.tickets[r.index],
+        (r, i) =>
+          ordered[i]?.hash === r.hash &&
+          r.ticket === witness.records[i] &&
+          (r.index === UNRELATED_INDEX
+            ? !!mixed &&
+              !witness.tickets.includes(r.ticket) &&
+              r.ticket === unrelatedTicket(a.id, d.worker, witness.policySalt, mixed)
+            : r.ticket === witness.tickets[r.index]),
       ) &&
       snapshot.context === claimContext(a, snapshot.revision - 1, evidence) &&
       key.verify(rawDigest(expected), Buffer.from(action.signature, "hex")) &&
@@ -125,27 +148,32 @@ export function createObserver(options: {
   signer: Keypair;
   server: ReadRpc;
   store: ObserverStore;
+  mixed?: MixedProgram;
 }) {
   const { signer, server, store } = options;
   const d = deployment(options.deployment, store);
+  const mixed = mixedProgram(d, options.mixed);
   if (!signer.canSign() || asHex(signer.rawPublicKey()) !== d.observer)
     throw new ServiceError("NOT_AUTHORIZED");
   // The private roster openings and policy salt stay with the caller.
   const snapshots = store.cas<Omit<Observation, "witness">>("observer.statement.v1");
   return {
+    get program() {
+      return mixed;
+    },
     async observe(input: {
       plan: ObserverPlan;
       references: readonly PaymentReference[];
     }): Promise<Observation> {
       const { plan, references } = structuredClone(input);
-      valid(references.length >= 1 && references.length <= 4);
-      const funded = await readJob(server, d, plan);
+      valid(references.length >= 1 && references.length <= (mixed ? 5 : 4));
+      const funded = await readJob(server, d, plan, !!mixed);
       const { job, terms, ledger } = funded;
       if (job.closed || Number(ledger.closeTime) >= terms.claimEnd) throw new ServiceError("EXPIRED");
       const records = canonical(
-        await Promise.all(references.map((r) => paymentFact(server, r, plan, funded))),
+        await Promise.all(references.map((r) => paymentFact(server, r, plan, funded, mixed))),
       );
-      valid(records.length >= job.count);
+      valid(validOrder(records, mixed) && records.length >= job.count);
       if (job.count > 0) {
         const prefix = note(records.slice(0, job.count));
         valid(

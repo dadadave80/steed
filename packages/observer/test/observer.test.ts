@@ -223,3 +223,180 @@ test("T11 · funded roles, observer identity, network, source and grant expiry a
     expect(f.state.submits).toBe(0);
   });
 });
+
+test("only the separately approved synthetic transfer may enter the mixed observation", async () =>
+  scenario(async (f) => {
+    const { source, signer, deployment, plan, server, store, effects, state, txs } = f;
+    const mixed = { reportBuyer: Keypair.random().publicKey() };
+    const payer = createClassicPayer({ source, deployment, server, store, mixed });
+    const observer = createObserver({ signer, deployment, server, store, mixed });
+    const request = { plan, effects, approved: true };
+    await expect(f.payer.payUnrelated(request)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    await expect(payer.payUnrelated({ ...request, approved: false })).rejects.toMatchObject({
+      code: "NOT_AUTHORIZED",
+    });
+    await expect(payer.pay({ plan, effects, index: 4, judgeApproved: true })).rejects.toMatchObject({
+      code: "NOT_AUTHORIZED",
+    });
+    expect(state.submits).toBe(0);
+    const first = await payer.pay({ plan, effects, index: 0 });
+    const second = await payer.pay({ plan, effects, index: 1 });
+    const outside = await payer.payUnrelated(request);
+    expect(await payer.payUnrelated(request)).toEqual(outside);
+    expect(state.submits).toBe(3);
+    const tx = new Transaction(txs.get(outside.hash)!.envelopeXdr, Networks.TESTNET);
+    const memo = asHex(tx.memo.value as Uint8Array);
+    expect(plan.funding.plan.tickets).not.toContain(memo);
+    expect(tx.operations[0]).toMatchObject({ destination: mixed.reportBuyer, amount: "0.1000000" });
+    const unrelated = { to: mixed.reportBuyer, amount: "0.1", memo };
+    const other = Keypair.random();
+    for (const change of [
+      { to: other.publicKey() },
+      { amount: "0.1000001" },
+      { amount: "10" },
+      { memo: plan.funding.plan.tickets[2] },
+      { memo: "f".repeat(64) },
+      { override: other.publicKey() },
+      { signing: other },
+      { extra: true },
+      { asset: new Asset("USD", other.publicKey()) },
+    ]) {
+      const substituted = { ...f.signed({ ...unrelated, ...change }), index: 4 };
+      await expect(
+        observer.observe({ plan, references: [first, second, substituted] }),
+      ).rejects.toMatchObject({ code: "UNTRUSTED_EVIDENCE" });
+    }
+    const refs = [first, second, outside];
+    await expect(f.observer.observe({ plan, references: refs })).rejects.toMatchObject({
+      code: "UNTRUSTED_EVIDENCE",
+    });
+    await expect(observer.observe({ plan, references: [...refs, outside] })).rejects.toMatchObject({
+      code: "UNTRUSTED_EVIDENCE",
+    });
+    await expect(
+      observer.observe({ plan, references: [first, second, { ...outside, index: 2 }] }),
+    ).rejects.toMatchObject({ code: "UNTRUSTED_EVIDENCE" });
+    const third = await payer.pay({ plan, effects, index: 2 });
+    const active = [...refs, third];
+    const snapshot = await observer.observe({ plan, references: active.toReversed() });
+    expect(snapshot.records.map((r) => r.index)).toEqual([0, 1, 4, 2]);
+    expect(snapshot.evidence.count).toBe(4);
+    expect(proofInputs(snapshot).publicSignals[0]).toBe("3");
+    expect(verifyObservation(snapshot, deployment, mixed)).toBeTrue();
+    expect(verifyObservation(snapshot, deployment)).toBeFalse();
+    expect(verifyObservation(snapshot, deployment, { reportBuyer: other.publicKey() })).toBeFalse();
+    await expect(
+      payer.verifyPrior(plan, [first, second, third], { ...outside, hash: third.hash }),
+    ).rejects.toMatchObject({ code: "UNTRUSTED_EVIDENCE" });
+    await payer.verifyPrior(plan, [first, second, third], outside);
+    expect(state.submits).toBe(4);
+  }));
+
+test("mixed mode cannot switch the payer, fund a stipend account twice or skip the first two stipends", async () =>
+  scenario(async (f) => {
+    const { source, deployment, plan, server, store, effects } = f;
+    const create = (reportBuyer: string) =>
+      createClassicPayer({ source, deployment, server, store, mixed: { reportBuyer } });
+    for (const target of [
+      deployment.worker,
+      deployment.payee,
+      deployment.sponsor,
+      f.signer.publicKey(),
+      deployment.core,
+    ]) {
+      expect(() => create(target)).toThrow();
+    }
+    const request = { plan, effects, approved: true };
+    await expect(create(plan.recipients[0]!).payUnrelated(request)).rejects.toMatchObject({
+      code: "UNTRUSTED_EVIDENCE",
+    });
+    await expect(create(Keypair.random().publicKey()).payUnrelated(request)).rejects.toMatchObject({
+      code: "EVIDENCE_INCOMPLETE",
+    });
+    expect(f.state.submits).toBe(0);
+  }));
+
+test("SDK mixed mode requires consent before funding and uses the original unrelated record on repair", async () =>
+  scenario(async (f) => {
+    const { deployment, plan, source, signer, server, store, job, effects } = f;
+    const mixed = { reportBuyer: Keypair.random().publicKey() };
+    const payer = createClassicPayer({ source, deployment, server, store, mixed });
+    const observer = createObserver({ signer, deployment, server, store, mixed });
+    const calls: string[] = [];
+    const input: ObserverPhase = {
+      phase: "initial",
+      plan,
+      payer,
+      observer,
+      effects,
+      async submit(action) {
+        calls.push(action.method);
+        if (action.method !== "observe") return;
+        job.count = action.count;
+        job.root = word(action.root);
+        job.observed = BigInt(action.at);
+        job.attestation = rawDigest(
+          statement(
+            "observer",
+            { id: plan.id, termsHash: asHex(job.terms) },
+            { root: action.root, count: action.count, observedAt: action.at },
+          ),
+        );
+      },
+    };
+    await expect(collectObserverPhase(input)).rejects.toMatchObject({ code: "SOURCE_MISMATCH" });
+    await expect(
+      collectObserverPhase({ ...input, observer: f.observer, mixed: { approved: true } }),
+    ).rejects.toMatchObject({ code: "SOURCE_MISMATCH" });
+    expect(calls).toHaveLength(0);
+    const first = await collectObserverPhase({ ...input, mixed: { approved: true } });
+    expect(first.references.map((ref) => ref.index)).toEqual([0, 1, 2]);
+    expect(first.unrelated?.index).toBe(4);
+    expect(first.observation.records).toHaveLength(4);
+    expect(proofInputs(first.observation).publicSignals[0]).toBe("3");
+    expect(f.state.submits).toBe(4);
+    await store.fail(f.work.lease, "SERVICE_UNAVAILABLE");
+    job.revision = 1;
+    job.paid = 3n * TERMS.commission;
+    const repair: ObserverPhase = {
+      ...input,
+      effects: await f.reclaim(),
+      phase: "repair",
+      previous: first.references,
+      judgeApproved: true,
+    };
+    await expect(collectObserverPhase({ ...repair, mixed: { approved: true } })).rejects.toMatchObject({
+      code: "NOT_AUTHORIZED",
+    });
+    await expect(
+      collectObserverPhase({ ...repair, mixed: { previous: first.references[0]! } }),
+    ).rejects.toMatchObject({ code: "UNTRUSTED_EVIDENCE" });
+    expect(f.state.submits).toBe(4);
+    const final = await collectObserverPhase({ ...repair, mixed: { previous: first.unrelated! } });
+    expect(final.unrelated).toEqual(first.unrelated);
+    expect(final.observation.records).toHaveLength(5);
+    expect(final.observation.records.slice(0, 4)).toEqual(first.observation.records);
+    expect(proofInputs(final.observation).publicSignals[0]).toBe("4");
+    expect(verifyObservation(final.observation, deployment, mixed)).toBeTrue();
+    expect(calls).toEqual(["fund", "observe", "observe"]);
+    expect(f.state.submits).toBe(5);
+  }));
+
+test("a restarted payer cannot attach a mixed authorization to an existing ordinary run", async () =>
+  scenario(async (f) => {
+    const { plan, source, deployment, server, store, effects, payer } = f;
+    for (const index of [0, 1]) await payer.pay({ plan, effects, index });
+    const replacement = createClassicPayer({
+      source,
+      deployment,
+      server,
+      store,
+      mixed: { reportBuyer: Keypair.random().publicKey() },
+    });
+    await expect(replacement.payUnrelated({ plan, effects, approved: true })).rejects.toMatchObject({
+      code: "SOURCE_MISMATCH",
+    });
+    expect(f.state.submits).toBe(2);
+    await payer.pay({ plan, effects, index: 2 });
+    expect(f.state.submits).toBe(3);
+  }));

@@ -6,7 +6,12 @@ import {
   ServiceError,
   type Store,
 } from "@steed/db";
-import { createObserverPlan, type Observation, type ObserverPlan } from "@steed/observer";
+import {
+  createObserverPlan,
+  type MixedProgram,
+  type Observation,
+  type ObserverPlan,
+} from "@steed/observer";
 import type { TestnetRelease } from "@steed/provision";
 import type { ProofBundle } from "@steed/schema";
 import type { State } from "./receipt";
@@ -15,10 +20,11 @@ export type Command = "initial" | "repair" | "close" | "status";
 export type Step =
   | { kind: "fund" }
   | { kind: "pay"; index: number }
+  | { kind: "unrelated" }
   | { kind: "observe"; snapshot: Observation }
   | { kind: "claim"; bundle: ProofBundle }
   | { kind: "close" };
-type Slot = { actor: Actor; plan: ObserverPlan };
+type Slot = { actor: Actor; plan: ObserverPlan; mixed?: MixedProgram };
 export type Intent = { key: string; command: Command; step: Step };
 
 // Once a transaction may have reached Stellar, recovery can only read that same
@@ -46,7 +52,13 @@ function reconcileOnly(ctx: ExecutionContext<State>, name: string): EffectJourna
   };
 }
 
-export async function journal(store: Store, release: TestnetRelease, run: string, command: Command) {
+export async function journal(
+  store: Store,
+  release: TestnetRelease,
+  run: string,
+  command: Command,
+  mixed = false,
+) {
   if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(run)) throw new ServiceError("BAD_REQUEST");
   const slots = store.cas<Slot>("observer.cli.slots.v1");
   const intents = store.cas<Intent>("observer.cli.intent.v1");
@@ -58,11 +70,17 @@ export async function journal(store: Store, release: TestnetRelease, run: string
     if (command !== "initial") throw new ServiceError("NOT_FOUND");
     const plan = createObserverPlan(deployment, authorities.recipients);
     const { actor } = await store.createSession();
-    slot = { actor, plan };
+    slot = {
+      actor,
+      plan,
+      ...(mixed ? { mixed: { reportBuyer: release.accounts.reportBuyer.publicKey() } } : {}),
+    };
     await slots.put(run, slot);
   }
   const { actor, plan } = slot;
   if (
+    Boolean(slot.mixed) !== mixed ||
+    (slot.mixed && slot.mixed.reportBuyer !== release.accounts.reportBuyer.publicKey()) ||
     plan.funding.plan.source !== "observer" ||
     plan.recipients.length !== 4 ||
     !plan.recipients.every((addr, i) => authorities.recipients[i] === addr)
@@ -154,5 +172,5 @@ export async function journal(store: Store, release: TestnetRelease, run: string
       clearInterval(timer);
     }
   }
-  return { plan, current, execute };
+  return { plan, current, execute, program: slot.mixed };
 }

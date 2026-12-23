@@ -2,7 +2,7 @@
 import { asHex } from "@steed/chain";
 import { ServiceError } from "@steed/db";
 import { derive, type LedgerResult } from "@steed/engine";
-import type { Observation, PaymentReference } from "@steed/observer";
+import { type Observation, type PaymentReference, UNRELATED_STROOPS } from "@steed/observer";
 import type { TestnetRelease } from "@steed/provision";
 import {
   type Agreement,
@@ -18,10 +18,18 @@ import { archiveReceipt, type CheckOptions, checkArchive } from "@steed/sdk";
 
 export type State = {
   agreement: Agreement;
+  /** Only stipend references live here. The separate transfer cannot advance this cursor. */
   references: PaymentReference[];
+  unrelated?: PaymentReference;
   observation?: Observation;
   receipts: Receipt[];
 };
+
+export function records(state: State) {
+  const all = [...state.references];
+  if (state.unrelated) all.splice(2, 0, state.unrelated);
+  return all;
+}
 
 export function issue(
   release: TestnetRelease,
@@ -94,16 +102,34 @@ export async function checkedArchive(receipts: Receipt[], options: Omit<CheckOpt
   return { archive, checks };
 }
 
-export function summarize(state: State) {
+export function summarize(state: State, mixed = false) {
   const r = state.receipts.at(-1);
   const count = state.references.length;
+  const stipend = BigInt(count) * TERMS.beneficiary;
+  const unrelated = state.unrelated ? UNRELATED_STROOPS : 0n;
+  const earned = state.receipts.findLast((item) => item.action === "claim");
   const fees = r?.fees ?? allocation(feeCap("payments"));
   return {
     agreementId: state.agreement.id,
     workEnd: state.agreement.workEnd,
     claimEnd: state.agreement.claimEnd,
-    providerPayments: count,
-    providerPaidXlm: xlm(BigInt(count) * TERMS.beneficiary),
+    providerPayments: count + Number(!!state.unrelated),
+    providerPaidXlm: xlm(stipend + unrelated),
+    ...(mixed
+      ? {
+          mode: "mixed",
+          stipendPayments: count,
+          stipendPaidXlm: xlm(stipend),
+          unrelatedPayments: Number(!!state.unrelated),
+          unrelatedPaidXlm: xlm(unrelated),
+          // The confirmed receipt binds both values. A proof may count more
+          // records than it awards, but no fee may survive this subtraction.
+          unrelatedFeeXlm: xlm(BigInt(fees.paid) - BigInt(earned?.outcome ?? 0) * TERMS.commission),
+          networkFeesIncluded: false,
+          claimedRecords: earned?.evidence?.count ?? 0,
+          matchedRecords: earned?.outcome ?? 0,
+        }
+      : {}),
     feeReserveXlm: {
       released: xlm(BigInt(fees.paid)),
       held: xlm(BigInt(fees.held)),

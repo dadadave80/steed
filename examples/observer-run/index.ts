@@ -17,6 +17,9 @@ Use the same optional --run <name> and --directory <private packet directory> th
 The run name defaults to demo. A new name authorizes a new agreement on initial.
 Initial reserves 4 Testnet XLM and sends three 10 XLM provider payments, plus network fees.
 Repair authorizes only the missing fourth payment and claims only the outstanding fee.
+Optional --mixed requires an explicit --run NAME on every command. Initial then also sends
+one separate 0.1 XLM provider payment to the synthetic report buyer, plus its network fee.
+Four initial records earn 3 XLM. The unrelated payment earns nothing. Repair adds only 1 XLM.
 Close returns unearned fees after filing ends. Status rechecks saved proofs offline.
 A restart uses the original encrypted intent. Keep the journal until settlement is final.
 Archive files are under <private packet directory>/observer/<pin>/.
@@ -31,6 +34,7 @@ function options(args: string[]) {
     tokens: true,
     options: {
       run: { type: "string" },
+      mixed: { type: "boolean" },
       directory: { type: "string" },
       "confirm-testnet-writes": { type: "boolean" },
     },
@@ -41,24 +45,25 @@ function options(args: string[]) {
   if (
     positionals.length !== 1 ||
     names.length !== new Set(names).size ||
+    (values.mixed && !values.run) ||
     (command !== "initial" && command !== "repair" && command !== "close" && command !== "status") ||
     !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(run)
   )
     throw new ServiceError("BAD_REQUEST");
   if (command !== "status" && !values["confirm-testnet-writes"]) throw new ProvisionError("CONFIRM");
   if (command === "status" && values["confirm-testnet-writes"]) throw new ServiceError("BAD_REQUEST");
-  return { command, run, directory: values.directory } as const;
+  return { command, run, mixed: values.mixed === true, directory: values.directory } as const;
 }
 
 export async function cli(args: string[]) {
   if (!args.length || (args.length === 1 && (args[0] === "--help" || args[0] === "help"))) return help;
-  const { command, run, directory } = options(args);
+  const { command, run, mixed, directory } = options(args);
   const release = loadTestnet(
     directory === undefined ? {} : { directory, pin: process.env.STEED_TESTNET_PIN },
   );
   const path = directory ?? process.env.STEED_TESTNET_DIR ?? defaultDirectory();
   return withJournal(path, release, command === "initial", (store, base) =>
-    runObserver({ store, release, directory: base, command, run, server: testnetServer() }),
+    runObserver({ store, release, directory: base, command, run, mixed, server: testnetServer() }),
   );
 }
 

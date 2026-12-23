@@ -1,8 +1,8 @@
 import { asHex } from "@steed/chain";
 import { ServiceError } from "@steed/db";
-import { TERMS } from "@steed/schema";
 import { ledgerTimestamp } from "@steed/sdk/rpc";
 import { Keypair, Networks, type rpc, Transaction } from "@stellar/stellar-sdk";
+import { type MixedProgram, paymentTerms, UNRELATED_INDEX } from "./mixed.ts";
 import { type ObserverPlan, type ReadRpc, type readJob, valid } from "./plan.ts";
 
 export interface PaymentReference {
@@ -18,8 +18,8 @@ export interface PaymentFact extends PaymentReference {
 }
 export type Funded = Awaited<ReturnType<typeof readJob>>;
 
-export function checkPayment(tx: Transaction, plan: ObserverPlan, index: number) {
-  const ticket = plan.funding.plan.tickets[index];
+export function checkPayment(tx: Transaction, plan: ObserverPlan, index: number, mixed?: MixedProgram) {
+  const { ticket, amount, destination } = paymentTerms(plan, index, mixed);
   const worker = plan.funding.plan.worker;
   const envelope = tx.toEnvelope();
   valid(
@@ -36,12 +36,12 @@ export function checkPayment(tx: Transaction, plan: ObserverPlan, index: number)
   const raw = envelope.value.tx.operations[0]?.body;
   valid(
     op?.type === "payment" &&
-      op.destination === plan.recipients[index] &&
+      op.destination === destination &&
       (op.source ?? tx.source) === worker &&
       op.asset.isNative() &&
       raw?.type === "payment" &&
       raw.paymentOp.asset.type === "assetTypeNative" &&
-      raw.paymentOp.amount === TERMS.beneficiary,
+      raw.paymentOp.amount === amount,
   );
   const sig = tx.signatures[0];
   valid(
@@ -63,6 +63,7 @@ export function decodePayment(
   reference: PaymentReference,
   plan: ObserverPlan,
   funded: Funded,
+  mixed?: MixedProgram,
 ): PaymentFact {
   const { terms, job, ledger } = funded;
   const { index, hash, operationIndex } = reference;
@@ -70,7 +71,7 @@ export function decodePayment(
     operationIndex === 0 &&
       Number.isInteger(index) &&
       index >= 0 &&
-      index < 4 &&
+      (index < UNRELATED_INDEX || (index === UNRELATED_INDEX && !!mixed)) &&
       /^[a-f0-9]{64}$/.test(hash),
   );
   if (result.status === "NOT_FOUND")
@@ -113,7 +114,7 @@ export function decodePayment(
     const maximum = BigInt(tx.timeBounds.maxTime);
     valid(BigInt(tx.timeBounds.minTime) <= closedAt && (maximum === 0n || closedAt <= maximum));
   }
-  const ticket = checkPayment(tx, plan, index);
+  const ticket = checkPayment(tx, plan, index, mixed);
   return {
     index,
     hash,
@@ -130,9 +131,10 @@ export async function paymentFact(
   reference: PaymentReference,
   plan: ObserverPlan,
   funded: Funded,
+  mixed?: MixedProgram,
 ) {
   valid(/^[a-f0-9]{64}$/.test(reference.hash));
-  return decodePayment(await server.getTransaction(reference.hash), reference, plan, funded);
+  return decodePayment(await server.getTransaction(reference.hash), reference, plan, funded, mixed);
 }
 
 export function canonical(facts: PaymentFact[]) {

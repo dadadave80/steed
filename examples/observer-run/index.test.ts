@@ -356,3 +356,235 @@ test(
     }),
   15000,
 );
+
+const mixed = { run: "mixed-01", mixed: true };
+
+test("mixed mode needs an explicit name and fresh write authorization", async () => {
+  expect(await cli(["--help"])).toContain("0.1 XLM");
+  for (const command of ["initial", "repair", "close"]) {
+    await expect(cli([command, "--mixed", "--confirm-testnet-writes"])).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    await expect(cli([command, "--mixed", "--run", mixed.run])).rejects.toMatchObject({
+      code: "CONFIRM",
+    });
+  }
+  await expect(cli(["status", "--run", mixed.run, "--mixed", "--mixed"])).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+  });
+});
+
+test(
+  "mixed provider ledger proves 3 of 4 and 4 of 5 with one separate 0.1 XLM payment",
+  async () =>
+    scenario(async (f) => {
+      const first = await f.invoke("initial", mixed);
+      expect(first).toMatchObject({
+        mode: "mixed",
+        providerPayments: 4,
+        providerPaidXlm: "30.1",
+        stipendPayments: 3,
+        stipendPaidXlm: "30",
+        unrelatedPayments: 1,
+        unrelatedPaidXlm: "0.1",
+        unrelatedFeeXlm: "0",
+        claimedRecords: 4,
+        matchedRecords: 3,
+        latestDeltaXlm: "3",
+        revision: 1,
+        feeReserveXlm: { released: "3", held: "1", returned: "0" },
+        checks: { ledger: "confirmed", proof: "valid", economics: "valid", freshness: "latest" },
+      });
+      expect(await f.invoke("initial", mixed)).toEqual(first);
+      await expect(f.invoke("initial", { run: mixed.run })).rejects.toMatchObject({
+        code: "SOURCE_MISMATCH",
+      });
+      await expect(f.invoke("repair", { run: mixed.run })).rejects.toMatchObject({
+        code: "SOURCE_MISMATCH",
+      });
+      const last = await f.invoke("repair", mixed);
+      expect(last).toMatchObject({
+        mode: "mixed",
+        providerPayments: 5,
+        providerPaidXlm: "40.1",
+        stipendPayments: 4,
+        stipendPaidXlm: "40",
+        unrelatedPayments: 1,
+        unrelatedPaidXlm: "0.1",
+        unrelatedFeeXlm: "0",
+        claimedRecords: 5,
+        matchedRecords: 4,
+        latestDeltaXlm: "1",
+        revision: 2,
+        feeReserveXlm: { released: "4", held: "0", returned: "0" },
+        checks: { ledger: "confirmed", proof: "valid", economics: "valid", freshness: "latest" },
+      });
+      expect(await f.invoke("repair", mixed)).toEqual(last);
+      expect(await f.invoke("initial", mixed)).toEqual(last);
+      expect(f.order).toEqual([
+        "fund",
+        "pay-1",
+        "pay-2",
+        "pay-unrelated",
+        "pay-3",
+        "observe",
+        "claim",
+        "pay-4",
+        "observe",
+        "claim",
+      ]);
+      const targets = [...f.release.authorities.recipients];
+      targets.splice(2, 0, f.release.accounts.reportBuyer.publicKey());
+      expect(f.payments).toHaveLength(5);
+      for (const [index, tx] of f.payments.entries()) {
+        expect(tx.source).toBe(f.release.deployment.worker);
+        expect(tx.operations).toHaveLength(1);
+        expect(tx.operations[0]).toMatchObject({
+          type: "payment",
+          destination: targets[index],
+          amount: index === 2 ? "0.1000000" : "10.0000000",
+        });
+        expect(tx.fee).toBe("100");
+        expect(tx.memo.type).toBe("hash");
+      }
+      const { plan } = await withJournal(f.dir, f.release, false, (store) =>
+        journal(store, f.release, mixed.run, "status", true),
+      );
+      const tickets = f.payments.map((tx) => asHex(tx.memo.value as Uint8Array));
+      expect(new Set(tickets).size).toBe(5);
+      expect(plan.funding.plan.tickets).toHaveLength(4);
+      expect(plan.funding.plan.tickets).not.toContain(tickets[2]);
+      const path = join(f.base, last.archive!);
+      const text = readFileSync(path, "utf8");
+      const archive = parseArchive(JSON.parse(text));
+      expect(archive.history[0]).toMatchObject({
+        principal: null,
+        outcome: 3,
+        evidence: { count: 4 },
+        delta: "30000000",
+      });
+      expect(archive.receipt).toMatchObject({
+        principal: null,
+        outcome: 4,
+        evidence: { count: 5 },
+        delta: "10000000",
+      });
+      for (const item of [
+        ...targets,
+        ...tickets,
+        ...f.payments.map((tx) => asHex(tx.hash())),
+        plan.policySalt,
+      ]) {
+        expect(text).not.toContain(item);
+        expect(JSON.stringify(last)).not.toContain(item);
+      }
+      f.faults.offline = true;
+      const status = await child(
+        f.dir,
+        "index.ts",
+        "status",
+        "--run",
+        mixed.run,
+        "--mixed",
+        "--directory",
+        f.dir,
+      );
+      expect(status).toMatchObject({
+        archive: last.archive,
+        providerPaidXlm: "40.1",
+        matchedRecords: 4,
+        checks: { proof: "valid", ledger: "unavailable" },
+      });
+      const independent = await child(
+        f.dir,
+        "../verify-receipt/index.ts",
+        "check",
+        "--file",
+        path,
+        "--pin",
+        join(f.dir, "deployment.json"),
+      );
+      expect(independent.checks).toMatchObject({
+        proof: "valid",
+        economics: "valid",
+        ledger: "unavailable",
+      });
+    }),
+  30000,
+);
+
+test(
+  "an ambiguous unrelated transfer cannot be replaced, dropped or resubmitted on close",
+  async () =>
+    scenario(async (f) => {
+      f.faults.interrupt = "pay-unrelated";
+      await expect(f.invoke("initial", mixed)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+      const pending = await f.invoke("status", mixed);
+      expect(pending).toMatchObject({
+        pending: "unrelated",
+        providerPaidXlm: "20",
+        unrelatedPayments: 0,
+      });
+      await expect(f.invoke("initial", { run: mixed.run })).rejects.toMatchObject({
+        code: "SOURCE_MISMATCH",
+      });
+      f.controls.now = pending.claimEnd + 1;
+      await expect(f.invoke("close", mixed)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+      f.retry();
+      const closed = await f.invoke("close", mixed);
+      expect(closed).toMatchObject({
+        providerPaidXlm: "20.1",
+        unrelatedPaidXlm: "0.1",
+        feeReserveXlm: { released: "0", held: "0", returned: "4" },
+      });
+      expect(f.order).toEqual(["fund", "pay-1", "pay-2", "pay-unrelated", "close"]);
+    }),
+  15000,
+);
+
+test(
+  "a late filing after the extra payment earns only the two confirmed stipends",
+  async () =>
+    scenario(async (f) => {
+      f.faults.interrupt = "pay-unrelated";
+      await expect(f.invoke("initial", mixed)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+      const pending = await f.invoke("status", mixed);
+      f.retry();
+      f.controls.now = pending.workEnd;
+      const partial = await f.invoke("initial", mixed);
+      expect(partial).toMatchObject({
+        claimedRecords: 3,
+        matchedRecords: 2,
+        providerPaidXlm: "20.1",
+        unrelatedFeeXlm: "0",
+        latestDeltaXlm: "2",
+      });
+      await expect(f.invoke("repair", mixed)).rejects.toMatchObject({ code: "EVIDENCE_INCOMPLETE" });
+      f.controls.now = pending.claimEnd;
+      const closed = await f.invoke("close", mixed);
+      expect(closed.feeReserveXlm).toEqual({ released: "2", held: "0", returned: "2" });
+      expect(f.order).toEqual(["fund", "pay-1", "pay-2", "pay-unrelated", "observe", "claim", "close"]);
+    }),
+  15000,
+);
+
+test(
+  "standard and mixed journals stay isolated in one provisioned release",
+  async () =>
+    scenario(async (f) => {
+      const plain = await f.invoke("initial");
+      await expect(f.invoke("initial", { mixed: true })).rejects.toMatchObject({
+        code: "SOURCE_MISMATCH",
+      });
+      expect(f.payments).toHaveLength(3);
+      const other = await f.invoke("initial", mixed);
+      expect(other.agreementId).not.toBe(plain.agreementId);
+      expect(other.archive).not.toBe(plain.archive);
+      expect(f.payments).toHaveLength(7);
+      expect(new Set(f.payments.map((tx) => asHex(tx.hash()))).size).toBe(7);
+      expect(await f.invoke("initial")).toEqual(plain);
+      expect(await f.invoke("initial", mixed)).toEqual(other);
+      expect(f.payments).toHaveLength(7);
+    }),
+  20000,
+);
