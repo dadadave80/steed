@@ -3,7 +3,13 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openStore, type ServiceError, type Store, type StoreOptions } from "../src/index.ts";
+import {
+  openStore,
+  type PaymentProgress,
+  type ServiceError,
+  type Store,
+  type StoreOptions,
+} from "../src/index.ts";
 
 const owner = "G" + "A".repeat(55);
 const secondOwner = "C" + "B".repeat(55);
@@ -709,3 +715,171 @@ test("T20 · quarantine keeps the original encrypted broadcast across reopen and
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const ticket = (index: number) => ({
+  name: `core.${"e".repeat(64)}.pay_once.${index}`,
+  source: "testnet-agent",
+  fingerprint: `sealed-intent-${index}`,
+});
+
+scenario(
+  "T19 / T20 · a payment poll reads only confirmed tickets across retries and repair",
+  async (db, advance) => {
+    const { actor } = await db.createSession();
+    const { runId, operationId } = await db.enqueue(actor, {
+      ...start,
+      input: { kind: "payments" },
+    });
+    const read = async () => (await db.getRun(actor, runId)).progress;
+    const first = await lease(db, operationId);
+    const state = { transfers: [0, 1, 2, 3], report: "confirmed" };
+    await db.complete(first.lease, { state, finishAt: db.now() + 1 });
+    expect(await read()).toBeUndefined();
+    advance(1);
+    const finish = await db.readyOperation(actor, runId);
+    if (!finish) throw new Error("Missing scheduled finish");
+    const queued: PaymentProgress = {
+      action: "finish",
+      status: "queued",
+      transfers: [],
+      report: "awaiting",
+    };
+    expect(await read()).toEqual(queued);
+    const job = await lease(db, finish);
+    const running: PaymentProgress = { ...queued, status: "running" };
+    const journal = job.context.effects;
+    const signed = () => ({ ...attempt, reference: crypto.randomUUID() });
+    await journal.reserve(ticket(2));
+    await journal.prepare(ticket(2), signed());
+    expect(await read()).toEqual(running);
+    await journal.beginBroadcast(ticket(2));
+    expect(await read()).toEqual(running);
+    await code(db.complete(job.lease, { state }), "PENDING_CHAIN");
+    await code(journal.reserve(ticket(1)), "OPERATION_PENDING");
+    await journal.settle(ticket(2), "confirmed", { privateNote });
+    await journal.settle(ticket(2), "confirmed", { privateNote });
+    expect(await read()).toEqual({ ...running, transfers: [2] });
+    for (const item of [
+      ticket(0),
+      ticket(4),
+      { ...ticket(1), name: "core.short.pay_once.1" },
+      { ...ticket(1), name: `${ticket(1).name}.suffix` },
+      { ...ticket(1), name: ticket(1).name.replace("_", "x") },
+      { ...ticket(1), name: ticket(1).name.replace("pay_once", "observe") },
+      { ...ticket(1), name: ticket(1).name.replace("e".repeat(64), "g".repeat(64)) },
+    ]) {
+      await journal.reserve(item);
+      await journal.prepare(item, signed());
+      await journal.beginBroadcast(item);
+      await journal.settle(item, "confirmed", { privateNote });
+    }
+    await journal.reserve(ticket(1));
+    await journal.prepare(ticket(1), signed());
+    await journal.beginBroadcast(ticket(1));
+    const pending: PaymentProgress = { ...running, status: "pending", transfers: [0, 2] };
+    advance(db.leaseSeconds);
+    expect(await read()).toEqual(pending);
+    await code(journal.settle(ticket(1), "confirmed", {}), "STALE_REVISION");
+    const retry = await lease(db, finish);
+    expect(await read()).toEqual({ ...pending, status: "running" });
+    const replay = retry.context.effects;
+    await replay.settle(ticket(1), "confirmed", { privateNote });
+    const paid = { ...running, transfers: [0, 1, 2] };
+    await replay.reserve(report);
+    await replay.prepare(report, signed());
+    expect(await read()).toEqual(paid);
+    await replay.beginBroadcast(report);
+    const checking: PaymentProgress = { ...paid, report: "confirming" };
+    expect(await read()).toEqual(checking);
+    await db.fail(retry.lease, "PENDING_CHAIN");
+    expect(await read()).toEqual({ ...checking, status: "pending" });
+    expect(await db.readyOperation(actor, runId)).toBeNull();
+    advance(4);
+    const final = await lease(db, finish);
+    await final.context.effects.settle(report, "confirmed", { privateNote });
+    const confirmed: PaymentProgress = { ...paid, report: "confirmed" };
+    expect(await read()).toEqual(confirmed);
+    await db.complete(final.lease, { state: { count: 3 } });
+    expect(await db.getRun(actor, runId)).toMatchObject({ revision: 2, state: { count: 3 } });
+    expect(await read()).toBeUndefined();
+
+    const repair = await db.enqueue(actor, { runId, key: "repair-task", kind: "repair", input: {} });
+    expect(await read()).toEqual({ ...confirmed, action: "repair", status: "queued" });
+    const fix = await lease(db, repair.operationId);
+    const updates = fix.context.effects;
+    expect((await updates.reserve(report)).phase).toBe("confirmed");
+    await updates.reserve(ticket(3));
+    await updates.prepare(ticket(3), signed());
+    await updates.beginBroadcast(ticket(3));
+    expect(await read()).toEqual({ ...confirmed, action: "repair" });
+    await updates.settle(ticket(3), "confirmed", { privateNote });
+    expect(await read()).toEqual({ ...confirmed, action: "repair", transfers: [0, 1, 2, 3] });
+    await db.complete(fix.lease, { state: { count: 4 } });
+    expect(await read()).toBeUndefined();
+    expect(await db.getRun(actor, runId)).toMatchObject({ revision: 3, state: { count: 4 } });
+  },
+  { network: "testnet" },
+);
+
+scenario(
+  "T12 / T19 · blocked and rejected effects grant no progress and no read authority",
+  async (db, advance) => {
+    const { actor, runId, job, effect } = await pendingReport(db, { name: ticket(0).name });
+    const outsider = await db.createSession();
+    const second = await db.enqueue(actor, {
+      ...start,
+      key: "second-payment",
+      input: { kind: "payments" },
+    });
+    const newer = await lease(db, second.operationId);
+    await db.complete(newer.lease, { state: {} });
+    const scope = await db.enqueue(actor, {
+      kind: "check-scope",
+      key: "check-ownership",
+      runId: second.runId,
+      input: {},
+    });
+    const check = await lease(db, scope.operationId);
+    expect((await db.getRun(actor, second.runId)).progress).toBeUndefined();
+    await db.complete(check.lease, { state: {} });
+    const next = await db.enqueue(actor, {
+      kind: "finish",
+      key: "next-finish",
+      runId: second.runId,
+      input: {},
+    });
+    const busy = await lease(db, next.operationId);
+    await code(busy.context.effects.reserve(effect), "OPERATION_PENDING");
+    await db.fail(busy.lease, "OPERATION_PENDING");
+    await job.context.effects.settle(effect, "rejected", { privateNote });
+    expect((await db.getRun(actor, runId)).progress?.transfers).toEqual([]);
+    expect((await db.getRun(actor, second.runId)).progress).toEqual({
+      action: "finish",
+      status: "pending",
+      transfers: [],
+      report: "awaiting",
+    });
+    expect((await db.listRuns(actor)).every((row) => !("progress" in row))).toBeTrue();
+    await code(db.getRun(outsider.actor, runId), "NOT_FOUND");
+    await db.fail(job.lease, "PROCESSING_FAILED");
+    expect((await db.getRun(actor, runId)).progress).toBeUndefined();
+    advance(3600);
+    await code(db.getRun(actor, second.runId), "NO_SESSION");
+  },
+  { network: "testnet" },
+);
+
+for (const [network, kind] of [
+  ["local", "payments"],
+  ["testnet", "mission"],
+] as const) {
+  scenario(
+    `T12 · no live payment progress for ${network} ${kind}`,
+    async (db) => {
+      const { actor, runId, job, effect } = await pendingReport(db, { kind, name: ticket(1).name });
+      await job.context.effects.settle(effect, "confirmed", { privateNote });
+      expect(await db.getRun(actor, runId)).not.toHaveProperty("progress");
+    },
+    { network },
+  );
+}
