@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type EffectJournal, openStore } from "@steed/db";
+import { type EffectJournal, openStore, ServiceError } from "@steed/db";
 import { Hono } from "hono";
 import { createPaidService, type Rail } from "../src/index.ts";
 import { fixtureLedger } from "./ledger.ts";
@@ -130,6 +130,20 @@ for (const rail of ["x402", "mpp"] as const) {
     });
   });
 }
+
+test("T20 · an expired unsigned submission window fails without broadcasting", async () => {
+  await scenario(async ({ fixture, purchase, job, controls }) => {
+    const effects = {
+      ...job.context.effects,
+      beginBroadcast: async () => {
+        throw new ServiceError("EXPIRED");
+      },
+    };
+    await expect(purchase("x402", effects)).rejects.toMatchObject({ code: "EXPIRED" });
+    expect(controls.statuses).toEqual([402]);
+    expect(fixture.state.broadcasts).toBe(0);
+  });
+});
 
 test("T19 · a missing transaction or an unexpected transfer event keeps both rails locked", async () => {
   await scenario(async ({ fixture, purchase, reclaim, service, operation }) => {

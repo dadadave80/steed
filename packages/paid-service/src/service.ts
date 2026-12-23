@@ -212,6 +212,7 @@ export function createPaidService(options: PaidServiceOptions) {
       });
     }
 
+    await checkNetwork(server);
     const authHash = await processor.credentialHash(credential, request.url);
     await bind(`auth:${authHash}`, opaque);
     // Leave the durable lock in place on any unknown outcome, including a lost facilitator response.
@@ -287,6 +288,7 @@ export function createPaidService(options: PaidServiceOptions) {
     };
     let state = await effects.reserve(effect);
     if (state.phase === "rejected") throw new ServiceError("NOT_AUTHORIZED");
+    let submitted = state.phase === "broadcast";
     try {
       if (state.phase === "confirmed") {
         const known = confirmedReceipt.parse(state.result);
@@ -311,9 +313,11 @@ export function createPaidService(options: PaidServiceOptions) {
       requirePayment(state.attempt.reference === `report:${attempt.authHash}`);
       let credential = "";
       if (state.phase === "prepared") {
-        requirePayment(attempt.expires > now());
+        if (attempt.expires <= now()) throw new ServiceError("EXPIRED");
         if (await effects.beginBroadcast(effect)) credential = attempt.credential;
       }
+      // A competing worker can win beginBroadcast, so either path now needs reconciliation.
+      submitted = true;
       const receipt = await read(await request(opaque, attempt.rail, count, credential), opaque, count);
       requirePayment(receipt.rail === attempt.rail);
       const verified = await confirmTransfer(server, parties, {
@@ -326,7 +330,7 @@ export function createPaidService(options: PaidServiceOptions) {
       await effects.settle(effect, "confirmed", receipt);
       return receipt;
     } catch (error) {
-      if (state.phase === "broadcast" || state.phase === "prepared") throw pending();
+      if (submitted) throw pending();
       if (error instanceof ServiceError) throw error;
       throw unavailable();
     }

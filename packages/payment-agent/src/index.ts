@@ -43,6 +43,8 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
     throw new ServiceError("BAD_REQUEST");
   const confirmed = [...options.confirmed];
   const plan = limits(options, options.now());
+  // The required report is part of the same mandate. Reject an underfunded case before dispatch.
+  if (BigInt(plan.maxToolStroops) < TERMS.maxTool) throw new ServiceError("LIMIT_EXCEEDED");
   const policy = { ...options, mandate: plan, confirmed };
   let planner = options.planner;
   const steps: AgentStep[] = [];
@@ -92,7 +94,6 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       }
       case "report": {
         limits(policy, options.now());
-        if (BigInt(plan.maxToolStroops) < TERMS.maxTool) throw new ServiceError("LIMIT_EXCEEDED");
         await options.report([...confirmed]);
         reported = true;
         step = {
