@@ -94,6 +94,8 @@ export interface Run<State = unknown> {
   state: State | null;
   /** Private detail reads only. The committed state supersedes this snapshot. */
   progress?: PaymentProgress;
+  /** In-flight Testnet work on a private detail read. It implies no confirmed outcome. */
+  settling?: "handoff" | "refund" | "claim";
   createdAt: number;
   updatedAt: number;
   terminal: boolean;

@@ -24,6 +24,7 @@ type RunRow = {
 
 type DetailRow = RunRow & {
   action: PaymentProgress["action"] | null;
+  settling: Run["settling"] | null;
   status: PaymentProgress["status"] | null;
   tickets: string | null;
   report_phase: string | null;
@@ -79,16 +80,20 @@ export function viewMethods(scope: Scope) {
         // snapshot. A poll cannot pair an old operation with the worker's committed state.
         // Journal names exclude commas. Never read the signed material or effect results.
         const time = scope.now();
+        const payment = sql`r.kind = 'payments' AND o.kind IN ('finish','repair')`;
         const [row] = await q<DetailRow>(sql`
           SELECT r.id, r.kind, r.revision, r.state_box, r.created_at, r.updated_at, r.terminal,
-            o.kind AS action,
+            CASE WHEN ${payment} THEN o.kind END AS action,
+            CASE WHEN o.kind = 'finish' AND r.kind = 'mission' THEN 'handoff'
+              WHEN o.kind = 'close' THEN 'refund'
+              WHEN o.kind = 'claims' THEN 'claim' END AS settling,
             CASE WHEN o.status = 'running' AND (b.lease_token IS NULL OR b.due_at <= ${time})
               THEN 'pending' ELSE o.status END AS status,
             (SELECT string_agg(e.name, ',') FROM steed_effect e
-              WHERE e.epoch = o.epoch AND e.run_id = o.run_id AND e.phase = 'confirmed'
+              WHERE ${payment} AND e.epoch = o.epoch AND e.run_id = o.run_id AND e.phase = 'confirmed'
                 AND e.name LIKE 'core.%.pay_once._' AND e.result_box IS NOT NULL) AS tickets,
             (SELECT e.phase FROM steed_effect e
-              WHERE e.epoch = o.epoch AND e.run_id = o.run_id AND e.name = 'report.v1'
+              WHERE ${payment} AND e.epoch = o.epoch AND e.run_id = o.run_id AND e.name = 'report.v1'
                 AND e.report_quarantine_box IS NULL AND (
                   (e.phase = 'broadcast' AND e.attempt_box IS NOT NULL) OR
                   (e.phase = 'confirmed' AND e.result_box IS NOT NULL)
@@ -96,13 +101,14 @@ export function viewMethods(scope: Scope) {
           FROM steed_run r
           LEFT JOIN steed_operation o ON o.epoch = r.epoch AND o.run_id = r.id
             AND o.workspace_id = r.workspace_id AND o.revision = r.revision
-            AND o.status IN ('queued','running','pending') AND o.kind IN ('finish','repair')
-            AND r.kind = 'payments' AND r.terminal = 0 AND ${scope.network} = 'testnet'
+            AND o.status IN ('queued','running','pending') AND o.kind IN ('finish','repair','claims','close')
+            AND r.terminal = 0 AND ${scope.network} = 'testnet'
           LEFT JOIN steed_outbox b ON b.epoch = o.epoch AND b.operation_id = o.id
           WHERE r.epoch = ${epoch} AND r.id = ${id}
             AND ${visibleRun(actor, time)}`);
         if (!row) throw new ServiceError("NOT_FOUND");
         const result = view<T>(row);
+        if (row.settling) result.settling = row.settling;
         const progress = paymentProgress(row);
         if (progress) result.progress = progress;
         return result;

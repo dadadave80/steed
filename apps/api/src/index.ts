@@ -291,7 +291,7 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
     await parseBody(c, empty);
     const run = await store.getRun<State>(actor, id);
     if (run.kind !== "payments" || !run.state) throw new ServiceError("NOT_FOUND");
-    if (run.progress) throw new ServiceError("OPERATION_PENDING");
+    if (run.progress || run.settling) throw new ServiceError("OPERATION_PENDING");
     const workspace = actor.workspaceId;
     const at = store.now();
     while (recent[0] && recent[0].at <= at - 60) recent.shift();
@@ -307,7 +307,8 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
     try {
       const result = await options.checkRepeat(run.state, publicId);
       const after = await store.getRun<State>(actor, id);
-      if (after.revision !== run.revision || after.progress) throw new ServiceError("STALE_REVISION");
+      if (after.revision !== run.revision || after.progress || after.settling)
+        throw new ServiceError("STALE_REVISION");
       return c.json(result);
     } finally {
       running.delete(workspace);
