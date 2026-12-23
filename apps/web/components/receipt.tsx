@@ -72,6 +72,7 @@ export function PublicReceipt({ id, pin }: { id: string } & Props) {
       archive={archive}
       pin={pin}
       head={latest.data}
+      headUnavailable={latest.isError || latest.isPaused}
       refresh={() => void latest.refetch()}
       loadingHistory={history.isLoading}
     />
@@ -248,6 +249,9 @@ function NextStep({ r, historical }: { r: Receipt; historical: boolean }) {
     </div>
   );
 }
+export function localReceiptLink(hostname: string) {
+  return /^(?:localhost|(?:[a-z0-9-]+\.)+localhost|127(?:\.\d{1,3}){3}|\[::1\])\.?$/i.test(hostname);
+}
 function Share({ r, close }: { r: Receipt; close: () => void }) {
   const [copied, set] = useState(false);
   const [manual, reveal] = useState(false);
@@ -267,17 +271,22 @@ function Share({ r, close }: { r: Receipt; close: () => void }) {
       else reveal(true);
     }
   };
-  const local = r.agreement.network === "local";
+  const rehearsal = r.agreement.network === "local";
+  const local =
+    rehearsal || (typeof window !== "undefined" && localReceiptLink(window.location.hostname));
   return (
     <Drawer open title="Share public receipt" onClose={close}>
       <div className="stack">
         <p>
-          Anyone with this link can see the amounts, agreement, revision history and any claim proofs.
-          Private evidence stays in your workspace.
+          {local
+            ? "This link opens on this device. Download the receipt file to share it elsewhere."
+            : "Anyone with this link can open the receipt."}{" "}
+          It includes amounts, agreement terms, revision history and any claim proofs. Private evidence
+          stays in your workspace.
         </p>
         <p className="muted">
-          {local
-            ? "This address points to the local rehearsal. Open it on this device, or share the downloaded file for a portable copy."
+          {rehearsal
+            ? "This rehearsal uses a local ledger. You can check the file offline."
             : "Stellar transactions can reveal addresses, amounts and times, including the recipient of an individual transfer."}
         </p>
         {manual && (
@@ -314,6 +323,7 @@ function Share({ r, close }: { r: Receipt; close: () => void }) {
 type StatementProps = Props & {
   archive: ReceiptArchive;
   head?: Receipt;
+  headUnavailable?: boolean;
   refresh?: () => void;
   imported?: boolean;
   samplePath?: string;
@@ -324,6 +334,7 @@ export function Statement({
   archive,
   pin,
   head,
+  headUnavailable = false,
   refresh,
   imported = false,
   samplePath,
@@ -448,6 +459,7 @@ export function Statement({
               pin={pin}
               prior={history}
               complete={completeness}
+              headUnavailable={headUnavailable}
               reportedHead={
                 head ? { source: samplePath ? "archive" : "host", revision: head.revision } : undefined
               }

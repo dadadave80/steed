@@ -64,3 +64,22 @@ test("an offline file cannot assert a current revision, and a rehearsal uses onl
   expect(revisionStatus(local, same).value).toBe("Latest in host");
   expect(revisionStatus(local, next)).toEqual({ value: "Superseded", tone: "orange" });
 });
+
+test("a failed refresh cannot present a cached revision as current", () => {
+  const local = {
+    ...first,
+    agreement: { ...first.agreement, network: "local" as const },
+    confirmed: null,
+  };
+  expect(revisionStatus(local, same, undefined, true).value).toBe("Unknown");
+  expect(revisionStatus(local, same, undefined, true).tone).toBe("orange");
+  expect(revisionStatus(local, next, undefined, true).value).toBe("Superseded");
+  expect(revisionStatus(first, next, "latest", true).value).toBe("Newer on host");
+  expect(revisionStatus(first, same, "latest", true).value).toBe("At last check");
+  expect(revisionStatus(first, same, "historical", true).value).toBe("Superseded");
+  const markup = render(
+    createElement(Statement, { archive, head: first, headUnavailable: true, pin: samplePin }),
+  );
+  expect(markup).toContain("The host could not confirm the latest revision");
+  expect(markup).not.toContain("Latest in host");
+});

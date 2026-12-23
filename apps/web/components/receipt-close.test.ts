@@ -6,8 +6,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { example, samplePin } from "../lib/samples";
 import { PaymentGraph } from "./payment-graph";
-import { Statement } from "./receipt";
+import { localReceiptLink, Statement } from "./receipt";
 import { CompareReceipts, ReceiptIndex } from "./receipt-index";
+
+test("local Testnet links need a portable receipt file", () => {
+  for (const host of ["localhost", "localhost.", "127.0.0.1", "127.1.2.3", "demo.localhost", "[::1]"])
+    expect(localReceiptLink(host)).toBeTrue();
+  for (const host of ["usesteed.vercel.app", "localhost.example.org", "127.com"])
+    expect(localReceiptLink(host)).toBeFalse();
+});
 
 const clean = example("clean")!.archive;
 const flight = example("delivery")!.archive;

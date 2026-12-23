@@ -25,6 +25,7 @@ type ChecksProps = {
   pin: Deployment | null;
   prior: Receipt[];
   complete: boolean;
+  headUnavailable?: boolean;
   reportedHead?: { source: "host" | "archive"; revision: number };
   imported?: boolean;
   onRefresh?: () => void;
@@ -33,6 +34,7 @@ export function revisionStatus(
   receipt: Receipt,
   reported: ChecksProps["reportedHead"],
   freshness?: Review["result"]["freshness"],
+  headUnavailable = false,
 ): { value: string; tone: Color; guidance?: string } {
   const local = receipt.agreement.network === "local";
   const newer = reported && reported.revision > receipt.revision;
@@ -48,6 +50,14 @@ export function revisionStatus(
           : undefined,
     };
   }
+  // A failed refresh can leave stale query data in memory. A known successor still
+  // disproves freshness, but the same cached revision cannot establish it.
+  if (headUnavailable)
+    return {
+      value: !local && freshness === "latest" ? "At last check" : "Unknown",
+      tone: "orange",
+      guidance: "The host could not confirm the latest revision. Check again when connected.",
+    };
   if (local && reported?.revision === receipt.revision)
     return { value: "Latest in host", tone: "green" };
   if (freshness === "latest") return { value: "Latest", tone: "green" };
@@ -73,6 +83,7 @@ export function Checks({
   prior,
   complete,
   reportedHead,
+  headUnavailable,
   imported = false,
   onRefresh,
 }: ChecksProps) {
@@ -115,7 +126,7 @@ export function Checks({
   const proof = result?.proof;
   const economics = result?.economics;
   const ledger = result?.ledger;
-  const revision = revisionStatus(r, reportedHead, result?.freshness);
+  const revision = revisionStatus(r, reportedHead, result?.freshness, headUnavailable);
   const invalid =
     proof === "invalid" ||
     ledger === "mismatch" ||
@@ -216,6 +227,8 @@ export function Checks({
                 ? ". " + revision.guidance
                 : ""}
           </p>
+        ) : revision.guidance ? (
+          <p className="warn">{revision.guidance}</p>
         ) : null}
       </div>
       {imported && !local && (
