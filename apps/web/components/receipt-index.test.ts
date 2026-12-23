@@ -1,0 +1,159 @@
+import { expect, test } from "bun:test";
+import { allocation, type Receipt, TERMS } from "@steed/schema";
+import { createElement } from "react";
+import { renderToStaticMarkup as render } from "react-dom/server";
+import { comparison, initialPair, publicPair, receiptSelection } from "../lib/receipts";
+import { comparisonRequest, example, sampleReceipts } from "../lib/samples";
+import { CompareReceipts, ReceiptIndex } from "./receipt-index";
+
+const clean = example("clean")!.head;
+const off = example("delivery", "1")!.archive.receipt;
+const close = example("delivery")!.head;
+const three = example("payments", "1")!.archive.receipt;
+const four = example("payments")!.head;
+const entry = (r: Receipt) => ({ r, kind: r.agreement.kind, agreementId: r.agreement.id });
+const savedPair = (first: Receipt, second: Receipt) =>
+  comparisonRequest(first.publicId + "," + second.publicId, true);
+const page = (first: Receipt, second: Receipt) =>
+  render(createElement(CompareReceipts, savedPair(first, second)));
+
+test("saved examples work without a workspace and preselect mixed, separate flight or linked payment pairs", () => {
+  const saved = sampleReceipts();
+  const html = render(createElement(ReceiptIndex, { saved }));
+  expect(html).toContain("/receipts/compare?ids=" + close.publicId + "," + four.publicId);
+  const controls = html.match(/<input type="checkbox"[^>]*>/g)!;
+  expect(controls).toHaveLength(5);
+  expect(controls.filter((c) => c.includes("checked="))).toHaveLength(2);
+  expect(controls.filter((c) => c.includes("disabled="))).toHaveLength(3);
+  expect(controls.every((c) => c.includes("aria-label=") && c.includes("aria-describedby="))).toBeTrue();
+  expect(initialPair([close, clean, off].map(entry))).toEqual([clean.publicId, off.publicId]);
+  expect(initialPair([close, off].map(entry))).toEqual([]);
+  expect(initialPair([four, three].map(entry))).toEqual([three.publicId, four.publicId]);
+  const mixed = page(four, close);
+  expect(mixed).toContain("One settlement contract");
+  expect(mixed.indexOf("Delivery</span>")).toBeLessThan(mixed.indexOf("Disbursement</span>"));
+});
+
+test("unchecking either selection keeps its partner, allows a replacement and rejects a third receipt", () => {
+  const rows = [close, four, clean, three, off].map(entry);
+  const pair = receiptSelection(rows, null);
+  expect(pair.option(entry(clean)).blocked).toBeTrue();
+  const one = receiptSelection(rows, pair.option(entry(four)).next);
+  expect(one.ready).toBeFalse();
+  expect(one.ids).toEqual([close.publicId]);
+  expect(one.option(entry(off)).blocked).toBeTrue();
+  const flights = receiptSelection(rows, one.option(entry(clean)).next);
+  expect(flights.ids).toEqual([close.publicId, clean.publicId]);
+  const latest = receiptSelection(rows, pair.option(entry(close)).next);
+  expect(latest.ids).toEqual([four.publicId]);
+  expect(readyIds(latest.option(entry(three)).next)).toEqual([four.publicId, three.publicId]);
+  expect(readyIds([])).toEqual([]);
+  function readyIds(choice: string[]) {
+    return receiptSelection(rows, choice).ids;
+  }
+});
+
+test("flight comparison separates the two claims, their bonus amounts and a later refund", () => {
+  const html = page(clean, off);
+  expect(html).toContain("Two deliveries, one bonus");
+  expect(html).toContain("Same settlement contract");
+  expect(html.match(/Delivered · 75 XLM/g)).toHaveLength(2);
+  expect(html).toContain("25 XLM paid");
+  expect(html).toContain("25 XLM held");
+  expect(html).toContain("Historical");
+  for (const r of [clean, off]) expect(html).toContain("/tx/" + r.confirmed!.hash);
+  expect(html).not.toContain("/tx/" + close.confirmed!.hash);
+  const returned = page(close, clean);
+  expect(returned).toContain("25 XLM returned");
+  expect(returned).not.toContain("25 XLM held");
+  expect(returned).toContain("/tx/" + off.confirmed!.hash);
+  expect(returned).toContain("/tx/" + close.confirmed!.hash);
+  expect(page(off, close)).toContain("Choose two receipts");
+});
+
+test("the repair is chronological in either URL order and labels cumulative and new fees", () => {
+  for (const html of [page(three, four), page(four, three)]) {
+    expect(html).toContain("3 of 4 to 4 of 4");
+    expect(html).toContain("Historical");
+    expect(html).toContain("Fee paid</th><td>3 XLM</td><td>4 XLM</td>");
+    expect(html).toContain("New fee this revision</th><td>3 XLM</td><td>1 XLM</td>");
+    expect(html).toContain("Principal sent</th><td>30 XLM</td><td>40 XLM</td>");
+    expect(html).toContain("Open each receipt to check");
+    expect(html).not.toContain("verified");
+    expect(html.indexOf("/r/" + three.publicId)).toBeLessThan(html.indexOf("/r/" + four.publicId));
+  }
+});
+
+test("malformed, duplicate, mixed-source or unavailable archive IDs have no live lookup path", async () => {
+  const other = "another_public_receipt";
+  const live = other + ",public_receipt_two";
+  const calls: string[] = [];
+  const read = async (id: string) => calls.push(id);
+  for (const input of [
+    undefined,
+    "",
+    "one",
+    ["first", "second"],
+    live + ",third",
+    live + ",",
+    other + "," + other,
+    "../private," + other,
+    other + "," + clean.publicId,
+  ]) {
+    const { ids } = comparisonRequest(input, false);
+    expect(ids).toEqual([]);
+    await expect(publicPair(ids, { receipt: read, latestReceipt: read })).rejects.toThrow();
+  }
+  expect(comparisonRequest(live, true).ids).toEqual([]);
+  expect(comparisonRequest(live, false).ids).toEqual(live.split(","));
+  expect(calls).toEqual([]);
+});
+
+test("public reads require matching addresses, agreement history and transaction linkage", async () => {
+  const first = { ...three, publicId: "public_payment_first" };
+  const second = { ...four, publicId: "public_payment_second", previous: first.publicId };
+  const { ids } = comparisonRequest(second.publicId + "," + first.publicId, false);
+  const calls: string[] = [];
+  const reader = {
+    receipt: async (id: string) => {
+      calls.push(id);
+      return id === first.publicId ? first : second;
+    },
+    latestReceipt: async () => second,
+  };
+  const data = await publicPair(ids, reader);
+  const result = comparison(ids, data)!;
+  expect(result.sameCore).toBeTrue();
+  expect(result.linked).toBeTrue();
+  expect(result.a.historical).toBeTrue();
+  expect(result.a.r.outcome).toBe(3);
+  expect(result.b.r.outcome).toBe(4);
+  expect(calls.sort()).toEqual(ids.toSorted());
+  await expect(publicPair(ids, { ...reader, receipt: async () => first })).rejects.toThrow();
+  await expect(publicPair(ids, { ...reader, latestReceipt: async () => clean })).rejects.toThrow();
+  const forged = structuredClone(data);
+  forged[0]!.receipt.delta = "30000000";
+  expect(comparison(ids, forged)).toBeNull();
+  const swapped = structuredClone(data);
+  swapped[0]!.receipt.confirmed!.hash = first.confirmed!.hash;
+  expect(comparison(ids, swapped)).toBeNull();
+});
+
+test("a different deployment and an unclaimed close cannot be presented as two delivered flights", () => {
+  const other = {
+    ...close,
+    publicId: "public_other_close",
+    revision: 1,
+    previous: null,
+    agreement: { ...close.agreement, id: "9".repeat(64), epoch: "other" },
+    fees: allocation(TERMS.delivery + TERMS.bonus, 0n, true),
+  };
+  const saved = [other, clean].map((receipt) => ({ receipt, history: [], historical: false }));
+  const ids = saved.map(({ receipt }) => receipt.publicId);
+  const html = render(createElement(CompareReceipts, { ids, saved }));
+  expect(html).toContain("Different deployments");
+  expect(html).toContain("No delivery claim");
+  expect(html).not.toContain("Two deliveries");
+  expect(html).not.toContain("Same settlement contract");
+  expect(html).not.toContain("proof verified");
+});

@@ -1,11 +1,174 @@
-import { type Deployment, publicId, type Receipt, xlm } from "@steed/schema";
-import { type CheckedReceipt, checkReceipt, parseReceipt, type SettlementCheck } from "@steed/sdk/check";
+import { type Deployment, type Kind, publicId, type Receipt, xlm } from "@steed/schema";
+import {
+  archiveReceipt,
+  type CheckedReceipt,
+  checkReceipt,
+  parseArchive,
+  parseReceipt,
+  type ReceiptArchive,
+  type SettlementCheck,
+} from "@steed/sdk/check";
 
 export function sameReceipt(value: unknown, id: string) {
   const r = parseReceipt(value);
   if (r.publicId !== id) throw new Error("Receipt identifier does not match its address");
   return r;
 }
+
+// A list entry needs the public summary only. Never pass a private run to the comparison page.
+export type ReceiptChoice = {
+  agreementId: string;
+  kind: Kind;
+  r: Pick<Receipt, "publicId" | "revision" | "action" | "outcome">;
+};
+
+export function compatible(a: ReceiptChoice, b: ReceiptChoice) {
+  return (
+    a.r.publicId !== b.r.publicId &&
+    (a.agreementId !== b.agreementId || (a.kind === "payments" && b.kind === "payments"))
+  );
+}
+
+/** Input is newest first. A filter starts a fresh pair, with claims preferred over later refunds. */
+export function initialPair(rows: ReceiptChoice[]) {
+  const flight = rows.find((x) => x.kind === "mission");
+  const payment = rows.find((x) => x.kind === "payments");
+  if (flight && payment) return [flight.r.publicId, payment.r.publicId];
+  if (flight) {
+    const claims = rows.filter(({ r }) => r.action === "claim");
+    const first = claims[0] ?? flight;
+    const other =
+      claims.find((x) => compatible(first, x) && first.r.outcome !== x.r.outcome) ??
+      claims.find((x) => compatible(first, x)) ??
+      rows.find((x) => compatible(first, x));
+    return other ? [first.r.publicId, other.r.publicId] : [];
+  }
+  if (payment) {
+    const prior = rows.find(
+      (x) =>
+        x.agreementId === payment.agreementId &&
+        x.r.revision === payment.r.revision - 1 &&
+        compatible(payment, x),
+    );
+    if (prior) return [prior.r.publicId, payment.r.publicId];
+    const other = rows.find((x) => compatible(payment, x));
+    if (other) return [payment.r.publicId, other.r.publicId];
+  }
+  return [];
+}
+
+export function receiptSelection(visible: ReceiptChoice[], choice: string[] | null) {
+  const suggested = initialPair(visible);
+  const picked = choice ?? suggested;
+  const selected = visible.filter((row) => picked.includes(row.r.publicId));
+  const ids = selected.map((x) => x.r.publicId);
+  const ready = ids.length === 2;
+  const canCompare = suggested.length === 2;
+  const option = (entry: ReceiptChoice) => {
+    const id = entry.r.publicId;
+    const checked = ids.includes(id);
+    const blocked = !checked && (ready || !selected.every((other) => compatible(entry, other)));
+    return {
+      checked,
+      blocked,
+      next: checked ? ids.filter((i) => i !== id) : blocked ? ids : [...ids, id],
+    };
+  };
+  return { selected, ids, ready, canCompare, option };
+}
+
+export function validPairIds(ids: string[]): ids is [string, string] {
+  return ids.length === 2 && ids[0] !== ids[1] && ids.every((id) => publicId.safeParse(id).success);
+}
+
+export type Revision = Pick<ReceiptArchive, "receipt" | "history"> & { historical: boolean };
+
+type PublicReader = {
+  receipt: (id: string) => Promise<unknown>;
+  latestReceipt: (id: string) => Promise<unknown>;
+};
+
+export async function publicPair(ids: string[], reader: PublicReader) {
+  if (!validPairIds(ids)) throw Error("Choose two public receipts");
+  const cache = new Map<string, Promise<Receipt>>();
+  const read = (id: string) => {
+    const known = cache.get(id);
+    if (known) return known;
+    const pending = reader.receipt(publicId.parse(id)).then((value) => sameReceipt(value, id));
+    cache.set(id, pending);
+    return pending;
+  };
+  return Promise.all(
+    ids.map(async (id): Promise<Revision> => {
+      const receipt = await read(id);
+      const { history } = await archiveReceipt(receipt, read);
+      let historical = false;
+      if (receipt.fees.held !== "0") {
+        // An unavailable head cannot establish freshness. Never label a receipt “latest” here.
+        const raw = await reader.latestReceipt(id).catch(() => null);
+        if (raw) {
+          const head = parseReceipt(raw);
+          if (
+            JSON.stringify(head.agreement) !== JSON.stringify(receipt.agreement) ||
+            head.revision < receipt.revision ||
+            (head.revision === receipt.revision && JSON.stringify(head) !== JSON.stringify(receipt))
+          )
+            throw Error("Conflicting receipt history");
+          if (head.revision > receipt.revision) {
+            const latest = await archiveReceipt(head, read);
+            if (!latest.history.some((r) => r.publicId === id))
+              throw Error("Conflicting receipt history");
+            historical = true;
+          }
+        }
+      }
+      return { receipt, history, historical };
+    }),
+  );
+}
+
+export function comparison(ids: string[], data: Revision[]) {
+  if (!validPairIds(ids) || data.length !== 2) return null;
+  function column(entry: Revision) {
+    const { receipt: r, history } = parseArchive({
+      format: "steed-receipt-v1",
+      receipt: entry.receipt,
+      history: entry.history,
+    });
+    const claim = r.action === "claim" ? r : history[0];
+    if (r.fees.paid !== (claim?.fees.paid ?? "0")) throw Error("Missing claim");
+    return {
+      r,
+      kind: r.agreement.kind,
+      agreementId: r.agreement.id,
+      claim,
+      historical: entry.historical,
+      history,
+    };
+  }
+  try {
+    let a = column(data[0]!);
+    let b = column(data[1]!);
+    if (a.r.publicId !== ids[0] || b.r.publicId !== ids[1] || !compatible(a, b)) return null;
+    const mode = a.kind === b.kind ? a.kind : "mixed";
+    const linked = mode === "payments" && a.agreementId === b.agreementId;
+    if ((mode === "mixed" && b.kind === "mission") || (linked && a.r.revision > b.r.revision)) {
+      [a, b] = [b, a];
+    }
+    if (linked) {
+      if (!b.history.some((r) => JSON.stringify(r) === JSON.stringify(a.r))) return null;
+      a.historical = true;
+    }
+    const left = a.r.agreement;
+    const right = b.r.agreement;
+    const sameCore =
+      left.network === right.network && left.epoch === right.epoch && left.core === right.core;
+    return { a, b, mode, linked, sameCore };
+  } catch {
+    return null;
+  }
+}
+
 export function receiptId(value: string, origin: string): string | null {
   const input = value.trim();
   if (publicId.safeParse(input).success) return input;

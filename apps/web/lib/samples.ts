@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { deployment } from "@steed/schema";
 import { parseArchive, type ReceiptArchive, trusted } from "@steed/sdk/check";
+import { type Revision, validPairIds } from "./receipts";
 import clean from "./samples/clean.json";
 import delivery from "./samples/delivery.json";
 import release from "./samples/deployment.json";
@@ -58,7 +59,30 @@ export function sampleReceipts() {
   return [...samples.values()].flatMap(({ receipt, history }) => [receipt, ...history]);
 }
 export function examplePair(ids: string[]) {
-  if (ids.length !== 2 || ids[0] === ids[1]) return;
-  const records = sampleReceipts().filter((r) => ids.includes(r.publicId));
-  if (records.length === 2) return records;
+  if (!validPairIds(ids)) return;
+  const records = sampleReceipts();
+  const first = records.find((r) => r.publicId === ids[0]);
+  const second = records.find((r) => r.publicId === ids[1]);
+  if (first && second) return [first, second];
+}
+
+export function comparisonRequest(
+  raw: string | string[] | undefined,
+  archive: boolean,
+): { ids: string[]; saved?: Revision[] } {
+  const ids = typeof raw === "string" ? raw.split(",", 3) : [];
+  if (!validPairIds(ids)) return { ids: [] };
+  const pair = examplePair(ids);
+  if (!pair) {
+    // Never send a saved ID to a live service or issue any lookup from the archive.
+    return { ids: archive || ids.some((id) => sampleLink(id)) ? [] : ids };
+  }
+  const saved = pair.map((receipt) => {
+    const source = Array.from(samples.values()).find(
+      (a) => a.receipt.agreement.id === receipt.agreement.id,
+    )!;
+    const history = source.history.filter((earlier) => earlier.revision < receipt.revision);
+    return { receipt, history, historical: source.receipt.revision > receipt.revision };
+  });
+  return { ids, saved };
 }
