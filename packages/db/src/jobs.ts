@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { readStart, scheduleDue } from "./commands.ts";
 import type { Query } from "./connection.ts";
-import { archiveRejectedClose, checkLease, journal, rejectedExpiredClaim } from "./effects.ts";
+import { archiveRejectedClose, checkLease, journal, rejectedExpiredSettlement } from "./effects.ts";
 import { opaque } from "./private.ts";
 import { publishReceipt } from "./receipts.ts";
 import { quarantineExpiredReport } from "./reports.ts";
@@ -61,7 +61,12 @@ export function jobMethods(scope: Scope) {
     /** Lease a command. The owner token changes on every delivery, including crash recovery. */
     take<State = unknown>(
       operationId?: string,
-    ): Promise<{ lease: Lease; context: ExecutionContext<State>; rejectedClaim?: true } | null> {
+    ): Promise<{
+      lease: Lease;
+      context: ExecutionContext<State>;
+      rejectedClaim?: true;
+      rejectedClose?: true;
+    } | null> {
       return scope.write(async (q) => {
         const time = now();
         if (!operationId) await scheduleDue(scope, q, time);
@@ -103,7 +108,12 @@ export function jobMethods(scope: Scope) {
           job.kind === "start" && scope.network === "testnet"
             ? { kind: job.kind, ...readStart(scope, job.id, job.input_box) }
             : ({ kind: job.kind, input: vault.open("input", job.id, job.input_box) } as ExecutionInput);
-        const prior = command.kind === "claims" ? command.input.revision : undefined;
+        const settlement =
+          command.kind === "claims"
+            ? { kind: command.kind, prior: command.input.revision }
+            : command.kind === "close"
+              ? { kind: command.kind }
+              : undefined;
         const context: ExecutionContext<State> = {
           ...command,
           runId: job.run_id,
@@ -114,10 +124,12 @@ export function jobMethods(scope: Scope) {
           current: job.state_box ? vault.open<State>("run", job.run_id, job.state_box) : null,
           now: time,
           resuming: job.attempts > 0,
-          effects: journal(scope, lease, prior),
+          effects: journal(scope, lease, settlement),
         };
-        if (prior !== undefined && (await rejectedExpiredClaim(scope, q, lease, prior))) {
-          return { lease, context, rejectedClaim: true as const };
+        if (settlement && (await rejectedExpiredSettlement(scope, q, lease, settlement))) {
+          return settlement.kind === "close"
+            ? { lease, context, rejectedClose: true as const }
+            : { lease, context, rejectedClaim: true as const };
         }
         return { lease, context };
       });
@@ -167,10 +179,19 @@ export function jobMethods(scope: Scope) {
             if (!removed) throw new ServiceError("PENDING_CHAIN");
           }
         }
-        const [unresolved] = await q(sql`SELECT name FROM steed_effect WHERE epoch = ${epoch}
-          AND operation_id = ${operationId} AND phase IN ('reserved','prepared','broadcast')
-          AND report_quarantine_box IS NULL`);
-        if (unresolved) throw new ServiceError("PENDING_CHAIN");
+        // A rejected refund cannot publish a receipt in its own operation.
+        // A later verified external close must enter through a fresh journal.
+        const [unresolved] = await q<{
+          phase: string;
+        }>(sql`SELECT phase FROM steed_effect WHERE epoch = ${epoch}
+          AND operation_id = ${operationId} AND report_quarantine_box IS NULL
+          AND (phase IN ('reserved','prepared','broadcast') OR (phase = 'rejected'
+            AND EXISTS(SELECT id FROM steed_operation WHERE epoch = ${epoch}
+              AND id = ${operationId} AND kind = 'close')))`);
+        if (unresolved)
+          throw new ServiceError(
+            unresolved.phase === "rejected" ? "PROCESSING_FAILED" : "PENDING_CHAIN",
+          );
         const time = now();
         const events = result.events ?? [];
         const closeAt = result.terminal ? null : result.closeAt;

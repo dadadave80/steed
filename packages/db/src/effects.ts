@@ -24,16 +24,31 @@ type EffectRow = {
 };
 
 const unused = "EXPIRED_UNUSED_SEQUENCE";
-const claimName = (name: string, prior: number) =>
-  /^core\.[0-9a-f]{64}\.claim\.(0|[1-9][0-9]*)$/.test(name) && name.endsWith(`.${prior}`);
+const closeName = /^core\.[0-9a-f]{64}\.close$/;
+const transactionFailure = (reason: unknown) =>
+  typeof reason === "string" && /^tx[A-Z][a-zA-Z0-9]{1,63}$/.test(reason) && !reason.endsWith("Success");
+type Target = { kind: "claims"; prior: number } | { kind: "close" };
+const matches = (name: string, target: Target) =>
+  target.kind === "close"
+    ? closeName.test(name)
+    : /^core\.[0-9a-f]{64}\.claim\.(0|[1-9][0-9]*)$/.test(name) && name.endsWith(`.${target.prior}`);
+const validObservation = (ledger: unknown, createdAt: unknown, now: number): createdAt is number =>
+  typeof ledger === "number" &&
+  Number.isSafeInteger(ledger) &&
+  ledger > 0 &&
+  ledger <= 0xffff_ffff &&
+  typeof createdAt === "number" &&
+  Number.isSafeInteger(createdAt) &&
+  createdAt > 0 &&
+  createdAt <= now;
 
 /** The relay verifies non-inclusion and the unused source sequence. The journal
- * independently binds that decision to this claim and both expired windows. */
-async function checkUnusedClaim(
+ * independently binds that decision to this settlement and both expired windows. */
+async function checkUnusedSettlement(
   scope: Scope,
   q: Query,
   lease: Lease,
-  prior: number | undefined,
+  target: Target | undefined,
   effect: Effect,
   state: EffectState,
   result: Record<string, unknown>,
@@ -41,34 +56,31 @@ async function checkUnusedClaim(
   const { hash, ledger, createdAt } = result;
   if (
     scope.network !== "testnet" ||
-    prior === undefined ||
-    !claimName(effect.name, prior) ||
+    !target ||
+    !matches(effect.name, target) ||
     !state.attempt ||
     state.operationId !== lease.operationId ||
     typeof hash !== "string" ||
     !/^[a-f0-9]{64}$/.test(hash) ||
     hash !== state.attempt.reference ||
-    typeof ledger !== "number" ||
-    !Number.isSafeInteger(ledger) ||
-    ledger < 1 ||
-    ledger > 0xffff_ffff ||
-    typeof createdAt !== "number" ||
-    !Number.isSafeInteger(createdAt) ||
-    createdAt <= state.attempt.validUntil ||
-    createdAt > scope.now()
+    !validObservation(ledger, createdAt, scope.now()) ||
+    createdAt <= state.attempt.validUntil
   )
     throw new ServiceError("PENDING_CHAIN");
   const [match] = await q(sql`SELECT r.id FROM steed_run r JOIN steed_effect e
     ON e.epoch = r.epoch AND e.run_id = r.id
+    JOIN steed_operation o ON o.epoch = e.epoch AND o.run_id = e.run_id AND o.id = e.operation_id
     WHERE r.epoch = ${scope.epoch} AND r.id = ${lease.runId} AND r.terminal = 0
-      AND r.close_at <= ${createdAt} AND e.operation_id = ${lease.operationId}
+      AND r.close_at > 0 AND r.close_at <= ${createdAt}
+      AND (${target.kind} <> 'close' OR r.close_at < ${state.attempt.validUntil})
+      AND e.operation_id = ${lease.operationId} AND o.kind = ${target.kind}
       AND e.name = ${effect.name} AND e.reference = ${hash} AND e.phase = 'broadcast'`);
   if (!match) throw new ServiceError("PENDING_CHAIN");
 }
 
 /** A crash after the relay's durable rejection can leave a command unacknowledged.
  * Only its failure remains to be recorded, without invoking the handler again. */
-export async function rejectedExpiredClaim(scope: Scope, q: Query, lease: Lease, prior: number) {
+export async function rejectedExpiredSettlement(scope: Scope, q: Query, lease: Lease, target: Target) {
   if (scope.network !== "testnet" || lease.attempt < 2) return false;
   const rows = await q<{ name: string; phase: string; result_box: string | null; reference: string }>(
     sql`SELECT name, phase, result_box, reference FROM steed_effect
@@ -76,7 +88,7 @@ export async function rejectedExpiredClaim(scope: Scope, q: Query, lease: Lease,
       LIMIT 2`,
   );
   const row = rows[0];
-  if (rows.length !== 1 || row?.phase !== "rejected" || !row.result_box || !claimName(row.name, prior))
+  if (rows.length !== 1 || row?.phase !== "rejected" || !row.result_box || !matches(row.name, target))
     return false;
   const result = scope.vault.open<{ hash?: string; reason?: string }>(
     "effect",
@@ -86,7 +98,7 @@ export async function rejectedExpiredClaim(scope: Scope, q: Query, lease: Lease,
   return result?.reason === unused && result.hash === row.reference;
 }
 
-export function journal(scope: Scope, lease: Lease, claimPrior?: number): EffectJournal {
+export function journal(scope: Scope, lease: Lease, target?: Target): EffectJournal {
   const { epoch, vault, now } = scope;
   const { operationId, runId } = lease;
   const boxId = (effect: Effect) => JSON.stringify([runId, effect.name]);
@@ -185,7 +197,22 @@ export function journal(scope: Scope, lease: Lease, claimPrior?: number): Effect
         }
         if (result && typeof result === "object" && "reason" in result && result.reason === unused) {
           if (phase !== "rejected") throw new ServiceError("PENDING_CHAIN");
-          await checkUnusedClaim(scope, q, lease, claimPrior, effect, state, result);
+          await checkUnusedSettlement(scope, q, lease, target, effect, state, result);
+        } else if (scope.network === "testnet" && target?.kind === "close" && phase === "rejected") {
+          // Preserve matched Stellar failures. Unknown errors and unrelated hashes
+          // cannot dismiss an outstanding refund.
+          if (
+            !closeName.test(effect.name) ||
+            !state.attempt ||
+            !/^[a-f0-9]{64}$/.test(state.attempt.reference) ||
+            !result ||
+            typeof result !== "object" ||
+            !("hash" in result) ||
+            state.attempt.reference !== result.hash ||
+            !("reason" in result) ||
+            !transactionFailure(result.reason)
+          )
+            throw new ServiceError("PENDING_CHAIN");
         }
         // The provider hash and outcome are enough for future reconciliation.
         await q(sql`UPDATE steed_effect SET phase = ${phase}, attempt_box = NULL,
@@ -202,32 +229,38 @@ export function journal(scope: Scope, lease: Lease, claimPrior?: number): Effect
 export async function archiveRejectedClose(scope: Scope, q: Query, lease: Lease) {
   const { epoch, vault } = scope;
   const { operationId, runId } = lease;
-  const [row] = await q<{ name: string; reference: string; result_box: string }>(
-    sql`SELECT name, reference, result_box FROM steed_effect WHERE epoch = ${epoch}
-      AND run_id = ${runId} AND operation_id = ${operationId} AND phase = 'rejected'
-      AND EXISTS (SELECT id FROM steed_operation WHERE epoch = ${epoch}
-        AND id = ${operationId} AND kind = 'close')`,
+  const [row] = await q<{
+    name: string;
+    reference: string;
+    result_box: string;
+    close_at: number | string | null;
+  }>(
+    sql`SELECT e.name, e.reference, e.result_box, r.close_at FROM steed_effect e
+      JOIN steed_run r ON r.epoch = e.epoch AND r.id = e.run_id
+      JOIN steed_operation o ON o.epoch = e.epoch AND o.run_id = e.run_id AND o.id = e.operation_id
+      WHERE e.epoch = ${epoch} AND e.run_id = ${runId} AND e.operation_id = ${operationId}
+        AND e.phase = 'rejected' AND o.kind = 'close'`,
   );
-  if (
-    !row?.result_box ||
-    !/^core\.[0-9a-f]{64}\.close$/.test(row.name) ||
-    !/^[a-f0-9]{64}$/.test(row.reference)
-  )
-    return;
+  if (!row?.result_box || !closeName.test(row.name)) return;
   const identity = (name: string) => JSON.stringify([runId, name]);
-  const outcome = vault.open<{ hash?: string; reason?: string }>(
+  const outcome = vault.open<{ hash?: string; reason?: string; ledger?: number; createdAt?: number }>(
     "effect",
     identity(row.name),
     row.result_box,
   );
-  if (
-    outcome?.hash !== row.reference ||
-    typeof outcome.reason !== "string" ||
-    !/^tx[A-Z][a-zA-Z0-9]{1,63}$/.test(outcome.reason) ||
-    outcome.reason.endsWith("Success")
-  )
-    return;
-  const archived = `${row.name}.${operationId}`;
+  const expired = outcome?.reason === unused;
+  const matched = /^[a-f0-9]{64}$/.test(row.reference) && outcome?.hash === row.reference;
+  if (expired) {
+    if (
+      scope.network !== "testnet" ||
+      !matched ||
+      !validObservation(outcome.ledger, outcome.createdAt, scope.now()) ||
+      !row.close_at ||
+      Number(row.close_at) > outcome.createdAt
+    )
+      throw new ServiceError("PENDING_CHAIN");
+  } else if (!matched || !transactionFailure(outcome.reason)) return;
+  const archived = expired ? `${row.name}.expired.${operationId}` : `${row.name}.${operationId}`;
   const box = vault.seal("effect", identity(archived), outcome);
   await q(sql`UPDATE steed_effect SET name = ${archived}, result_box = ${box}
     WHERE epoch = ${epoch} AND run_id = ${runId} AND operation_id = ${operationId}

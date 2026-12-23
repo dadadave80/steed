@@ -64,6 +64,7 @@ async function run(bin: string) {
             "packages/db",
             "apps/api/test/api.test.ts",
             "apps/worker/test/expired-claim.test.ts",
+            "apps/worker/test/expired-close.test.ts",
             "packages/paid-service/test/quarantine.test.ts",
           ],
           {

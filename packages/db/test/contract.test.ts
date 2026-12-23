@@ -616,6 +616,84 @@ scenario(
   },
 );
 
+for (const [kind, method] of [
+  ["close", "close"],
+  ["finish", "close"],
+  ["close", "claim.0"],
+] as const) {
+  scenario(
+    `T20 · only an exact live lease can retire an unused refund (${kind} / ${method})`,
+    async (db, advance) => {
+      const { actor } = await db.createSession();
+      const { runId, operationId } = await db.enqueue(actor, start);
+      const first = await lease(db, operationId);
+      const deadline = db.now() + 25;
+      await db.complete(first.lease, { state: { held: 100 }, closeAt: deadline });
+      // Inject an early attempt to check the journal's independent filing guard.
+      const command = { kind, runId, key: "manual-close", input: {} };
+      const op = await db.enqueue(actor, command);
+      const job = await lease(db, op.operationId);
+      const journal = job.context.effects;
+      const intent = { ...effect, name: `core.${"8".repeat(64)}.${method}` };
+      const hash = "7".repeat(64);
+      const original = { reference: hash, material: "test-only", validUntil: deadline + 1 };
+      await journal.reserve(intent);
+      await journal.prepare(intent, original);
+      await journal.beginBroadcast(intent);
+      const marker = { hash, reason: "EXPIRED_UNUSED_SEQUENCE", createdAt: deadline + 2, ledger: 782 };
+      advance(15);
+      await code(
+        journal.settle(intent, "rejected", { ...marker, createdAt: db.now() }),
+        "PENDING_CHAIN",
+      );
+      advance(12);
+      if (kind !== "close" || method !== "close") {
+        await code(journal.settle(intent, "rejected", marker), "PENDING_CHAIN");
+        expect((await journal.reserve(intent)).attempt).toEqual(original);
+        expect((await db.fail(job.lease, "PROCESSING_FAILED")).status).toBe("pending");
+        return;
+      }
+      for (const wrong of [
+        { hash: "9".repeat(64) },
+        { createdAt: original.validUntil },
+        { createdAt: deadline - 1 },
+        { createdAt: db.now() + 1 },
+        { createdAt: String(deadline + 1) },
+        { ledger: 0 },
+        { ledger: 100.5 },
+        { ledger: 0x1_0000_0000 },
+        { reason: "NOT_FOUND" },
+        { reason: "txSuccess" },
+        { reason: "txFailed", hash: "a".repeat(64) },
+      ]) {
+        await code(journal.settle(intent, "rejected", { ...marker, ...wrong }), "PENDING_CHAIN");
+      }
+      await code(journal.settle(intent, "confirmed", marker), "PENDING_CHAIN");
+      expect((await journal.reserve(intent)).attempt).toEqual(original);
+      advance(db.leaseSeconds);
+      const fresh = await lease(db, op.operationId);
+      await code(journal.settle(intent, "rejected", marker), "STALE_REVISION");
+      await code(db.fail(job.lease, "PROCESSING_FAILED"), "STALE_REVISION");
+      expect((await fresh.context.effects.reserve(intent)).phase).toBe("broadcast");
+      // A matching transaction failure is still archived on its existing path.
+      await fresh.context.effects.settle(intent, "rejected", { hash, reason: "txFailed" });
+      const failed = await db.fail(fresh.lease, "PROCESSING_FAILED");
+      expect(await db.enqueue(actor, command)).toEqual(failed);
+      advance(30);
+      const following = await lease(db);
+      expect(following.context.kind).toBe("close");
+      expect(following.lease.operationId).not.toBe(op.operationId);
+      const archived = { ...intent, name: `${intent.name}.${op.operationId}` };
+      expect((await following.context.effects.reserve(archived)).result).toEqual({
+        hash,
+        reason: "txFailed",
+      });
+      expect((await following.context.effects.reserve(intent)).phase).toBe("reserved");
+    },
+    { network: "testnet" },
+  );
+}
+
 const report = { name: "report.v1", fingerprint: "fixed-report", source: "service-buyer" };
 const reportReference = `report:${"c".repeat(64)}`;
 

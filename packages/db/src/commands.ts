@@ -118,13 +118,27 @@ async function checkCapacity(scope: Scope, q: Query, workspaceId: string) {
 export async function scheduleDue(scope: Scope, q: Query, time: number, runId?: string) {
   const target = runId ? sql`AND r.id = ${runId}` : sql.empty();
   const { epoch } = scope;
+  // One automatic replacement after a verified expiry. A second expiry leaves
+  // explicit close available, including adoption of an external refund.
+  const retryLimit =
+    scope.network === "testnet"
+      ? sql`AND NOT EXISTS (
+          SELECT 1 FROM steed_effect e
+          JOIN steed_operation o ON o.epoch = e.epoch AND o.run_id = e.run_id AND o.id = e.operation_id
+          WHERE e.epoch = r.epoch AND e.run_id = r.id AND o.kind = 'close' AND o.status = 'failed'
+            AND e.phase = 'rejected' AND e.name LIKE ('core.%.close.expired.' || e.operation_id)
+          LIMIT 1 OFFSET 1
+        )`
+      : sql.empty();
   const [run] = await q<{
     id: string;
     workspace_id: string;
     revision: number;
     action: "close" | "finish";
   }>(sql`SELECT id, workspace_id, revision, CASE WHEN close_at <= ${time} THEN 'close' ELSE 'finish' END AS action
-    FROM steed_run r WHERE epoch = ${epoch} ${target} AND terminal = 0 AND (close_at <= ${time} OR finish_at <= ${time})
+    FROM steed_run r WHERE epoch = ${epoch} ${target} AND terminal = 0
+    AND ((close_at <= ${time} ${retryLimit}) OR
+      ((close_at IS NULL OR close_at > ${time}) AND finish_at <= ${time}))
     AND NOT EXISTS (SELECT id FROM steed_operation o WHERE o.epoch = r.epoch AND o.run_id = r.id
       AND o.status IN ('queued','running','pending'))
     ORDER BY CASE WHEN close_at <= ${time} THEN 0 ELSE 1 END, close_at, finish_at, id LIMIT 1`);
@@ -138,8 +152,8 @@ export async function scheduleDue(scope: Scope, q: Query, time: number, runId?: 
     kind: run.action,
     input: {},
     revision: run.revision,
-    commandKey: "system/" + crypto.randomUUID(),
-    requestDigest: digest(run.action + "/" + run.id),
+    commandKey: `system/${crypto.randomUUID()}`,
+    requestDigest: digest(`${run.action}/${run.id}`),
   });
 }
 
