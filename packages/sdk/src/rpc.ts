@@ -23,7 +23,13 @@ export {
   transferEffect,
   transferIndex,
 } from "./effects";
-export { LedgerError, type LedgerErrorCode, testnetPin } from "./pins";
+export {
+  checkRelease as checkProofRelease,
+  LedgerError,
+  type LedgerErrorCode,
+  PROOF_MANIFEST_SHA256,
+  testnetPin,
+} from "./pins";
 
 export type LedgerReader = Pick<rpc.Server, "getNetwork" | "getLedgerEntries" | "getTransaction">;
 export type ConfirmedSettlement = { confirmed: Confirmation; job: ChainJob; row: ChainRow };

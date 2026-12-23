@@ -200,6 +200,8 @@ export type FixtureOptions = {
   policyRoot?: string;
   evidenceRoot?: string;
   tickets?: string[];
+  unrelated?: number;
+  claimProof?: ProofBundle;
 };
 export function mockSuccess(
   events: xdr.ContractEvent[],
@@ -311,6 +313,8 @@ export function fixture({
   feeBump = false,
   mutation,
   policyRoot = "42",
+  unrelated = 0,
+  claimProof,
   evidenceRoot = "123",
   tickets,
 }: FixtureOptions = {}) {
@@ -350,7 +354,7 @@ export function fixture({
   const revision = prior ? 2 : 1;
   const paidBefore = prior ? entitlement(kind, kind === "mission" ? 0 : 3) : 0n;
   const outcome = close || kind === "mission" ? 0 : prior ? 4 : 3;
-  const count = kind === "mission" ? 1 : prior && !close ? 4 : 3;
+  const count = kind === "mission" ? 1 : (prior && !close ? 4 : 3) + unrelated;
   const observed = { count, observedAt: 200, root: evidenceRoot };
   const evidence = {
     ...observed,
@@ -362,7 +366,7 @@ export function fixture({
     ),
   };
   const context = claimContext(a, revision - 1, evidence);
-  const proof: ProofBundle = {
+  const proof: ProofBundle = claimProof ?? {
     policy: kind,
     proof: {
       protocol: "groth16",

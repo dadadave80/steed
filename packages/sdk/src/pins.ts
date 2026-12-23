@@ -22,6 +22,8 @@ export const release = {
   },
 } as const;
 
+export const PROOF_MANIFEST_SHA256 = release.manifest;
+
 const messages = {
   WRONG_NETWORK: "This reader only accepts Stellar Testnet.",
   ARTIFACT_MISMATCH: "The deployment does not match the pinned release.",
