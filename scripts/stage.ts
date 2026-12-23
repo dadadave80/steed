@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { copyFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { assetParts } from "../packages/prover-worker/src/parts";
 
 const input = resolve("circuits/artifacts/local/site"),
   dest = resolve("apps/web/public/proofs");
@@ -10,7 +11,10 @@ for (const file of [
   "manifest.json",
   ...["mission", "payments"].flatMap((name) => [".wasm", ".zkey", ".vk.json"].map((ext) => name + ext)),
 ]) {
-  await copyFile(resolve(input, file), resolve(dest, file));
+  const asset = Bun.file(resolve(input, file));
+  for (const part of assetParts(file, asset.size, process.env.STEED_HOSTED === "1")) {
+    await Bun.write(resolve(dest, part.file), asset.slice(part.start, part.start + part.length));
+  }
 }
 if (existsSync("packages/bay-scene/assets")) {
   const src = resolve("packages/bay-scene/assets"),

@@ -22,7 +22,7 @@ const config: NextConfig = {
   reactStrictMode: true,
   outputFileTracingRoot: root,
   turbopack: { root },
-  env: { NEXT_PUBLIC_PROOFS_HASH: pin },
+  env: { NEXT_PUBLIC_PROOFS_HASH: pin, NEXT_PUBLIC_SPLIT_PROOFS: hosted ? "1" : "0" },
   async rewrites() {
     if (hosted) return [];
     return [{ source: "/api/v1/:path*", destination: api + "/api/v1/:path*" }];

@@ -12,6 +12,7 @@ import {
   type ProofRequest,
   validBundle,
 } from "@steed/prover/signals";
+import { fetchParts } from "./parts";
 import type { Operation, Response as WorkerResponse } from "./protocol";
 
 export interface Progress {
@@ -23,6 +24,7 @@ export interface Progress {
 export interface WorkerOptions {
   /** Same-origin deployment directory, by default /proofs/. */
   baseUrl?: string;
+  splitLargeAssets?: boolean;
   /** Trusted build pin. Never obtain this digest from the submitted proof. */
   manifestSha256: string;
   signal?: AbortSignal;
@@ -89,10 +91,12 @@ async function load(policy: Policy, proving: boolean, options: WorkerOptions, si
   const get = async (asset: Asset) => {
     if (!Number.isSafeInteger(asset.bytes) || asset.bytes < 1 || asset.bytes > 16_777_216)
       return mismatch();
-    const bytes = await readAsset(new URL(asset.file, base), signal, asset.bytes, (size) => {
-      loaded += size;
-      progress("loading");
-    });
+    const bytes = await fetchParts(asset.file, asset.bytes, !!options.splitLargeAssets, (file, max) =>
+      readAsset(new URL(file, base), signal, max, (size) => {
+        loaded += size;
+        progress("loading");
+      }),
+    );
     await checkAsset(asset, bytes);
     return bytes;
   };

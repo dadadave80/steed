@@ -315,6 +315,7 @@ export function useActions(run?: DeskRun) {
       const { proveInWorker } = await import("@steed/prover-worker");
       const result = await proveInWorker(state.request, {
         manifestSha256: process.env.NEXT_PUBLIC_PROOFS_HASH!,
+        splitLargeAssets: process.env.NEXT_PUBLIC_SPLIT_PROOFS === "1",
         signal: controller.signal,
         onProgress: (p) =>
           setBusy(
