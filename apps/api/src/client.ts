@@ -2,6 +2,7 @@ import type {
   ClaimInput,
   Command,
   Operation,
+  OwnerAuthorization,
   PublicSession,
   Run,
   RunEvent,
@@ -108,6 +109,8 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
     start: (input: StartInput, key?: string) => post<Operation>("/runs", input, key),
     command: (runId: string, kind: Action, key?: string) =>
       post<Operation>(`/runs/${id(runId)}/${kind}`, {}, key),
+    revoke: (runId: string, approval?: OwnerAuthorization, key?: string) =>
+      post<Operation>(`/runs/${id(runId)}/revoke`, approval ?? {}, key),
     claim: (runId: string, input: ClaimInput, key?: string) =>
       post<Operation>(`/runs/${id(runId)}/claims`, input, key),
     operation: (operationId: string, signal?: AbortSignal) =>
@@ -122,4 +125,14 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
   };
 }
 
-export type { ClaimInput, Command, Operation, PublicSession, Run, RunEvent, ServiceFailure, StartInput };
+export type {
+  ClaimInput,
+  Command,
+  Operation,
+  OwnerAuthorization,
+  PublicSession,
+  Run,
+  RunEvent,
+  ServiceFailure,
+  StartInput,
+};

@@ -89,7 +89,11 @@ scenario(
       privateNote,
       amount: "170141183460469231731687303715884105727",
     });
-    expect((await db.getEvents(actor, operation.runId)).map((event) => event.sequence)).toEqual([1, 2]);
+    const events = await db.getEvents(actor, operation.runId);
+    expect(events.map((event) => event.sequence)).toEqual([1, 2]);
+    expect(events[0]?.aggregateId).toBe(operation.runId);
+    expect(events[0]?.payload).toBeNull();
+    expect(events[0]).not.toHaveProperty("epoch");
     expect((await db.getEvents(actor, operation.runId, 1)).map((event) => event.type)).toEqual([
       "funded",
     ]);
@@ -170,7 +174,12 @@ scenario(
     expect(due.context.runId).toBe(operation.runId);
     expect(due.context.current).toEqual({ payload: privateNote });
     expect(await db.take()).toBeNull();
-    await db.complete(due.lease, {
+    await db.complete(due.lease, { state: { payload: privateNote } });
+    expect(await db.take()).toBeNull();
+    advance(30);
+    const retried = await lease(db);
+    expect(retried.context.kind).toBe("close");
+    await db.complete(retried.lease, {
       terminal: true,
       state: { payload: privateNote },
       receipt: { publicId: "public-two", bundle: { refunded: "250000000" } },

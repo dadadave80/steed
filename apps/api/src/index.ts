@@ -6,6 +6,7 @@ import {
   isPublicId,
   isRequestKey,
   type PublicSession,
+  type Run,
   ServiceError,
   type Session,
   type StartInput,
@@ -15,7 +16,7 @@ import { createWorker } from "@steed/worker";
 import { type Context, type Env, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { assertJson, claims, draft, empty, parseBody, revision, start } from "./body.ts";
+import { assertJson, claims, draft, empty, parseBody, revision, revoke, start } from "./body.ts";
 
 export type ServiceEnv = {
   Variables: {
@@ -46,6 +47,8 @@ export interface ApiOptions<
   draft?: (actor: Actor, input: StartInput) => MaybePromise<unknown>;
   networkStatus?: () => MaybePromise<unknown>;
   deployment?: (version: string) => MaybePromise<unknown>;
+  /** Strip worker-only fields from both private run views. */
+  projectState?: (state: State) => MaybePromise<unknown>;
   /** Validate/serialize a stored public bundle without reading any private session. */
   projectReceipt?: (bundle: Bundle, format: "summary" | "bundle") => MaybePromise<unknown>;
 }
@@ -208,20 +211,32 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
     return c.json(result, ["succeeded", "failed"].includes(result.status) ? 200 : 202);
   }
   app.post("/runs", async (c) => submit(c, { kind: "start", input: await parseBody(c, start) }));
-  app.get("/runs", async (c) => c.json({ runs: await store.listRuns(c.get("actor")) }));
-  app.get("/runs/:id", async (c) => c.json(await store.getRun(c.get("actor"), c.req.param("id"))));
+  async function project(run: Run<State>) {
+    if (!options.projectState || run.state === null) return run;
+    return { ...run, state: await options.projectState(run.state) };
+  }
+  app.get("/runs", async (c) => {
+    const runs = await store.listRuns<State>(c.get("actor"));
+    return json(c, { runs: await Promise.all(runs.map(project)) });
+  });
+  app.get("/runs/:id", async (c) =>
+    json(c, await project(await store.getRun<State>(c.get("actor"), c.req.param("id")))),
+  );
   app.get("/runs/:id/events", async (c) => {
     const after = c.req.query("after") ?? "0";
     if (!/^\d+$/.test(after)) throw new ServiceError("BAD_REQUEST");
     const events = await store.getEvents(c.get("actor"), c.req.param("id"), Number(after));
     return c.json({ events, cursor: events.at(-1)?.sequence ?? Number(after) });
   });
-  for (const kind of ["deviation", "finish", "repair", "check-scope", "revoke", "close"] as const) {
+  for (const kind of ["deviation", "finish", "repair", "check-scope", "close"] as const) {
     app.post(`/runs/:id/${kind}`, async (c) => {
       await parseBody(c, empty);
       return submit(c, { kind, input: {} }, c.req.param("id"));
     });
   }
+  app.post("/runs/:id/revoke", async (c) =>
+    submit(c, { kind: "revoke", input: await parseBody(c, revoke) }, c.req.param("id")),
+  );
   app.post("/runs/:id/claims", async (c) =>
     submit(c, { kind: "claims", input: await parseBody(c, claims) }, c.req.param("id")),
   );
@@ -232,5 +247,14 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
   return app;
 }
 
-export type { Actor, ClaimInput, Execute, Operation, PublicSession, Run, StartInput } from "@steed/db";
+export type {
+  Actor,
+  ClaimInput,
+  Execute,
+  Operation,
+  OwnerAuthorization,
+  PublicSession,
+  Run,
+  StartInput,
+} from "@steed/db";
 export { ServiceError } from "@steed/db";
