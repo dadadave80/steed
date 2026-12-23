@@ -14,7 +14,15 @@ import type { Receipt } from "@steed/schema";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { archiveOnly } from "../lib/mode";
 
 export type DeskRun = Run<DeskState>;
@@ -34,7 +42,12 @@ type Context = {
   offline: boolean;
   clock: () => number;
   session: PublicSession | null | undefined;
-  guest: () => Promise<PublicSession>;
+  guest: (explicit?: boolean) => Promise<PublicSession>;
+  savedSession: PublicSession | null | undefined;
+  accessNotice: string | null;
+  walletIssue: boolean;
+  checkWallet: () => Promise<void>;
+  lostAccess: (reason?: string) => void;
   account: Account | null;
   owner: () => Promise<SteedAccounts>;
   step: AccountStep | null;
@@ -42,7 +55,7 @@ type Context = {
   accessOpen: boolean;
   setAccessOpen: (open: boolean) => void;
   signOut: () => Promise<void>;
-  syncAccount: () => Promise<void>;
+  syncAccount: (authenticated?: SteedAccounts, reason?: string) => Promise<void>;
   retry: () => void;
 };
 const Desk = createContext<Context | null>(null);
@@ -80,6 +93,54 @@ export function Workspace({ children }: { children: ReactNode }) {
     </QueryClientProvider>
   );
 }
+const accessChanged =
+  "Your session ended or changed. Sign in again or choose guest access before starting another agreement.";
+const accessKey = "steed.access";
+function rememberAccess(value: "review" | "owner" | null) {
+  try {
+    if (value) sessionStorage.setItem(accessKey, value);
+    else sessionStorage.removeItem(accessKey);
+  } catch {
+    // Tab storage is optional. No credential, address or workspace id is persisted.
+  }
+}
+function needsReview(fresh: PublicSession | null) {
+  try {
+    const marker = sessionStorage.getItem(accessKey);
+    return marker === "review" || (marker === "owner" && !fresh?.principalId);
+  } catch {
+    return false;
+  }
+}
+function sessionGone(error: unknown) {
+  return error instanceof ClientError && (error.status === 401 || error.detail.code === "NO_SESSION");
+}
+export function sessionChanged(before: PublicSession | null | undefined, fresh: PublicSession | null) {
+  if (before === undefined) return false;
+  if (before === null) return !!fresh?.principalId;
+  return (
+    !fresh ||
+    before.workspaceId !== fresh.workspaceId ||
+    before.principalId !== fresh.principalId ||
+    before.csrfToken !== fresh.csrfToken
+  );
+}
+export async function fundingSession(
+  api: Pick<API, "guest" | "restore">,
+  before: PublicSession | null | undefined,
+  { clock, review, explicit }: { clock: () => number; review?: string | null; explicit?: boolean },
+) {
+  if (review && !explicit) return { state: before ?? null, blocked: review };
+  // A POST creates a sponsored guest when a cookie is absent. Never use it to probe a known session.
+  const restored = before === null ? null : await api.restore();
+  const state = before || restored ? restored : await api.guest();
+  if (!state || state.expiresAt <= clock() || sessionChanged(before, state))
+    return { state, blocked: accessChanged };
+  if (explicit && state.principalId)
+    return { state, blocked: "Disconnect your account before continuing as a guest." };
+  return { state, blocked: null };
+}
+
 function Scope({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -106,26 +167,166 @@ function Scope({ children }: { children: ReactNode }) {
     staleTime: 60000,
     refetchInterval: 90000,
   });
-  const sessionQuery = useQuery({
-    queryKey: ["session"],
-    enabled: !archiveOnly && !publicPage,
-    queryFn: api.restore,
-    staleTime: 15000,
-  });
+  const [session, setSession] = useState<PublicSession | null | undefined>(
+    archiveOnly ? null : undefined,
+  );
+  const [notice, setNotice] = useState<string | null>(null);
+  const [walletIssue, setWalletIssue] = useState(false);
+  const serverSession = useRef<PublicSession | null | undefined>(undefined);
+  const decision = useRef<string | null>(null);
+  const revision = useRef(0);
   const network = net.data;
-  const session = archiveOnly ? null : sessionQuery.data;
-  const clock = () => Date.now() / 1000 + (network?.offset ?? 0);
-  const syncAccount = async () => {
-    setAccount(controller.current?.account ?? null);
-    const state = await api.restore();
-    query.setQueryData(["session"], state);
+  const offset = network?.offset ?? 0;
+  const clock = () => Date.now() / 1000 + offset;
+
+  const update = useCallback(
+    (fresh: PublicSession | null, mode: "restore" | "accept" | "end", reason?: string) => {
+      const before = serverSession.current;
+      const changed = sessionChanged(before, fresh);
+      const review =
+        reason ??
+        (mode === "restore"
+          ? (decision.current ?? (changed || (!before && needsReview(fresh)) ? accessChanged : null))
+          : null);
+      revision.current++;
+      serverSession.current = fresh;
+      decision.current = review;
+      rememberAccess(review ? "review" : fresh?.principalId ? "owner" : null);
+      if (changed || review || mode === "end") {
+        query.removeQueries({ queryKey: ["private"] });
+        if (!controller.current?.pendingOperationId && mode !== "accept") controller.current = null;
+        setWalletIssue(false);
+      }
+      const active = controller.current?.account;
+      setAccount(!review && active?.address === fresh?.principalId ? (active ?? null) : null);
+      setSession(fresh);
+      setNotice(review);
+      setStep(null);
+      return review;
+    },
+    [query],
+  );
+
+  const lostAccess = useCallback(
+    (reason = accessChanged) => {
+      update(null, "end", reason);
+    },
+    [update],
+  );
+
+  const checkWallet = useCallback(async () => {
+    const owner = controller.current;
+    if (!owner || owner.isBusy || owner.account?.mode !== "external") return;
+    try {
+      await owner.checkWallet();
+      if (controller.current === owner) setWalletIssue(false);
+    } catch (error) {
+      if (controller.current !== owner) return;
+      if (!owner.account) lostAccess(errorMessage(error));
+      else setWalletIssue(true);
+    }
+  }, [lostAccess]);
+
+  const refresh = useCallback(async () => {
+    if (archiveOnly || controller.current?.isBusy) return;
+    const token = ++revision.current;
+    try {
+      const fresh = await api.restore();
+      if (revision.current !== token || controller.current?.isBusy) return;
+      update(fresh, "restore");
+      await checkWallet();
+    } catch {
+      // An interrupted read cannot prove the user signed out. A known session still expires on time.
+      if (revision.current !== token) return;
+      if (serverSession.current === undefined)
+        lostAccess("We couldn’t restore your session. Check your connection and try again.");
+      else await checkWallet();
+    }
+  }, [api, checkWallet, lostAccess, update]);
+  const watchSession = !archiveOnly && (!publicPage || accessOpen);
+  useEffect(() => {
+    if (!watchSession) return;
+    const active = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    active();
+    document.addEventListener("visibilitychange", active);
+    window.addEventListener("pageshow", active);
+    window.addEventListener("focus", active);
+    return () => {
+      document.removeEventListener("visibilitychange", active);
+      window.removeEventListener("pageshow", active);
+      window.removeEventListener("focus", active);
+    };
+  }, [watchSession, refresh]);
+  useEffect(() => {
+    if (!session) return;
+    const timer = setTimeout(
+      () => {
+        if (serverSession.current === session) lostAccess();
+      },
+      Math.max(0, (session.expiresAt - offset) * 1000 - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [session, offset, lostAccess]);
+  useEffect(
+    () =>
+      query.getQueryCache().subscribe((event) => {
+        if (event.type !== "updated" || event.action.type !== "error") return;
+        const [scope, id] = event.query.queryKey;
+        if (
+          scope === "private" &&
+          id === serverSession.current?.workspaceId &&
+          sessionGone(event.action.error)
+        )
+          lostAccess();
+      }),
+    [query, lostAccess],
+  );
+
+  const syncAccount = async (authenticated?: SteedAccounts, reason?: string) => {
+    const owner = authenticated ?? controller.current;
+    const principal = owner?.account?.address;
+    revision.current++;
+    let state: PublicSession | null;
+    try {
+      state = await api.restore();
+    } catch (error) {
+      lostAccess(reason ?? "The session could not be confirmed. Sign in again before starting work.");
+      throw error;
+    }
+    if (principal && principal !== state?.principalId) {
+      lostAccess();
+      throw new UserNotice(accessChanged);
+    }
+    // A concurrent private read can see the old session revoked while a new owner logs in.
+    // Only the controller that just authenticated can reclaim the matching fresh session.
+    if (authenticated && principal) controller.current = authenticated;
+    update(state, principal && authenticated ? "accept" : "restore", reason);
     query.removeQueries({ queryKey: ["private"] });
-    setStep(null);
+    setWalletIssue(false);
   };
-  const guest = async () => {
+
+  const guest = async (explicit = false) => {
     if (archiveOnly) throw new UserNotice("This archive is read-only.");
-    const state = await api.guest();
-    query.setQueryData(["session"], state);
+    const stop = (message: string): never => {
+      setAccessOpen(true);
+      throw new UserNotice(message);
+    };
+    const before = serverSession.current;
+    const token = ++revision.current;
+    const { state, blocked } = await fundingSession(api, before, {
+      clock,
+      explicit,
+      review: decision.current ?? (!before && needsReview(null) ? accessChanged : null),
+    });
+    if (token !== revision.current)
+      return stop("Your session changed. Review access before starting again.");
+    if (blocked || !state) {
+      update(state, "restore", blocked ?? accessChanged);
+      return stop(blocked ?? accessChanged);
+    }
+    update(state, explicit ? "accept" : "restore");
     return state;
   };
   const owner = async () => {
@@ -138,13 +339,20 @@ function Scope({ children }: { children: ReactNode }) {
     return controller.current;
   };
   const signOut = async () => {
-    if (controller.current?.account) await controller.current.disconnect();
-    else if (session) await api.logout();
+    const previous = controller.current;
+    revision.current++;
+    try {
+      if (previous?.account) await previous.disconnect();
+      else if (serverSession.current) await api.logout();
+    } catch (error) {
+      if (!sessionGone(error)) {
+        lostAccess("We couldn’t confirm sign-out. Reconnect and try disconnecting again.");
+        await refresh();
+        throw error;
+      }
+    }
     controller.current = null;
-    setAccount(null);
-    setStep(null);
-    query.removeQueries({ queryKey: ["private"] });
-    query.setQueryData(["session"], null);
+    update(null, "end", "Signed out. Sign in or choose guest access to start a new agreement.");
     setAccessOpen(false);
     router.replace("/app");
   };
@@ -154,7 +362,12 @@ function Scope({ children }: { children: ReactNode }) {
         api,
         network,
         offline: net.isError,
-        session,
+        session: notice ? null : session,
+        savedSession: session,
+        accessNotice: notice,
+        walletIssue,
+        checkWallet,
+        lostAccess,
         account,
         step,
         guest,
@@ -167,7 +380,7 @@ function Scope({ children }: { children: ReactNode }) {
         syncAccount,
         retry: () => {
           void net.refetch();
-          void sessionQuery.refetch();
+          void refresh();
         },
       }}
     >
@@ -270,6 +483,15 @@ export function useActions(run?: DeskRun) {
     try {
       await fn();
     } catch (e) {
+      if (sessionGone(e)) w.lostAccess();
+      if (e instanceof Error && e.name === "AccountError" && "code" in e) {
+        if (["ACCOUNT_CHANGED", "WRONG_NETWORK", "REVOKED", "SIGN_IN"].includes(String(e.code))) {
+          w.lostAccess(errorMessage(e));
+          w.manage();
+        } else if (e.code === "WALLET_UNAVAILABLE") {
+          w.manage();
+        }
+      }
       if (!(e instanceof DOMException && e.name === "AbortError")) setError(errorMessage(e));
     } finally {
       abort.current = null;
@@ -330,7 +552,7 @@ export function useActions(run?: DeskRun) {
       }
       if (session.principalId) {
         const owner = await w.owner();
-        if (!owner.account) {
+        if (owner.account?.address !== session.principalId) {
           w.manage();
           throw new UserNotice("Sign in again to authorize this agreement.");
         }
@@ -371,7 +593,12 @@ export function useActions(run?: DeskRun) {
     return guard(prompts[kind], async () => {
       if (!run?.state) return;
       if (kind === "revoke" && run.state.owner !== run.state.agreement.sponsor) {
-        const signed = await (await w.owner()).signRevocation({
+        const owner = await w.owner();
+        if (owner.account?.address !== run.state.owner) {
+          w.manage();
+          throw new UserNotice("Sign in with this agreement’s owner to revoke access.");
+        }
+        const signed = await owner.signRevocation({
           owner: run.state.owner,
           core: run.state.agreement.core,
           id: run.state.agreement.id,

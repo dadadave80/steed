@@ -27,12 +27,15 @@ export async function varial(): Promise<StellarWallet> {
 }
 
 export async function requireWallet(wallet: StellarWallet, address: string) {
+  // An unavailable extension is not evidence of a different account or network.
+  const status = await wallet.isConnected();
+  requireAccount(!status.error, "WALLET_UNAVAILABLE");
+  requireAccount(status.isConnected, "ACCOUNT_CHANGED");
   const [active, network] = await Promise.all([wallet.getAddress(), wallet.getNetwork()]);
-  requireAccount(!active.error && active.address === address, "ACCOUNT_CHANGED");
-  requireAccount(
-    !network.error && network.networkPassphrase === TESTNET.networkPassphrase,
-    "WRONG_NETWORK",
-  );
+  requireAccount(!active.error, "WALLET_UNAVAILABLE");
+  requireAccount(active.address === address, "ACCOUNT_CHANGED");
+  requireAccount(!network.error && network.networkPassphrase, "WALLET_UNAVAILABLE");
+  requireAccount(network.networkPassphrase === TESTNET.networkPassphrase, "WRONG_NETWORK");
 }
 
 export async function connectWallet(wallet: StellarWallet) {

@@ -25,7 +25,7 @@ import {
   signWithWallet,
   varial,
 } from "./wallet";
-import type { RelayRequest } from "./wire";
+import type { ConfirmedChange, RelayRequest } from "./wire";
 
 export type AccountStep = "enroll" | "sign-in" | "wallet" | "authorize" | "confirm" | "revoke" | "ready";
 export type SignInOptions = { address?: string; ruleId?: number };
@@ -76,6 +76,7 @@ export class SteedAccounts {
   private current?: Account;
   private extension?: StellarWallet;
   private pending?: string;
+  private completed?: Pick<ConfirmedChange, "type" | "ruleId">;
   private busy = false;
 
   constructor(private readonly options: AccountOptions) {
@@ -99,6 +100,10 @@ export class SteedAccounts {
   get pendingOperationId() {
     return this.pending ?? null;
   }
+  /** A confirmed change survives a cancelled follow-up login during this operation. */
+  get confirmedChange() {
+    return this.completed && { ...this.completed };
+  }
   get isBusy() {
     return this.busy;
   }
@@ -113,6 +118,7 @@ export class SteedAccounts {
   private async perform<T>(fn: () => Promise<T>) {
     requireAccount(!this.busy, "BUSY");
     this.busy = true;
+    this.completed = undefined;
     try {
       return await fn();
     } catch (error) {
@@ -191,6 +197,7 @@ export class SteedAccounts {
       const result = await this.api.relay(request);
       requireAccount(result?.operationId === request.challengeId, "SCOPE");
       this.pending = undefined;
+      this.completed = { type: result.type, ruleId: result.ruleId };
       return result;
     } catch (error) {
       if (error instanceof AccountError && error.code !== "PENDING" && error.code !== "UNAVAILABLE") {
@@ -293,11 +300,23 @@ export class SteedAccounts {
     return this.login({ address, ruleId }, credentialId);
   }
 
-  async connectVarial() {
+  /** Check an existing connection without an access prompt. A confirmed change ends the session. */
+  async checkWallet() {
+    if (this.current?.mode !== "external") return;
+    const { address } = this.current;
+    return this.perform(async () => {
+      const wallet = this.extension;
+      requireAccount(wallet, "SIGN_IN");
+      await requireWallet(wallet, address);
+    });
+  }
+
+  async connectVarial(expectedAddress?: string) {
     return this.perform(async () => {
       this.options.onStep?.("wallet");
       const wallet = this.options.wallet ?? (await varial());
       const address = await connectWallet(wallet);
+      requireAccount(!expectedAddress || address === expectedAddress, "ACCOUNT_CHANGED");
       const challenge = await this.api.challenge({ purpose: "external", address });
       requireAccount(challenge.purpose === "external", "SCOPE");
       const signature = await signLogin(
