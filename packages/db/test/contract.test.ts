@@ -360,3 +360,133 @@ scenario(
     expect(await db.take()).toBeNull();
   },
 );
+
+scenario(
+  "T20 · only an expired confirmed approval with no transmitted funding can release a failed start",
+  async (db, advance) => {
+    const session = await db.createSession();
+    const { actor } = await db.upgradeSession(session.actor, owner);
+    const signed = {
+      owner,
+      nonce: "2".repeat(64),
+      expires: db.now() + 120,
+      func: "YQ==",
+      auth: ["YQ=="] as [string],
+    };
+    const op = await db.enqueue(actor, { ...start, input: { ...start.input, approval: signed } });
+    const grant = { ...effect, name: `core.${"3".repeat(64)}.approve` };
+    const fund = { ...effect, name: `core.${"3".repeat(64)}.fund` };
+    const first = await lease(db, op.operationId);
+    const effects = first.context.effects;
+    await effects.reserve(grant);
+    await effects.prepare(grant, attempt);
+    await effects.beginBroadcast(grant);
+    await effects.settle(grant, "confirmed", { hash: "verified-approval" });
+    await effects.reserve(fund);
+    const draft = { ...attempt, reference: "private-funding-attempt" };
+    await effects.prepare(fund, draft);
+    expect((await db.fail(first.lease, "EXPIRED")).status).toBe("pending");
+    advance(121);
+    const next = await lease(db, op.operationId);
+    await code(effects.progress!(), "STALE_REVISION");
+    const observed = await next.context.effects.progress!();
+    expect(observed).toEqual([
+      { name: grant.name, phase: "confirmed", result: { hash: "verified-approval" } },
+      { name: fund.name, phase: "prepared" },
+    ]);
+    expect(JSON.stringify(observed)).not.toContain(privateNote);
+    expect((await db.fail(next.lease, "EXPIRED")).status).toBe("failed");
+    expect((await db.getRun(actor, op.runId)).terminal).toBeTrue();
+    const nextApproval = { ...signed, nonce: "4".repeat(64), expires: db.now() + 60 };
+    const started = await db.enqueue(actor, {
+      ...start,
+      key: "resume-new-mandate",
+      input: { ...start.input, approval: nextApproval },
+    });
+    const another = await lease(db, started.operationId);
+    const payer = another.context.effects;
+    for (const item of [grant, fund]) {
+      await payer.reserve(item);
+      await payer.prepare(item, { ...attempt, reference: crypto.randomUUID() });
+      await payer.beginBroadcast(item);
+      if (item === grant) await payer.settle(item, "confirmed", { hash: "second-approval" });
+    }
+    advance(61);
+    const pending = await lease(db, started.operationId);
+    expect((await db.fail(pending.lease, "EXPIRED")).status).toBe("pending");
+    expect((await db.getRun(actor, started.runId)).terminal).toBeFalse();
+  },
+);
+
+scenario(
+  "T20 · atomic recovery retires only unsent work and cannot erase a broadcast",
+  async (db, advance) => {
+    const { actor } = await db.createSession();
+    const op = await db.enqueue(actor, { ...start, input: { kind: "payments" } });
+    const first = await lease(db, op.operationId);
+    await db.complete(first.lease, { state: { records: 0 }, closeAt: db.now() + 30 });
+    const cmd = await db.enqueue(actor, {
+      kind: "finish",
+      runId: op.runId,
+      key: "close-prefix",
+      input: {},
+    });
+    const work = await lease(db, cmd.operationId);
+    const prep = work.context.effects;
+    const pending = { ...effect, name: "payout.01", source: "worker" };
+    const report = { ...effect, name: "report.v1", source: "report-buyer" };
+    for (const item of [pending, report]) {
+      await prep.reserve(item);
+      await prep.prepare(item, { ...attempt, reference: crypto.randomUUID() });
+    }
+    await prep.beginBroadcast(pending);
+    await code(db.complete(work.lease, { state: {}, abandonUnsent: [report.name] }), "NOT_AUTHORIZED");
+    advance(db.leaseSeconds + 35);
+    const resumed = await lease(db, cmd.operationId);
+    await code(
+      db.complete(resumed.lease, { state: {}, abandonUnsent: [report.name, pending.name] }),
+      "PENDING_CHAIN",
+    );
+    const journal = resumed.context.effects;
+    expect((await journal.progress!()).map(({ phase }) => phase)).toEqual(["broadcast", "prepared"]);
+    await journal.settle(pending, "confirmed", { hash: "payout-1" });
+    await db.complete(resumed.lease, { state: { records: 1 }, abandonUnsent: [report.name] });
+    const close = await lease(db);
+    expect(close.context.kind).toBe("close");
+    expect(close.context.current).toEqual({ records: 1 });
+    expect((await close.context.effects.reserve(report)).phase).toBe("reserved");
+    expect((await close.context.effects.reserve(pending)).phase).toBe("confirmed");
+  },
+);
+
+scenario(
+  "T20 · a rejected refund frees its slot while its exact transaction hash stays reserved",
+  async (db, advance) => {
+    const { actor } = await db.createSession();
+    const opening = await db.enqueue(actor, start);
+    const active = await lease(db, opening.operationId);
+    await db.complete(active.lease, { state: { held: 25 }, closeAt: db.now() + 1 });
+    advance(2);
+    const close = await lease(db);
+    const intent = { ...effect, name: `core.${"9".repeat(64)}.close` };
+    const first = { ...attempt, reference: "a".repeat(64) };
+    const submitting = close.context.effects;
+    await submitting.reserve(intent);
+    await submitting.prepare(intent, first);
+    await submitting.beginBroadcast(intent);
+    await submitting.settle(intent, "rejected", { hash: first.reference, reason: "txBadSeq" });
+    expect((await db.fail(close.lease, "PROCESSING_FAILED")).status).toBe("failed");
+    expect(await db.take()).toBeNull();
+    advance(31);
+    const retry = await lease(db);
+    const journal = retry.context.effects;
+    expect(retry.context.kind).toBe("close");
+    expect(
+      (await journal.reserve({ ...intent, name: `${intent.name}.${close.lease.operationId}` })).result,
+    ).toEqual({ hash: first.reference, reason: "txBadSeq" });
+    expect((await journal.reserve(intent)).phase).toBe("reserved");
+    await code(journal.prepare(intent, first), "ALREADY_APPLIED");
+    await journal.prepare(intent, { ...first, reference: "b".repeat(64) });
+    expect(await journal.beginBroadcast(intent)).toBeTrue();
+  },
+);

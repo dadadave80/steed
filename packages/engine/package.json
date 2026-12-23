@@ -14,6 +14,7 @@
     "@steed/chain": "workspace:*",
     "@steed/db": "workspace:*",
     "@steed/prover": "workspace:*",
+    "@steed/payment-agent": "workspace:*",
     "@stellar/stellar-sdk": "17.5.0",
     "zod": "4.6.7",
     "@steed/mission": "workspace:*"

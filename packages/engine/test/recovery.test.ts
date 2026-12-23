@@ -1,0 +1,426 @@
+import { expect, test } from "bun:test";
+import { type Actor, type ExecutionInput, type Operation, openStore, ServiceError } from "@steed/db";
+import { checkScope, runAgent } from "@steed/payment-agent";
+import { prove } from "@steed/prover/engine";
+import { proofBundle, type Receipt, TERMS, TESTNET, XLM } from "@steed/schema";
+import { authorizeEntry, Keypair } from "@stellar/stellar-sdk";
+import { unsignedApproval } from "../../accounts/src/protocol";
+import { type Fixture, scenario } from "../../testnet/test/fixture";
+import { createEngine, type Disbursements, type Ledger, releaseDir, type SavedState } from "../src";
+import type { Report } from "../src/desk";
+
+const report: Report = {
+  status: "confirmed",
+  rail: "x402",
+  asset: "XLM",
+  priceStroops: TERMS.maxTool.toString(),
+  chargedStroops: TERMS.maxTool.toString(),
+  provider: "Steed Reconciliation",
+  hash: "c".repeat(64),
+  ledger: 850,
+};
+const start = { kind: "start", input: { kind: "payments" } } as const;
+const finish = { kind: "finish", input: {} } as const;
+const repair = { kind: "repair", input: {} } as const;
+
+async function harness(f: Fixture) {
+  const { clock, deployment } = f.options;
+  const database = await openStore({
+    clock,
+    network: "testnet",
+    epoch: deployment.epoch,
+    sqlitePath: ":memory:",
+    encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+  });
+  let { actor } = await database.createSession();
+  let runId: string | undefined;
+  const stops = {
+    after: "",
+    report: "" as "" | "prepared" | "broadcast" | "confirmed",
+    disabled: false,
+    chargeCount: 0,
+    reads: 0,
+    agentCount: 0,
+  };
+  const ledger: Ledger = {
+    ...f.ledger,
+    async perform(request) {
+      const result = await f.ledger.perform(request);
+      const last = request.calls.at(-1)?.action;
+      const step = last?.method === "pay_once" ? `ticket.${last.index}` : last?.method;
+      if (step && stops.after === step) {
+        stops.after = "";
+        throw new ServiceError("SERVICE_UNAVAILABLE");
+      }
+      return result;
+    },
+  };
+  const payments: Disbursements = {
+    rails: ["x402"],
+    deny: checkScope,
+    run: (input) => {
+      stops.agentCount++;
+      return runAgent(input);
+    },
+    // The service's own suite exercises signed credentials. Model only its journal transitions here.
+    async buy({ effects, caseId }) {
+      stops.reads++;
+      const effect = { name: "report.v1", source: "machine-buyer", fingerprint: caseId };
+      let saved = await effects.reserve(effect);
+      if (saved.phase === "confirmed") return saved.result as Report;
+      if (saved.phase === "reserved") {
+        saved = await effects.prepare(effect, {
+          reference: crypto.randomUUID(),
+          material: "private-attempt",
+          validUntil: clock() + 60,
+        });
+        if (stops.report === "prepared") throw new ServiceError("SERVICE_UNAVAILABLE");
+      }
+      if (saved.phase === "prepared" && (await effects.beginBroadcast(effect))) stops.chargeCount++;
+      if (stops.report === "broadcast") throw new ServiceError("PENDING_CHAIN");
+      await effects.settle(effect, "confirmed", report);
+      if (stops.report === "confirmed") throw new ServiceError("SERVICE_UNAVAILABLE");
+      return report;
+    },
+  };
+  const engine = () => createEngine(ledger, { clock, payments: stops.disabled ? undefined : payments });
+  async function process(operationId?: string) {
+    const work = await database.take<SavedState>(operationId);
+    if (!work) throw Error("Expected a leased command");
+    try {
+      const result = await engine().execute(work.context);
+      return await database.complete(work.lease, result);
+    } catch (error) {
+      if (!(error instanceof ServiceError)) throw error;
+      return database.fail(work.lease, error.code);
+    }
+  }
+  async function execute(input: ExecutionInput) {
+    const issued = await database.enqueue(actor, { ...input, key: crypto.randomUUID(), runId });
+    runId = issued.runId;
+    return process(issued.operationId);
+  }
+  async function current() {
+    const state = (await database.getRun<SavedState>(actor, runId!)).state;
+    if (!state) throw Error("Missing case state");
+    return state;
+  }
+  async function claim() {
+    const { request, revision } = await current();
+    if (!request) throw Error("Missing proof request");
+    const policy = request.witness.policy;
+    const key = ledger.keys[policy];
+    const proof = proofBundle.parse(
+      await prove(request, {
+        vk: key,
+        wasm: await Bun.file(`${releaseDir}/${policy}.wasm`).bytes(),
+        zkey: await Bun.file(`${releaseDir}/${policy}.zkey`).bytes(),
+      }),
+    );
+    return execute({
+      kind: "claims",
+      input: { proof: proof.proof, publicSignals: proof.publicSignals, revision },
+    });
+  }
+  async function signedStart() {
+    const owner = Keypair.random();
+    actor = (await database.upgradeSession(actor, owner.publicKey())).actor;
+    const requested = { kind: "mission" } as const;
+    const { intent, nonce } = engine().draft(actor, requested);
+    const { func, entry } = unsignedApproval(intent, f.controls.ledger);
+    const signed = await authorizeEntry(entry, owner, f.controls.ledger + 50, TESTNET);
+    const operation = await execute({
+      kind: "start",
+      input: {
+        kind: "mission",
+        approval: {
+          func: func.toXdr("base64"),
+          auth: [signed.toXdr("base64")],
+          nonce,
+          expires: intent.expires,
+          owner: intent.owner,
+        },
+      },
+    });
+    return { operation, expires: intent.expires };
+  }
+  const resume = (operation: Operation) => process(operation.operationId);
+  const at = (time: number) => {
+    f.controls.now = time;
+  };
+  return {
+    database,
+    execute,
+    process,
+    stops,
+    current,
+    claim,
+    signedStart,
+    resume,
+    at,
+    actor: (): Actor => actor,
+    receipt: (id: string) => database.getReceipt<Receipt>(id),
+  };
+}
+type Harness = Awaited<ReturnType<typeof harness>>;
+function recovery(name: string, task: (h: Harness, f: Fixture) => Promise<void>) {
+  test(
+    name,
+    () =>
+      scenario(async (f) => {
+        const h = await harness(f);
+        try {
+          await task(h, f);
+        } finally {
+          await h.database.close();
+        }
+      }),
+    30000,
+  );
+}
+
+recovery(
+  "T20 · expired approval with a lost response is checked without a funding submission",
+  async (h, f) => {
+    f.controls.hidden = true;
+    const { operation, expires } = await h.signedStart();
+    expect(operation.status).toBe("pending");
+    expect(f.signed).toHaveLength(1);
+    h.at(expires + 1);
+    expect((await h.resume(operation)).status).toBe("pending");
+    f.controls.hidden = false;
+    h.at(expires + 10);
+    const result = await h.resume(operation);
+    expect(result).toMatchObject({ status: "failed", error: { code: "EXPIRED" } });
+    expect((await h.database.getRun(h.actor(), operation.runId)).terminal).toBeTrue();
+    expect(f.signed).toHaveLength(1);
+    expect(f.jobs.size).toBe(0);
+  },
+);
+
+recovery(
+  "T20 · post-funding crash preserves an authorized mission after the grant expires",
+  async (h, f) => {
+    h.stops.after = "fund";
+    const { operation, expires } = await h.signedStart();
+    expect(operation.status).toBe("pending");
+    h.at(expires + 1);
+    expect((await h.resume(operation)).status).toBe("succeeded");
+    const saved = await h.current();
+    expect(saved.history.map((item) => item.method)).toEqual(["approve", "fund"]);
+    expect(f.signed).toHaveLength(2);
+  },
+);
+
+for (const count of [1, 2, 3]) {
+  recovery(
+    `T20 · recover ${count} paid ticket${count === 1 ? "" : "s"} after work expiry, then prove and refund once`,
+    async (h, f) => {
+      await h.execute(start);
+      const { agreement } = await h.current();
+      h.stops.after = `ticket.${count - 1}`;
+      const interruption = await h.execute(finish);
+      expect(interruption.status).toBe("pending");
+      h.at(agreement.workEnd);
+      expect((await h.resume(interruption)).status).toBe("succeeded");
+      const saved = await h.current();
+      expect(saved.stage).toBe("provable");
+      expect(saved.payment?.transfers).toHaveLength(count);
+      expect(saved.payment?.assessment?.qualified).toBe(count);
+      expect(saved.payment?.report).toBeNull();
+      expect(saved.payment?.steps.at(-1)?.mode).toBe("Deterministic fallback");
+      expect(h.stops.reads).toBe(0);
+      expect(h.stops.agentCount).toBe(1);
+      expect(f.signed).toHaveLength(count + 1);
+      expect((await h.claim()).status).toBe("succeeded");
+      h.at(agreement.claimEnd);
+      expect((await h.process()).status).toBe("succeeded");
+      const closed = await h.current();
+      expect(closed.stage).toBe("returned");
+      expect(closed.fees.paid).toBe(String(BigInt(count) * XLM));
+      expect(closed.fees.refunded).toBe(String(BigInt(4 - count) * XLM));
+      expect(closed.principal?.refunded).toBe(String(BigInt(4 - count) * TERMS.beneficiary));
+      expect(closed.receipts).toHaveLength(2);
+      expect(f.signed).toHaveLength(count + 3);
+    },
+  );
+}
+
+for (const phase of ["prepared", "broadcast", "confirmed"] as const) {
+  recovery(
+    `T20 · reconcile a ${phase} service charge after expiry without a second payment`,
+    async (h, f) => {
+      await h.execute(start);
+      const { agreement } = await h.current();
+      h.stops.report = phase;
+      const interrupted = await h.execute(finish);
+      expect(interrupted.status).toBe("pending");
+      expect(f.signed).toHaveLength(4);
+      h.at(agreement.workEnd + 1);
+      if (phase === "broadcast") {
+        expect((await h.resume(interrupted)).status).toBe("pending");
+        expect((await h.current()).payment?.transfers).toHaveLength(0);
+        expect(h.stops.chargeCount).toBe(1);
+        h.at(agreement.workEnd + 10);
+      } else h.stops.disabled = true;
+      h.stops.report = "";
+      expect((await h.resume(interrupted)).status).toBe("succeeded");
+      const saved = await h.current();
+      expect(saved.stage).toBe("provable");
+      expect(saved.evidence?.count).toBe(3);
+      expect(saved.payment?.report).toEqual(phase === "prepared" ? null : report);
+      expect(h.stops.reads).toBe(phase === "broadcast" ? 3 : 1);
+      expect(h.stops.chargeCount).toBe(phase === "prepared" ? 0 : 1);
+      expect(h.stops.agentCount).toBe(1);
+      expect(f.signed).toHaveLength(4);
+    },
+  );
+}
+
+recovery(
+  "T20 · the last repair transfer can land before expiry while its worker resumes after expiry",
+  async (h, f) => {
+    await h.execute(start);
+    await h.execute(finish);
+    expect((await h.claim()).status).toBe("succeeded");
+    const partial = await h.current();
+    h.stops.after = "ticket.3";
+    const interrupted = await h.execute(repair);
+    expect(interrupted.status).toBe("pending");
+    h.at(partial.agreement.workEnd + 1);
+    h.stops.disabled = true;
+    expect((await h.resume(interrupted)).status).toBe("succeeded");
+    const saved = await h.current();
+    expect(saved.payment?.report).toEqual(report);
+    expect(saved.payment?.transfers).toHaveLength(4);
+    expect(saved.payment?.assessment?.qualified).toBe(4);
+    expect(h.stops.chargeCount).toBe(1);
+    expect(h.stops.reads).toBe(1);
+    expect((await h.claim()).status).toBe("succeeded");
+    const paid = await h.current();
+    expect(paid.receipts[1]?.delta).toBe(String(XLM));
+    expect(paid.stage).toBe("paid");
+    expect(f.signed).toHaveLength(7);
+  },
+);
+
+recovery(
+  "T20 · an unknown transfer blocks the deadline refund until its exact hash is resolved",
+  async (h, f) => {
+    await h.execute(start);
+    const { agreement } = await h.current();
+    f.controls.hidden = true;
+    f.controls.drop = true;
+    const interrupted = await h.execute(finish);
+    expect(interrupted.status).toBe("pending");
+    h.at(agreement.claimEnd + 1);
+    expect((await h.resume(interrupted)).status).toBe("pending");
+    expect(await h.database.take()).toBeNull();
+    expect(f.signed).toHaveLength(2);
+    f.controls.hidden = false;
+    f.controls.drop = false;
+    h.at(agreement.claimEnd + 12);
+    expect((await h.resume(interrupted)).status).toBe("succeeded");
+    const recovered = await h.current();
+    expect(recovered.request).toBeNull();
+    expect(recovered.evidence?.count).toBe(1);
+    expect(h.stops.chargeCount).toBe(0);
+    expect(f.signed).toHaveLength(2);
+    expect((await h.process()).status).toBe("succeeded");
+    const closed = await h.current();
+    expect(closed.stage).toBe("returned");
+    expect(closed.fees.refunded).toBe(String(4n * XLM));
+    expect(closed.principal?.paid).toBe(String(10n * XLM));
+    expect(closed.principal?.refunded).toBe(String(30n * XLM));
+    expect(f.signed).toHaveLength(3);
+  },
+);
+
+recovery("T20 · resume a confirmed claim under its original proof after filing closes", async (h, f) => {
+  await h.execute(start);
+  await h.execute(finish);
+  h.stops.after = "claim";
+  const interrupted = await h.claim();
+  expect(interrupted.status).toBe("pending");
+  const { agreement } = await h.current();
+  h.at(agreement.claimEnd + 1);
+  expect((await h.resume(interrupted)).status).toBe("succeeded");
+  expect(f.signed).toHaveLength(5);
+  const saved = await h.current();
+  expect(saved.stage).toBe("held");
+  expect(saved.fees.paid).toBe(String(3n * XLM));
+  expect(saved.receipts).toHaveLength(1);
+  h.stops.after = "close";
+  const close = await h.process();
+  expect(close.status).toBe("pending");
+  h.at(agreement.claimEnd + 10);
+  expect((await h.resume(close)).status).toBe("succeeded");
+  const terminal = await h.current();
+  expect(terminal.stage).toBe("returned");
+  expect(terminal.fees.refunded).toBe(String(XLM));
+  expect(terminal.principal?.refunded).toBe(String(10n * XLM));
+  expect(terminal.receipts).toHaveLength(2);
+  const receipt = await h.receipt(terminal.receipts.at(-1)!.publicId);
+  expect(receipt.previous).toBe(saved.receipts[0]!.publicId);
+  expect(f.signed).toHaveLength(6);
+  expect(await h.database.take()).toBeNull();
+});
+
+recovery(
+  "T20 · a landed revocation can resume past the filing deadline without a new signature",
+  async (h, f) => {
+    await h.execute(start);
+    const { agreement } = await h.current();
+    h.stops.after = "revoke";
+    const interrupted = await h.execute({ kind: "revoke", input: {} });
+    expect(interrupted.status).toBe("pending");
+    h.at(agreement.claimEnd + 1);
+    expect((await h.resume(interrupted)).status).toBe("succeeded");
+    expect((await h.current()).revoked).toBeTrue();
+    expect(f.signed).toHaveLength(2);
+    expect((await h.process()).status).toBe("succeeded");
+    const closed = await h.current();
+    expect(closed.principal?.refunded).toBe(String(40n * XLM));
+    expect(closed.fees.refunded).toBe(String(4n * XLM));
+    expect(f.signed).toHaveLength(3);
+  },
+);
+
+recovery(
+  "T20 · an unsent expired execution cannot start work or delay its scheduled refund",
+  async (h, f) => {
+    await h.execute(start);
+    const { agreement } = await h.current();
+    f.controls.now = agreement.claimEnd;
+    const expired = await h.execute(finish);
+    expect(expired).toMatchObject({ status: "failed", error: { code: "EXPIRED" } });
+    expect(f.signed).toHaveLength(1);
+    expect(h.stops.agentCount).toBe(0);
+    expect((await h.process()).status).toBe("succeeded");
+    expect((await h.current()).principal?.refunded).toBe(String(40n * XLM));
+    expect(f.signed).toHaveLength(2);
+  },
+);
+
+recovery(
+  "T20 · queue a refund instead of presenting a late proof after a confirmed handoff crash",
+  async (h, f) => {
+    await h.execute({ kind: "start", input: { kind: "mission" } });
+    const { agreement, mission } = await h.current();
+    h.at(mission!.endsAt);
+    h.stops.after = "seal";
+    const interrupted = await h.execute(finish);
+    expect(interrupted.status).toBe("pending");
+    h.at(agreement.claimEnd + 1);
+    expect((await h.resume(interrupted)).status).toBe("succeeded");
+    const recovered = await h.current();
+    expect(recovered.stage).toBe("held");
+    expect(recovered.request).toBeNull();
+    expect(recovered.evidence?.count).toBe(1);
+    expect((await h.process()).status).toBe("succeeded");
+    const closed = await h.current();
+    expect(closed.stage).toBe("returned");
+    expect(closed.fees.refunded).toBe(String(100n * XLM));
+    expect(f.signed).toHaveLength(3);
+  },
+);

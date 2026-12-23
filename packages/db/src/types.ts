@@ -112,6 +112,8 @@ export interface ExecutionResult<State = unknown, Bundle = unknown> {
   /** Scheduled simulator handoff or agent execution, independent of browser playback. */
   finishAt?: number | null;
   terminal?: boolean;
+  /** Internal recovery only. Retire never-transmitted preparations in the same commit as their run. */
+  abandonUnsent?: readonly string[];
 }
 
 export interface Effect {
@@ -135,7 +137,12 @@ export interface EffectState {
   result?: unknown;
 }
 
+/** Recovery reads never include the signed material or a grant to submit it. */
+export type EffectProgress = { name: string; phase: EffectState["phase"]; result?: unknown };
+
 export interface EffectJournal {
+  /** Current operation only, gated by a live worker lease. */
+  progress?(): Promise<readonly EffectProgress[]>;
   reserve(effect: Effect): Promise<EffectState>;
   prepare(effect: Effect, attempt: Attempt): Promise<EffectState>;
   /** Exactly one worker may send the prepared attempt. Reclaimed leases must reconcile. */
