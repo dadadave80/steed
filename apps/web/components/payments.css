@@ -368,17 +368,18 @@
   text-align: left;
   font-size: 1rem;
 }
-.repeat-check strong {
+.drawer-content .decision-heading {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin: 3px 0 4px;
+  gap: 9px;
+  margin-bottom: 10px;
   color: var(--lime);
-  font-weight: 660;
-  font-size: 1.09rem;
+  font-size: clamp(1.22rem, 2vw, 1.55rem);
 }
-.repeat-check p + p {
-  margin-top: 4px;
+.decision-source {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 0.94rem;
 }
 .fee-actions .feedback {
   margin-top: 0;
@@ -404,8 +405,7 @@
 .case-steps ol,
 .case-steps li,
 .agent-trace li,
-.activity-list li span,
-.deny {
+.activity-list li span {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -444,10 +444,6 @@
   color: var(--muted);
   font-size: 0.92rem;
   flex-wrap: wrap;
-}
-.deny {
-  flex-basis: 100%;
-  color: var(--lime);
 }
 .agent-trace li,
 .activity-list li {

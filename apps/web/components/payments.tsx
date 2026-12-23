@@ -24,7 +24,7 @@ import { PaymentGraph } from "./payment-graph";
 import { useActions, useNow, useRun, useWorkspace } from "./workspace";
 import "./payments.css";
 
-type Panel = "terms" | "repair" | "agent" | "revoke" | "history" | "preview" | null;
+type Panel = "terms" | "repair" | "agent" | "revoke" | "history" | "preview" | "scope" | null;
 export function Payments({ id }: { id?: string }) {
   if (archiveOnly) return <PaymentArchive />;
   return <LivePayments id={id} />;
@@ -69,7 +69,7 @@ function LivePayments({ id }: { id?: string }) {
     void actions.start({ kind: "payments", rail });
   };
   const op = (kind: "repair" | "revoke" | "check-scope" | "finish") => {
-    setPanel(null);
+    setPanel(kind === "check-scope" ? "scope" : null);
     void actions.command(kind);
   };
   const title = s ? "Payment run " + s.reference.slice(4) : "Stipend payments";
@@ -306,6 +306,7 @@ function LivePayments({ id }: { id?: string }) {
             type="button"
             className="text-btn"
             disabled={blocked}
+            aria-haspopup="dialog"
             onClick={() => op("check-scope")}
           >
             <ShieldBan size={17} />
@@ -321,28 +322,24 @@ function LivePayments({ id }: { id?: string }) {
               Revoke authority
             </button>
           )}
-          {p?.denied && (
-            <p className="deny" role="status">
-              <ShieldCheck size={18} />
-              {p.denied}
-            </p>
-          )}
         </div>
       )}
       <Drawer
         open={panel !== null}
         title={
-          panel === "repair"
-            ? "Complete payment 04"
-            : panel === "agent"
-              ? "Agent activity"
-              : panel === "terms"
-                ? "Review payment mandate"
-                : panel === "revoke"
-                  ? "Revoke authority"
-                  : panel === "preview"
-                    ? "Receipt preview"
-                    : "Agreement and evidence"
+          panel === "scope"
+            ? "Spending limit check"
+            : panel === "repair"
+              ? "Complete payment 04"
+              : panel === "agent"
+                ? "Agent activity"
+                : panel === "terms"
+                  ? "Review payment mandate"
+                  : panel === "revoke"
+                    ? "Revoke authority"
+                    : panel === "preview"
+                      ? "Receipt preview"
+                      : "Agreement and evidence"
         }
         onClose={() => setPanel(null)}
       >
@@ -494,6 +491,42 @@ function LivePayments({ id }: { id?: string }) {
               </p>
             </>
           )}
+          {panel === "scope" && p && (
+            <>
+              <p>
+                Steed checks a request one stroop above the limit against this mandate. The same spending
+                rules govern every agent transfer.
+              </p>
+              <Details
+                rows={[
+                  ["Payment limit", xlm(p.mandate.transferStroops) + " XLM"],
+                  ["Test request", xlm((BigInt(p.mandate.transferStroops) + 1n).toString()) + " XLM"],
+                ]}
+              />
+              <div role="status" aria-atomic="true">
+                {actions.busy ? (
+                  <p className="feedback">
+                    <Spinner /> Checking limits…
+                  </p>
+                ) : actions.error ? (
+                  <p className="warn">{actions.error}</p>
+                ) : p.denied ? (
+                  <>
+                    <h3 className="decision-heading">
+                      <ShieldCheck size={22} aria-hidden />
+                      Blocked before signing
+                    </h3>
+                    <p>{p.denied}</p>
+                  </>
+                ) : (
+                  <p className="muted">Waiting for the decision…</p>
+                )}
+              </div>
+              <button type="button" className="btn ghost" onClick={() => setPanel(null)}>
+                Back to the payment run
+              </button>
+            </>
+          )}
           {panel === "revoke" && (
             <>
               <TriangleAlert className="warn" />
@@ -533,10 +566,12 @@ function RepeatClaim({
 }) {
   const { api } = useWorkspace();
   const [result, setResult] = useState<ClaimReplay | "pending" | "limited" | "failed" | null>(null);
+  const [open, setOpen] = useState(false);
   const pending = result === "pending";
   const checked = result && typeof result === "object" ? result : null;
   async function simulate() {
     if (pending || disabled) return;
+    setOpen(true);
     setResult("pending");
     try {
       const response = await api.checkRepeat(id, receipt.publicId);
@@ -559,7 +594,13 @@ function RepeatClaim({
   }
   return (
     <div className="repeat-check">
-      <button type="button" className="drawer-link" disabled={pending || disabled} onClick={simulate}>
+      <button
+        type="button"
+        className="drawer-link"
+        aria-haspopup="dialog"
+        disabled={pending || disabled}
+        onClick={simulate}
+      >
         {pending
           ? "Checking the same claim…"
           : checked
@@ -567,30 +608,60 @@ function RepeatClaim({
             : "Simulate a repeat claim"}
         {pending ? <Spinner /> : <RefreshCw size={17} aria-hidden />}
       </button>
-      <div role="status" aria-atomic="true">
-        {checked && (
-          <>
-            <strong>
-              <ShieldCheck size={18} aria-hidden />A repeat earns 0 XLM
-            </strong>
-            <p>The contract rejected the claim it paid in revision {checked.revision}.</p>
-            <p>
-              {checked.ledger === null
-                ? "Local simulation"
-                : `Testnet simulation at ledger ${checked.ledger}`}
-              . No transaction or fee.
-            </p>
-          </>
-        )}
-        {result === "failed" && (
-          <p className="warn">
-            Couldn’t verify this repeat. No transaction was submitted. Refresh the run and try again.
+      <Drawer title="Repeat claim simulation" open={open} onClose={() => setOpen(false)}>
+        <div className="stack">
+          <p>
+            Steed checks the exact claim that was paid in revision {receipt.revision}. This simulation
+            submits no transaction and charges no fee.
           </p>
-        )}
-        {result === "limited" && (
-          <p className="warn">Simulation limit reached. Try again in a minute.</p>
-        )}
-      </div>
+          <Details
+            rows={[
+              ["Original payout", xlm(receipt.delta) + " XLM"],
+              ["Paid to date", xlm(receipt.fees.paid) + " XLM"],
+              ["Still held", xlm(receipt.fees.held) + " XLM"],
+              receipt.confirmed
+                ? ["Original transaction", <Transaction key="paid" hash={receipt.confirmed.hash} />]
+                : null,
+            ]}
+          />
+          <div role="status" aria-atomic="true">
+            {pending && (
+              <p className="feedback">
+                <Spinner /> Checking the same claim…
+              </p>
+            )}
+            {checked && (
+              <>
+                <h3 className="decision-heading">
+                  <ShieldCheck size={22} aria-hidden />A repeat earns 0 XLM
+                </h3>
+                <p>
+                  The contract rejected the earlier revision.{" "}
+                  {receipt.fees.held !== "0"
+                    ? "Only proof of the missing transfer can release the remaining fee."
+                    : "All four fees have already been paid."}
+                </p>
+                <p className="decision-source">
+                  {checked.ledger === null
+                    ? "Local Soroban simulation"
+                    : `Stellar Testnet · Simulated at ledger ${checked.ledger}`}
+                </p>
+              </>
+            )}
+            {result === "failed" && (
+              <p className="warn">
+                Couldn’t verify this repeat. No transaction was submitted. Refresh the run and try again.
+              </p>
+            )}
+            {result === "limited" && (
+              <p className="warn">Simulation limit reached. Try again in a minute.</p>
+            )}
+          </div>
+          <button type="button" className="btn ghost" onClick={() => setOpen(false)}>
+            Back to the payment run
+          </button>
+        </div>
+      </Drawer>
     </div>
   );
 }
