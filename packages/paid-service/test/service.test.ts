@@ -1,11 +1,22 @@
 import { expect, test } from "bun:test";
 import { type EffectJournal, openStore, ServiceError } from "@steed/db";
+import {
+  FeeBumpTransaction,
+  Networks,
+  type rpc,
+  Transaction,
+  TransactionBuilder,
+  xdr,
+} from "@stellar/stellar-sdk";
 import { Hono } from "hono";
 import { createPaidService, type Rail } from "../src/index.ts";
 import { fixtureLedger } from "./ledger.ts";
 
-async function scenario(task: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
-  const context = await setup();
+async function scenario(
+  task: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>,
+  options?: Parameters<typeof fixtureLedger>[0],
+) {
+  const context = await setup(options);
   try {
     await task(context);
   } finally {
@@ -13,7 +24,7 @@ async function scenario(task: (f: Awaited<ReturnType<typeof setup>>) => Promise<
     await context.store.close();
   }
 }
-async function setup() {
+async function setup(options?: Parameters<typeof fixtureLedger>[0]) {
   let time = Math.floor(Date.now() / 1000);
   const store = await openStore({
     sqlitePath: ":memory:",
@@ -30,7 +41,7 @@ async function setup() {
   });
   const job = await store.take(operation.operationId);
   if (!job) throw new Error("Missing lease");
-  const fixture = fixtureLedger();
+  const fixture = fixtureLedger(options);
   const api = new Hono();
   const controls = { drop: false, statuses: [] as number[], mutate: (response: Response) => response };
   const service = createPaidService({
@@ -62,7 +73,7 @@ async function setup() {
 for (const rail of ["x402", "mpp"] as const) {
   test(`T18 / T32 · ${rail} obtains a signed service report over Hono and refreshes it after repair`, async () => {
     await scenario(async ({ fixture, controls, api, store, operation, purchase, job, actor }) => {
-      const denied = await api.request("https://case.invalid/api/v1/paid/v1/reports/" + "a".repeat(64));
+      const denied = await api.request(`https://case.invalid/api/v1/paid/v1/reports/${"a".repeat(64)}`);
       expect(denied.status).toBe(403);
       const receipt = await purchase(rail);
       expect(receipt).toMatchObject({
@@ -73,6 +84,16 @@ for (const rail of ["x402", "mpp"] as const) {
         asset: "XLM",
       });
       expect(receipt.hash).toBe([...fixture.confirmed.keys()][0]!);
+      if (rail === "mpp") {
+        const recorded = fixture.confirmed.get(receipt.hash!)!;
+        const envelope = TransactionBuilder.fromXdr(recorded.envelopeXdr, Networks.TESTNET);
+        expect(recorded.feeBump).toBe(false);
+        expect(recorded.resultXdr.result.type).toBe("txSuccess");
+        expect(envelope).toBeInstanceOf(Transaction);
+        if (!(envelope instanceof Transaction)) throw new Error("Unexpected MPP wrapper");
+        expect(envelope.source).toBe(fixture.config.mppFeePayer.publicKey());
+        expect(Buffer.from(envelope.hash()).toString("hex")).toBe(recorded.txHash);
+      }
       expect(controls.statuses).toEqual([402, 200]);
       expect(fixture.state.broadcasts).toBe(1);
       expect(fixture.state.verifies).toBe(rail === "x402" ? 1 : 0);
@@ -186,4 +207,148 @@ test("T32 · a concurrent race across rails issues a single entitlement", async 
     expect(recovered.hash).toBe([...fixture.confirmed.keys()][0]!);
     expect(fixture.state.broadcasts).toBe(1);
   });
+});
+
+test("T18 / T20 · a fee-bumped x402 transfer retains its exact signed operation on recovery", async () => {
+  await scenario(
+    async ({ fixture, store, operation, purchase, reclaim }) => {
+      fixture.state.delay = true;
+      await expect(purchase("x402")).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+      const [stored] = fixture.confirmed.values();
+      if (!stored) throw new Error("Missing submitted transaction");
+      const envelope = TransactionBuilder.fromXdr(stored.envelopeXdr, Networks.TESTNET);
+      if (!(envelope instanceof FeeBumpTransaction)) throw new Error("Missing fee-bump envelope");
+      const inner = envelope.innerTransaction;
+      const innerHash = Buffer.from(inner.hash()).toString("hex");
+      const outerHash = Buffer.from(envelope.hash()).toString("hex");
+      expect(envelope.feeSource).toBe(fixture.feeSource);
+      expect(inner.source).toBe(fixture.source);
+      expect(envelope.feeSource).not.toBe(inner.source);
+      expect(outerHash).not.toBe(innerHash);
+      expect(stored.feeBump).toBe(true);
+      expect(stored.txHash).toBe(outerHash);
+      const raw = inner.toEnvelope();
+      if (raw.type !== "envelopeTypeTx") throw new Error("Unexpected inner envelope");
+      expect(raw.value.tx.operations).toHaveLength(1);
+      expect(raw.value.tx.operations[0]!.toXdr("hex")).toBe(fixture.state.authorized);
+
+      const recovered = createPaidService({ ...fixture.config, store });
+      fixture.state.missing = false;
+      await expect(
+        recovered.reconcileCharge({ caseId: operation.runId, hash: innerHash }),
+      ).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+      const receipt = await recovered.buy({
+        caseId: operation.runId,
+        rail: "mpp",
+        confirmed: [0, 1, 2],
+        effects: await reclaim(),
+      });
+      expect(receipt).toMatchObject({
+        status: "confirmed",
+        rail: "x402",
+        hash: outerHash,
+        ledger: stored.ledger,
+        chargedStroops: "100000",
+      });
+      expect(fixture.state.settles).toBe(1);
+      expect(fixture.state.broadcasts).toBe(1);
+    },
+    { feeBump: true },
+  );
+});
+
+type Success = rpc.Api.GetSuccessfulTransactionResponse;
+const faults = [
+  "wrong inner hash",
+  "failed inner transaction",
+  "failed inner operation",
+  "fee-bump flag",
+  "ordinary result",
+] as const;
+
+// Alter only the RPC response. Keep the signed transaction, SUCCESS status and transfer event intact.
+function conflict(record: Success, fault: (typeof faults)[number]): Success {
+  const outer = record.resultXdr.result;
+  if (outer.type !== "txFeeBumpInnerSuccess") throw new Error("Missing fee-bump result");
+  const pair = outer.innerResultPair;
+  const inner = pair.result.result;
+  if (inner.type !== "txSuccess") throw new Error("Missing successful inner result");
+  if (fault === "fee-bump flag") return { ...record, feeBump: false };
+  const hash = Uint8Array.from(pair.transactionHash.toBytes());
+  if (fault === "wrong inner hash") hash[0] = hash[0]! ^ 1;
+  const failed = xdr.OperationResult.opInner(
+    xdr.OperationResultTr.invokeHostFunction(xdr.InvokeHostFunctionResult.invokeHostFunctionTrapped()),
+  );
+  const result =
+    fault === "failed inner transaction"
+      ? xdr.InnerTransactionResultResult.txFailed([failed])
+      : xdr.InnerTransactionResultResult.txSuccess(
+          fault === "failed inner operation" ? [failed] : inner.results,
+        );
+  const wrapper = xdr.TransactionResultResult.txFeeBumpInnerSuccess(
+    new xdr.InnerTransactionResultPair({
+      transactionHash: hash,
+      result: new xdr.InnerTransactionResult({
+        feeCharged: pair.result.feeCharged,
+        result,
+        ext: xdr.InnerTransactionResultExt.v0(),
+      }),
+    }),
+  );
+  const resultXdr = new xdr.TransactionResult({
+    feeCharged: record.resultXdr.feeCharged,
+    ext: xdr.TransactionResultExt.v0(),
+    result: fault === "ordinary result" ? xdr.TransactionResultResult.txSuccess(inner.results) : wrapper,
+  });
+  return { ...record, resultXdr: xdr.TransactionResult.fromXdr(resultXdr.toXdr()) };
+}
+
+for (const fault of faults) {
+  test(`T19 · fee-bumped x402 rejects ${fault} and waits for a verified result`, async () => {
+    await scenario(
+      async ({ fixture, service, purchase, operation, reclaim }) => {
+        fixture.state.delay = true;
+        await expect(purchase("x402")).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+        const [record] = fixture.confirmed.values();
+        if (!record) throw new Error("No signed submission");
+        fixture.state.missing = false;
+        fixture.confirmed.set(record.txHash, conflict(record, fault));
+        await expect(
+          service.reconcileCharge({ caseId: operation.runId, hash: record.txHash }),
+        ).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+        const effects = await reclaim();
+        await expect(purchase("mpp", effects)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+        expect((await effects.progress!())[0]?.phase).toBe("broadcast");
+        fixture.confirmed.set(record.txHash, record);
+        expect(await purchase("mpp", effects)).toMatchObject({
+          status: "confirmed",
+          rail: "x402",
+          hash: record.txHash,
+        });
+        expect(fixture.state.broadcasts).toBe(1);
+        expect(fixture.state.settles).toBe(1);
+      },
+      { feeBump: true },
+    );
+  });
+}
+
+test("T20 · trusted reconciliation recovers a lost facilitator reply without resubmission", async () => {
+  await scenario(
+    async ({ fixture, store, purchase, operation, reclaim }) => {
+      fixture.state.lostSettlement = true;
+      await expect(purchase("x402")).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+      const [record] = fixture.confirmed.values();
+      if (!record?.feeBump) throw new Error("Missing signed fee bump");
+      const fresh = createPaidService({ ...fixture.config, store });
+      const effects = await reclaim();
+      await expect(purchase("mpp", effects)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+      const receipt = await fresh.reconcileCharge({ caseId: operation.runId, hash: record.txHash });
+      expect(await purchase("mpp", effects)).toEqual(receipt);
+      expect(receipt).toMatchObject({ rail: "x402", hash: record.txHash });
+      expect(fixture.state.settles).toBe(1);
+      expect(fixture.state.broadcasts).toBe(1);
+    },
+    { feeBump: true },
+  );
 });

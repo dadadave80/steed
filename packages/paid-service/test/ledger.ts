@@ -3,6 +3,7 @@ import { NATIVE } from "@steed/chain";
 import {
   Account,
   Address,
+  FeeBumpTransaction,
   Horizon,
   Keypair,
   Networks,
@@ -16,14 +17,16 @@ import {
 import type { FacilitatorClient } from "@x402/core/server";
 import { createEd25519Signer } from "@x402/stellar";
 import { ExactStellarScheme as Facilitator } from "@x402/stellar/exact/facilitator";
+import { mockSuccess } from "../../sdk/test/fixture.ts";
 import { NETWORK, now } from "../src/transfer.ts";
 
 /** Only replace transport-bound ledger reads and writes. Both Charge adapters sign and verify genuine Testnet XDR. */
-export function fixtureLedger() {
+export function fixtureLedger({ feeBump = false } = {}) {
   const buyer = Keypair.random(),
     seller = Keypair.random().publicKey(),
     mppFeePayer = Keypair.random();
   const signer = Keypair.random();
+  const feeSource = Keypair.random();
   const url = "https://ledger.invalid";
   const state = {
     ledger: 9500,
@@ -36,6 +39,8 @@ export function fixtureLedger() {
     network: String(Networks.TESTNET),
     delay: false,
     missing: false,
+    lostSettlement: false,
+    authorized: "",
   };
   const confirmed = new Map<string, rpc.Api.GetSuccessfulTransactionResponse>();
   function event() {
@@ -102,21 +107,30 @@ export function fixtureLedger() {
       };
     }),
     spyOn(rpc.Server.prototype, "sendTransaction").mockImplementation(async (tx) => {
-      if (!(tx instanceof Transaction)) throw new Error("Expected sponsored transfer");
-      const sig = tx.signatures[0];
-      if (!sig || !Keypair.fromPublicKey(tx.source).verify(tx.hash(), sig.signature))
-        throw new Error("Missing signature");
+      const bumped = tx instanceof FeeBumpTransaction;
+      if (bumped) {
+        const sig = tx.signatures[0];
+        if (
+          !feeBump ||
+          tx.feeSource !== feeSource.publicKey() ||
+          tx.signatures.length !== 1 ||
+          !sig ||
+          !feeSource.verify(tx.hash(), sig.signature)
+        )
+          throw new Error("Invalid fee payer");
+      }
+      const inner = bumped ? tx.innerTransaction : tx;
+      const sig = inner.signatures[0];
+      if (
+        inner.signatures.length !== 1 ||
+        !sig ||
+        !Keypair.fromPublicKey(inner.source).verify(inner.hash(), sig.signature)
+      )
+        throw new Error("Missing sponsored transaction signature");
       const hash = Buffer.from(tx.hash()).toString("hex");
       state.broadcasts++;
       state.ledger++;
-      const success = xdr.InvokeHostFunctionResult.invokeHostFunctionSuccess(new Uint8Array(32));
-      const result = new xdr.TransactionResult({
-        feeCharged: 1100n,
-        result: xdr.TransactionResultResult.txSuccess([
-          xdr.OperationResult.opInner(xdr.OperationResultTr.invokeHostFunction(success)),
-        ]),
-        ext: xdr.TransactionResultExt.v0(),
-      });
+      const result = mockSuccess([event()], [], xdr.ScVal.scvVoid(), bumped ? inner.hash() : undefined);
       confirmed.set(hash, {
         status: rpc.Api.GetTransactionStatus.SUCCESS,
         ledger: state.ledger,
@@ -124,11 +138,9 @@ export function fixtureLedger() {
         createdAt: String(now()) as unknown as number,
         txHash: hash,
         envelopeXdr: tx.toEnvelope(),
-        resultXdr: result,
-        feeBump: false,
+        ...result,
+        feeBump: bumped,
         applicationOrder: 1,
-        resultMetaXdr: xdr.TransactionMeta.operations([]),
-        events: { contractEventsXdr: [[event()]], transactionEventsXdr: [] },
         latestLedger: state.ledger,
         latestLedgerCloseTime: now(),
         oldestLedger: 1,
@@ -153,6 +165,7 @@ export function fixtureLedger() {
   const sdk = new Facilitator([createEd25519Signer(signer.secret(), NETWORK)], {
     rpcConfig: { url, horizonUrl: url },
     areFeesSponsored: true,
+    feeBumpSigner: feeBump ? createEd25519Signer(feeSource.secret(), NETWORK) : undefined,
   });
   const facilitator: FacilitatorClient = {
     getSupported: async () => ({
@@ -166,7 +179,13 @@ export function fixtureLedger() {
     },
     settle: async (payload, req) => {
       state.settles++;
+      const material = payload.payload.transaction;
+      if (typeof material !== "string") throw new Error("Expected an exact Stellar payment");
+      const authorized = new Transaction(material, Networks.TESTNET).toEnvelope();
+      if (authorized.type !== "envelopeTypeTx") throw new Error("Unexpected payment envelope");
+      state.authorized = authorized.value.tx.operations[0]!.toXdr("hex");
       const response = await sdk.settle(payload, req);
+      if (state.lostSettlement) throw new Error("Facilitator reply lost after submission");
       if (state.delay) state.missing = true;
       return response;
     },
@@ -174,6 +193,8 @@ export function fixtureLedger() {
   return {
     state,
     confirmed,
+    source: signer.publicKey(),
+    feeSource: feeSource.publicKey(),
     config: {
       buyer,
       seller,
