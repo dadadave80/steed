@@ -3,7 +3,7 @@ import { hash, Keypair, Networks, StrKey } from "@stellar/stellar-sdk";
 import { SyntheticAuthenticator } from "../../auth-service/test/authenticator";
 import { authHarness, ORIGIN } from "../../auth-service/test/harness";
 import { simulatedRpc } from "../../auth-service/test/simulated-rpc";
-import { createSteedAccounts, PROBLEMS, type StellarWallet } from "../src";
+import { type AccountStep, createSteedAccounts, PROBLEMS, type StellarWallet } from "../src";
 
 function fixture() {
   const key = Keypair.random();
@@ -96,6 +96,60 @@ test("temporary extension errors block signing without cancelling a verified ses
   }
   expect(calls).toEqual({ access: 1, login: 1, signing: 0 });
 });
+
+test.serial(
+  "each enrollment and removal prompt names the key the authenticator actually uses",
+  async () => {
+    const rpc = simulatedRpc();
+    try {
+      const profile = authHarness({ sponsor: rpc.sponsor }).profile();
+      const keys = new SyntheticAuthenticator();
+      const { register, assert } = keys;
+      const ids: string[] = [];
+      const prompts: string[] = [];
+      let step: AccountStep | undefined;
+      keys.register = async (options) => {
+        const registration = await register(options);
+        ids.push(registration.id);
+        prompts.push(`${step} ${ids.indexOf(registration.id)}`);
+        return registration;
+      };
+      keys.assert = async (options) => {
+        const assertion = await assert(options);
+        // Initial deployment may require more than one signature by the new key.
+        const current = `${step} ${ids.indexOf(assertion.id)}`;
+        if (current !== prompts.at(-1)) prompts.push(current);
+        return assertion;
+      };
+      const controller = createSteedAccounts({
+        origin: ORIGIN,
+        passkeys: keys,
+        fetch: profile.fetch,
+        onStep: (phase) => {
+          step = phase;
+        },
+      });
+      const consent = { acceptFullOwnership: true } as const;
+      await controller.createPasskey();
+      expect(prompts.splice(0)).toEqual(["enroll 0", "verify-new 0", "sign-in-new 0"]);
+      await controller.addBackup(consent);
+      expect(prompts.splice(0)).toEqual(["enroll 1", "verify-new 1", "approve-add 0", "sign-in-new 1"]);
+      await controller.replacePasskey(0, consent);
+      expect(prompts.splice(0)).toEqual([
+        "enroll 2",
+        "verify-new 2",
+        "approve-add 1",
+        "sign-in-new 2",
+        "revoke-replaced 2",
+        "sign-in-remaining 2",
+      ]);
+      await controller.revokePasskey(1);
+      expect(prompts).toEqual(["revoke 2", "sign-in-remaining 2"]);
+    } finally {
+      rpc.stop();
+    }
+  },
+);
 
 test.serial("confirmed Testnet changes remain visible after a cancelled follow-up prompt", async () => {
   const rpc = simulatedRpc();

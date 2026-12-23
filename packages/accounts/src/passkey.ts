@@ -41,6 +41,7 @@ export const browserPasskeys: BrowserPasskeys = {
 };
 
 export type EnrollmentChallenge = Extract<ChallengeResponse, { registration: unknown }>;
+export type EnrollmentStep = "verify-new" | "approve-add";
 type Connected = { kit: SmartAccountKit; owner: VerifiedOwner };
 
 function url64(value: Uint8Array) {
@@ -136,7 +137,10 @@ export class Passkeys {
     await current?.kit.disconnect();
   }
 
-  async register(challenge: EnrollmentChallenge): Promise<RelayRequest> {
+  async register(
+    challenge: EnrollmentChallenge,
+    onStep?: (step: EnrollmentStep) => void,
+  ): Promise<RelayRequest> {
     requireAccount(this.browser.supported(), "UNSUPPORTED");
     const { registration: options } = challenge;
     requireAccount(
@@ -150,6 +154,7 @@ export class Passkeys {
     let registration: RegistrationResponseJSON | undefined;
     const enrollmentKit = this.createKit(new MemoryStorage(), async () => {
       registration = await this.browser.register(options);
+      onStep?.("verify-new");
       return registration;
     });
     const challengeId = challenge.challengeId;
@@ -187,6 +192,7 @@ export class Passkeys {
       "DUPLICATE",
     );
     const possession = await this.authenticate(challenge.possession, key.credentialId);
+    onStep?.("approve-add");
     const signer = createWebAuthnSigner(
       TESTNET.webauthnVerifierAddress,
       key.publicKey,
