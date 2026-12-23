@@ -170,3 +170,56 @@ test("T12 · retention-only mode purges expired state without acquiring a live j
     await store.close();
   }
 });
+
+test("T11 / T21 · local maintenance defers receipt scans under pressure and never leases a command", async () => {
+  const store = await openStore({ sqlitePath: ":memory:" });
+  try {
+    const { actor } = await store.createSession();
+    const op = await store.enqueue(actor, command);
+    const job = (await store.take(op.operationId))!;
+    await store.complete(job.lease, {
+      state: { private: true },
+      terminal: true,
+      receipt: { publicId: "local-receipt", bundle: { paid: 75 } },
+    });
+    const queued = await store.enqueue(actor, { ...command, key: "preserve-queue" });
+    const scans: number[] = [];
+    let leases = 0;
+    for (const busy of [true, false]) {
+      const stop = new AbortController();
+      const timeout = setTimeout(() => stop.abort(), 1000);
+      try {
+        const worker = createWorker({
+          store: {
+            ...store,
+            saturated() {
+              if (busy) stop.abort();
+              return busy;
+            },
+            async recoverReceipts(options) {
+              const report = await store.recoverReceipts(options);
+              scans.push(report.inspected);
+              stop.abort();
+              return report;
+            },
+            take: async () => {
+              leases++;
+              return null;
+            },
+          },
+          execute: () => {
+            throw Error("No jobs should run during maintenance");
+          },
+        });
+        await worker.maintain(stop.signal);
+        expect(scans).toEqual(busy ? [] : [1]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    expect(leases).toBe(0);
+    expect((await store.getOperation(actor, queued.operationId)).status).toBe("queued");
+  } finally {
+    await store.close();
+  }
+});

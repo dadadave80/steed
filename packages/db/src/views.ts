@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { digest } from "./private.ts";
+import { readReceipt } from "./receipts.ts";
 import { purgePrivate, visibleRun } from "./retention.ts";
 import type { Scope } from "./scope.ts";
 import {
@@ -153,18 +153,7 @@ export function viewMethods(scope: Scope) {
 
     async getReceipt<T = unknown>(publicId: string, version: "exact" | "latest" = "exact"): Promise<T> {
       // Public reads never touch a private run, actor, event, or operation row.
-      return db.read(async (q) => {
-        const [row] = await q<{ bundle: string; bundle_digest: string }>(
-          version === "exact"
-            ? sql`SELECT bundle, bundle_digest FROM steed_receipt WHERE epoch = ${epoch} AND public_id = ${publicId}`
-            : sql`SELECT bundle, bundle_digest FROM steed_receipt WHERE epoch = ${epoch}
-                AND run_id = (SELECT run_id FROM steed_receipt WHERE epoch = ${epoch} AND public_id = ${publicId})
-                ORDER BY revision DESC LIMIT 1`,
-        );
-        if (!row) throw new ServiceError("NOT_FOUND");
-        if (digest(row.bundle) !== row.bundle_digest) throw new ServiceError("ARTIFACT_MISMATCH");
-        return JSON.parse(row.bundle) as T;
-      });
+      return db.read((q) => readReceipt<T>(q, epoch, publicId, version === "latest"));
     },
 
     purge: () => purgePrivate(scope),

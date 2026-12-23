@@ -185,6 +185,22 @@ const migrations = [
         WHERE phase IN ('reserved','prepared','broadcast') AND report_quarantine_box IS NULL`,
     ],
   },
+  {
+    version: 6,
+    statements: [
+      // Independent of the serving index. No cascade can erase a replay source.
+      `CREATE TABLE steed_receipt_log (
+        epoch TEXT NOT NULL REFERENCES steed_epoch(epoch),
+        public_id TEXT NOT NULL,
+        run_key TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        row_digest TEXT NOT NULL,
+        record_box TEXT NOT NULL,
+        PRIMARY KEY(epoch, public_id),
+        UNIQUE(epoch, run_key, revision)
+      )`,
+    ],
+  },
 ];
 
 export async function migrate(connection: Connection) {
