@@ -1,0 +1,4 @@
+*.circom text eol=lf
+release/*.json text eol=lf
+release/*.wasm binary
+release/*.zkey binary

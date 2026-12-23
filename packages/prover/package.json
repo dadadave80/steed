@@ -1,0 +1,27 @@
+{
+  "name": "@steed/prover",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "exports": {
+    ".": "./src/index.ts",
+    "./engine": "./src/engine.ts",
+    "./signals": "./src/signals.ts",
+    "./artifacts": "./src/artifacts.ts",
+    "./fixtures": "./src/fixtures.ts"
+  },
+  "scripts": {
+    "typecheck": "bun run --bun tsc -p tsconfig.json",
+    "test": "bun test",
+    "artifacts": "bun scripts/artifacts.ts"
+  },
+  "dependencies": {
+    "poseidon-lite": "0.3.0",
+    "snarkjs": "0.8.1"
+  },
+  "devDependencies": {
+    "@types/snarkjs": "0.7.9",
+    "circomlib": "2.0.5"
+  }
+}
