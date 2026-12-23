@@ -269,7 +269,11 @@ export class SteedAccounts {
       try {
         result = await this.api.reconcile(operationId, pending?.scope);
       } catch (error) {
-        if (error instanceof AccountError && error.code === "INVALID") this.pending = undefined;
+        if (
+          error instanceof AccountError &&
+          (error.code === "INVALID" || (error.code === "UNSUBMITTED" && this.pendingOwnerAddress))
+        )
+          this.pending = undefined;
         throw error;
       }
       requireAccount(

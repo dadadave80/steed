@@ -40,7 +40,9 @@ export const PROBLEMS = {
   CONFIRM_OWNER: "Confirm that the new passkey will have full owner authority.",
   INVALID: "Steed could not verify this request. Try again from the account screen.",
   DISABLED: "Testnet sponsorship is unavailable. You can continue as a guest.",
-  PENDING: "Waiting for Stellar confirmation. Recheck this action before trying a new one.",
+  PENDING: "This change isn’t confirmed. Check again in two minutes before trying a new change.",
+  UNSUBMITTED:
+    "The passkey request expired before submission. Review your passkeys before trying again.",
   UNAVAILABLE: "Account verification is unavailable. Try again or continue as a guest.",
   BUSY: "Finish the current account action first.",
 } as const;
