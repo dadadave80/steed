@@ -47,11 +47,21 @@ function details(run: DeskRun) {
     xlm(s.fees.paid) + " XLM paid" + (s.fees.held !== "0" ? " · " + xlm(s.fees.held) + " held" : "")
   );
 }
-function Story({ kind, run, desk }: { kind: Kind; run?: DeskRun; desk: boolean }) {
+type StoryMode = "loading" | "review" | "ready";
+type StoryProps = { kind: Kind; run?: DeskRun; desk: boolean; mode: StoryMode };
+
+function Story({ kind, run, desk, mode }: StoryProps) {
   const entry = stories[kind];
   const flying = kind === "mission";
   const s = run?.state;
   const link = run ? runLink(run) : entry.href;
+  const actionStyle = "btn " + (flying ? "primary" : "ghost");
+  const action = () => {
+    if (run) return run.terminal ? "View case" : "Resume";
+    if (archiveOnly) return flying ? "Explore the flight" : "Trace payments";
+    if (mode === "review") return flying ? "Review flight terms" : "Review payment terms";
+    return entry.action;
+  };
   return (
     <section className="exhibit">
       <motion.div
@@ -60,7 +70,7 @@ function Story({ kind, run, desk }: { kind: Kind; run?: DeskRun; desk: boolean }
         animate={{ y: 0, opacity: 1 }}
         transition={{ ease: [0.2, 0.72, 0.16, 1], duration: 0.8, delay: flying ? 0 : 0.06 }}
       >
-        <Link tabIndex={-1} aria-hidden href={link}>
+        <Link tabIndex={-1} aria-hidden inert={mode === "loading"} href={link}>
           <Image
             width={1200}
             height={900}
@@ -89,18 +99,16 @@ function Story({ kind, run, desk }: { kind: Kind; run?: DeskRun; desk: boolean }
           </p>
         </div>
         <div className="exhibit-actions">
-          <Link className={"btn " + (flying ? "primary" : "ghost")} href={link}>
-            {run
-              ? run.terminal
-                ? "View case"
-                : "Resume"
-              : archiveOnly
-                ? flying
-                  ? "Explore the flight"
-                  : "Trace payments"
-                : entry.action}
-            <ArrowRight />
-          </Link>
+          {mode === "loading" ? (
+            <button type="button" disabled className={actionStyle}>
+              {flying ? "Loading mission…" : "Loading payments…"}
+            </button>
+          ) : (
+            <Link className={actionStyle} href={link}>
+              {action()}
+              <ArrowRight />
+            </Link>
+          )}
           {run && (
             <Link href={entry.href} className="text-btn">
               New run
@@ -112,9 +120,51 @@ function Story({ kind, run, desk }: { kind: Kind; run?: DeskRun; desk: boolean }
   );
 }
 export function Exhibits({ desk = false }: { desk?: boolean }) {
-  const { network, offline, retry, session } = useWorkspace();
-  const data = useList();
-  const runs = desk ? (data.data ?? []).filter((r) => r.state || !r.terminal) : [];
+  const workspace = useWorkspace();
+  const list = useList();
+  return <ExhibitHall desk={desk} workspace={workspace} list={list} />;
+}
+
+type HallProps = {
+  desk: boolean;
+  workspace: Pick<ReturnType<typeof useWorkspace>, "network" | "offline" | "retry" | "session">;
+  list: Pick<
+    ReturnType<typeof useList>,
+    "data" | "isError" | "isFetching" | "isPaused" | "errorUpdatedAt" | "refetch"
+  >;
+};
+
+export function ExhibitHall({ desk, workspace, list }: HallProps) {
+  const { network, offline, retry, session } = workspace;
+  const active = desk && !archiveOnly;
+  const runs = active && session ? (list.data ?? []).filter((r) => r.state || !r.terminal) : [];
+  // A retry with no cached data returns to pending until it succeeds or fails.
+  const failed = active && !!session && (list.isError || (!list.data && list.errorUpdatedAt > 0));
+  const paused = active && !!session && list.isPaused;
+  const waiting = active && (session === undefined || (!!session && !list.data && !failed && !paused));
+  const retrying = failed && list.isFetching;
+  const mode = waiting ? "loading" : failed || paused ? "review" : "ready";
+  const message = () => {
+    if (archiveOnly)
+      return "Review the two saved Testnet cases. New funding is disabled in this preview.";
+    if (waiting) return "Loading your workspace…";
+    if (paused)
+      return runs.length
+        ? "Waiting for a connection. These runs may be out of date."
+        : "Your runs will load when you reconnect.";
+    if (retrying)
+      return runs.length
+        ? "Refreshing runs. These details may be out of date."
+        : "Trying to load your runs again…";
+    if (failed)
+      return runs.length
+        ? "We couldn’t refresh your runs. These details may be out of date."
+        : "We couldn’t load your runs. Check again before starting a new one.";
+    if (!session) return "Choose a case to review the terms.";
+    return runs.length
+      ? "Resume a case or fund a new agreement."
+      : "No runs yet. Choose a case to review the terms.";
+  };
   const mission = runs.find((r) => r.kind === "mission");
   const payment = runs.find((r) => r.kind === "payments");
   const receiptIds = runs.flatMap((r) => r.state?.receipts.at(-1)?.publicId ?? []).slice(0, 2);
@@ -128,13 +178,27 @@ export function Exhibits({ desk = false }: { desk?: boolean }) {
               <div>
                 <h1>Execution desk</h1>
                 <p>
-                  {archiveOnly
-                    ? "Review the two saved Testnet cases. New funding is disabled in this preview."
-                    : session && data.isLoading
-                      ? "Loading your workspace…"
-                      : runs.length
-                        ? "Resume a case or fund a new agreement."
-                        : "No runs yet. Choose a case to review the terms."}
+                  <span
+                    role={failed && !retrying ? "alert" : "status"}
+                    className={failed || paused ? "warn" : undefined}
+                  >
+                    {message()}
+                  </span>
+                  {failed && !paused && (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        className="text-btn min-h-11"
+                        aria-disabled={retrying}
+                        onClick={() => {
+                          if (!retrying) void list.refetch({ cancelRefetch: false });
+                        }}
+                      >
+                        Retry loading runs
+                      </button>
+                    </>
+                  )}
                 </p>
               </div>
               <Link className="inline-link" href="/receipts">
@@ -153,8 +217,8 @@ export function Exhibits({ desk = false }: { desk?: boolean }) {
             </div>
           )}
           <div className="pair">
-            <Story kind="mission" run={mission} desk={desk} />
-            <Story kind="payments" run={payment} desk={desk} />
+            <Story kind="mission" run={mission} desk={desk} mode={mode} />
+            <Story kind="payments" run={payment} desk={desk} mode={mode} />
           </div>
         </div>
         <div className="hall-edge">
