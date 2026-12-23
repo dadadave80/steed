@@ -24,4 +24,20 @@ if (existsSync("packages/bay-scene/assets")) {
     await copyFile(resolve(src, file), resolve(out, file));
   }
 }
-console.info("Verified proof release and available scene assets staged for Next.js");
+// Only reviewed distribution notices belong in the public directory. Preserve the
+// relative links in THIRD_PARTY_NOTICES.md without copying the dependency tree.
+const notices = resolve("apps/web/public/licenses");
+await mkdir(resolve(notices, "LICENSES"), { recursive: true });
+for (const file of [
+  "LICENSE",
+  "THIRD_PARTY_NOTICES.md",
+  "LICENSES/Apache-2.0.txt",
+  "LICENSES/GPL-3.0-only.txt",
+  "LICENSES/DM-Sans.txt",
+  "LICENSES/IBM-Plex-Mono.txt",
+  "LICENSES/Newsreader.txt",
+  "LICENSES/Dependencies.txt",
+]) {
+  await copyFile(resolve(file), resolve(notices, file));
+}
+console.info("Verified proof release, scene assets and distribution notices staged for Next.js");
