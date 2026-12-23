@@ -4,8 +4,12 @@ import { poseidon7 } from "poseidon-lite/poseidon7";
 import { poseidon11 } from "poseidon-lite/poseidon11";
 import type { CircuitSignals } from "snarkjs";
 import {
-  digestLimbs, ProofError, type MissionSample, type Policy,
-  type ProofRequest, type PublicSignals,
+  digestLimbs,
+  type MissionSample,
+  type Policy,
+  ProofError,
+  type ProofRequest,
+  type PublicSignals,
 } from "./signals";
 
 const MISSION_POLICY = 11058360643103311852864438596637853145946340860132680569n;
@@ -29,7 +33,9 @@ function points(data: readonly MissionSample[]): Point[] {
   return Array.from(data, (sample, i) => {
     requireInput(sample && sample.index === i + 1 && sample.t === 30 * i);
     const { x, y } = sample;
-    requireInput(Number.isInteger(x) && Math.abs(x) <= 25000 && Number.isInteger(y) && Math.abs(y) <= 25000);
+    requireInput(
+      Number.isInteger(x) && Math.abs(x) <= 25000 && Number.isInteger(y) && Math.abs(y) <= 25000,
+    );
     return [sample.index, x + 25000, y + 25000, sample.t];
   });
 }
@@ -96,16 +102,18 @@ export function proofInputs({ context, witness }: ProofRequest): PreparedProof {
     Object.assign(input, { reference, samples, evidenceSalt });
     policyRoot = routeRoot(reference, policySalt, MISSION_POLICY);
     evidenceRoot = routeRoot(samples, evidenceSalt, MISSION_TRACE);
-    outcome = Number(samples.every(([, x, y], i) => {
-      const [, rx, ry] = reference[i]!;
-      return (x - rx) ** 2 + (y - ry) ** 2 <= 2500;
-    }));
+    outcome = Number(
+      samples.every(([, x, y], i) => {
+        const [, rx, ry] = reference[i]!;
+        return (x - rx) ** 2 + (y - ry) ** 2 <= 2500;
+      }),
+    );
   } else if (witness.policy === "payments") {
     const tickets = notes(witness.tickets, true);
     const records = notes(witness.records, false);
     policyRoot = rosterRoot(tickets, policySalt);
     evidenceRoot = recordRoot(records);
-    outcome = witness.tickets.filter(ticket => witness.records.includes(ticket)).length;
+    outcome = witness.tickets.filter((ticket) => witness.records.includes(ticket)).length;
     while (records.length < 8) records.push(["0", "0"]);
     Object.assign(input, { tickets, records });
   } else {

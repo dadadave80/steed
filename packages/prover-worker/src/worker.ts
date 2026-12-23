@@ -2,7 +2,12 @@ import { prove, verifyProof } from "@steed/prover/engine";
 import { ProofError } from "@steed/prover/signals";
 import type { Operation, Response } from "./protocol";
 
-const scope = self as unknown as DedicatedWorkerGlobalScope;
+// Keep the worker entry consumable by a root project with only the DOM lib.
+const scope: {
+  onmessage: ((event: MessageEvent<Operation>) => void) | null;
+  postMessage(message: Response): void;
+  close(): void;
+} = self;
 const reply = (message: Response) => scope.postMessage(message);
 
 // snarkjs exposes the singleThread option for proving. Its verifier detects

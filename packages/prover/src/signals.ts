@@ -49,10 +49,7 @@ export interface ProofRequest {
 }
 
 export type ProofErrorCode =
-  | "EVIDENCE_INCOMPLETE"
-  | "INVALID_PROOF"
-  | "ARTIFACT_MISMATCH"
-  | "WORKER_FAILED";
+  "EVIDENCE_INCOMPLETE" | "INVALID_PROOF" | "ARTIFACT_MISMATCH" | "WORKER_FAILED";
 
 export class ProofError extends Error {
   constructor(readonly code: ProofErrorCode) {
@@ -66,7 +63,7 @@ export function digestLimbs(hex: string): [string, string] {
   if (typeof hex !== "string" || !/^[0-9a-f]{64}$/.test(hex)) {
     throw new ProofError("EVIDENCE_INCOMPLETE");
   }
-  return [BigInt("0x" + hex.slice(0, 32)).toString(), BigInt("0x" + hex.slice(32)).toString()];
+  return [BigInt(`0x${hex.slice(0, 32)}`).toString(), BigInt(`0x${hex.slice(32)}`).toString()];
 }
 
 const FR = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
@@ -82,20 +79,29 @@ export function validSignals(policy: Policy, signals: unknown): signals is Publi
   if (!Array.isArray(signals) || signals.length !== SIGNAL_ORDER.length) return false;
   return (
     scalar(signals[0], policy === "mission" ? 2n : 5n) &&
-    scalar(signals[1], FR) && scalar(signals[2], FR) && scalar(signals[3], FR) &&
-    scalar(signals[4], LIMB) && scalar(signals[5], LIMB)
+    scalar(signals[1], FR) &&
+    scalar(signals[2], FR) &&
+    scalar(signals[3], FR) &&
+    scalar(signals[4], LIMB) &&
+    scalar(signals[5], LIMB)
   );
 }
 
 function g1(point: unknown): boolean {
-  return Array.isArray(point) && point.length === 3 &&
-    scalar(point[0], FQ) && scalar(point[1], FQ) && point[2] === "1";
+  return (
+    Array.isArray(point) &&
+    point.length === 3 &&
+    scalar(point[0], FQ) &&
+    scalar(point[1], FQ) &&
+    point[2] === "1"
+  );
 }
 
 function g2(point: unknown): boolean {
   if (!Array.isArray(point) || point.length !== 3) return false;
   for (const pair of point) {
-    if (!Array.isArray(pair) || pair.length !== 2 || !scalar(pair[0], FQ) || !scalar(pair[1], FQ)) return false;
+    if (!Array.isArray(pair) || pair.length !== 2 || !scalar(pair[0], FQ) || !scalar(pair[1], FQ))
+      return false;
   }
   return point[2][0] === "1" && point[2][1] === "0";
 }
@@ -104,10 +110,17 @@ function g2(point: unknown): boolean {
 export function validBundle(value: unknown): value is ProofBundle {
   if (!value || typeof value !== "object" || Object.keys(value).length !== 3) return false;
   const { policy, publicSignals, proof } = value as ProofBundle;
-  return validSignals(policy, publicSignals) &&
-    !!proof && typeof proof === "object" && Object.keys(proof).length === 5 &&
-    proof.protocol === "groth16" && proof.curve === "bn128" &&
-    g1(proof.pi_a) && g2(proof.pi_b) && g1(proof.pi_c);
+  return (
+    validSignals(policy, publicSignals) &&
+    !!proof &&
+    typeof proof === "object" &&
+    Object.keys(proof).length === 5 &&
+    proof.protocol === "groth16" &&
+    proof.curve === "bn128" &&
+    g1(proof.pi_a) &&
+    g2(proof.pi_b) &&
+    g1(proof.pi_c)
+  );
 }
 
 export interface ExpectedStatement {
@@ -123,6 +136,11 @@ export function matchesStatement(bundle: ProofBundle, expected: ExpectedStatemen
   if (!validBundle(bundle) || bundle.policy !== expected.policy) return false;
   const [outcome, policyRoot, evidenceRoot, , hi, lo] = bundle.publicSignals;
   const [expectedHi, expectedLo] = digestLimbs(expected.context);
-  return outcome === String(expected.outcome) && policyRoot === expected.policyRoot &&
-    evidenceRoot === expected.evidenceRoot && hi === expectedHi && lo === expectedLo;
+  return (
+    outcome === String(expected.outcome) &&
+    policyRoot === expected.policyRoot &&
+    evidenceRoot === expected.evidenceRoot &&
+    hi === expectedHi &&
+    lo === expectedLo
+  );
 }
