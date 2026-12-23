@@ -3,6 +3,7 @@ import {
   type Execute,
   type ExecutionInput,
   equalToken,
+  type FundingRoute,
   isPublicId,
   isRequestKey,
   type PublicSession,
@@ -35,6 +36,8 @@ export interface ApiOptions<
   P extends Env = Env,
 > {
   store: Store;
+  /** Trusted sponsor configuration, never a field of the browser request. */
+  fundingRoute?: FundingRoute;
   /** Exact public browser origins. Only local development may use HTTP. */
   origins?: string[];
   /** A short-lived co-located worker, intended for the local demo. */
@@ -212,12 +215,16 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
 
   async function submit(c: Context<ServiceEnv>, command: ExecutionInput, runId?: string) {
     const actor = c.get("actor");
-    let result = await store.enqueue(actor, {
-      ...command,
-      key: c.req.header("idempotency-key") ?? "",
-      expectedRevision: revision(c.req.header("if-match")),
-      ...(runId ? { runId } : {}),
-    });
+    let result = await store.enqueue(
+      actor,
+      {
+        ...command,
+        key: c.req.header("idempotency-key") ?? "",
+        expectedRevision: revision(c.req.header("if-match")),
+        ...(runId ? { runId } : {}),
+      },
+      command.kind === "start" ? options.fundingRoute : undefined,
+    );
     if (result.status === "queued") {
       if (worker) await worker.runOnce(result.operationId);
       else if (onEnqueued) await onEnqueued(result.operationId).catch(() => {});

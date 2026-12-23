@@ -78,6 +78,7 @@ export function testnetRuntime(
   const { app, worker } = assemble({
     store,
     ledger,
+    fundingRoute: config.fundingGateway,
     auth,
     origins: [config.origin],
     queue,

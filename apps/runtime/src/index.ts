@@ -1,5 +1,5 @@
 import { createApi } from "@steed/api";
-import { ServiceError, type Store } from "@steed/db";
+import { type FundingRoute, ServiceError, type Store } from "@steed/db";
 import {
   checkClaimReplay,
   createEngine,
@@ -13,9 +13,19 @@ import { type Receipt, receipt } from "@steed/schema";
 import { createWorker } from "@steed/worker";
 import type { Env, Hono } from "hono";
 
+function matchesRoute(expected: FundingRoute | null | undefined, configured?: FundingRoute) {
+  if (!configured) return expected === null;
+  return (
+    expected?.address === configured.address &&
+    expected.wasmHash === configured.wasmHash &&
+    expected.policyHash === configured.policyHash
+  );
+}
+
 export function assemble<A extends Env = Env, P extends Env = Env>({
   store,
   ledger,
+  fundingRoute,
   payments,
   auth,
   paid,
@@ -26,6 +36,7 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
 }: {
   store: Store;
   ledger: Ledger;
+  fundingRoute?: FundingRoute;
   payments?: Disbursements;
   auth?: Hono<A>;
   paid?: Hono<P>;
@@ -37,6 +48,7 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
   const d = ledger.deployment;
   if (store.network !== d.network || store.epoch !== d.epoch)
     throw new Error("Ledger and database must use the same epoch");
+  const configured = fundingRoute ? Object.freeze({ ...fundingRoute }) : undefined;
   const { execute: run, draft, projectState } = createEngine(ledger, { clock: store.now, payments });
   // Reclaimed work reuses journaled transfers and any previously committed steps.
   // Planning a second time would spend another model allowance on the same command.
@@ -48,12 +60,34 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
     : run;
   const execute: typeof run = async (context) => {
     if (!enabled) throw new ServiceError("SPONSOR_PAUSED");
+    const start = d.network === "testnet" && context.kind === "start";
+    if (start && !matchesRoute(context.fundingRoute, configured)) {
+      // During a rollout, a matching worker may still lease a fresh start on retry.
+      // Already sent effects need the ledger's reconciliation-only path on the original route.
+      const prior = context.resuming ? await context.effects.progress?.() : undefined;
+      if (!prior?.some(({ phase }) => phase === "broadcast" || phase === "confirmed")) {
+        throw new ServiceError("SERVICE_UNAVAILABLE");
+      }
+    }
     await beforeExecute?.();
-    return context.resuming ? recover(context) : run(context);
+    try {
+      return await (context.resuming ? recover(context) : run(context));
+    } catch (error) {
+      if (
+        start &&
+        context.fundingRoute &&
+        error instanceof ServiceError &&
+        error.code === "ARTIFACT_MISMATCH"
+      ) {
+        throw new ServiceError("SPONSOR_PAUSED");
+      }
+      throw error;
+    }
   };
   const worker = createWorker({ store, execute });
   const app = createApi<SavedState, Receipt, A, P>({
     store,
+    fundingRoute: configured,
     auth,
     paid,
     origins,
