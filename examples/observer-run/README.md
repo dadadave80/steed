@@ -63,6 +63,27 @@ The work window is ten minutes from funding. Filing remains open for another fiv
 bun examples/observer-run/index.ts close --run case-01 --confirm-testnet-writes
 ```
 
+## Include an unrelated payment
+
+Use `--mixed` and a fresh explicit run name to authorize **one additional 0.1 Testnet XLM transfer** on `initial`. Its network fee is extra. The provider sends it from its own worker account to the provisioned synthetic report-buyer account between stipends two and three. This is an ordinary native transfer. It does not purchase a report, call a machine-payment service or use the sponsor’s fee reserve.
+
+```sh
+bun examples/observer-run/index.ts initial --mixed --run mixed-01 --confirm-testnet-writes
+bun examples/observer-run/index.ts status --mixed --run mixed-01
+bun examples/observer-run/index.ts repair --mixed --run mixed-01 --confirm-testnet-writes
+```
+
+| Command | Confirmed records | Stipends matched | Stipend principal | Other principal | Total provider payments | New service fee | Fee held |
+| ------- | ----------------: | ---------------: | ----------------: | --------------: | ----------------------: | --------------: | -------: |
+| `initial` | 4 | 3 | 30 XLM | 0.1 XLM | 30.1 XLM | 3 XLM | 1 XLM |
+| `repair` | 5 | 4 | 40 XLM | 0.1 XLM | 40.1 XLM | 1 XLM | 0 XLM |
+
+The totals exclude network fees. In a normal mixed run, initial funding, four classic payments, observation and settlement take seven transactions. Repair takes three more for the last stipend, observation and settlement. The contract reserves 4 XLM for service fees. It never holds provider principal.
+
+The observer checks each confirmed operation and signs all the records in ledger order. The proof compares those records with the original four stipend tickets. Compare `claimedRecords` with `matchedRecords` and `latestDeltaXlm` in the command output. The extra transfer earns 0 XLM. Portable receipts disclose the evidence count, outcome and fee amounts. Payment references, destination, amounts for individual provider transfers and the roster stay out of the export. Stellar transactions remain public.
+
+Keep the same name, directory and `--mixed` flag on retries, status checks and close. The journal rejects attempts to switch modes. A pending transfer appears under `pending` and stays out of the confirmed totals until its original hash resolves. If the work window ends early, only completed eligible stipends can earn fees. After filing ends use `bun examples/observer-run/index.ts close --mixed --run mixed-01 --confirm-testnet-writes` to return the unearned fee balance.
+
 ## Resume and verify
 
 After interruption, repeat the same command and name. A reclaimed lease can take up to 45 seconds after a crash. Pending transactions back off for up to 120 seconds. The encrypted journal saves the proof and exact payment intent before submission. A lost reply is reconciled by the original transaction hash. An unresolved transfer blocks a replacement and the refund until its outcome can be checked. Keep the journal and avoid switching directories or run names to retry.

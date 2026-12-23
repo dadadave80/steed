@@ -180,7 +180,7 @@ async function read<T>(
   return scValToNative(retval) as T;
 }
 
-export async function readJob(server: ReadRpc, d: Deployment, plan: ObserverPlan) {
+export async function readJob(server: ReadRpc, d: Deployment, plan: ObserverPlan, mixed = false) {
   const p = validatePlan(d, plan);
   await checkNetwork(server);
   const [config, job, ledger] = await Promise.all([
@@ -218,7 +218,7 @@ export async function readJob(server: ReadRpc, d: Deployment, plan: ObserverPlan
       job.revision >= 0 &&
       Number.isSafeInteger(job.count) &&
       job.count >= 0 &&
-      job.count <= 4,
+      job.count <= (mixed ? 5 : 4),
   );
   const terms = agreement.parse({
     version: 1,

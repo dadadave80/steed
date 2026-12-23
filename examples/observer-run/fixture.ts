@@ -39,6 +39,7 @@ async function fakeTestnet(dir: string) {
   controls.ledger = release.checkpoint;
   const incoming = options.server;
   const payments: Transaction[] = [];
+  const unrelated = release.accounts.reportBuyer.publicKey();
   const faults = {
     interrupt: "",
     hold: "",
@@ -56,8 +57,9 @@ async function fakeTestnet(dir: string) {
     const op = tx.operations[0];
     if (
       op?.type !== "payment" ||
-      op.destination !== release.authorities.recipients[payments.length] ||
-      op.amount !== "10.0000000" ||
+      (op.destination === unrelated
+        ? op.amount !== "0.1000000"
+        : !release.authorities.recipients.includes(op.destination) || op.amount !== "10.0000000") ||
       !op.asset.isNative()
     )
       throw Error("Unexpected payment");
@@ -158,7 +160,11 @@ async function fakeTestnet(dir: string) {
       const method =
         op?.type === "invokeHostFunction" && op.func.type === "hostFunctionTypeInvokeContract"
           ? op.func.invokeContract.functionName.toString()
-          : `pay-${payments.length + 1}`;
+          : op?.type === "payment" && op.destination === unrelated
+            ? "pay-unrelated"
+            : op?.type === "payment"
+              ? `pay-${release.authorities.recipients.indexOf(op.destination) + 1}`
+              : "unexpected";
       order.push(method);
       const response = op?.type === "payment" ? addPayment(tx) : await incoming.sendTransaction(tx);
       if (faults.interrupt === method) {
@@ -184,12 +190,15 @@ async function fakeTestnet(dir: string) {
       return incoming.getTransaction(hash);
     },
   };
-  const invoke = (command: Command) =>
+  const invoke = (
+    command: Command,
+    { run = "demo", mixed = false }: { run?: string; mixed?: boolean } = {},
+  ) =>
     withJournal(
       dir,
       release,
       command === "initial",
-      (store, directory) => runObserver({ command, run: "demo", release, server, store, directory }),
+      (store, directory) => runObserver({ command, run, mixed, release, server, store, directory }),
       options.clock,
     );
   const retry = () => {

@@ -9,7 +9,7 @@ import { createTestnetLedger, type TestnetServer } from "@steed/testnet";
 import manifest from "../../circuits/release/manifest.json";
 import { proofAdapter } from "../verify-receipt/proof";
 import { type Command, journal, type Step } from "./journal";
-import { checkedArchive, issue, type State, summarize } from "./receipt";
+import { checkedArchive, issue, records, type State, summarize } from "./receipt";
 import { writeArchive } from "./storage";
 
 export type Options = {
@@ -19,9 +19,18 @@ export type Options = {
   store: Store;
   directory: string;
   server: TestnetServer;
+  mixed?: boolean;
 };
 
-export async function runObserver({ command, run, release, server, store, directory }: Options) {
+export async function runObserver({
+  command,
+  run,
+  release,
+  server,
+  store,
+  directory,
+  mixed = false,
+}: Options) {
   const { deployment: pin, keys, authorities, accounts } = release;
   const proofs = await proofAdapter(pin);
   const checks: CheckOptions = { pin, proof: proofs.check };
@@ -60,7 +69,7 @@ export async function runObserver({ command, run, release, server, store, direct
     await ledger.verifyDeployment();
     checks.settlement = client.settlement;
   }
-  const { plan, current, execute } = await journal(store, release, run, command);
+  const { plan, current, execute, program } = await journal(store, release, run, command, mixed);
   const sdk = agreementActions(pin, plan.funding.plan);
   if (plan.id !== sdk.id || sdk.principalReserve !== 0n) throw new ServiceError("SOURCE_MISMATCH");
   const time = async () => {
@@ -76,12 +85,14 @@ export async function runObserver({ command, run, release, server, store, direct
     simulateTransaction: (...args) => server.simulateTransaction(...args),
   };
   const observer = createObserver({
+    mixed: program,
     deployment: pin,
     signer: authorities.observer,
     server: reads,
     store,
   });
   const payer = createClassicPayer({
+    mixed: program,
     deployment: pin,
     source: accounts.worker,
     store,
@@ -126,23 +137,25 @@ export async function runObserver({ command, run, release, server, store, direct
       !job.revoked &&
       Math.max(at, store.now()) < state.agreement.workEnd - 1 &&
       count < (repair ? 4 : 3)
-    )
+    ) {
+      if (program && count === 2 && !state.unrelated) return { kind: "unrelated" };
       return { kind: "pay", index: count };
+    }
     // Work has stopped. Only a timely, verified prefix may still earn a fee during filing.
     if (count <= (prior?.outcome ?? 0)) throw new ServiceError(job.revoked ? "REVOKED" : "EXPIRED");
     if (!state.observation) {
-      const snapshot = await observer.observe({ plan, references: state.references });
-      if (!verifyObservation(snapshot, pin) || snapshot.revision !== view.revision + 1)
+      const snapshot = await observer.observe({ plan, references: records(state) });
+      if (!verifyObservation(snapshot, pin, program) || snapshot.revision !== view.revision + 1)
         throw new ServiceError("UNTRUSTED_EVIDENCE");
       view.observe(snapshot.action);
       return { kind: "observe", snapshot };
     }
     const snapshot = state.observation;
     if (
-      !verifyObservation(snapshot, pin) ||
+      !verifyObservation(snapshot, pin, program) ||
       snapshot.context !== view.context ||
       snapshot.evidence.attestation !== view.evidence?.attestation ||
-      snapshot.evidence.count !== count
+      snapshot.evidence.count !== records(state).length
     )
       throw new ServiceError("UNTRUSTED_EVIDENCE");
     const claim = await view.proveClaim(proofs.policy(view.registration), snapshot.witness);
@@ -151,7 +164,8 @@ export async function runObserver({ command, run, release, server, store, direct
   }
 
   async function submit(context: ExecutionContext<State>, step: Step, sent: boolean): Promise<State> {
-    if (!sent && (step.kind === "fund" || step.kind === "pay")) await preflight();
+    if (!sent && (step.kind === "fund" || step.kind === "pay" || step.kind === "unrelated"))
+      await preflight();
     const call = (action: Action) =>
       ledger.perform({ id: plan.id, calls: [{ action }], context, history: [] });
     if (step.kind === "fund") {
@@ -162,11 +176,19 @@ export async function runObserver({ command, run, release, server, store, direct
     const state = structuredClone(context.current);
     if (!state || state.agreement.id !== plan.id || state.agreement.source !== "observer")
       throw new ServiceError("SOURCE_MISMATCH");
-    if (step.kind === "pay") {
+    if (step.kind === "unrelated") {
+      if (!program || state.unrelated || state.references.length !== 2 || state.receipts.length)
+        throw new ServiceError("NOT_AUTHORIZED");
+      state.unrelated = await payer.payUnrelated({
+        effects: context.effects,
+        plan,
+        approved: command === "initial" || sent,
+      });
+    } else if (step.kind === "pay") {
       const repair = step.index === 3;
       if (step.index !== state.references.length || (repair && state.receipts.at(-1)?.outcome !== 3))
         throw new ServiceError("STALE_REVISION");
-      if (repair) await payer.verifyPrior(plan, state.references);
+      if (repair) await payer.verifyPrior(plan, state.references, state.unrelated);
       const ref = await payer.pay({
         effects: context.effects,
         plan,
@@ -176,10 +198,13 @@ export async function runObserver({ command, run, release, server, store, direct
       state.references.push(ref);
     } else if (step.kind === "observe") {
       const { snapshot } = step;
+      const all = records(state);
       if (
-        !verifyObservation(snapshot, pin) ||
-        snapshot.records.length !== state.references.length ||
-        snapshot.records.some((record, i) => record.hash !== state.references[i]?.hash)
+        !verifyObservation(snapshot, pin, program) ||
+        snapshot.records.length !== all.length ||
+        snapshot.records.some(
+          (record, i) => record.hash !== all[i]?.hash || record.index !== all[i]?.index,
+        )
       )
         throw new ServiceError("UNTRUSTED_EVIDENCE");
       const { job } = await call(snapshot.action);
@@ -200,8 +225,8 @@ export async function runObserver({ command, run, release, server, store, direct
     return state;
   }
 
-  // Initial has at most six effects. Two extra iterations allow retiring expired preparations.
-  for (let i = 0; i < 9; i++) {
+  // Mixed initial has seven effects. Leave room for expired preparations and the terminal read.
+  for (let i = 0; i < 10; i++) {
     const entry = await current();
     const { state, pending } = entry;
     if (online && pending && pending.command !== command) {
@@ -221,7 +246,7 @@ export async function runObserver({ command, run, release, server, store, direct
       epoch: pin.epoch,
       pin: release.pin,
       source: "observer",
-      ...summarize(state),
+      ...summarize(state, mixed),
       pending: pending?.step.kind ?? null,
       checks: result?.checks ?? null,
       archive: result ? writeArchive(directory, result.archive) : null,

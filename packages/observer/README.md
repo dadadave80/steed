@@ -28,6 +28,16 @@ The caller supplies four distinct, funded G-addresses. Preserve the private plan
 
 After an accepted three-payment claim and explicit approval, use `phase: "repair"`, `previous: initial.references` and `judgeApproved: true` with the same plan, signer identities, run and durable store. Each worker invocation needs its current leased effect journal. The fourth transaction extends the authenticated set. The second claim requests only the remaining fee.
 
-Each ordinary payment contains one native operation and the funded ticket digest in its memo. Fee-bumped, multi-operation and multisignature payment envelopes are outside this example. A missing transaction stays unresolved. No replacement is signed on a timeout.
+Each stipend contains one native operation and the funded ticket digest in its memo. Fee-bumped, multi-operation and multisignature payment envelopes are outside this example. A missing transaction stays unresolved. No replacement is signed on a timeout.
 
 The observer verifies transaction signatures, operation results, parties, amount, native asset, reference and ledger time. The contract trusts the pinned observer to report the facts faithfully. The separate audit signature covers ledger positions and the expected claim revision. The observer cannot hide public transaction data or establish the independence of its operator.
+
+## Mixed provider records
+
+The [optional mixed run](../../examples/observer-run/README.md#include-an-unrelated-payment) adds a single 0.1 Testnet XLM payment outside the stipend roster. The CLI supplies the provisioned synthetic report-buyer account. The payer sends a native transfer with a separate memo after the first two stipends. It does not buy a report. Initial provider transfers total 30.1 XLM, then 40.1 XLM after repair. Network fees are extra.
+
+To use the phase helper, pass the same trusted `mixed` configuration to both the payer and the observer. Derive `mixed.reportBuyer` from `release.accounts.reportBuyer.publicKey()` in the private provisioned release. Never use a destination supplied by a request or planner. Only the public address goes to the observer. The sponsor's four fee tickets stay fixed.
+
+- Supply `mixed: { approved: true }` to `runObserverPhase` or `collectObserverPhase` for the initial phase. This explicitly approves the extra payment. Preserve `initial.unrelated` in private storage alongside `initial.references`.
+- On repair, use `previous: initial.references`, `judgeApproved: true` and `mixed: { previous: initial.unrelated! }`. The payer checks that exact prior transfer against its journal. It can only add the fourth stipend.
+- Verify either private snapshot with `verifyObservation(snapshot, deployment, mixed)`. The signed evidence covers four records initially and five after repair. The proof earns three fees first, then one more. The extra transfer adds no fee.
