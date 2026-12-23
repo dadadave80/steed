@@ -1,4 +1,5 @@
 import {
+  claimContext,
   type Deployment,
   deployment,
   type Kind,
@@ -41,9 +42,17 @@ export class ReceiptError extends Error {
     );
   }
 }
+const MAX_REVISIONS = 5;
+function invalid(): never {
+  throw new ReceiptError("INVALID_RECEIPT");
+}
+
 export function parseReceipt(value: unknown): Receipt {
   try {
-    return receipt.parse(value);
+    const r = receipt.parse(value);
+    if (r.revision > MAX_REVISIONS || (r.agreement.kind === "mission" && r.revision > 2)) invalid();
+    if (r.principal && BigInt(r.principal.paid) % TERMS.beneficiary !== 0n) invalid();
+    return r;
   } catch {
     throw new ReceiptError("INVALID_RECEIPT");
   }
@@ -70,6 +79,7 @@ function follows(r: Receipt, prior: Receipt) {
   return (
     prior.publicId === r.previous &&
     prior.publicId !== r.publicId &&
+    prior.keyHash === r.keyHash &&
     prior.revision + 1 === r.revision &&
     JSON.stringify(prior.agreement) === JSON.stringify(r.agreement) &&
     prior.settledAt <= r.settledAt &&
@@ -81,11 +91,81 @@ function follows(r: Receipt, prior: Receipt) {
         prior.confirmed.hash !== r.confirmed.hash)) &&
     BigInt(r.fees.paid) - BigInt(prior.fees.paid) === BigInt(r.delta) &&
     (!prior.principal || (!!r.principal && BigInt(prior.principal.paid) <= BigInt(r.principal.paid))) &&
+    (r.agreement.kind !== "mission" ||
+      (prior.evidence !== null &&
+        r.context === claimContext(r.agreement, prior.revision, prior.evidence))) &&
     (!r.evidence ||
       !prior.evidence ||
       (r.evidence.count > prior.evidence.count && r.evidence.observedAt >= prior.evidence.observedAt))
   );
 }
+export type ReceiptArchive = {
+  format: "steed-receipt-v1";
+  receipt: Receipt;
+  /** Direct predecessor first, then successively older receipts. */
+  history: Receipt[];
+};
+
+function validLink(chain: Receipt[], prior: Receipt) {
+  return (
+    follows(chain.at(-1)!, prior) &&
+    !chain.some(
+      (r) =>
+        r.publicId === prior.publicId || (prior.confirmed && r.confirmed?.hash === prior.confirmed.hash),
+    )
+  );
+}
+
+/** A bare receipt can stand alone. An export that advertises history must include its entire chain. */
+export function parseArchive(input: unknown): Pick<ReceiptArchive, "receipt" | "history"> {
+  if (!input || typeof input !== "object" || !("format" in input))
+    return { receipt: parseReceipt(input), history: [] };
+  if (
+    Object.keys(input).sort().join(",") !== "format,history,receipt" ||
+    input.format !== "steed-receipt-v1" ||
+    !("receipt" in input) ||
+    !("history" in input) ||
+    !Array.isArray(input.history) ||
+    input.history.length >= MAX_REVISIONS
+  )
+    invalid();
+  const current = parseReceipt(input.receipt);
+  if (input.history.length !== current.revision - 1) invalid();
+  const chain = [current];
+  for (const raw of input.history) {
+    const prior = parseReceipt(raw);
+    if (!validLink(chain, prior)) invalid();
+    chain.push(prior);
+  }
+  return { receipt: current, history: chain.slice(1) };
+}
+
+/** Stop on the first invalid link before following another public ID. */
+export async function archiveReceipt(
+  r: Receipt,
+  earlier: (id: string) => Promise<unknown>,
+): Promise<ReceiptArchive> {
+  const current = parseReceipt(r);
+  const chain = [current];
+  while (chain.at(-1)?.previous) {
+    const prior = parseReceipt(await earlier(chain.at(-1)!.previous!));
+    if (!validLink(chain, prior)) invalid();
+    chain.push(prior);
+  }
+  return { format: "steed-receipt-v1", receipt: current, history: chain.slice(1) };
+}
+
+export async function checkArchive(
+  input: unknown,
+  options: Omit<CheckOptions, "earlier">,
+): Promise<CheckedReceipt> {
+  const { receipt: current, history } = parseArchive(input);
+  return checkReceipt(current, {
+    ...options,
+    earlier: async (id) => history.find((r) => r.publicId === id),
+  });
+}
+
 /** Independently track proof validity, financial continuity and live ledger availability. */
 export async function checkReceipt(input: unknown, options: CheckOptions): Promise<CheckedReceipt> {
   const current = parseReceipt(input);
@@ -110,7 +190,7 @@ export async function checkReceipt(input: unknown, options: CheckOptions): Promi
       break;
     }
     const prior = parseReceipt(raw);
-    if (!follows(chain.at(-1)!, prior)) {
+    if (!validLink(chain, prior)) {
       result.economics = "invalid";
       break;
     }
@@ -141,16 +221,29 @@ export async function checkReceipt(input: unknown, options: CheckOptions): Promi
       }
   } else if (current.previous) result.proof = "unavailable";
   if (current.agreement.network === "testnet" && options.settlement) {
-    try {
-      const { result: ledger, latest } = await options.settlement(current, pin);
-      result.ledger = ledger;
-      if (ledger === "confirmed" && latest !== undefined) {
-        if (latest < current.revision) result.ledger = "mismatch";
-        else result.freshness = latest > current.revision ? "historical" : "latest";
+    // A valid close or repair must not mask a substituted earlier transaction in a bundle.
+    let latest = 0;
+    result.ledger = "confirmed";
+    for (const r of chain) {
+      try {
+        const status = await options.settlement(r, pin);
+        if (
+          status.result === "mismatch" ||
+          (status.result === "confirmed" &&
+            status.latest !== undefined &&
+            (!Number.isSafeInteger(status.latest) || status.latest < current.revision))
+        ) {
+          result.ledger = "mismatch";
+          break;
+        }
+        if (status.result !== "confirmed") result.ledger = "unavailable";
+        else latest = Math.max(latest, status.latest ?? 0);
+      } catch {
+        result.ledger = "unavailable";
       }
-    } catch {
-      result.ledger = "unavailable";
     }
+    if (result.ledger === "confirmed" && latest)
+      result.freshness = latest > current.revision ? "historical" : "latest";
   }
   return result;
 }

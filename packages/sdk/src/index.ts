@@ -6,7 +6,7 @@ import {
   publicId,
   type Receipt,
 } from "@steed/schema";
-import { type CheckOptions, checkReceipt, parseReceipt, ReceiptError } from "./check";
+import { archiveReceipt, type CheckOptions, checkReceipt, parseReceipt, ReceiptError } from "./check";
 
 export {
   type Action,
@@ -45,27 +45,50 @@ export function reader(origin: string, send: Request = fetch) {
   )
     throw new TypeError("Provide an HTTPS origin or a loopback development server");
   const read = async (path: string) => {
-    const response = await send(base.origin + "/api/v1/public/" + path, {
-      credentials: "omit",
-      redirect: "error",
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(12_000),
-    });
-    if (!response.ok) throw new ReceiptError("NETWORK_UNAVAILABLE");
-    return response.json();
+    try {
+      const response = await send(`${base.origin}/api/v1/public/${path}`, {
+        credentials: "omit",
+        redirect: "error",
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!response.ok || response.redirected || !response.body)
+        throw new ReceiptError("NETWORK_UNAVAILABLE");
+      const stream = response.body.getReader();
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      let body = "";
+      let size = 0;
+      for (;;) {
+        const chunk = await stream.read();
+        if (chunk.done) break;
+        size += chunk.value.length;
+        if (size > 64 * 1024) {
+          await stream.cancel();
+          throw new ReceiptError("INVALID_RECEIPT");
+        }
+        body += decoder.decode(chunk.value, { stream: true });
+      }
+      return JSON.parse(body + decoder.decode()) as unknown;
+    } catch (e) {
+      if (e instanceof ReceiptError) throw e;
+      throw new ReceiptError(e instanceof SyntaxError ? "INVALID_RECEIPT" : "NETWORK_UNAVAILABLE");
+    }
   };
   const get = async (id: string) => {
-    const r = parseReceipt(await read("receipts/" + publicId.parse(id) + "/bundle"));
+    const r = parseReceipt(await read(`receipts/${publicId.parse(id)}/bundle`));
     if (r.publicId !== id) throw new ReceiptError("INVALID_RECEIPT");
     return r;
   };
   return {
     receipt: get,
+    archive: async (id: string) => archiveReceipt(await get(id), get),
     deployment: async (epoch = "current") => {
       if (!/^[a-zA-Z0-9:_.-]{1,96}$/.test(epoch) || epoch === "." || epoch === "..")
         throw new TypeError("Invalid epoch");
-      const d = deployment.parse(await read("deployments/" + encodeURIComponent(epoch)));
+      const parsed = deployment.safeParse(await read(`deployments/${encodeURIComponent(epoch)}`));
+      if (!parsed.success) throw new ReceiptError("DEPLOYMENT_MISMATCH");
+      const d = parsed.data;
       if (epoch !== "current" && epoch !== d.epoch) throw new ReceiptError("DEPLOYMENT_MISMATCH");
       return d;
     },
