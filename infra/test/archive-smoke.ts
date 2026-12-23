@@ -26,12 +26,18 @@ async function verify(script: string, bundle: ProofBundle, vk: unknown) {
 export async function archiveSmoke(
   app: string,
   web: string,
-  request: (path: string) => Promise<Response>,
+  request: (path: string, method?: string) => Promise<Response>,
   examples: Map<string, string>,
   manifest: SiteManifest,
 ) {
   const routes = await Bun.file(join(app, ".next/routes-manifest.json")).json();
   assert(Object.values(routes.rewrites).flat().length === 0, "The preview must have no Next rewrites");
+  for (const endpoint of ["/jobs", "/api/v1/guest-sessions", "/api/v1/runs"]) {
+    const response = await request(endpoint, "POST");
+    assert.equal(response.status, 404, endpoint);
+    assert(!response.headers.has("set-cookie"), endpoint);
+    await response.body?.cancel();
+  }
   for (const [path, id] of examples) {
     const response = await request(`/r/${id}`);
     const target = response.headers.get("location");

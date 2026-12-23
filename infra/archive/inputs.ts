@@ -124,10 +124,7 @@ export function preparePacket(root: string) {
   }
   // The packet is freshly produced. A later Docker build still gets an explicit context.
   const entries = previewFiles.map((path) => relocate.get(path) ?? path).sort();
-  const patterns = entries
-    .filter((name) => name !== "vercel.json")
-    .map((name) => `!${name.replaceAll("[", "[[]")}`);
-  writeFileSync(join(root, ".dockerignore"), ["**", ...patterns, ""].join("\n"));
+  writeFileSync(join(root, ".dockerignore"), dockerContext(entries));
   writeFileSync(
     join(root, ".vercelignore"),
     [
@@ -144,6 +141,24 @@ export function preparePacket(root: string) {
     ].join("\n"),
   );
   return [...entries, ".dockerignore", ".vercelignore"].sort();
+}
+
+// Traverse each parent explicitly so Docker can walk literal Next.js [name]
+// directories even when a broad exclusion appears first. Then deny all children
+// until their reviewed file or directory rule applies.
+export function dockerContext(entries: string[]) {
+  const patterns = new Set(["**"]);
+  for (const file of entries) {
+    if (file === "vercel.json") continue;
+    const parts = file.replaceAll("[", "[[]").split("/");
+    for (let n = 1; n < parts.length; n++) {
+      const folder = parts.slice(0, n).join("/");
+      patterns.add(`!${folder}`);
+      patterns.add(`${folder}/*`);
+    }
+    patterns.add(`!${parts.join("/")}`);
+  }
+  return [...patterns, ""].join("\n");
 }
 
 // Bun can promote a nested version to the root when pruning workspaces.
