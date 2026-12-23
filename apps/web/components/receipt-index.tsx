@@ -82,12 +82,7 @@ function Register({
     if (!canCompare) return null;
     if (ready)
       return visible.length > 2 ? "Two selected. Uncheck one to replace it." : "Both receipts selected.";
-    if (!selected.length)
-      return filter === "payments"
-        ? "Choose two receipts."
-        : "Choose two receipts. Use one revision per flight.";
-    if (selected[0]!.kind === "payments") return "Choose one more receipt.";
-    return filter === "mission" ? "Choose a different flight." : "Choose another flight or a payment.";
+    return selected.length ? "Choose one more receipt." : "Choose two receipts.";
   }
   const compare = (
     <>
@@ -114,10 +109,15 @@ function Register({
             )}
           </p>
         </div>
-        <Link className="btn ghost" href="/verify">
-          <FileCheck2 />
-          Verify a receipt
-        </Link>
+        <div className="receipt-options">
+          <Link className="btn ghost" href="/verify">
+            <FileCheck2 />
+            Verify a receipt
+          </Link>
+          <Link href="/receipts/compare" className="inline-link" prefetch={false}>
+            Compare by link <ArrowUpRight size={16} />
+          </Link>
+        </div>
       </div>
       {loading ? (
         <p role="status" className="row">
@@ -315,11 +315,17 @@ function PairIssue({ examples }: { examples: boolean }) {
       <div className="empty-page">
         <h1>Choose two receipts</h1>
         <p role="alert">
-          Choose two saved examples or two public receipts. Each flight needs its own agreement.
+          We couldn’t match these receipts. Use two different links from this site, both saved examples
+          or both public receipts.
         </p>
-        <Link className="btn ink" href={examples ? "/examples" : "/receipts"} prefetch={false}>
-          Choose receipts
-        </Link>
+        <div className="row">
+          <Link className="btn ink" href="/receipts/compare" prefetch={false}>
+            Compare by link
+          </Link>
+          <Link className="btn ghost" href={examples ? "/examples" : "/receipts"} prefetch={false}>
+            Choose receipts
+          </Link>
+        </div>
       </div>
     </div>
   );
@@ -362,6 +368,11 @@ function summary({ mode, a, b, linked, sameCore }: Pair) {
       "The network, deployment or settlement contract differs between these receipts.",
     ];
   if (mode === "mission") {
+    if (linked)
+      return [
+        "The route bonus returned",
+        `The operator kept the ${xlm(b.r.fees.paid)} XLM delivery fee. The sponsor recovered ${xlm(b.r.fees.refunded)} XLM when the filing window closed.`,
+      ];
     if (a.claim && b.claim && a.claim.outcome !== b.claim.outcome)
       return [
         "Two deliveries, one bonus",
@@ -373,6 +384,11 @@ function summary({ mode, a, b, linked, sameCore }: Pair) {
     ];
   }
   if (mode === "payments") {
+    if (linked && b.r.action === "close")
+      return [
+        "Unclaimed fees returned",
+        `The sponsor recovered ${xlm(b.r.fees.refunded)} XLM in fees. The provider kept ${xlm(b.r.fees.paid)} XLM. Completed transfers stayed paid.`,
+      ];
     if (linked && a.r.outcome === 3 && b.r.outcome === 4 && b.r.previous === a.r.publicId)
       return [
         "One more match",
@@ -390,7 +406,7 @@ function summary({ mode, a, b, linked, sameCore }: Pair) {
   }
   return [
     "One settlement contract",
-    "A delivery and a disbursement use the same fee rules for release, correction and expiry.",
+    "Different evidence sets the fee for each job. The same Stellar contract pays the earned amount and returns the rest at expiry.",
   ];
 }
 
@@ -498,10 +514,15 @@ function ComparisonTable({ pair, saved = false }: { pair: Pair; saved?: boolean 
           <h1>{title}</h1>
           <p>{detail}</p>
         </div>
-        <button type="button" className="btn ghost" onClick={() => window.print()}>
-          <Printer />
-          Print
-        </button>
+        <div className="receipt-options">
+          <button type="button" className="btn ghost" onClick={() => window.print()}>
+            <Printer />
+            Print
+          </button>
+          <Link className="inline-link" href="/receipts/compare" prefetch={false}>
+            New comparison <ArrowUpRight size={16} />
+          </Link>
+        </div>
       </div>
       <p className="comparison-note fine">
         {sameCore && mode !== "mixed" && <strong>Same settlement contract. </strong>}

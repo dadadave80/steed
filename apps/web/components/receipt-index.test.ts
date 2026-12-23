@@ -27,7 +27,7 @@ test("saved examples work without a workspace and preselect mixed, separate flig
   expect(controls.filter((c) => c.includes("disabled="))).toHaveLength(3);
   expect(controls.every((c) => c.includes("aria-label=") && c.includes("aria-describedby="))).toBeTrue();
   expect(initialPair([close, clean, off].map(entry))).toEqual([clean.publicId, off.publicId]);
-  expect(initialPair([close, off].map(entry))).toEqual([]);
+  expect(initialPair([close, off].map(entry))).toEqual([off.publicId, close.publicId]);
   expect(initialPair([four, three].map(entry))).toEqual([three.publicId, four.publicId]);
   const mixed = page(four, close);
   expect(mixed).toContain("One settlement contract");
@@ -41,7 +41,7 @@ test("unchecking either selection keeps its partner, allows a replacement and re
   const one = receiptSelection(rows, pair.option(entry(four)).next);
   expect(one.ready).toBeFalse();
   expect(one.ids).toEqual([close.publicId]);
-  expect(one.option(entry(off)).blocked).toBeTrue();
+  expect(one.option(entry(off)).blocked).toBeFalse();
   const flights = receiptSelection(rows, one.option(entry(clean)).next);
   expect(flights.ids).toEqual([close.publicId, clean.publicId]);
   const latest = receiptSelection(rows, pair.option(entry(close)).next);
@@ -68,7 +68,21 @@ test("flight comparison separates the two claims, their bonus amounts and a late
   expect(returned).not.toContain("25 XLM held");
   expect(returned).toContain("/tx/" + off.confirmed!.hash);
   expect(returned).toContain("/tx/" + close.confirmed!.hash);
-  expect(page(off, close)).toContain("Choose two receipts");
+});
+test("a refund is the second revision of one flight, separate from an independent second flight", () => {
+  for (const html of [page(off, close), page(close, off)]) {
+    expect(html).toContain("The route bonus returned");
+    expect(html).toContain("operator kept the 75 XLM delivery fee");
+    expect(html).toContain("sponsor recovered 25 XLM");
+    expect(html).toContain("25 XLM returned");
+    expect(html).toContain("25 XLM held");
+    expect(html.indexOf("/r/" + off.publicId)).toBeLessThan(html.indexOf("/r/" + close.publicId));
+    expect(html).not.toContain("Two flights");
+  }
+  const ids = [off.publicId, close.publicId];
+  const broken = savedPair(off, close).saved!;
+  broken[1]!.history = [];
+  expect(comparison(ids, broken)).toBeNull();
 });
 
 test("the repair is chronological in either URL order and labels cumulative and new fees", () => {

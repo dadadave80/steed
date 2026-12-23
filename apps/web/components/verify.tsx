@@ -212,6 +212,9 @@ export function VerifyReceipt(pins: Pins) {
               <ArrowRight />
             </button>
           </form>
+          <Link className="inline-link" prefetch={false} href="/receipts/compare">
+            Compare two receipts <ArrowUpRight size={17} />
+          </Link>
           {pin && (
             <>
               <div className="alternative">

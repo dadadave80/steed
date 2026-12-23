@@ -25,7 +25,7 @@ export type ReceiptChoice = {
 export function compatible(a: ReceiptChoice, b: ReceiptChoice) {
   return (
     a.r.publicId !== b.r.publicId &&
-    (a.agreementId !== b.agreementId || (a.kind === "payments" && b.kind === "payments"))
+    (a.agreementId !== b.agreementId || (a.kind === b.kind && a.r.revision !== b.r.revision))
   );
 }
 
@@ -40,6 +40,7 @@ export function initialPair(rows: ReceiptChoice[]) {
     const other =
       claims.find((x) => compatible(first, x) && first.r.outcome !== x.r.outcome) ??
       claims.find((x) => compatible(first, x)) ??
+      rows.find((x) => x.agreementId !== first.agreementId && compatible(first, x)) ??
       rows.find((x) => compatible(first, x));
     return other ? [first.r.publicId, other.r.publicId] : [];
   }
@@ -151,7 +152,7 @@ export function comparison(ids: string[], data: Revision[]) {
     let b = column(data[1]!);
     if (a.r.publicId !== ids[0] || b.r.publicId !== ids[1] || !compatible(a, b)) return null;
     const mode = a.kind === b.kind ? a.kind : "mixed";
-    const linked = mode === "payments" && a.agreementId === b.agreementId;
+    const linked = a.agreementId === b.agreementId;
     if ((mode === "mixed" && b.kind === "mission") || (linked && a.r.revision > b.r.revision)) {
       [a, b] = [b, a];
     }
@@ -171,12 +172,15 @@ export function comparison(ids: string[], data: Revision[]) {
 
 export function receiptId(value: string, origin: string): string | null {
   const input = value.trim();
-  if (publicId.safeParse(input).success) return input;
+  // Never put a pasted Stellar secret in a public lookup URL.
+  const acceptable = (value: string) =>
+    publicId.safeParse(value).success && !/^S[A-Z2-7]{55}$/i.test(value);
+  if (acceptable(input)) return input;
   try {
     const url = new URL(input, origin);
     if (url.origin !== origin || url.username || url.password || url.search || url.hash) return null;
     const match = url.pathname.match(/^\/r\/([^/]+)\/?$/);
-    return match && publicId.safeParse(match[1]).success ? match[1]! : null;
+    return match && acceptable(match[1]!) ? match[1]! : null;
   } catch {
     return null;
   }

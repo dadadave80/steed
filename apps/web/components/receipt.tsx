@@ -539,6 +539,15 @@ export function Statement({
               </strong>
             </div>
           ))}
+          {completeness && (!imported || samplePath) && r.previous && (
+            <Link
+              className="inline-link revision-compare"
+              prefetch={false}
+              href={`/receipts/compare?ids=${r.previous},${r.publicId}`}
+            >
+              Compare with the previous revision <ArrowUpRight size={16} />
+            </Link>
+          )}
           {!completeness && !imported && r.previous && (
             <Link className="inline-link" href={"/r/" + r.previous}>
               Previous revision
@@ -547,6 +556,11 @@ export function Statement({
         </section>
       )}
       <div className="paper-foot">
+        {(!imported || samplePath) && (
+          <Link className="inline-link" href={`/receipts/compare?first=${r.publicId}`} prefetch={false}>
+            Compare with another receipt <ArrowUpRight size={16} />
+          </Link>
+        )}
         <Link href="/docs#verification" className="inline-link">
           How to verify with the SDK
           <ArrowUpRight size={16} />

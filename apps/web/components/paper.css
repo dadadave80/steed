@@ -381,7 +381,13 @@ body:has(.paper) .net {
   gap: 12px 19px;
   flex-wrap: wrap;
 }
+.revision-compare {
+  margin: 8px 0 0;
+  font-size: 1rem;
+}
 .paper-foot {
+  flex-wrap: wrap;
+  gap: 18px;
   border-top: 1px solid #74796f;
   padding-top: 20px;
   font-size: 0.94em;
@@ -557,6 +563,7 @@ body:has(.paper) .net {
   .skip,
   button:not(.copy-btn),
   .paper-tools,
+  .revision-compare,
   .paper-foot,
   .output-tools,
   .paper .copy-btn svg,
