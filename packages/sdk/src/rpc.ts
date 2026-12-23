@@ -154,10 +154,13 @@ export function testnetRpc(source: string | LedgerReader, deploymentPin: Deploym
     planFor(pin, id, j);
     return j;
   };
-  const readJob = async (id: string): Promise<ChainJob> => {
+  const readJob = async (id: string, minimumLedger = 0): Promise<ChainJob> => {
     validId(id);
+    requireMatch(Number.isSafeInteger(minimumLedger) && minimumLedger >= 0, "INVALID_INPUT");
     await network();
-    return loadJob(id, await snapshot(jobKey(id)));
+    const state = await snapshot(jobKey(id));
+    requireMatch(state.latestLedger >= minimumLedger, "HISTORY_UNAVAILABLE");
+    return loadJob(id, state);
   };
   const readReceipt = async (id: string, revision: number): Promise<ChainRow> => {
     validId(id);

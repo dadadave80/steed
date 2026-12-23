@@ -1,4 +1,4 @@
-import { type ChainJob, type ChainRow, toInvocation } from "@steed/chain";
+import { asHex, type ChainJob, type ChainRow, toInvocation } from "@steed/chain";
 import { ServiceError } from "@steed/db";
 import type { Call, Ledger, LedgerResult, Request } from "@steed/engine";
 import { createTestnetRelay, type RelayRpc } from "@steed/relay";
@@ -169,6 +169,8 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
     const transport: RelayRpc = {
       getNetwork: () => server.getNetwork(),
       getAccount: (source) => server.getAccount(source),
+      getLatestLedger: () => server.getLatestLedger(),
+      getLedgerEntries: (...keys) => server.getLedgerEntries(...keys),
       async prepareTransaction(tx) {
         await guard();
         // Supply a complete, locally scoped authorization tree. Never sign additional RPC requests.
@@ -193,7 +195,7 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
       },
       sendTransaction: (tx) => server.sendTransaction(tx),
       getTransaction: (hash) =>
-        server.pollTransaction
+        server.pollTransaction && !(action.method === "claim" && context.now > request.expiresAt)
           ? server.pollTransaction(hash, { attempts: 6, sleepStrategy: () => 1000 })
           : server.getTransaction(hash),
     };
@@ -203,6 +205,23 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
       allowed: { [gateway && action.method === "fund" ? gateway.address : pin.core]: [action.method] },
       maxFeeStroops,
       now: clock,
+      async uncreditedClaim(minimumLedger, oldestClose) {
+        if (
+          action.method !== "claim" ||
+          !job ||
+          BigInt(oldestClose) > job.opened ||
+          BigInt(context.now) < job.claim_end ||
+          BigInt(request.expiresAt) + 1n !== job.claim_end
+        )
+          return false;
+        const head = await client.readJob(id, minimumLedger);
+        if (head.claim_end !== job.claim_end || asHex(head.terms) !== asHex(job.terms)) return false;
+        if (!head.closed) return head.revision === action.prior;
+        // A separate caller may already have returned the reserve after expiry.
+        if (head.revision !== action.prior + 1 || head.returned <= 0n) return false;
+        const refund = await client.findClose(id, head.revision);
+        return refund.row.closed && refund.row.delta === 0n;
+      },
       async authorize(_request, prepared) {
         await guard();
         return (

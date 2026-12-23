@@ -10,8 +10,9 @@ import {
 import { checkScope, runAgent } from "@steed/payment-agent";
 import { prove } from "@steed/prover/engine";
 import { proofBundle, type Receipt, TERMS, TESTNET, XLM } from "@steed/schema";
-import { authorizeEntry, Keypair } from "@stellar/stellar-sdk";
+import { authorizeEntry, Keypair, Transaction, xdr } from "@stellar/stellar-sdk";
 import { unsignedApproval } from "../../accounts/src/protocol";
+import { balance } from "../../sdk/test/fixture";
 import { externalRefund, type Fixture, scenario } from "../../testnet/test/fixture";
 import {
   checkClaimReplay,
@@ -538,6 +539,96 @@ recovery(
     expect(f.signed).toHaveLength(3);
   },
 );
+
+for (const thirdParty of [false, true])
+  recovery(
+    "T20 · an unlanded expired claim can release only the fixed refund, external=" + thirdParty,
+    async (h, f) => {
+      await h.execute(start);
+      await h.execute(finish);
+      const { agreement: a } = await h.current();
+      const { server, relayer } = f.options;
+      const send = server.sendTransaction;
+      let sends = 0;
+      let signedSequence = 0n;
+      server.sendTransaction = async (tx) => {
+        if (!(tx instanceof Transaction)) throw Error();
+        sends++;
+        signedSequence = BigInt(tx.sequence);
+        throw Error("No response before inclusion");
+      };
+      const pending = await h.claim();
+      expect(pending.status).toBe("pending");
+      expect(sends).toBe(1);
+      const prepared = f.controls.simulated;
+      const entries = server.getLedgerEntries;
+      let offset = 0n;
+      let lag = 0;
+      let wrongSource = false;
+      let staleJob = false;
+      server.getLedgerEntries = async (...keys) => {
+        if (keys.length !== 1 || keys[0]?.type !== "account") {
+          return entries(...keys);
+        }
+        const account = balance(
+          wrongSource ? f.options.worker.publicKey() : relayer.publicKey(),
+          100n * XLM,
+        );
+        if (account.type !== "account") throw Error();
+        const val = xdr.LedgerEntryData.account(
+          new xdr.AccountEntry({ ...account.account, seqNum: signedSequence - 1n + offset }),
+        );
+        return {
+          entries: [{ key: keys[0], val, lastModifiedLedgerSeq: f.controls.ledger - 1 }],
+          latestLedger: f.controls.ledger - lag + (staleJob ? 1 : 0),
+        };
+      };
+      const stillPending = async (at: number) => {
+        h.at(at);
+        expect((await h.resume(pending)).status).toBe("pending");
+        expect((await h.current()).receipts).toHaveLength(0);
+      };
+      // A lookup miss and wall time are insufficient, including after signed expiry.
+      await stillPending(a.claimEnd - 1);
+      offset = 1n;
+      await stillPending(a.claimEnd + 40);
+      offset = -1n;
+      await stillPending(a.claimEnd + 90);
+      offset = 0n;
+      wrongSource = true;
+      await stillPending(a.claimEnd + 170);
+      wrongSource = false;
+      lag = 1;
+      await stillPending(a.claimEnd + 260);
+      lag = 0;
+      staleJob = true;
+      await stillPending(a.claimEnd + 350);
+      staleJob = false;
+      f.controls.lag = 2;
+      await stillPending(a.claimEnd + 480);
+      f.controls.lag = 0;
+      server.sendTransaction = send;
+      h.at(a.claimEnd + 610);
+      const other = thirdParty ? await externalRefund(f, a.id) : undefined;
+      const failed = await h.resume(pending);
+      expect(failed.status).toBe("failed");
+      expect(failed.error?.code).toBe("PROCESSING_FAILED");
+      expect(sends).toBe(1);
+      expect(f.controls.simulated).toBe(prepared);
+      expect((await h.process()).status).toBe("succeeded");
+      const done = await h.current();
+      expect(done.revision).toBe(1);
+      expect(done.stage).toBe("returned");
+      expect(done.fees.paid).toBe("0");
+      expect(done.fees.refunded).toBe(String(4n * XLM));
+      expect(done.principal?.paid).toBe(String(30n * XLM));
+      expect(done.principal?.refunded).toBe(String(10n * XLM));
+      expect(done.receipts[0]?.action).toBe("close");
+      if (other) expect(done.receipts[0]?.confirmed?.hash).toBe(other.hash);
+      expect(f.signed).toHaveLength(5);
+      expect(await h.database.take()).toBeNull();
+    },
+  );
 
 recovery("T20 · resume a confirmed claim under its original proof after filing closes", async (h, f) => {
   await h.execute(start);
