@@ -185,12 +185,13 @@ export function useRun(id?: string) {
   const query = useQueryClient();
   const view = useQuery({
     queryKey: ["private", session?.workspaceId, "run", id],
-    queryFn: () => api.run(id!),
+    queryFn: ({ signal }) => api.run(id!, signal),
     enabled: !!id && !!session,
     refetchInterval: (q) => {
       const r = q.state.data;
       if (!r || r.terminal) return false;
       const s = r.state;
+      if (r.progress) return 950;
       if (!s) return 1200;
       if (s.stage === "executing") return s.mission && clock() < s.mission.endsAt - 1 ? 2400 : 850;
       return s.agreement.claimEnd < clock() + 2 ? 1700 : 10000;
@@ -297,7 +298,11 @@ export function useActions(run?: DeskRun) {
     if (op.status !== "succeeded")
       throw new UserNotice(op.error?.message ?? "This action could not be completed.");
     const updated = await w.api.run(op.runId);
-    query.setQueryData(["private", workspace, "run", op.runId], updated);
+    const key = ["private", workspace, "run", op.runId];
+    await query.cancelQueries({ queryKey: key, exact: true });
+    query.setQueryData<DeskRun>(key, (previous) =>
+      previous && previous.revision > updated.revision ? previous : updated,
+    );
     return updated;
   }
   function start(input: StartInput) {
@@ -367,7 +372,14 @@ export function useActions(run?: DeskRun) {
           id: run.state.agreement.id,
         });
         await resolve(await w.api.revoke(run.runId, signed));
-      } else await resolve(await w.api.command(run.runId, kind));
+      } else {
+        const command = await w.api.command(run.runId, kind);
+        if (kind === "repair" || kind === "finish")
+          void query.invalidateQueries({
+            queryKey: ["private", w.session?.workspaceId, "run", run.runId],
+          });
+        await resolve(command);
+      }
     });
   }
   function claim() {

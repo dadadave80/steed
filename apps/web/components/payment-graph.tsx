@@ -1,28 +1,47 @@
 "use client";
+import type { PaymentProgress } from "@steed/api/client";
 import type { PaymentView } from "@steed/engine/desk";
 import { shorten } from "@steed/schema";
 import { Check, CornerRightUp, FileWarning, Rows3, Workflow } from "lucide-react";
 import { useState } from "react";
+import { activityLabel, visibleTransfers } from "../lib/progress";
 import { CopyValue, Transaction } from "./parts";
 
 const names = ["01", "02", "03", "04"];
 const lines = ["M0 50H500", "M0 150H500", "M0 250H500", "M0 350H500"];
 const exception = "M0 350 C280 350 306 250 500 250";
-export function PaymentGraph({ payment, preview }: { payment: PaymentView | null; preview: boolean }) {
+export function PaymentGraph({
+  payment,
+  preview,
+  progress,
+}: {
+  payment: PaymentView | null;
+  preview: boolean;
+  progress?: PaymentProgress;
+}) {
   const [view, setView] = useState<"graph" | "list">("graph");
   const [row, setRow] = useState(3);
-  const n = preview ? 3 : (payment?.transfers.length ?? 0);
-  const billed = preview ? [0, 1, 2, 2] : (payment?.assessment?.billed ?? []);
+  const confirmed = visibleTransfers(payment, progress);
+  const n = preview ? 3 : confirmed.size;
+  const updating = progress?.action === "repair" && confirmed.has(3);
+  const billed = preview ? [0, 1, 2, 2] : updating ? [] : (payment?.assessment?.billed ?? []);
   const duplicate = billed[3] === 2;
   const selected = billed[row];
-  const transfer = selected === undefined ? null : payment?.transfers[selected];
+  const transfer =
+    selected === undefined ? null : payment?.transfers.find((item) => item.index === selected);
   const repeated = (i: number) => duplicate && i === 3;
   const source = preview ? "Example payments" : "Recorded payments";
   return (
     <section className="payment-graph" aria-label="Compare invoice lines and confirmed payments">
       <div className="graph-toggle">
         <span>
-          {preview ? "Example invoice" : billed.length ? "Invoice received" : "Awaiting invoice"}
+          {preview
+            ? "Example invoice"
+            : updating
+              ? "Updating invoice"
+              : billed.length
+                ? "Invoice received"
+                : "Awaiting invoice"}
         </span>
         <fieldset className="switch" aria-label="View invoice as">
           <button type="button" aria-pressed={view === "graph"} onClick={() => setView("graph")}>
@@ -89,11 +108,14 @@ export function PaymentGraph({ payment, preview }: { payment: PaymentView | null
             </div>
             <div className="transfer-col">
               {names.map((name, i) =>
-                i < n ? (
+                (preview ? i < n : confirmed.has(i)) ? (
                   <button
                     type="button"
                     key={name}
-                    aria-label={"Inspect transfer " + name}
+                    disabled={!billed.length}
+                    aria-label={
+                      (billed.length ? "Inspect transfer " : "Confirmed transfer ") + name + ", 10 XLM"
+                    }
                     className={selected === i ? "linked" : ""}
                     onClick={() => setRow(i)}
                   >
@@ -106,7 +128,7 @@ export function PaymentGraph({ payment, preview }: { payment: PaymentView | null
                 ) : (
                   <div className="absent" key={name}>
                     <i />
-                    <span>{n === 3 ? "Unpaid" : "Pending"}</span>
+                    <span>{billed.length && n === 3 && !progress ? "Unpaid" : "Pending"}</span>
                   </div>
                 ),
               )}
@@ -116,7 +138,7 @@ export function PaymentGraph({ payment, preview }: { payment: PaymentView | null
       ) : (
         <div className="rows-mode">
           <div>
-            <strong>Billed</strong>
+            <strong>{billed.length ? "Billed" : "Recipient"}</strong>
             <strong>Payment</strong>
             <strong>Fee</strong>
           </div>
@@ -131,7 +153,7 @@ export function PaymentGraph({ payment, preview }: { payment: PaymentView | null
             >
               <span>{name}</span>
               <span>
-                {billed.length ? names[billed[i]!] : "Pending"}
+                {billed.length ? names[billed[i]!] : confirmed.has(i) ? "10 XLM paid" : "Pending"}
                 {repeated(i) ? " · duplicate" : ""}
               </span>
               <span>{billed.length ? (repeated(i) ? "0 XLM" : "1 XLM") : "—"}</span>
@@ -143,10 +165,27 @@ export function PaymentGraph({ payment, preview }: { payment: PaymentView | null
         <div className={"inspect-copy" + (duplicate && selected === 2 ? " exception" : "")}>
           {duplicate && selected === 2 ? <FileWarning /> : <Workflow />}
           <div>
-            {n === 0 ? (
+            {progress ? (
+              <>
+                <h3>{activityLabel(progress, n)}</h3>
+                <p>
+                  {n} of 4 transfers confirmed on Testnet.{" "}
+                  {progress.action === "repair"
+                    ? "The agent reuses the original report purchase."
+                    : progress.report === "confirmed"
+                      ? "Report paid. Checking for duplicate entries."
+                      : "Fees depend on distinct matches."}
+                </p>
+              </>
+            ) : n === 0 ? (
               <>
                 <h3>Checking the mandate</h3>
                 <p>Each confirmed stipend can earn one fee.</p>
+              </>
+            ) : !billed.length ? (
+              <>
+                <h3>{n} of 4 transfers recorded</h3>
+                <p>No invoice match has been established.</p>
               </>
             ) : duplicate && selected === 2 ? (
               <>

@@ -1,0 +1,56 @@
+import { expect, test } from "bun:test";
+import type { PaymentProgress } from "@steed/api/client";
+import type { PaymentView } from "@steed/engine/desk";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { activityLabel, toolStatus, visibleTransfers } from "../lib/progress";
+import { PaymentGraph } from "./payment-graph";
+
+const snapshot: PaymentProgress = {
+  status: "running",
+  report: "awaiting",
+  action: "finish",
+  transfers: [0, 2],
+};
+const render = (progress: PaymentProgress, payment: PaymentView | null = null) =>
+  renderToStaticMarkup(createElement(PaymentGraph, { progress, payment, preview: false }));
+test("Testnet progress reveals confirmed tickets only, regardless of gaps", () => {
+  const html = render(snapshot);
+  expect(html).toContain("Confirmed transfer 01");
+  expect(html).not.toContain("Confirmed transfer 02");
+  expect(html).toContain("Confirmed transfer 03");
+  expect(html).not.toContain("Confirmed transfer 04");
+  expect(html).toContain("2 of 4 transfers confirmed on Testnet");
+  expect(html).not.toContain("matches payment");
+  expect(html).not.toContain("Unpaid");
+  expect(html).not.toContain("Duplicate");
+});
+test("repair never presents the old duplicate as a current match after payment 04", () => {
+  const transfers = [0, 1, 2].map((index) => ({
+    index,
+    ticket: "t" + index,
+    recipient: "r" + index,
+    confirmed: null,
+  }));
+  const payment = { transfers, assessment: { billed: [0, 1, 2, 2] } } as PaymentView;
+  const repair: PaymentProgress = {
+    ...snapshot,
+    action: "repair",
+    report: "confirmed",
+    transfers: [2, 3, 3],
+  };
+  expect(visibleTransfers(payment, repair).size).toBe(4);
+  const html = render(repair, payment);
+  expect(html).not.toContain("Duplicate");
+  expect(html).not.toContain("still owed");
+  expect(html).toContain("4 of 4 transfers confirmed");
+  expect(html).toContain("reuses the original report purchase");
+  expect(html).toContain("Updating the invoice");
+});
+test("report status never translates confirmation uncertainty to payment", () => {
+  expect(toolStatus({ report: null, reportStatus: "unresolved" }, snapshot)).toBe("Unresolved");
+  expect(toolStatus({ report: null }, { ...snapshot, report: "confirming" })).toBe("Confirming");
+  expect(toolStatus({ report: null }, { ...snapshot, report: "confirmed" })).toBe("Confirmed");
+  expect(activityLabel({ ...snapshot, status: "pending" }, 1)).toBe("Checking the last transaction");
+  expect(activityLabel({ ...snapshot, report: "confirming" }, 3)).toBe("Confirming the report charge");
+});

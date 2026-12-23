@@ -624,3 +624,15 @@
     padding-inline: 5px;
   }
 }
+
+.transfer-col button:disabled,
+.rows-mode button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.transfer-col button:disabled:hover {
+  color: var(--text);
+}
+.transfer-col button:disabled i {
+  box-shadow: 0 0 12px #cbff3233;
+}
