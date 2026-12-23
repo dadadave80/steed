@@ -121,6 +121,7 @@ export async function setup() {
     credit: false,
     approval: false,
     event: false,
+    wrongAdmission: false,
     extraAuth: false,
     rejectSimulation: false,
     fee: 1000,
@@ -238,6 +239,18 @@ export async function setup() {
           }),
         ),
       );
+      if (fn.args[1]) {
+        events.push(
+          event(
+            Address.fromScAddress(fn.contractAddress).toString(),
+            [symbol("admitted"), bytes(id)],
+            fields({
+              expected: controls.wrongAdmission ? bytes("00".repeat(32)) : fn.args[1],
+              version: xdr.ScVal.scvU32(1),
+            }),
+          ),
+        );
+      }
       result = bytes(id);
     } else {
       const id = asHex(args[0]);

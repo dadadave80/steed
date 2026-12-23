@@ -9,7 +9,7 @@ import {
   paymentTicket,
   termsHash,
 } from "@steed/chain";
-import type { ExecutionInput } from "@steed/db";
+import type { Attempt, ExecutionInput } from "@steed/db";
 import { type Call, createEngine, derive, releaseDir, type SavedState } from "@steed/engine";
 import { missionWitness, REFERENCE } from "@steed/mission";
 import {
@@ -23,10 +23,18 @@ import {
 import { prove, verifyProof } from "@steed/prover/engine";
 import { proofBundle, type Source, statement, TERMS, TESTNET, XLM } from "@steed/schema";
 import { checkReceipt } from "@steed/sdk";
-import { testnetRpc } from "@steed/sdk/rpc";
-import { Address, authorizeEntry, Keypair, Networks, scValToNative } from "@stellar/stellar-sdk";
+import { gatewayFundingEffects, invocationEffects, testnetRpc } from "@steed/sdk/rpc";
+import {
+  Address,
+  authorizeEntry,
+  Keypair,
+  Networks,
+  scValToNative,
+  Transaction,
+} from "@stellar/stellar-sdk";
 import { createTestnetLedger } from "../src/index.ts";
 import { contextFor, type Fixture, scenario } from "./fixture.ts";
+import { admission, gateway, upgraded } from "./gateway.ts";
 
 function proposal(f: Fixture, source: Source, owner = f.options.deployment.sponsor) {
   const { deployment: d, authorities: a } = f.options;
@@ -124,6 +132,309 @@ function proposal(f: Fixture, source: Source, owner = f.options.deployment.spons
   }
   return { id, plan, fund, payment, seal, observe, claim, terms };
 }
+
+test("gateway · an explicit policy wraps only funding and preserves direct core action history", async () => {
+  await scenario(async (f) => {
+    const a = admission(f);
+    const { id, fund, payment } = proposal(f, "contract");
+    if (fund.action.method !== "fund") throw Error("Expected fund");
+    await a.ledger.verifyDeployment();
+    expect(a.controls.reads).toBe(0);
+    const result = await a.perform(id, fund);
+    expect(result.history[0]?.method).toBe("fund");
+    expect(result.history[0]?.args).toHaveLength(1);
+    expect(result.effects[0]?.confirmed?.eventIndex).toBe(1);
+    const tx = f.transactions.get(asHex(f.signed[0]!.hash()))!;
+    const pin = f.options.deployment;
+    const action = fund.action;
+    const op = f.signed[0]!.operations[0]!;
+    if (op.type !== "invokeHostFunction" || op.func.type !== "hostFunctionTypeInvokeContract")
+      throw Error("Expected contract");
+    const root = op.func.invokeContract;
+    expect(Address.fromScAddress(root.contractAddress).toString()).toBe(gateway.address);
+    expect(root.args[0]?.toXdr("hex")).toBe(result.history[0]!.args[0]!);
+    expect(asHex(scValToNative(root.args[1]!))).toBe(gateway.policyHash);
+    const nested = op.auth![0]!.rootInvocation.subInvocations[0]!;
+    const paymentGrant = nested.subInvocations[0]!.function;
+    if (
+      nested.function.type !== "sorobanAuthorizedFunctionTypeContractFn" ||
+      paymentGrant.type !== "sorobanAuthorizedFunctionTypeContractFn"
+    )
+      throw Error("Expected transfer grant");
+    expect(Address.fromScAddress(nested.function.contractFn.contractAddress).toString()).toBe(pin.core);
+    expect(paymentGrant.contractFn.args.map((v) => scValToNative(v))).toEqual([
+      pin.sponsor,
+      pin.core,
+      44n * XLM,
+    ]);
+    expect(gatewayFundingEffects(tx, pin, action, gateway).events).toHaveLength(3);
+    expect(() => gatewayFundingEffects(tx, pin, action, upgraded)).toThrow();
+    expect(() =>
+      gatewayFundingEffects(tx, pin, { ...action, plan: { ...action.plan, workSeconds: 42 } }, gateway),
+    ).toThrow();
+    expect(() => invocationEffects(tx, pin, action)).toThrow();
+    expect(a.controls.reads).toBe(1);
+    a.controls.offline = true;
+    expect((await a.perform(id, payment(0))).job.count).toBe(1);
+    expect(a.controls.reads).toBe(1);
+  });
+});
+
+test("gateway · malformed and aliased pins cannot silently authorize a direct call", async () => {
+  await scenario(async (f) => {
+    const a = admission(f);
+    const { id, fund } = proposal(f, "simulator");
+    const d = f.options.deployment;
+    for (const patch of [
+      ...[d.core, d.mission.verifier, d.payments.verifier, d.asset, d.payee, "bad"].map((address) => ({
+        address,
+      })),
+      { wasmHash: d.coreHash },
+      { wasmHash: "00".repeat(32) },
+      { wasmHash: "a".repeat(63) },
+      { policyHash: gateway.wasmHash },
+      { policyHash: d.verifierHash },
+      { policyHash: "FF".repeat(32) },
+    ]) {
+      const broken = a.withPin({ ...gateway, ...patch });
+      await expect(broken.perform(id, fund)).rejects.toMatchObject({ code: "ARTIFACT_MISMATCH" });
+    }
+    expect(a.controls.reads).toBe(0);
+    expect(f.controls.simulated).toBe(0);
+    expect(f.signed).toHaveLength(0);
+  });
+});
+
+test("gateway · direct Wasm, tag, policy bytes, TTL, grants and footprint are enforced before signing", async () => {
+  await scenario(async (f) => {
+    const a = admission(f);
+    const { id, fund } = proposal(f, "observer");
+    for (const flag of [
+      "wrongCode",
+      "wrongPolicy",
+      "reference",
+      "wrongInstance",
+      "wrongTag",
+      "expired",
+      "missing",
+      "upgraded",
+    ] as const) {
+      a.controls[flag] = true;
+      await expect(a.perform(id, fund)).rejects.toMatchObject({ code: "ARTIFACT_MISMATCH" });
+      a.controls[flag] = false;
+    }
+    expect(f.controls.simulated).toBe(0);
+    a.controls.incompleteFootprint = true;
+    await expect(a.perform(id, fund)).rejects.toMatchObject({ code: "ARTIFACT_MISMATCH" });
+    a.controls.incompleteFootprint = false;
+    f.controls.extraAuth = true;
+    await expect(a.perform(id, fund)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    f.controls.extraAuth = false;
+    f.controls.rejectSimulation = true;
+    await expect(a.perform(id, fund)).rejects.toMatchObject({ code: "UNTRUSTED_EVIDENCE" });
+    expect(f.signed).toHaveLength(0);
+    await expect(f.perform(id, fund)).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    f.controls.rejectSimulation = false;
+    a.controls.upgraded = true;
+    await a.withPin(upgraded).perform(id, fund);
+    expect(f.signed).toHaveLength(1);
+  });
+});
+
+test("gateway · a mismatched admission event or transfer remains pending without a second debit", async () => {
+  for (const fault of ["wrongAdmission", "credit", "event"] as const) {
+    await scenario(async (f) => {
+      const a = admission(f);
+      const { id, fund } = proposal(f, "contract");
+      f.controls[fault] = true;
+      await expect(a.perform(id, fund)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+      await f.reclaim();
+      await expect(a.withPin(upgraded).perform(id, fund)).rejects.toMatchObject({
+        code: "PENDING_CHAIN",
+      });
+      expect(f.signed).toHaveLength(1);
+      expect(a.controls.reads).toBe(1);
+    });
+  }
+});
+
+test("gateway · recovery binds the original envelope across policy rotation and opt-in", async () => {
+  for (const legacy of [false, true]) {
+    await scenario(async (f) => {
+      const a = admission(f);
+      const { id, fund } = proposal(f, "simulator");
+      f.controls.hidden = true;
+      f.controls.drop = true;
+      await expect((legacy ? f : a).perform(id, fund)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+      const original = f.signed[0]!;
+      expect(await f.context().effects.progress!()).toMatchObject([
+        { name: `core.${id}.fund`, phase: "broadcast" },
+      ]);
+      await f.reclaim();
+      f.controls.hidden = false;
+      f.controls.now += 175;
+      a.controls.upgraded = true;
+      a.controls.offline = true;
+      const current = a.withPin(upgraded);
+      const snapshot = await current.perform(id, fund);
+      expect(snapshot.effects[0]?.confirmed?.hash).toBe(asHex(original.hash()));
+      expect(await current.perform(id, fund)).toEqual(snapshot);
+      expect(f.controls.simulated).toBe(1);
+      expect(f.signed).toHaveLength(1);
+      expect(a.controls.reads).toBe(legacy ? 0 : 1);
+    });
+  }
+});
+
+test("gateway · a damaged journal or changed gateway cannot redirect an already sent effect", async () => {
+  await scenario(async (f) => {
+    const a = admission(f);
+    const { id, fund } = proposal(f, "contract");
+    const configured = { ...gateway };
+    const fixed = a.withPin(configured);
+    configured.policyHash = upgraded.policyHash;
+    f.controls.hidden = true;
+    await expect(fixed.perform(id, fund)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+    await f.reclaim();
+    f.controls.hidden = false;
+    const ctx = f.context();
+    const original = f.signed[0]!;
+    const changed = a.withPin({ ...gateway, wasmHash: "ef".repeat(32) });
+    await expect(changed.perform(id, fund)).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    const lookup = f.options.server.getTransaction;
+    let lookups = 0;
+    f.options.server.getTransaction = async (hash) => {
+      lookups++;
+      return lookup(hash);
+    };
+    const copy = new Transaction(original.toXdr(), TESTNET);
+    copy.signatures.splice(0);
+    copy.sign(f.options.worker);
+    for (const patch of [{ reference: "ab".repeat(32) }, { material: copy.toXdr() }]) {
+      f.swap({
+        ...ctx,
+        effects: {
+          ...ctx.effects,
+          async reserve(effect) {
+            const state = await ctx.effects.reserve(effect);
+            return { ...state, attempt: { ...state.attempt!, ...patch } };
+          },
+        },
+      });
+      await expect(a.withPin(upgraded).perform(id, fund)).rejects.toMatchObject({
+        code: "PENDING_CHAIN",
+      });
+    }
+    expect(lookups).toBe(0);
+    f.swap(ctx);
+    const result = await a.withPin(upgraded).perform(id, fund);
+    expect(result.effects[0]?.confirmed?.hash).toBe(asHex(original.hash()));
+    expect(lookups).toBe(1);
+    expect(f.signed).toHaveLength(1);
+  });
+});
+
+test("gateway · enabling policy never sends an unsent direct attempt", async () => {
+  await scenario(async (f) => {
+    const a = admission(f);
+    const { id, fund } = proposal(f, "contract");
+    const ctx = f.context();
+    f.swap({ ...ctx, effects: { ...ctx.effects, beginBroadcast: async () => false } });
+    await expect(f.perform(id, fund)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+    await f.reclaim();
+    await expect(a.perform(id, fund)).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect(f.controls.simulated).toBe(1);
+    expect(f.signed).toHaveLength(0);
+  });
+});
+
+test("gateway · a prepared envelope can only resume unchanged with its original live policy", async () => {
+  await scenario(async (f) => {
+    const a = admission(f);
+    const { id, fund } = proposal(f, "contract");
+    const ctx = f.context();
+    const attempts: Attempt[] = [];
+    f.swap({
+      ...ctx,
+      effects: {
+        ...ctx.effects,
+        prepare(effect, attempt) {
+          attempts.push(attempt);
+          return ctx.effects.prepare(effect, attempt);
+        },
+        beginBroadcast: async () => false,
+      },
+    });
+    await expect(a.perform(id, fund)).rejects.toMatchObject({ code: "PENDING_CHAIN" });
+    await f.reclaim();
+    a.controls.upgraded = true;
+    await expect(a.withPin(upgraded).perform(id, fund)).rejects.toMatchObject({
+      code: "NOT_AUTHORIZED",
+    });
+    await expect(a.perform(id, fund)).rejects.toMatchObject({ code: "ARTIFACT_MISMATCH" });
+    expect(f.signed).toHaveLength(0);
+    a.controls.upgraded = false;
+    const result = await a.perform(id, fund);
+    expect(f.signed).toHaveLength(1);
+    expect(f.signed[0]?.toXdr()).toBe(attempts[0]?.material);
+    expect(result.effects[0]?.confirmed?.hash).toBe(attempts[0]?.reference);
+    expect(f.controls.simulated).toBe(1);
+  });
+});
+
+test("gateway · external approvals stay on core and a stale pin cannot interrupt an existing revocation", async () => {
+  await scenario(async (f) => {
+    const a = admission(f);
+    const { id, fund, approve, revoke } = await external(f);
+    a.controls.upgraded = true;
+    await expect(a.perform(id, approve, fund)).rejects.toMatchObject({ code: "ARTIFACT_MISMATCH" });
+    expect(f.signed).toHaveLength(0);
+    a.controls.upgraded = false;
+    const result = await a.perform(id, approve, fund);
+    expect(result.history.map((h) => h.method)).toEqual(["approve", "fund"]);
+    const reads = a.controls.reads;
+    a.controls.offline = true;
+    expect((await a.perform(id, revoke)).job.revoked).toBeTrue();
+    expect(a.controls.reads).toBe(reads);
+    expect(
+      f.signed.map((tx) => {
+        const op = tx.operations[0]!;
+        if (op.type === "invokeHostFunction" && op.func.type === "hostFunctionTypeInvokeContract")
+          return Address.fromScAddress(op.func.invokeContract.contractAddress).toString();
+        throw Error("Expected contract call");
+      }),
+    ).toEqual([f.options.deployment.core, gateway.address, f.options.deployment.core]);
+  });
+});
+
+test("gateway · old jobs and direct settlement receipts are independent of future admission", async () => {
+  await scenario(async (f) => {
+    const a = admission(f);
+    const { id, fund, seal, claim } = proposal(f, "simulator");
+    const launch = await f.perform(id, fund);
+    f.controls.now += 18;
+    a.controls.upgraded = true;
+    a.controls.offline = true;
+    await a.ledger.verifyDeployment();
+    const evidence = seal(true);
+    const active = await a.perform(id, evidence);
+    const proof = await claim(active.job, evidence.witness);
+    const paid = await a.perform(id, proof);
+    expect(paid.row?.paid).toBe(75n * XLM);
+    f.controls.now = Number(launch.job.claim_end);
+    const close = await a.perform(id, { action: { method: "close", id } });
+    expect(close.row?.refunded).toBe(25n * XLM);
+    const read = await a.perform(id, { action: { method: "receipt", id, revision: 1 } });
+    expect(read.row).toEqual(paid.row);
+    if (proof.action.method !== "claim") throw Error("Expected direct claim");
+    const confirmed = await testnetRpc(f.options.server, f.options.deployment).confirmSettlement(
+      paid.effects[0]!.confirmed!.hash,
+      proof.action,
+    );
+    expect(confirmed.row).toEqual(paid.row!);
+    expect(a.controls.reads).toBe(0);
+  });
+}, 30000);
 
 test("T01 / T20 · scoped funding, exact source grant and historical payment snapshots", async () => {
   await scenario(async (f) => {
