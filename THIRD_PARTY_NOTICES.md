@@ -6,11 +6,11 @@ Steed’s [component licenses](LICENSE) apply to its original contributions. Ext
 
 The application serves WOFF2 subsets locally through Fontsource. Each linked file includes the package’s full copyright notice and SIL Open Font License 1.1.
 
-| Typeface | Package and version | Original credit and terms |
-| --- | --- | --- |
-| DM Sans | `@fontsource-variable/dm-sans` 5.3.1 | [The DM Sans Project Authors, 2014](LICENSES/DM-Sans.txt) |
-| Newsreader | `@fontsource-variable/newsreader` 5.3.1 | [The Newsreader Project Authors, 2020](LICENSES/Newsreader.txt) |
-| IBM Plex Mono | `@fontsource/ibm-plex-mono` 5.3.2 | [IBM Corp., 2017](LICENSES/IBM-Plex-Mono.txt) |
+| Typeface      | Package and version                     | Original credit and terms                                       |
+| ------------- | --------------------------------------- | --------------------------------------------------------------- |
+| DM Sans       | `@fontsource-variable/dm-sans` 5.3.1    | [The DM Sans Project Authors, 2014](LICENSES/DM-Sans.txt)       |
+| Newsreader    | `@fontsource-variable/newsreader` 5.3.1 | [The Newsreader Project Authors, 2020](LICENSES/Newsreader.txt) |
+| IBM Plex Mono | `@fontsource/ibm-plex-mono` 5.3.2       | [IBM Corp., 2017](LICENSES/IBM-Plex-Mono.txt)                   |
 
 The drone, port, parcel, printer and output assemblies in `apps/web/public/exhibits` were built with Steed’s Blender scripts in `art/exhibits`. The two GLB files contain their geometry and materials. The WebP images are rendered views of those assemblies. The mission aircraft is drawn separately by `packages/bay-scene/src/vehicle.ts`. No external 3D model pack or AI model weights are included.
 
@@ -40,12 +40,10 @@ The dispatch sites, flight, route and telemetry are simulated. The telemetry ada
 
 The [dependency inventory](LICENSES/Dependencies.txt) contains the package versions, license declarations, bundled notices and copyright texts collected from the installed distributions. It includes transitive dependencies and Next.js compiled modules even when a given build uses only part of a package.
 
-| Area | Sources and license declarations |
-| --- | --- |
-| Browser and rendering | [Next.js](https://github.com/vercel/next.js), [React and React DOM](https://github.com/facebook/react), Three.js, Tailwind CSS, Motion, Base UI, Zustand and TanStack Query declare MIT. Included Next.js components retain their individual terms. |
-| Stellar integration | [Stellar JS SDK](https://github.com/stellar/js-stellar-sdk), [Varial SDK](https://github.com/stellar/freighter) and [Smart Account Kit](https://github.com/stellar/smart-account-kit) declare Apache-2.0. `smart-account-kit-bindings` 0.6.0 declares MIT and credits OpenZeppelin. [SimpleWebAuthn](https://github.com/MasterKale/SimpleWebAuthn) declares MIT. |
-| Machine payments | [x402](https://github.com/x402-foundation/x402) 2.35.0 declares Apache-2.0 and includes the x402 Foundation NOTICE. [Stellar MPP](https://github.com/stellar/stellar-mpp-sdk/tree/59a6c8d9d0e46db58bc2e3cdbbd2332fbf3756b1) declares MIT at the pinned revision. Steed compiles the Charge exports with `packages/paid-service/scripts/build-mpp.ts`. The `mppx` and `viem` packages declare MIT. |
-| Service and validation | [Hono](https://github.com/honojs/hono) and [Zod](https://github.com/colinhacks/zod) declare MIT. [Drizzle ORM](https://github.com/drizzle-team/drizzle-orm) declares Apache-2.0. |
+- **Browser and rendering.** [Next.js](https://github.com/vercel/next.js), [React and React DOM](https://github.com/facebook/react), Three.js, Tailwind CSS, Motion, Base UI, Zustand and TanStack Query declare MIT. Included Next.js components retain their individual terms.
+- **Stellar integration.** [Stellar JS SDK](https://github.com/stellar/js-stellar-sdk), [Varial SDK](https://github.com/stellar/freighter) and [Smart Account Kit](https://github.com/stellar/smart-account-kit) declare Apache-2.0. `smart-account-kit-bindings` 0.6.0 declares MIT and credits OpenZeppelin. [SimpleWebAuthn](https://github.com/MasterKale/SimpleWebAuthn) declares MIT.
+- **Machine payments.** [x402](https://github.com/x402-foundation/x402) 2.35.0 declares Apache-2.0 and includes the x402 Foundation NOTICE. [Stellar MPP](https://github.com/stellar/stellar-mpp-sdk/tree/59a6c8d9d0e46db58bc2e3cdbbd2332fbf3756b1) declares MIT at the pinned revision. Steed compiles the Charge exports with `packages/paid-service/scripts/build-mpp.ts`. The `mppx` and `viem` packages declare MIT.
+- **Service and validation.** [Hono](https://github.com/honojs/hono) and [Zod](https://github.com/colinhacks/zod) declare MIT. [Drizzle ORM](https://github.com/drizzle-team/drizzle-orm) declares Apache-2.0.
 
 ## Reproducing the notices
 
