@@ -54,3 +54,12 @@ test("report status never translates confirmation uncertainty to payment", () =>
   expect(activityLabel({ ...snapshot, status: "pending" }, 1)).toBe("Checking the last transaction");
   expect(activityLabel({ ...snapshot, report: "confirming" }, 3)).toBe("Confirming the report charge");
 });
+
+test("read-only comparison replaces the duplicate with the matching transfer", () => {
+  const graph = (corrected: boolean) =>
+    renderToStaticMarkup(createElement(PaymentGraph, { payment: null, preview: true, corrected }));
+  expect(graph(false)).toContain("Invoice row 04, payment 03, duplicate");
+  expect(graph(true)).toContain("Invoice row 04, payment 04");
+  expect(graph(true)).not.toContain("Duplicate");
+  expect(graph(true)).not.toContain("Unpaid");
+});

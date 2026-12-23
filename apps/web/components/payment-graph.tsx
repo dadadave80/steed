@@ -14,17 +14,25 @@ export function PaymentGraph({
   payment,
   preview,
   progress,
+  corrected = false,
 }: {
   payment: PaymentView | null;
   preview: boolean;
   progress?: PaymentProgress;
+  corrected?: boolean;
 }) {
   const [view, setView] = useState<"graph" | "list">("graph");
   const [row, setRow] = useState(3);
   const confirmed = visibleTransfers(payment, progress);
-  const n = preview ? 3 : confirmed.size;
+  const n = preview ? (corrected ? 4 : 3) : confirmed.size;
   const updating = progress?.action === "repair" && confirmed.has(3);
-  const billed = preview ? [0, 1, 2, 2] : updating ? [] : (payment?.assessment?.billed ?? []);
+  const billed = preview
+    ? corrected
+      ? [0, 1, 2, 3]
+      : [0, 1, 2, 2]
+    : updating
+      ? []
+      : (payment?.assessment?.billed ?? []);
   const duplicate = billed[3] === 2;
   const selected = billed[row];
   const transfer =
@@ -36,7 +44,9 @@ export function PaymentGraph({
       <div className="graph-toggle">
         <span>
           {preview
-            ? "Example invoice"
+            ? corrected
+              ? "Corrected invoice"
+              : "Example invoice"
             : updating
               ? "Updating invoice"
               : billed.length
@@ -68,7 +78,7 @@ export function PaymentGraph({
                   type="button"
                   disabled={!billed.length}
                   onClick={() => setRow(i)}
-                  aria-pressed={row === i}
+                  aria-pressed={!!billed.length && row === i}
                   className={
                     (repeated(i) ? "repeat " : "") +
                     (billed[i] === selected && billed.length ? "linked" : "")
@@ -148,7 +158,7 @@ export function PaymentGraph({
               key={name}
               onClick={() => setRow(i)}
               disabled={!billed.length}
-              aria-pressed={row === i}
+              aria-pressed={!!billed.length && row === i}
               className={repeated(i) ? "repeat" : ""}
             >
               <span>{name}</span>

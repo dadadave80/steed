@@ -15,6 +15,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
+import { archiveOnly } from "../lib/mode";
 import { CopyValue, Drawer, Mark, Spinner } from "./parts";
 import { errorMessage, useWorkspace } from "./workspace";
 
@@ -28,13 +29,14 @@ const destinations = [
 export function Navigation() {
   const path = usePathname();
   const [show, setShow] = useState(false);
-  const sample = path.startsWith("/examples/");
+  const example = path === "/examples" || path.startsWith("/examples/");
+  const sample = archiveOnly || example;
   const w = useWorkspace();
   const who = w.account?.address ?? w.session?.principalId;
   const links = destinations.map(([to, label]) => {
     const current =
       path === to ||
-      (sample && to === "/docs") ||
+      (example && to === "/receipts") ||
       path.startsWith(to + "/") ||
       (to === "/receipts" && (path.startsWith("/r/") || path === "/verify"));
     return (
@@ -82,15 +84,17 @@ export function Navigation() {
                       ? "Testnet"
                       : "Local rehearsal"}
           </span>
-          <button
-            className="account-toggle"
-            type="button"
-            aria-label="Account and access"
-            onClick={w.manage}
-          >
-            {who ? shorten(who, 4) : "Guest"}
-            <ChevronDown size={16} />
-          </button>
+          {!archiveOnly && (
+            <button
+              className="account-toggle"
+              type="button"
+              aria-label="Account and access"
+              onClick={w.manage}
+            >
+              {who ? shorten(who, 4) : "Guest"}
+              <ChevronDown size={16} />
+            </button>
+          )}
           <button
             className="icon-btn compact-menu"
             aria-label="Open navigation"
@@ -109,7 +113,7 @@ export function Navigation() {
           </Link>
         </nav>
       </Drawer>
-      <Access />
+      {!archiveOnly && <Access />}
     </>
   );
 }

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { archiveOnly } from "../lib/mode";
 import { activityLabel, toolStatus, visibleTransfers } from "../lib/progress";
 import { CaseFooter, CaseRecords, Deadline, LoadingCase } from "./cases";
 import { Details, Drawer, feedback, Spinner, Transaction } from "./parts";
@@ -24,6 +25,10 @@ import "./payments.css";
 
 type Panel = "terms" | "repair" | "agent" | "revoke" | "history" | "preview" | null;
 export function Payments({ id }: { id?: string }) {
+  if (archiveOnly) return <PaymentArchive />;
+  return <LivePayments id={id} />;
+}
+function LivePayments({ id }: { id?: string }) {
   const w = useWorkspace();
   const run = useRun(id);
   const actions = useActions(run.data);
@@ -498,6 +503,72 @@ export function Payments({ id }: { id?: string }) {
           )}
         </div>
       </Drawer>
+    </div>
+  );
+}
+
+function PaymentArchive() {
+  const [corrected, change] = useState(false);
+  return (
+    <div className="payment-page">
+      <section className="payment-title">
+        <div>
+          <h1>Stipend payments</h1>
+          <p>Saved Testnet case · Four 10 XLM stipends</p>
+        </div>
+        <Link href="/docs#payments" className="btn ghost small">
+          <FileSearch />
+          How it works
+        </Link>
+      </section>
+      <div className="payment-work">
+        <PaymentGraph payment={null} preview corrected={corrected} />
+        <section className="fee-side" aria-label="Archived agent fee">
+          <div className="fee-budget" aria-live="polite">
+            <h2>Agent fee</h2>
+            <div className="fee-amount">{corrected ? 4 : 3} XLM paid</div>
+            {corrected ? (
+              <div className="fee-settled">
+                <ShieldCheck size={21} />1 XLM released on repair
+              </div>
+            ) : (
+              <div className="fee-hold">1 XLM held</div>
+            )}
+          </div>
+          <Details
+            rows={[
+              ["Recorded", corrected ? "4 of 4" : "3 of 4"],
+              ["Principal paid", corrected ? "40 XLM" : "30 XLM"],
+              ["Fee per transfer", "1 XLM"],
+              ["Revision", corrected ? "2 · After repair" : "1 · Original"],
+            ]}
+          />
+          <div className="fee-actions">
+            <p className="muted">
+              {corrected
+                ? "Payment 04 completed the original mandate. Only the final 1 XLM was released."
+                : "Two invoice rows share one payment. Compare with the corrected run to see the missing stipend."}
+            </p>
+            <button className="btn primary" type="button" onClick={() => change(!corrected)}>
+              {corrected ? "See original invoice" : "Show the correction"}
+              <ArrowRight />
+            </button>
+            <Link
+              className="btn ghost"
+              href={corrected ? "/examples/payments" : "/examples/payments?revision=1"}
+            >
+              Verify revision {corrected ? 2 : 1}
+              <ArrowUpRight />
+            </Link>
+          </div>
+        </section>
+      </div>
+      <div className="case-steps">
+        <span className="muted">Illustration of a saved run. No new transactions are sent.</span>
+        <Link href="/examples" className="inline-link">
+          All Testnet examples <ArrowUpRight size={17} />
+        </Link>
+      </div>
     </div>
   );
 }

@@ -30,3 +30,4 @@ apps/web/public/bay/
 apps/web/public/licenses/
 apps/web/next-env.d.ts
 test_snapshots/
+.vercel/

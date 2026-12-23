@@ -4,28 +4,38 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ArrowUpRight, Check, ChevronsLeftRight, FileCheck2, Printer } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
+import { archiveOnly } from "../lib/mode";
 import { describe, sameReceipt } from "../lib/receipts";
 import { CopyValue, mediumDate, Spinner, Transaction } from "./parts";
 import { runLink, useList, useWorkspace } from "./workspace";
 import "./paper.css";
 import "./receipt-index.css";
 
-export function ReceiptIndex() {
+export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
   const list = useList();
   const { session, manage } = useWorkspace();
   const [choice, choose] = useState({ mission: "", payments: "" });
   const [filter, select] = useState<"all" | "mission" | "payments">("all");
-  const rows = (list.data ?? [])
-    .flatMap(
-      (run) =>
-        run.state?.receipts.map((r) => ({
+  const rows = (
+    saved
+      ? saved.map((r) => ({
           r,
-          kind: run.state!.agreement.kind,
-          run,
-          ref: run.state!.reference,
-        })) ?? [],
-    )
-    .sort((a, b) => b.r.settledAt - a.r.settledAt);
+          kind: r.agreement.kind,
+          run: null,
+          ref:
+            (r.agreement.kind === "mission" ? "Flight " : "Payment ") +
+            r.agreement.id.slice(0, 6).toUpperCase(),
+        }))
+      : (list.data ?? []).flatMap(
+          (run) =>
+            run.state?.receipts.map((r) => ({
+              r,
+              kind: run.state!.agreement.kind,
+              run,
+              ref: run.state!.reference,
+            })) ?? [],
+        )
+  ).sort((a, b) => b.r.settledAt - a.r.settledAt);
   const chosen = (kind: "mission" | "payments") =>
     rows.find((x) => x.kind === kind && x.r.publicId === choice[kind])?.r.publicId ??
     rows.find((x) => x.kind === kind)?.r.publicId;
@@ -33,13 +43,24 @@ export function ReceiptIndex() {
   const payment = chosen("payments");
   const canCompare = flight && payment;
   const visible = rows.filter((entry) => filter === "all" || entry.kind === filter);
-  const loading = session === undefined || list.isLoading;
+  const loading = !saved && (session === undefined || list.isLoading);
   return (
     <div className="paper index-sheet">
       <div className="index-heading">
         <div>
-          <h1>Receipts</h1>
-          <p>Every settlement and correction in this workspace.</p>
+          <h1>{saved ? "Testnet examples" : "Receipts"}</h1>
+          <p>
+            {saved ? (
+              "Five revisions across three saved cases. Compare a delivery and a disbursement, or open a receipt to check the proof."
+            ) : (
+              <>
+                Every settlement and correction in this workspace.{" "}
+                <Link className="inline-link" href="/examples">
+                  See Testnet examples <ArrowUpRight size={16} />
+                </Link>
+              </>
+            )}
+          </p>
         </div>
         <Link className="btn ghost" href="/verify">
           <FileCheck2 />
@@ -51,7 +72,7 @@ export function ReceiptIndex() {
           <Spinner />
           Reading the workspace…
         </p>
-      ) : list.isError ? (
+      ) : !saved && list.isError ? (
         <div>
           <p role="alert">We couldn’t load your receipts.</p>
           <button className="btn ghost" type="button" onClick={() => list.refetch()}>
@@ -129,7 +150,7 @@ export function ReceiptIndex() {
                     </label>
                   )}
                   <div>
-                    <Link className="inline-link" href={runLink(run)}>
+                    <Link className="inline-link" href={run ? runLink(run) : "/r/" + r.publicId}>
                       {ref}
                     </Link>
                     <small>Revision {r.revision}</small>
@@ -163,8 +184,10 @@ export function ReceiptIndex() {
             {!visible.length && <p>No receipts in this category yet.</p>}
           </div>
           <p className="muted fine">
-            Agreement links return to your private workspace. The public receipt shows fee totals at that
-            revision. Earlier totals are cumulative.
+            {saved
+              ? "Testnet XLM has no monetary value. "
+              : "Agreement links return to your private workspace. "}
+            Fee totals are cumulative at each revision.
           </p>
         </>
       )}
@@ -191,19 +214,20 @@ function pair(r: Receipt) {
     </>
   );
 }
-export function CompareReceipts({ ids }: { ids: string[] }) {
+export function CompareReceipts({ ids, saved }: { ids: string[]; saved?: Receipt[] }) {
   const { api } = useWorkspace();
   const valid =
     ids.length === 2 && ids[0] !== ids[1] && ids.every((id) => publicId.safeParse(id).success);
-  const { data, isError } = useQuery({
+  const { data: fetched, isError } = useQuery({
     queryKey: ["public", "compare", ids],
-    enabled: valid,
+    enabled: valid && !saved && !archiveOnly,
     queryFn: async () => Promise.all(ids.map(async (id) => sameReceipt(await api.receipt(id), id))),
   });
+  const data = saved ?? fetched;
   const f = data?.find((x) => x.agreement.kind === "mission");
   const p = data?.find((x) => x.agreement.kind === "payments");
   if (!f || !p) {
-    const bad = !valid || isError || data;
+    const bad = !valid || isError || data || archiveOnly;
     return (
       <div className="paper">
         <div className="empty-page">
@@ -262,7 +286,7 @@ export function CompareReceipts({ ids }: { ids: string[] }) {
   return (
     <div className="paper compare">
       <div className="crumb">
-        <Link href="/receipts">Receipts</Link>
+        <Link href={saved ? "/examples" : "/receipts"}>{saved ? "Testnet examples" : "Receipts"}</Link>
         <span>/</span>
         <strong>Compare</strong>
       </div>

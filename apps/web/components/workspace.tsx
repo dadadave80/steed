@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tan
 import { MotionConfig } from "motion/react";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { archiveOnly } from "../lib/mode";
 
 export type DeskRun = Run<DeskState>;
 export type ClaimTiming = ProofTiming & { confirmationMs: number };
@@ -92,9 +93,12 @@ function Scope({ children }: { children: ReactNode }) {
     pathname.startsWith("/r/") ||
     pathname.startsWith("/verify") ||
     pathname.startsWith("/docs") ||
-    pathname.startsWith("/examples/");
+    pathname === "/examples" ||
+    pathname.startsWith("/examples/") ||
+    pathname === "/receipts/compare";
   const net = useQuery({
     queryKey: ["network"],
+    enabled: !archiveOnly,
     queryFn: async () => {
       const data = await api.network<NetworkStatus>();
       return { ...data, offset: data.now - Date.now() / 1000 };
@@ -104,12 +108,12 @@ function Scope({ children }: { children: ReactNode }) {
   });
   const sessionQuery = useQuery({
     queryKey: ["session"],
-    enabled: !publicPage,
+    enabled: !archiveOnly && !publicPage,
     queryFn: api.restore,
     staleTime: 15000,
   });
   const network = net.data;
-  const session = sessionQuery.data;
+  const session = archiveOnly ? null : sessionQuery.data;
   const clock = () => Date.now() / 1000 + (network?.offset ?? 0);
   const syncAccount = async () => {
     setAccount(controller.current?.account ?? null);
@@ -119,6 +123,7 @@ function Scope({ children }: { children: ReactNode }) {
     setStep(null);
   };
   const guest = async () => {
+    if (archiveOnly) throw new UserNotice("This archive is read-only.");
     const state = await api.guest();
     query.setQueryData(["session"], state);
     return state;

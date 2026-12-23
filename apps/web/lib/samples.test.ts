@@ -35,3 +35,13 @@ describe("Public Testnet examples", () => {
     expect(example("payments")!.head.delta).toBe("10000000");
   });
 });
+
+test("saved comparison accepts only two distinct public revisions", async () => {
+  const { examplePair, sampleReceipts } = await import("./samples");
+  const id = example("delivery")!.head.publicId;
+  const second = example("payments", "1")!.archive.receipt.publicId;
+  expect(sampleReceipts()).toHaveLength(5);
+  expect(examplePair([id, second])).toHaveLength(2);
+  expect(examplePair([id, id])).toBeUndefined();
+  expect(examplePair([id, "unknown"])).toBeUndefined();
+});

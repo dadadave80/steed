@@ -61,7 +61,7 @@ export default function Guide() {
             </a>
           ))}
           <Link className="inline-link" href="/verify">
-            Verify a receipt <ArrowUpRight size={16} />
+            Open verifier <ArrowUpRight size={16} />
           </Link>
         </nav>
         <div className="chapters">
@@ -323,12 +323,20 @@ export default function Guide() {
               credentials in a browser build.
             </p>
           </section>
+          <div className="guide-links fine">
+            <a className="inline-link" href="/licenses/LICENSE">
+              License terms <ArrowUpRight size={16} />
+            </a>
+            <a className="inline-link" href="/licenses/THIRD_PARTY_NOTICES.md">
+              Third-party notices <ArrowUpRight size={16} />
+            </a>
+          </div>
           <div className="paper-foot">
             <Link href="/app" className="btn ink">
               Execution desk <ArrowRight />
             </Link>
             <Link href="/verify" className="inline-link">
-              Verify a receipt <ArrowUpRight size={16} />
+              Open verifier <ArrowUpRight size={16} />
             </Link>
           </div>
         </div>

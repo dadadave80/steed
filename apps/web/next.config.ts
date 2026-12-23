@@ -13,6 +13,7 @@ const pin = createHash("sha256")
   .digest("hex");
 
 const hosted = process.env.STEED_HOSTED === "1";
+const archive = process.env.STEED_ARCHIVE_ONLY === "1";
 const config: NextConfig = {
   ...(hosted ? { output: "standalone" as const } : {}),
   devIndicators: false,
@@ -22,9 +23,13 @@ const config: NextConfig = {
   reactStrictMode: true,
   outputFileTracingRoot: root,
   turbopack: { root },
-  env: { NEXT_PUBLIC_PROOFS_HASH: pin, NEXT_PUBLIC_SPLIT_PROOFS: hosted ? "1" : "0" },
+  env: {
+    NEXT_PUBLIC_STEED_ARCHIVE: archive ? "1" : "0",
+    NEXT_PUBLIC_PROOFS_HASH: pin,
+    NEXT_PUBLIC_SPLIT_PROOFS: hosted ? "1" : "0",
+  },
   async rewrites() {
-    if (hosted) return [];
+    if (hosted || archive) return [];
     return [{ source: "/api/v1/:path*", destination: api + "/api/v1/:path*" }];
   },
   async headers() {

@@ -53,3 +53,12 @@ export function sampleLink(publicId: string) {
   }
   return null;
 }
+
+export function sampleReceipts() {
+  return [...samples.values()].flatMap(({ receipt, history }) => [receipt, ...history]);
+}
+export function examplePair(ids: string[]) {
+  if (ids.length !== 2 || ids[0] === ids[1]) return;
+  const records = sampleReceipts().filter((r) => ids.includes(r.publicId));
+  if (records.length === 2) return records;
+}

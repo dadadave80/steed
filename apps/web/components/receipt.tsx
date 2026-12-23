@@ -317,7 +317,7 @@ export function Statement({
   return (
     <article className="paper statement">
       <div className="crumb">
-        <Link href={samplePath ? "/docs#examples" : imported ? "/verify" : "/receipts"}>
+        <Link href={samplePath ? "/examples" : imported ? "/verify" : "/receipts"}>
           {samplePath ? "Testnet examples" : imported ? "Verification" : "Receipts"}
         </Link>
         <span>/</span>

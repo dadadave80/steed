@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { archiveOnly } from "../lib/mode";
 import { CaseRecords, Deadline, LoadingCase } from "./cases";
 import { FlightReplay, lockFrame, replay } from "./flight-replay";
 import { CheckMark, CopyValue, Details, Drawer, feedback, mmss } from "./parts";
@@ -73,7 +74,17 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
   };
   const mismatch = deviation && (reached || (!!m && now >= m.lockAt));
   const paused = w.network?.paused;
-  const network = w.network?.network === "testnet" ? "Stellar Testnet" : "Local rehearsal";
+  const network = archiveOnly
+    ? "Saved Testnet example"
+    : w.network?.network === "testnet"
+      ? "Stellar Testnet"
+      : "Local rehearsal";
+  const archiveReceipt = (
+    <Link className="btn primary" href={deviation ? "/examples/delivery?revision=1" : "/examples/clean"}>
+      {deviation ? "See why 25 XLM was held" : "See the 100 XLM payout"}
+      <ArrowRight />
+    </Link>
+  );
   const routeOption = (
     <fieldset className="flight-choice" aria-label="Choose simulated route">
       <button type="button" aria-pressed={deviation} onClick={() => choose(true)}>
@@ -131,9 +142,13 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             />
             {routeOption}
             <p className="flight-explain">
-              {deviation
-                ? "Point 11 will be 75 m off course. The corridor allows 50 m."
-                : "Keep all 16 samples within 50 m to earn the full bonus."}
+              {archiveOnly
+                ? deviation
+                  ? "Sample 11 missed the 50 m corridor by 25 m. The delivery still earned 75 XLM."
+                  : "All 16 samples stayed inside the corridor. The operator earned the bonus."
+                : deviation
+                  ? "Point 11 will be 75 m off course. The corridor allows 50 m."
+                  : "Keep all 16 samples within 50 m to earn the full bonus."}
             </p>
             {paused && <p className="warn">Sponsorship is paused.</p>}
             {w.offline && (
@@ -141,15 +156,19 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 Reconnect to service
               </button>
             )}
-            <button
-              className="btn primary"
-              disabled={!canStart}
-              type="button"
-              onClick={() => setPanel("terms")}
-            >
-              Review and dispatch
-              <ArrowRight />
-            </button>
+            {archiveOnly ? (
+              archiveReceipt
+            ) : (
+              <button
+                className="btn primary"
+                disabled={!canStart}
+                type="button"
+                onClick={() => setPanel("terms")}
+              >
+                Review and dispatch
+                <ArrowRight />
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -328,18 +347,26 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             <p className="muted">
               {deviation
                 ? "Point 11 is 75 m from the target. Delivery can still earn 75 XLM."
-                : "All points start inside the corridor. You can introduce an exception before point 11."}
+                : archiveOnly
+                  ? "All 16 recorded samples passed the corridor check."
+                  : "All points start inside the corridor. You can introduce an exception before point 11."}
             </p>
             <p className="muted">
-              {w.network?.network === "testnet"
-                ? "The sponsor covers Testnet funding and transaction fees."
-                : "This runs the local Soroban contracts with simulated transaction authorization. No Testnet funds move."}{" "}
+              {archiveOnly
+                ? "This read-only replay illustrates two saved cases. It cannot fund another flight."
+                : w.network?.network === "testnet"
+                  ? "The sponsor covers Testnet funding and transaction fees."
+                  : "This runs the local Soroban contracts with simulated transaction authorization. No Testnet funds move."}{" "}
               The simulated flight takes 18 seconds.
             </p>
-            <button className="btn primary" type="button" disabled={!canStart} onClick={sign}>
-              Fund and dispatch
-              <ArrowRight />
-            </button>
+            {archiveOnly ? (
+              archiveReceipt
+            ) : (
+              <button className="btn primary" type="button" disabled={!canStart} onClick={sign}>
+                Fund and dispatch
+                <ArrowRight />
+              </button>
+            )}
           </div>
         )}
         {panel === "evidence" && (

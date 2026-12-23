@@ -13,6 +13,7 @@ import {
 import { motion } from "motion/react";
 import Image from "next/image";
 import Link from "next/link";
+import { archiveOnly } from "../lib/mode";
 import { ExhibitViewer } from "./exhibit-viewer";
 import { type DeskRun, runLink, useList, useWorkspace } from "./workspace";
 import "./exhibits.css";
@@ -89,7 +90,15 @@ function Story({ kind, run, desk }: { kind: Kind; run?: DeskRun; desk: boolean }
         </div>
         <div className="exhibit-actions">
           <Link className={"btn " + (flying ? "primary" : "ghost")} href={link}>
-            {run ? (run.terminal ? "View case" : "Resume") : entry.action}
+            {run
+              ? run.terminal
+                ? "View case"
+                : "Resume"
+              : archiveOnly
+                ? flying
+                  ? "Explore the flight"
+                  : "Trace payments"
+                : entry.action}
             <ArrowRight />
           </Link>
           {run && (
@@ -119,11 +128,13 @@ export function Exhibits({ desk = false }: { desk?: boolean }) {
               <div>
                 <h1>Execution desk</h1>
                 <p>
-                  {session && data.isLoading
-                    ? "Loading your workspace…"
-                    : runs.length
-                      ? "Resume a case or fund a new agreement."
-                      : "No runs yet. Choose a case to review the terms."}
+                  {archiveOnly
+                    ? "Review the two saved Testnet cases. New funding is disabled in this preview."
+                    : session && data.isLoading
+                      ? "Loading your workspace…"
+                      : runs.length
+                        ? "Resume a case or fund a new agreement."
+                        : "No runs yet. Choose a case to review the terms."}
                 </p>
               </div>
               <Link className="inline-link" href="/receipts">
@@ -134,7 +145,11 @@ export function Exhibits({ desk = false }: { desk?: boolean }) {
           ) : (
             <div className="hall-title">
               <h1>Settlement for autonomous work</h1>
-              <p>Set the terms. Prove what happened. Pay the earned fee on Stellar.</p>
+              <p>
+                {archiveOnly
+                  ? "Explore two saved Stellar Testnet runs. Verify what each operator earned."
+                  : "Set the terms. Prove what happened. Pay the earned fee on Stellar."}
+              </p>
             </div>
           )}
           <div className="pair">
@@ -172,8 +187,8 @@ export function Exhibits({ desk = false }: { desk?: boolean }) {
                   Verify receipt
                 </Link>
               )}
-              <Link href="/docs">
-                How it works
+              <Link href="/examples">
+                Testnet examples
                 <ArrowUpRight />
               </Link>
             </div>
