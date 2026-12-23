@@ -55,7 +55,13 @@ await isolatedBuild(true, ({ dir, ref, read, extract, run, install }) => {
   });
   if (destination) {
     mkdirSync(destination, { mode: 0o700 });
-    cpSync(packet, destination, { recursive: true, errorOnExist: true, force: false });
+    for (const entry of readdirSync(packet)) {
+      cpSync(join(packet, entry), join(destination, entry), {
+        recursive: true,
+        errorOnExist: true,
+        force: false,
+      });
+    }
     console.info(`Archive preview ready in ${destination} (${actual.length} inputs)`);
   }
 });
