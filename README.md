@@ -1,0 +1,101 @@
+# Steed
+
+**Pay autonomous operators for the work they can prove.**
+
+A drone gets a parcel across San Francisco Bay. Its flight leaves the agreed corridor. Should the operator get 100 XLM, 75, or nothing?
+
+Steed pays **75 XLM for delivery** and keeps **25 XLM for route compliance** on hold. The same Stellar contract can pay a software agent for three distinct transfers, even when the agent presents four invoice lines. A later proof can earn the missing fee. Neither a second invoice nor a replay earns it.
+
+Steed runs on **Stellar Testnet** or a local Soroban host. Flights, docks, beneficiaries and mandates are simulated. All Testnet funds are valueless. Use synthetic data only.
+
+## Verify a result in a minute
+
+You need [Bun 1.5.0](https://bun.sh/) and Git. Install from the repository root. No account, faucet, RPC endpoint or wallet is required for the offline check.
+
+```sh
+bun install --frozen-lockfile
+bun run verify check --pin apps/web/lib/samples/deployment.json --file apps/web/lib/samples/payments.json
+```
+
+The payment archive contains the original claim and its correction. The verifier reports 40,000,000 stroops paid in total and a 10,000,000-stroop increase, equivalent to 4 XLM and 1 XLM. For a second opinion, query Stellar with the read-only trace tool. It checks the ledger record and tries altered copies locally.
+
+```sh
+bun scripts/quality/trace.ts --pin apps/web/lib/samples/deployment.json --receipt apps/web/lib/samples/delivery.json --network
+```
+
+A locally valid proof and a recent ledger confirmation are separate results. RPC providers can lose old history. A Testnet reset can retire the entire deployment. Pin the release from a trusted channel before verifying an unfamiliar receipt.
+
+### Five receipts on one settlement contract
+
+| Agreement | What changed | Stellar Testnet transaction |
+| --- | --- | --- |
+| [Bay delivery](apps/web/lib/samples/delivery.json), first claim | The dock signed for the parcel. One sample went outside the corridor. 75 XLM paid, 25 held. | [Ledger 6397025](https://stellar.expert/explorer/testnet/tx/0de09a91929aa5c89fbcb14aad9c06bbe6ff317cb156ab8c59d0f1329732fab7) |
+| Same delivery, deadline passed | 25 XLM returned to the sponsor. The operator kept the original 75. | [Ledger 6397199](https://stellar.expert/explorer/testnet/tx/b35a921c4af4eaff774e205b967ba7c1320049d12560e5086caa1c5b62f1369c) |
+| [Separate compliant delivery](apps/web/lib/samples/clean.json) | The dock and route checks both passed. 100 XLM paid. | [Ledger 6397147](https://stellar.expert/explorer/testnet/tx/7b9bafea53c9048a19d6a481ba05817acf4880f321ca864ca4bbf7dd88669f5a) |
+| [Four stipends](apps/web/lib/samples/payments.json), first claim | Invoice lines 03 and 04 referenced one payment. 30 XLM reached three recipients. 3 XLM earned, 1 held. | [Ledger 6397180](https://stellar.expert/explorer/testnet/tx/25d21c5c5e66be378b16859c6e82ed045200408e3b17fa70d69628a79d8a7830) |
+| Same stipends, corrected | The fourth recipient received 10 XLM. The agent earned 1 additional XLM. | [Ledger 6397184](https://stellar.expert/explorer/testnet/tx/fb42a70370156f83f20c402a413442fbe71123fe8405a854933de8002df18681) |
+
+The [release manifest](apps/web/lib/samples/deployment.json) identifies both verifiers and core `CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2`. Its canonical deployment digest is `ba985cffdca020c11162a51371a76f15a2885d479ba7744dcca8e2b200baca7a`.
+
+## Run both applications locally
+
+Use a macOS or Linux development environment with Git, Bun 1.5.0, [rustup](https://rustup.rs/), a native build toolchain and [Stellar CLI 30.1.0](https://developers.stellar.org/docs/tools/cli/install-cli). The [Rust toolchain](rust-toolchain.toml) selects Rust 1.100.0 and the `wasm32v1-none` target. The first build downloads dependencies. The frozen proof artifacts are checked in. You can run the demo without Circom, Docker, PostgreSQL, a separate Node.js installation or an AI subscription.
+
+```sh
+bun install --frozen-lockfile
+rustup show
+bun run doctor --full
+bun run demo
+```
+
+Open [localhost:4310](http://localhost:4310). The launcher builds the Wasm contracts and browser worker, starts a production Next.js build, then runs Hono and a worker with local SQLite. This rehearsal computes proofs and executes contracts locally with simulated authorization. It makes no Testnet payments.
+
+1. **Dispatch a drone.** Introduce a deviation, inspect sample 11, prove the flight and open the receipt. Try a second flight that stays inside the corridor.
+2. **Run the payment agent.** Inspect the 40 XLM principal and 4 XLM service fee. Follow line 04 back to transfer 03, prove the earned fees, then complete the missing transfer before the deadline.
+3. **Verify independently.** Download a receipt, open [the verifier](http://localhost:4310/verify) and check it. Try [the saved Testnet cases](http://localhost:4310/examples) to compare against the local results.
+
+Stop with Ctrl-C. Override both ports with `STEED_WEB_PORT` and `STEED_API_PORT` if needed. Use separate checkouts for simultaneous builds. Each Next.js build binds its own API origin. The optional local timing display requires `STEED_LOCAL_DIAGNOSTICS=1 bun run demo` and a visit to `http://localhost:4310/?measure=1`.
+
+## Try fresh Testnet settlement
+
+Only run this section if you intend to create **public Testnet transactions**. Use a dedicated development machine and disposable project identities. The provisioner requests a Friendbot grant, creates the synthetic actors and deploys the verifiers and settlement contract. It stores signing material outside the repository under `~/.config/steed/testnet` by default. The following steps assume the dependencies above.
+
+```sh
+bun run contracts:build
+bun run testnet:provision inspect
+bun run testnet:provision provision --confirm-testnet-writes
+bun run testnet:provision check
+bun run testnet:demo --confirm-testnet-writes
+```
+
+Open [localhost:4320](http://localhost:4320) and use sponsored guest access. For an interrupted setup, reuse the same private directory and verify its state. Set `STEED_TESTNET_DIR` to select another private directory outside Git. Keep the journal, server environment and databases private. Only distribute the public deployment manifest, its digest and approved public receipts.
+
+- **Accounts.** Smart Account Kit supports passkeys and a separately enrolled backup. Either owner can control the account. Test recovery and revoke a lost key while you still have a working owner. A passkey belongs to its relying party. External-wallet actions need a compatible wallet on Testnet.
+- **Planner.** The agent can choose allowed tools. A separate executor validates the mandate, destination, amount, budget and expiry before signing. The interface identifies deterministic fallback. For an optional local model use `STEED_OLLAMA_MODEL` with an installed model, or run `bun run planner:build` on supported Apple hardware and set `STEED_APPLE_PLANNER=1` for the Testnet launch. Choose one.
+- **Machine payments.** x402 and MPP Charge share Stellar SDK 17.5.0. A paid reconciliation report costs up to 0.01 Testnet XLM, separate from principal, earned fees and network charges. The local rehearsal previews it for free. Bun can report a blocked upstream MPP prepare script. Keep it blocked. The [workspace build](packages/paid-service/scripts/build-mpp.ts) checks the pinned source and compiles the required exports.
+- **Alternate payment evidence.** The [observer example](examples/observer-run/README.md) uses ordinary Stellar payments with an independently signed observation. The agreement fixes its evidence source when funded. This example is available through the SDK and has a different trust assumption from contract-recorded transfers.
+
+## How the decision works
+
+The [settlement contract](contracts/settlement) holds the reserve and pays only the increase in proven entitlement. It rejects a stale revision. After the claim window closes, the unearned balance can return to the sponsor. A correction can cover missing work. It cannot rewrite signed flight history.
+
+The browser uses a [worker](packages/prover-worker) and [Groth16 circuits](circuits/README.md) to prove a policy result. The [Soroban verifier](contracts/verifier) checks the claim with its public inputs. The [receipt SDK](packages/sdk/README.md) lets a reviewer check the evidence without operating the app. The [receipt example](examples/verify-receipt/README.md) explains offline and network checks.
+
+**Trust boundaries.** A proof checks the supplied evidence. A simulated dock signature only attests to the simulation. The observer introduces a trusted signer. Private views contain operational data such as the sampled route, roster and invoice mapping. The service processes that data. Public receipts omit those records. Stellar still exposes addresses, amounts, timing, commitments and submitted signatures. The proof setup had a single local contributor and is for testing only. This code has no production security audit.
+
+## Reproduce the checks
+
+| Command | Scope |
+| --- | --- |
+| `bun run typecheck` · `bun run lint` · `bun test` | TypeScript, Biome and workspace tests |
+| `bun run contracts:test` | Rust unit tests and compiled Wasm against proof vectors |
+| `bun run test:host` · `bun run test:journeys` | Local host, concurrent sessions, recovery, privacy and accounting |
+| `bun --no-env-file scripts/quality/demo.ts` | Production build and both guest paths in a fresh checkout after `test:host` |
+| `bun run test:postgres` | Disposable PostgreSQL integration checks with local PostgreSQL 18 tools |
+| `bun packages/prover-worker/scripts/browser.ts --bench --vectors` | Local browser proof checks and five fresh and cached measurements per policy |
+
+See the [hosting guide](infra/README.md) for the separate read-only web build, PostgreSQL service configuration and worker delivery. The [Bay scene notes](packages/bay-scene/README.md) describe the terrain and simulated sites. The simulation provides no flight clearance or navigation advice.
+
+## License
+
+The independent core contracts and SDK use Apache-2.0. The app, proving code and other original work use GPL-3.0-only unless listed separately. See [component licenses](LICENSE), [third-party notices](THIRD_PARTY_NOTICES.md) and [dependency licenses](LICENSES/Dependencies.txt).
