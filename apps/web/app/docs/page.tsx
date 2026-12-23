@@ -1,0 +1,338 @@
+import { ArrowRight, ArrowUpRight } from "lucide-react";
+import Link from "next/link";
+import { DownloadPin, Snippet } from "../../components/guide-tools";
+import { CopyValue, Transaction } from "../../components/parts";
+import { example, sampleDigest, samplePin } from "../../lib/samples";
+import "../../components/paper.css";
+import "./guide.css";
+
+export const metadata = { title: "Developer guide" };
+const chapters = [
+  ["examples", "Testnet examples"],
+  ["local", "Run locally"],
+  ["agreement", "How settlement works"],
+  ["payments", "Payment evidence"],
+  ["verification", "Verify a receipt"],
+  ["sdk", "Use the SDK"],
+  ["release", "Release and limits"],
+] as const;
+const examples = [
+  ["delivery", "Off-route delivery", "75 XLM paid", "25 XLM returned after the deadline"],
+  ["clean", "In-corridor delivery", "100 XLM paid", "All 16 samples passed"],
+  ["payments", "Corrected disbursement", "3 + 1 XLM paid", "One new transfer earned the last fee"],
+] as const;
+const verify =
+  'SAMPLES=apps/web/lib/samples\nbun run verify check --pin "$SAMPLES/deployment.json" --file "$SAMPLES/payments.json"';
+const check = `import { reader } from "@steed/sdk";
+import { checkArchive } from "@steed/sdk/check";
+import { testnetRpc } from "@steed/sdk/rpc";
+
+const archive = await reader(origin).archive(publicId);
+const ledger = testnetRpc("https://soroban-testnet.stellar.org", pin);
+const checks = await checkArchive(archive, {
+  pin,
+  settlement: ledger.settlement,
+});`;
+const observe = `bun examples/observer-run/index.ts initial --run case-01 --confirm-testnet-writes
+bun examples/observer-run/index.ts status --run case-01
+bun examples/observer-run/index.ts repair --run case-01 --confirm-testnet-writes`;
+
+export default function Guide() {
+  return (
+    <article className="paper guide">
+      <div className="crumb">
+        <strong>Developer guide</strong>
+        <span className="rev">Protocol v1 · Stellar Testnet</span>
+      </div>
+      <header>
+        <h1>From agreement to receipt</h1>
+        <p>
+          One contract pays for two kinds of work. A completed delivery earns a fee even when a drone
+          leaves its route. Two invoice rows for the same payment earn just one fee.
+        </p>
+      </header>
+      <div className="guide-columns">
+        <nav aria-label="Guide sections">
+          <p>On this page</p>
+          {chapters.map(([id, title], i) => (
+            <a key={id} href={"#" + id}>
+              <span>0{i + 1}</span>
+              {title}
+            </a>
+          ))}
+          <Link className="inline-link" href="/verify">
+            Verify a receipt <ArrowUpRight size={16} />
+          </Link>
+        </nav>
+        <div className="chapters">
+          <section id="examples">
+            <h2>Testnet examples</h2>
+            <p>
+              Open a saved run and choose <strong>Verify independently</strong>. Compare revisions to see
+              where the money went. These public examples require no account and use valueless Testnet
+              XLM.
+            </p>
+            <div className="guide-samples">
+              {examples.map(([name, title, amount, detail]) => {
+                const sample = example(name)!;
+                return (
+                  <Link href={"/examples/" + name} key={name}>
+                    <div>
+                      <strong>{title}</strong>
+                      <small>{detail}</small>
+                    </div>
+                    <div>
+                      <strong>{amount}</strong>
+                      <small>Ledger {sample.head.confirmed!.ledger.toLocaleString("en-US")}</small>
+                    </div>
+                    <ArrowUpRight aria-hidden="true" size={22} />
+                  </Link>
+                );
+              })}
+            </div>
+            <p className="fine">
+              Start with the <Link href="/examples/delivery?revision=1">held bonus</Link> or the{" "}
+              <Link href="/examples/payments?revision=1">missing stipend</Link> to inspect the original
+              claim. Historic Testnet data can expire. You can still verify the proofs offline.
+            </p>
+          </section>
+          <section id="local">
+            <h2>Run locally</h2>
+            <p>
+              Use Bun 1.5.0, Rust 1.100.0 with the <code>wasm32v1-none</code> target and Stellar CLI
+              30.1.0. Run these commands from the checkout root. The workspace pins Stellar JS SDK 17.5.0
+              for both payment rails.
+            </p>
+            <Snippet label="Local rehearsal">
+              {"bun install --frozen-lockfile\nbun run doctor --full\nbun run demo"}
+            </Snippet>
+            <p>
+              Open <code>http://localhost:4310</code>. The first build downloads dependencies and
+              compiles the contracts. The rehearsal runs the same Wasm on a local Soroban host with
+              simulated authorization, SQLite and a local worker. No account, faucet or model key is
+              needed.
+            </p>
+            <h3>Try both policies</h3>
+            <ol>
+              <li>
+                <Link href="/missions">Missions</Link> · Choose the off-route branch. Review the terms
+                and dispatch the flight. Inspect sample 11, prove the result and open the receipt.
+                Compare with a new run inside the corridor.
+              </li>
+              <li>
+                <Link href="/payments">Payments</Link> · Review the mandate, run the agent and select row
+                04. Prove the three distinct transfers. Approve the missing payment and file a second
+                proof. Confirm the new fee is 1 XLM.
+              </li>
+            </ol>
+            <p className="fine">
+              Use the Testnet commands in the project README for fresh, public transactions. Opening a
+              page never funds an agreement.
+            </p>
+          </section>
+          <section id="agreement">
+            <h2>How settlement works</h2>
+            <p>
+              A sponsor funds an agreement that fixes the operator, reserve, evidence source, policy,
+              verifier and deadlines. The operator cannot replace the policy after funding.
+            </p>
+            <dl className="guide-defs">
+              <div>
+                <dt>Mandate</dt>
+                <dd>
+                  Defines what the worker can do. The payment agent can send four specific 10 XLM
+                  stipends and buy one report. A model can propose an action. The execution rules decide
+                  whether it is allowed.
+                </dd>
+              </div>
+              <div>
+                <dt>Evidence</dt>
+                <dd>
+                  The simulator and dock sign one flight commitment. Delivery earns 75 XLM. The remaining
+                  25 requires every one of 16 samples to fall within 50 m of its target. At sample 11 the
+                  off-route flight is 75 m away.
+                </dd>
+              </div>
+              <div>
+                <dt>Proof</dt>
+                <dd>
+                  A browser worker produces a Groth16 proof from the private inputs. The Soroban verifier
+                  checks the public statement against the funded agreement and its current revision.
+                </dd>
+              </div>
+              <div>
+                <dt>Receipt</dt>
+                <dd>
+                  The contract calculates the newly earned amount, moves the funds and records the
+                  revision. Each public receipt links to its predecessor, so a second claim cannot earn
+                  an earlier payment again.
+                </dd>
+              </div>
+              <div>
+                <dt>Correction</dt>
+                <dd>
+                  The provider can complete an unpaid stipend within the ten-minute work window. A sealed
+                  flight cannot be rewritten. Replaying it only changes the view.
+                </dd>
+              </div>
+              <div>
+                <dt>Expiry</dt>
+                <dd>
+                  After work ends, five more minutes remain to file timely evidence. Once filing closes,
+                  the remaining reserve returns to the sponsor through a close transaction. Completed
+                  transfers stay paid.
+                </dd>
+              </div>
+            </dl>
+          </section>
+          <section id="payments">
+            <h2>Payment evidence</h2>
+            <p>
+              The mandate separates 40 XLM of principal from a 4 XLM service fee. A supplier bills four
+              rows against three payments. Rows 03 and 04 both reference transfer 03. A duplicate entry
+              never sends money twice.
+            </p>
+            <h3>Contract record</h3>
+            <p>
+              In the app, <code>pay_once</code> moves each stipend and records a commitment in one
+              transaction. A proof checks distinct matches against the private roster. A separate
+              reconciliation report costs up to 0.01 XLM on Testnet through x402 or MPP. A repair reuses
+              the original purchase. A charge alone earns no fee.
+            </p>
+            <h3>Observer record</h3>
+            <p>
+              The SDK example uses ordinary Stellar payments. An observer checks and signs a cumulative
+              record. Here the provider controls the principal and only the 4 XLM fee is escrowed. The
+              source is fixed when the agreement is funded.
+            </p>
+            <details>
+              <summary>Run the observer example on Testnet</summary>
+              <p>
+                These commands make public transactions. Provision a separate disposable release first,
+                as described in <code>examples/observer-run/README.md</code>. Set{" "}
+                <code>STEED_TESTNET_DIR</code> to its private directory and verify{" "}
+                <code>STEED_TESTNET_PIN</code> separately. Use the same case name when retrying.
+              </p>
+              <Snippet label="Observer example">{observe}</Snippet>
+              <p>
+                The signed record depends on the observer reporting the ledger faithfully. Inspect the{" "}
+                <Transaction
+                  hash="4767015e0d71c90ba8cf2a664551fda03d3457aa6f96aea54d75ab5af1f115c9"
+                  label="initial claim"
+                />{" "}
+                and{" "}
+                <Transaction
+                  hash="7715bb06739edbba1f475b0ca7d6964381405cefdcd12fa360852785e3e7dc24"
+                  label="correction"
+                />{" "}
+                from a completed run.
+              </p>
+            </details>
+          </section>
+          <section id="verification">
+            <h2>Verify a receipt</h2>
+            <p>
+              Download an archive from a receipt. Obtain the release manifest independently and compare
+              its digest with the deployment you trust. A receipt cannot choose its own verification
+              keys.
+            </p>
+            <Snippet label="Check the saved payment example">{verify}</Snippet>
+            <p>
+              This checks the proof, agreement and fee history locally. To request a ledger check, add
+              the RPC argument to the same command.
+            </p>
+            <Snippet label="Read Stellar Testnet">
+              {verify + " --rpc https://soroban-testnet.stellar.org"}
+            </Snippet>
+            <p>
+              The SDK checks the deployed contracts, transaction, event, balance changes and current
+              revision. Each revision is checked separately. A valid historical receipt may have been
+              superseded.
+            </p>
+            <p>
+              For a visual check, <Link href="/verify">open a JSON archive</Link> or paste its contents.
+              A saved proof does not establish finality. If the RPC is unavailable or its history has
+              expired, ledger status stays unconfirmed. If the release or amounts conflict, stop and
+              obtain an independent copy.
+            </p>
+          </section>
+          <section id="sdk">
+            <h2>Use the SDK</h2>
+            <p>
+              Set <code>origin</code> to a running service, <code>publicId</code> to the identifier in a
+              public receipt link and <code>pin</code> to the trusted deployment. This read-only example
+              needs no private session.
+            </p>
+            <Snippet label="TypeScript · public reader">{check}</Snippet>
+            <p>
+              Supply a <code>proof</code> callback to check claim proofs. Without it, the SDK reports
+              proof verification as unavailable. The CLI above wires the verifier in{" "}
+              <code>examples/verify-receipt</code>.
+            </p>
+            <h3>Integrate an executor</h3>
+            <p>
+              Use <code>agreementActions(pin, plan)</code> and read the job at the latest ledger time.
+              Build unsigned invocations with <code>toInvocation</code>. Reconcile the original
+              transaction hash after a timeout before attempting another payment.
+            </p>
+            <p>
+              The inspection example in <code>packages/sdk/examples/inspection-policy.ts</code> exercises
+              a third policy locally. A new on-chain policy requires a registered verifier and a new
+              agreement.
+            </p>
+            <Snippet label="Run the integration tests">
+              {"bun test packages/sdk examples/verify-receipt examples/observer-run"}
+            </Snippet>
+          </section>
+          <section id="release">
+            <h2>Release and limits</h2>
+            <p>
+              The saved examples use a test-only setup. The map simulates a flight over real terrain. A
+              signature authenticates the simulator’s report. It cannot establish that a real aircraft
+              flew.
+            </p>
+            <p>
+              The public archive omits the raw route, private roster and invoice mapping. Stellar
+              transactions expose addresses, amounts, timing, commitments and submitted signatures. Use
+              synthetic data only.
+            </p>
+            <dl className="guide-defs releases">
+              {[
+                ["Release digest", sampleDigest],
+                ["Core", samplePin.core],
+                ["Mission verifier", samplePin.mission.verifier],
+                ["Payment verifier", samplePin.payments.verifier],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>
+                    <CopyValue label={label!} value={value!} full />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <div className="guide-links">
+              <DownloadPin pin={samplePin} />
+              <a className="inline-link" href="/proofs/manifest.json">
+                Proof manifest <ArrowUpRight size={16} />
+              </a>
+            </div>
+            <p className="fine">
+              The saved release may differ from your active deployment. A Testnet reset requires fresh
+              contracts and a new pin. Never include the private provisioning journal or signing
+              credentials in a browser build.
+            </p>
+          </section>
+          <div className="paper-foot">
+            <Link href="/app" className="btn ink">
+              Execution desk <ArrowRight />
+            </Link>
+            <Link href="/verify" className="inline-link">
+              Verify a receipt <ArrowUpRight size={16} />
+            </Link>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
