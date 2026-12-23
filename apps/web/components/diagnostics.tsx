@@ -192,7 +192,8 @@ function Panel({ stop }: { stop: () => void }) {
         position: "fixed",
         insetInlineEnd: 12,
         bottom: "max(12px, env(safe-area-inset-bottom))",
-        zIndex: 190,
+        // Keep dialogs, including their backdrop, above the diagnostic controls.
+        zIndex: 80,
         maxWidth: "calc(100vw - 24px)",
         color: "var(--text)",
         background: "var(--panel)",
