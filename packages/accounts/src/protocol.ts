@@ -81,6 +81,7 @@ export type AccountResult = {
 };
 export type Capabilities = { passkey: boolean; sponsorship: boolean; external: boolean; origin: string };
 export type ApprovalIntent = { core: string; owner: string; mandateHash: string; expires: number };
+export type RevocationIntent = { core: string; owner: string; id: string };
 export type RelayPayload = { func: string; auth: [string] };
 
 export function walletMessage(origin: string, address: string, challenge: string, expires: number) {
@@ -103,7 +104,7 @@ export function approvalCall(intent: ApprovalIntent, now = Math.floor(Date.now()
   requireAccount(StrKey.isValidContract(intent.core) && (
     StrKey.isValidContract(intent.owner) || StrKey.isValidEd25519PublicKey(intent.owner)
   ) && /^[0-9a-f]{64}$/.test(intent.mandateHash), "SCOPE");
-  requireAccount(Number.isSafeInteger(intent.expires) && intent.expires > now && intent.expires <= now + 1800, "EXPIRED");
+  requireAccount(Number.isSafeInteger(intent.expires) && intent.expires > now && intent.expires <= now + 900, "EXPIRED");
   return hostInvocation(intent.core, "approve", [
     Address.fromString(intent.owner).toScVal(),
     xdr.ScVal.scvBytes(xdr.decodeBytes(intent.mandateHash, "hex")),
@@ -121,17 +122,36 @@ function invocationFor(func: xdr.HostFunction) {
   return new xdr.SorobanAuthorizedInvocation({ function: fn, subInvocations: [] });
 }
 
-/** Construct the only business action this UI signs. No server-provided envelope is accepted. */
+export function revocationCall(intent: RevocationIntent) {
+  requireAccount(StrKey.isValidContract(intent.core) && (
+    StrKey.isValidContract(intent.owner) || StrKey.isValidEd25519PublicKey(intent.owner)
+  ) && /^[0-9a-f]{64}$/.test(intent.id), "SCOPE");
+  return hostInvocation(intent.core, "revoke", [xdr.ScVal.scvBytes(xdr.decodeBytes(intent.id, "hex"))]);
+}
+
+/** Construct one local call from explicit terms. No server-provided envelope is accepted. */
 export function unsignedApproval(intent: ApprovalIntent, currentLedger: number) {
-  const func = approvalCall(intent);
+  return unsigned(approvalCall(intent), intent.owner, currentLedger);
+}
+
+export function unsignedRevocation(intent: RevocationIntent, currentLedger: number) {
+  return unsigned(revocationCall(intent), intent.owner, currentLedger);
+}
+
+function unsigned(func: xdr.HostFunction, owner: string, currentLedger: number) {
+  requireAccount(Number.isSafeInteger(currentLedger) && currentLedger > 0, "EXPIRED");
   const bytes = crypto.getRandomValues(new Uint8Array(8));
   const nonce = new DataView(bytes.buffer).getBigInt64(0);
+  const identity = new xdr.SorobanAddressCredentials({
+    address: Address.fromString(owner).toScAddress(), nonce,
+    signatureExpirationLedger: currentLedger + MAX_AUTH_LEDGERS, signature: xdr.ScVal.scvVoid(),
+  });
+  // Classic signers use V1. Contract signers use the address-bound V2 preimage.
   const entry = new xdr.SorobanAuthorizationEntry({
     rootInvocation: invocationFor(func),
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(new xdr.SorobanAddressCredentials({
-      address: Address.fromString(intent.owner).toScAddress(), nonce,
-      signatureExpirationLedger: currentLedger + MAX_AUTH_LEDGERS, signature: xdr.ScVal.scvVoid(),
-    })),
+    credentials: StrKey.isValidContract(owner)
+      ? xdr.SorobanCredentials.sorobanCredentialsAddressV2(identity)
+      : xdr.SorobanCredentials.sorobanCredentialsAddress(identity),
   });
   return { func, entry };
 }
@@ -170,13 +190,20 @@ export function assertAuthorizedCall(
   requireAccount(Address.fromScAddress(creds.address).toString() === owner, "SCOPE");
   requireAccount(creds.signatureExpirationLedger > currentLedger &&
     creds.signatureExpirationLedger <= currentLedger + maxAge, "EXPIRED");
-  if (StrKey.isValidEd25519PublicKey(owner)) assertClassicSignature(entry, owner);
-  else requireAccount(creds.signature.type === "scvMap" && creds.signature.map?.length === 2, "SCOPE");
+  if (StrKey.isValidEd25519PublicKey(owner)) {
+    requireAccount(entry.credentials.type === "sorobanCredentialsAddress", "SCOPE");
+    assertClassicSignature(entry, owner);
+  } else {
+    requireAccount(entry.credentials.type === "sorobanCredentialsAddressV2" &&
+      creds.signature.type === "scvMap" && creds.signature.map?.length === 2, "SCOPE");
+  }
   return entry;
 }
 
+export function assertRevocation(intent: RevocationIntent, payload: RelayPayload, currentLedger: number) {
+  return assertAuthorizedCall(revocationCall(intent), intent.owner, payload, currentLedger);
+}
+
 export function assertApproval(intent: ApprovalIntent, payload: RelayPayload, currentLedger: number) {
-  const entry = assertAuthorizedCall(approvalCall(intent), intent.owner, payload, currentLedger);
-  requireAccount(entry.credentials.type === "sorobanCredentialsAddressV2", "SCOPE");
-  return entry;
+  return assertAuthorizedCall(approvalCall(intent), intent.owner, payload, currentLedger);
 }

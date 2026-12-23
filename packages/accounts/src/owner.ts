@@ -1,0 +1,112 @@
+import { Address, hash, StrKey, xdr } from "@stellar/stellar-sdk";
+import { Buffer } from "buffer";
+import {
+  computeEntryAuthDigest, createWebAuthnSigner, signerToScVal,
+} from "smart-account-kit";
+import {
+  credentialsOf, relyingParty, requireAccount, TESTNET,
+  type Enrollment, type VerifiedOwner,
+} from "./protocol";
+
+function decode(value: string) {
+  requireAccount(/^[\w-]+$/.test(value), "SCOPE");
+  const bytes = Buffer.from(value, "base64");
+  requireAccount(url64(bytes) === value, "SCOPE");
+  return bytes;
+}
+
+function url64(bytes: Uint8Array) {
+  return Buffer.from(bytes).toString("base64").replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+export function ownerSigner(enrollment: Enrollment) {
+  const key = decode(enrollment.publicKey);
+  const id = decode(enrollment.credentialId);
+  requireAccount(key.length === 65 && key[0] === 4 && id.length <= 191, "SCOPE");
+  return createWebAuthnSigner(TESTNET.webauthnVerifierAddress, key, id);
+}
+
+/** Rebuild the entire immutable create operation from verified WebAuthn enrollment. */
+export function deploymentFor(enrollment: Enrollment) {
+  const contractIdPreimage = xdr.ContractIdPreimage.contractIdPreimageFromAddress(
+    new xdr.ContractIdPreimageFromAddress({
+      address: Address.fromString(TESTNET.deployer).toScAddress(),
+      salt: hash(decode(enrollment.credentialId)),
+    }),
+  );
+  const preimage = xdr.HashIdPreimage.envelopeTypeContractId(new xdr.HashIdPreimageContractId({
+    networkId: hash(new TextEncoder().encode(TESTNET.networkPassphrase)),
+    contractIdPreimage,
+  }));
+  const constructorArgs = [
+    xdr.ScVal.scvVec([signerToScVal(ownerSigner(enrollment))]),
+    xdr.ScVal.scvMap([]),
+  ];
+  const func = xdr.HostFunction.hostFunctionTypeCreateContractV2(new xdr.CreateContractArgsV2({
+    contractIdPreimage, constructorArgs,
+    executable: xdr.ContractExecutable.contractExecutableWasm(xdr.decodeBytes(TESTNET.accountWasmHash, "hex")),
+  }));
+  return {
+    func,
+    address: StrKey.encodeContract(hash(preimage.toXdr())),
+    birthConstructorArgsHash: xdr.encodeBytes(hash(xdr.ScVal.scvVec(constructorArgs).toXdr()), "hex"),
+  };
+}
+
+function field(entry: xdr.ScMapEntry | undefined, name: string) {
+  requireAccount(entry?.key.type === "scvSymbol" && entry.key.sym.toString() === name, "SCOPE");
+  return entry.val;
+}
+
+function bytes(entry: xdr.ScMapEntry | undefined, name: string) {
+  const value = field(entry, name);
+  requireAccount(value.type === "scvBytes", "SCOPE");
+  return Uint8Array.from(value.bytes.toBytes());
+}
+
+/**
+ * Bind the compact Smart Account Kit signature to Steed's RP and chosen owner.
+ * The contract verifier authenticates the transaction, while the server also
+ * enforces origin, UV, context and signer eligibility before spending any fees.
+ */
+export async function verifyOwnerAuthorization(
+  entry: xdr.SorobanAuthorizationEntry, owner: VerifiedOwner, origin: string,
+) {
+  const credentials = credentialsOf(entry);
+  const { signature, signatureExpirationLedger } = credentials;
+  requireAccount(entry.credentials.type === "sorobanCredentialsAddressV2" &&
+    Address.fromScAddress(credentials.address).toString() === owner.address &&
+    signature.type === "scvMap" && signature.map?.length === 2, "SCOPE");
+  const rules = field(signature.map[0], "context_rule_ids");
+  const signers = field(signature.map[1], "signers");
+  requireAccount(rules.type === "scvVec" && rules.vec?.length === 1 &&
+    rules.vec[0]?.type === "scvU32" && rules.vec[0].u32 === owner.ruleId &&
+    signers.type === "scvMap" && signers.map?.length === 1, "SCOPE");
+  const signed = signers.map[0];
+  requireAccount(signed?.key.toXdr("base64") === signerToScVal(ownerSigner(owner)).toXdr("base64") &&
+    signed.val.type === "scvBytes", "SCOPE");
+  const proof = xdr.ScVal.fromXdr(signed.val.bytes.toBytes());
+  requireAccount(proof.type === "scvMap" && proof.map?.length === 3, "SCOPE");
+  const authData = bytes(proof.map[0], "authenticator_data");
+  const clientData = bytes(proof.map[1], "client_data");
+  const compactSignature = bytes(proof.map[2], "signature");
+  const rpHash = hash(new TextEncoder().encode(relyingParty(origin).rpId));
+  const flags = authData[32] ?? 0;
+  requireAccount(authData.length >= 37 && (flags & 5) === 5 &&
+    rpHash.every((b, i) => b === authData[i]), "ORIGIN");
+  const decoded = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(clientData));
+  requireAccount(decoded?.type === "webauthn.get" && decoded.origin === origin &&
+    (decoded.crossOrigin === false || decoded.crossOrigin === undefined), "ORIGIN");
+  const { authDigest } = computeEntryAuthDigest(
+    TESTNET.networkPassphrase, entry, signatureExpirationLedger, [owner.ruleId], "preimage-v1",
+  );
+  requireAccount(decoded.challenge === url64(authDigest), "SCOPE");
+  const key = await crypto.subtle.importKey("raw", Uint8Array.from(decode(owner.publicKey)),
+    { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  const data = new Uint8Array(authData.length + 32);
+  data.set(authData);
+  data.set(hash(clientData), authData.length);
+  requireAccount(compactSignature.length === 64 && await crypto.subtle.verify(
+    { name: "ECDSA", hash: "SHA-256" }, key, compactSignature, data,
+  ), "INVALID");
+}

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { authorizeEntry, Keypair, Networks, StrKey, xdr } from "@stellar/stellar-sdk";
 import {
-  assertApproval, credentialsOf, relyingParty, unsignedApproval,
+  assertApproval, assertRevocation, credentialsOf, relyingParty, unsignedApproval, unsignedRevocation,
   type ApprovalIntent, type RelayPayload,
 } from "../src/protocol";
 
@@ -35,9 +35,30 @@ describe("Testnet mandate authorization", () => {
     if (root.type !== "sorobanAuthorizedFunctionTypeContractFn") throw Error("unexpected invocation");
     expect(root.contractFn.functionName.toString()).toBe("approve");
     expect(root.contractFn.args.map(a => a.type)).toEqual(["scvAddress", "scvBytes", "scvU64"]);
+    expect(entry.credentials.type).toBe("sorobanCredentialsAddress");
+    const account = StrKey.encodeContract(crypto.getRandomValues(new Uint8Array(32)));
+    expect(unsignedApproval({ ...terms, owner: account }, ledger).entry.credentials.type)
+      .toBe("sorobanCredentialsAddressV2");
     expect(credentialsOf(entry).signatureExpirationLedger).toBe(until);
     const second = assertApproval(terms, await prepare(), ledger);
     expect(credentialsOf(second).nonce).not.toBe(credentialsOf(entry).nonce);
+  });
+  test("revocation binds the exact core, agreement id, address, and authorization ledger", async () => {
+    const revoke = { core: terms.core, owner: terms.owner, id: "52".repeat(32) };
+    const { func, entry } = unsignedRevocation(revoke, ledger);
+    const signed = await authorizeEntry(entry, owner, until, Networks.TESTNET);
+    const payload: RelayPayload = { func: func.toXdr("base64"), auth: [signed.toXdr("base64")] };
+    const root = assertRevocation(revoke, payload, ledger).rootInvocation.function;
+    if (root.type !== "sorobanAuthorizedFunctionTypeContractFn") throw Error("unexpected invocation");
+    expect(root.contractFn.functionName.toString()).toBe("revoke");
+    expect(root.contractFn.args.map(a => a.type)).toEqual(["scvBytes"]);
+    const core = StrKey.encodeContract(crypto.getRandomValues(new Uint8Array(32)));
+    expect(() => assertRevocation({ ...revoke, core }, payload, ledger)).toThrow();
+    expect(() => assertRevocation({ ...revoke, id: "42".repeat(32) }, payload, ledger)).toThrow();
+    expect(() => assertRevocation({ ...revoke, owner: Keypair.random().publicKey() }, payload, ledger)).toThrow();
+    expect(() => assertRevocation(revoke, payload, until)).toThrow();
+    expect(() => assertApproval(terms, payload, ledger)).toThrow();
+    expect(() => unsignedRevocation({ ...revoke, id: "52" }, ledger)).toThrow();
   });
   test("rejects another network, owner, mandate, expiry, extra auth and nested invocations", async () => {
     const payload = await prepare();
@@ -52,7 +73,7 @@ describe("Testnet mandate authorization", () => {
     expect(() => assertApproval(terms, payload, ledger - 2)).toThrow();
     expect(() => assertApproval(terms, { ...payload, auth: [...payload.auth, ...payload.auth] as unknown as [string] }, ledger)).toThrow();
     expect(() => unsignedApproval({ ...terms, expires: 1 }, ledger)).toThrow();
-    expect(() => unsignedApproval({ ...terms, expires: terms.expires + 3600 }, ledger)).toThrow();
+    expect(() => unsignedApproval({ ...terms, expires: terms.expires + 350 }, ledger)).toThrow();
   });
 });
 

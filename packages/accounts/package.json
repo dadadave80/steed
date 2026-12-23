@@ -6,7 +6,9 @@
   "license": "Apache-2.0",
   "exports": {
     ".": "./src/index.ts",
-    "./protocol": "./src/protocol.ts"
+    "./protocol": "./src/protocol.ts",
+    "./owner": "./src/owner.ts",
+    "./wire": "./src/wire.ts"
   },
   "scripts": {
     "typecheck": "bun run --bun tsc --noEmit -p tsconfig.json"
