@@ -13,7 +13,14 @@ import { proofBundle, type Receipt, TERMS, TESTNET, XLM } from "@steed/schema";
 import { authorizeEntry, Keypair } from "@stellar/stellar-sdk";
 import { unsignedApproval } from "../../accounts/src/protocol";
 import { type Fixture, scenario } from "../../testnet/test/fixture";
-import { createEngine, type Disbursements, type Ledger, releaseDir, type SavedState } from "../src";
+import {
+  checkClaimReplay,
+  createEngine,
+  type Disbursements,
+  type Ledger,
+  releaseDir,
+  type SavedState,
+} from "../src";
 import type { Report } from "../src/desk";
 
 const report: Report = {
@@ -546,5 +553,62 @@ recovery(
     expect((await h.current()).payment?.reportStatus).toBeUndefined();
     expect(f.signed).toHaveLength(5);
     expect(h.stops.chargeCount).toBe(1);
+  },
+);
+
+recovery(
+  "Repeat simulation binds the Testnet receipt, case and exact claim journal without a new signed transaction",
+  async (h, f) => {
+    await h.execute(start);
+    await h.execute(finish);
+    expect((await h.claim()).status).toBe("succeeded");
+    const state = await h.current();
+    const publicId = state.receipts[0]!.publicId;
+    const original = await h.receipt(publicId);
+    const sent = f.signed.length;
+    const attempts = h.stops.chargeCount;
+    let simulated = 0;
+    const { server, clock } = f.options;
+    server.simulateTransaction = async (tx, _, mode) => {
+      simulated++;
+      expect(mode).toBe("enforce");
+      expect(tx.signatures).toHaveLength(0);
+      return {
+        id: "repeat",
+        _parsed: true,
+        latestLedger: f.controls.ledger,
+        events: [],
+        error: "HostError: Error(Contract, #9)",
+      };
+    };
+    function check(saved = state, r = original) {
+      return checkClaimReplay(f.ledger, saved, publicId, async () => r, clock());
+    }
+    const altered = structuredClone(original);
+    altered.proof!.publicSignals[0] = "0";
+    const unbound = structuredClone(state);
+    unbound.internal.calls.findLast((call) => call.method === "claim")!.args[1] = "00000000";
+    for (const attempt of [
+      () => check(unbound),
+      () => check(state, altered),
+      () => check(state, { ...original, publicId: "unrelated-receipt" }),
+      () => check(state, { ...original, agreement: { ...original.agreement, id: "7".repeat(64) } }),
+      () => check(state, { ...original, confirmed: { ...original.confirmed!, hash: "0".repeat(64) } }),
+    ]) {
+      await expect(attempt()).rejects.toMatchObject({ code: "UNTRUSTED_EVIDENCE" });
+    }
+    expect(simulated).toBe(0);
+    expect(await check()).toEqual({
+      publicId,
+      revision: original.revision,
+      network: "testnet",
+      ledger: f.controls.ledger,
+      reason: "STALE_REVISION",
+      additionalStroops: "0",
+    });
+    expect(simulated).toBe(1);
+    expect(f.signed).toHaveLength(sent);
+    expect(h.stops.chargeCount).toBe(attempts);
+    expect(await h.current()).toEqual(state);
   },
 );

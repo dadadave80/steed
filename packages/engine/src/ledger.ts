@@ -1,6 +1,6 @@
 import type { Action, ChainJob, ChainRow, Invocation } from "@steed/chain";
 import type { ExecutionContext } from "@steed/db";
-import type { Confirmation, Deployment } from "@steed/schema";
+import type { Confirmation, Deployment, Receipt } from "@steed/schema";
 import type { Authorities, Keys } from "./releases";
 export type RequestAuth = { func: string; auth: [string] };
 export type Call = { action: Action; auth?: RequestAuth };
@@ -29,4 +29,9 @@ export interface Ledger {
   authorities: Authorities;
   keys: Keys;
   perform(request: Request): Promise<LedgerResult>;
+  simulateRepeat?(
+    receipt: Receipt,
+    history: History,
+    now: number,
+  ): Promise<{ error: 9; ledger: number | null }>;
 }

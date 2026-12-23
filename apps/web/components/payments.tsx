@@ -1,5 +1,6 @@
 "use client";
-import type { Rail } from "@steed/engine/desk";
+import { type ClaimReplay, ClientError } from "@steed/api/client";
+import type { DeskState, Rail, ReceiptSummary } from "@steed/engine/desk";
 import { xlm } from "@steed/schema";
 import {
   ArrowRight,
@@ -283,6 +284,15 @@ function LivePayments({ id }: { id?: string }) {
             )}
             {paymentAction()}
             {!progress && feedback(actions)}
+            {id && s && current?.action === "claim" && (partial || s.stage === "paid") && (
+              <RepeatClaim
+                key={current.publicId}
+                id={id}
+                receipt={current}
+                network={s.agreement.network}
+                disabled={blocked || w.offline}
+              />
+            )}
           </div>
         </section>
       </div>
@@ -506,6 +516,81 @@ function LivePayments({ id }: { id?: string }) {
           )}
         </div>
       </Drawer>
+    </div>
+  );
+}
+
+function RepeatClaim({
+  id,
+  receipt,
+  network,
+  disabled,
+}: {
+  id: string;
+  receipt: ReceiptSummary;
+  network: DeskState["agreement"]["network"];
+  disabled: boolean;
+}) {
+  const { api } = useWorkspace();
+  const [result, setResult] = useState<ClaimReplay | "pending" | "limited" | "failed" | null>(null);
+  const pending = result === "pending";
+  const checked = result && typeof result === "object" ? result : null;
+  async function simulate() {
+    if (pending || disabled) return;
+    setResult("pending");
+    try {
+      const response = await api.checkRepeat(id, receipt.publicId);
+      const valid =
+        response.publicId === receipt.publicId &&
+        response.network === network &&
+        response.revision === receipt.revision &&
+        response.reason === "STALE_REVISION" &&
+        response.additionalStroops === "0" &&
+        (network === "local"
+          ? response.ledger === null
+          : !!receipt.confirmed &&
+            response.ledger !== null &&
+            Number.isSafeInteger(response.ledger) &&
+            response.ledger >= receipt.confirmed.ledger);
+      setResult(valid ? response : "failed");
+    } catch (e) {
+      setResult(e instanceof ClientError && e.status === 429 ? "limited" : "failed");
+    }
+  }
+  return (
+    <div className="repeat-check">
+      <button type="button" className="drawer-link" disabled={pending || disabled} onClick={simulate}>
+        {pending
+          ? "Checking the same claim…"
+          : checked
+            ? "Run simulation again"
+            : "Simulate a repeat claim"}
+        {pending ? <Spinner /> : <RefreshCw size={17} aria-hidden />}
+      </button>
+      <div role="status" aria-atomic="true">
+        {checked && (
+          <>
+            <strong>
+              <ShieldCheck size={18} aria-hidden />A repeat earns 0 XLM
+            </strong>
+            <p>The contract rejected the claim it paid in revision {checked.revision}.</p>
+            <p>
+              {checked.ledger === null
+                ? "Local simulation"
+                : `Testnet simulation at ledger ${checked.ledger}`}
+              . No transaction or fee.
+            </p>
+          </>
+        )}
+        {result === "failed" && (
+          <p className="warn">
+            Couldn’t verify this repeat. No transaction was submitted. Refresh the run and try again.
+          </p>
+        )}
+        {result === "limited" && (
+          <p className="warn">Simulation limit reached. Try again in a minute.</p>
+        )}
+      </div>
     </div>
   );
 }
