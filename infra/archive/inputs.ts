@@ -100,7 +100,8 @@ export function preparePacket(root: string) {
     const path = join(root, dir, "package.json");
     const pkg = JSON.parse(readFileSync(path, "utf8"));
     delete pkg.scripts;
-    if (!dir) delete pkg.devDependencies;
+    // React declarations are shared with the Bay rendering workspace.
+    if (!dir) pkg.devDependencies = { "@types/react": pkg.devDependencies["@types/react"] };
     if (dir === "apps/web") pkg.scripts = { build: "bun --bun next build" };
     if (dir === "apps/api") {
       pkg.exports = { "./client": "./src/client.ts" };
