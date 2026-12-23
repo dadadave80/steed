@@ -7,6 +7,8 @@ const required = readFileSync(resolve(base, ".bun-version"), "utf8").trim();
 if (Bun.version !== required) throw Error("Steed uses Bun " + required);
 const command = Bun.argv[2] ?? "demo";
 const bun = process.execPath;
+const live = command === "testnet" || command === "testnet-web";
+const flags = Bun.argv.slice(3);
 const env: NodeJS.ProcessEnv = {
   ...process.env,
   NEXT_TELEMETRY_DISABLED: "1",
@@ -31,8 +33,15 @@ if (existsSync(resolve(rustDir, "bin/cargo"))) {
       (env.DYLD_FALLBACK_LIBRARY_PATH ? ":" + env.DYLD_FALLBACK_LIBRARY_PATH : "");
 }
 const processes = new Set<Bun.Subprocess>();
-async function launch(argv: string[], cwd = base) {
-  const child = Bun.spawn(argv, { cwd, env, stdout: "inherit", stderr: "inherit", stdin: "ignore" });
+async function launch(argv: string[], cwd = base, variables = env) {
+  if (stopping) return;
+  const child = Bun.spawn(argv, {
+    cwd,
+    env: variables,
+    stdout: "inherit",
+    stderr: "inherit",
+    stdin: "ignore",
+  });
   processes.add(child);
   const result = await child.exited;
   processes.delete(child);
@@ -46,12 +55,37 @@ function stop() {
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 const web = resolve(base, "apps/web");
-const port = env.STEED_WEB_PORT ?? "4310";
-const next = (...args: string[]) => launch([bun, "--bun", "next", ...args], web);
+const profile = live ? (await import("../apps/runtime/src/loopback")).localSettings(flags, env) : null;
+const port = String(profile?.webPort ?? env.STEED_WEB_PORT ?? 4310);
+const apiPort = String(profile?.apiPort ?? env.STEED_API_PORT ?? 4311);
+if (!/^\d{1,5}$/.test(port) || !/^\d{1,5}$/.test(apiPort) || port === apiPort)
+  throw Error("Invalid loopback ports");
+const apiOrigin = "http://127.0.0.1:" + apiPort;
+const webEnv: NodeJS.ProcessEnv = {
+  NODE_ENV: command === "dev" ? "development" : "production",
+  NEXT_TELEMETRY_DISABLED: "1",
+  STEED_API_ORIGIN: apiOrigin,
+};
+for (const name of [
+  "PATH",
+  "HOME",
+  "TMPDIR",
+  "SHELL",
+  "LANG",
+  "LC_ALL",
+  "TERM",
+  "NO_COLOR",
+  "CI",
+  "BUN_INSTALL",
+  "BUN_INSTALL_CACHE_DIR",
+])
+  if (env[name]) webEnv[name] = env[name];
+const next = (...args: string[]) =>
+  launch([bun, "--no-env-file", "--bun", "next", ...args], web, webEnv);
 try {
   if (command !== "start") {
     await launch([bun, "run", "doctor"]);
-    if (command !== "build") {
+    if (command !== "build" && !live) {
       await launch(["stellar", "contract", "build", "--locked"]);
       await launch([bun, "scripts/bindings.ts", "--check"]);
       await launch(["cargo", "build", "--locked", "-p", "steed-host"]);
@@ -64,16 +98,46 @@ try {
   if (command === "check") await launch([bun, "scripts/rehearse.ts"]);
   else if (command === "build") await next("build");
   else {
-    // Pin only the public local deployment in the UI, independently of the receipt API.
-    const { localRelease, directorySecret } = await import("../packages/engine/src/releases");
-    env.STEED_PUBLIC_DEPLOYMENT = JSON.stringify(localRelease(directorySecret()).deployment);
-    if (command === "demo") await next("build");
+    if (profile) {
+      const { deployment } = await import("@steed/schema");
+      const { defaultDirectory, deploymentPin } = await import("@steed/provision");
+      const dir = env.STEED_TESTNET_DIR ?? defaultDirectory();
+      const value = deployment.parse(await Bun.file(resolve(dir, "deployment.json")).json());
+      const pin = (await Bun.file(resolve(dir, "deployment.sha256")).text()).trim();
+      if (
+        value.network !== "testnet" ||
+        deploymentPin(value) !== pin ||
+        (env.STEED_TESTNET_PIN && pin !== env.STEED_TESTNET_PIN)
+      )
+        throw Error("Check the trusted Testnet deployment pin");
+      webEnv.STEED_PUBLIC_DEPLOYMENT = JSON.stringify(value);
+      webEnv.STEED_TESTNET_PIN = pin;
+      env.STEED_TESTNET_PIN = pin;
+    } else {
+      const { localRelease, directorySecret } = await import("../packages/engine/src/releases");
+      webEnv.STEED_PUBLIC_DEPLOYMENT = JSON.stringify(localRelease(directorySecret()).deployment);
+    }
+    if (command === "demo" || live) await next("build");
     if (stopping) process.exit(0);
+    if (command !== "dev") {
+      const { rewrites } = await Bun.file(resolve(web, ".next/routes-manifest.json")).json();
+      if (
+        rewrites?.afterFiles?.length !== 1 ||
+        rewrites.afterFiles[0].destination !== apiOrigin + "/api/v1/:path*"
+      )
+        throw Error(
+          "This Next.js build targets another API port. Rebuild using the desired demo command.",
+        );
+    }
     console.log("Open http://localhost:" + port + " after Next.js is ready.");
-    await Promise.race([
-      launch([bun, "apps/runtime/src/start.ts"]),
-      next(command === "dev" ? "dev" : "start", "-p", port, "-H", "127.0.0.1"),
-    ]);
+    const services = [next(command === "dev" ? "dev" : "start", "-p", port, "-H", "127.0.0.1")];
+    if (command !== "testnet-web")
+      services.push(
+        launch(
+          profile ? [bun, "apps/runtime/src/loopback.ts", ...flags] : [bun, "apps/runtime/src/start.ts"],
+        ),
+      );
+    await Promise.race(services);
   }
 } finally {
   stop();

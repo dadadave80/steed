@@ -1,0 +1,111 @@
+import { createHmac } from "node:crypto";
+import { createAuthRouter, createTestnetSponsor } from "@steed/auth-service";
+import { ServiceError, type Store } from "@steed/db";
+import { createPaidService } from "@steed/paid-service";
+import { checkScope, runAgent } from "@steed/payment-agent";
+import { RPC_URL, type TestnetRelease, testnetHealth } from "@steed/provision";
+import { createTestnetLedger } from "@steed/testnet";
+import { createDeliveryApp } from "@steed/worker";
+import type { SQL } from "bun";
+import { Hono } from "hono";
+import type { RuntimeConfig } from "./config";
+import { healthGuard, selectPlanner, sendDelivery, serializedSponsor } from "./guard";
+import { assemble } from "./index";
+
+export function testnetRuntime(
+  config: Omit<RuntimeConfig, "postgresUrl">,
+  release: TestnetRelease,
+  store: Store,
+  accountSql?: SQL,
+  onSimulation?: (method: string, fee: bigint | null) => void,
+) {
+  const { deployment, accounts, authorities, keys } = release;
+  if (store.network !== "testnet" || store.epoch !== deployment.epoch)
+    throw Error("Testnet profile and database do not match");
+  if (!accountSql && config.role !== "worker") throw Error("The API needs a durable account store");
+  const ledger = createTestnetLedger({
+    deployment,
+    authorities,
+    keys,
+    sponsor: accounts.sponsor,
+    worker: accounts.worker,
+    relayer: accounts.relayPayer,
+    rpcUrl: RPC_URL,
+    maxFeeStroops: 1_000_000n,
+    onSimulation,
+  });
+  const health = healthGuard(async () => {
+    await testnetHealth(release);
+    await ledger.verifyDeployment();
+  }, store.now);
+  const planner = selectPlanner(store, config);
+  // On loopback both routes execute in the same process. Use an HTTPS resource identity for the
+  // signed HTTP challenge, without sending a credential over a cleartext connection.
+  const reportOrigin = config.origin.startsWith("http://localhost")
+    ? "https://localhost"
+    : config.origin;
+  const paid = createPaidService({
+    store,
+    buyer: accounts.reportBuyer,
+    seller: accounts.reportSeller.publicKey(),
+    secret: createHmac("sha256", authorities.secret)
+      .update("steed-report/" + deployment.epoch)
+      .digest(),
+    origin: reportOrigin,
+    mppFeePayer: accounts.mppPayer,
+    ...(config.hosted && config.role === "worker"
+      ? {
+          transport: (request: Request) =>
+            fetch(request, { signal: AbortSignal.timeout(55_000), redirect: "error" }),
+        }
+      : {}),
+  });
+  const sponsor =
+    accountSql && config.writing
+      ? serializedSponsor(
+          store,
+          accounts.passkeyPayer.publicKey(),
+          createTestnetSponsor({ feePayer: accounts.passkeyPayer, maxFeeStroops: 1_000_000 }),
+        )
+      : undefined;
+  const auth = accountSql
+    ? createAuthRouter({ origin: config.origin, db: accountSql, epoch: deployment.epoch, sponsor })
+    : undefined;
+  const queue = config.workerUrl ? sendDelivery(config.workerUrl, store, config.deliveryKey) : undefined;
+  const { app, worker } = assemble({
+    store,
+    ledger,
+    auth,
+    origins: [config.origin],
+    queue,
+    enabled: config.writing,
+    beforeExecute: health,
+    payments: {
+      rails: ["x402", "mpp"],
+      deny: checkScope,
+      buy: paid.buy,
+      run: (input) => runAgent({ ...input, planner }),
+    },
+    paid: paid.router,
+  });
+  const server = new Hono();
+  server.onError((_err, c) =>
+    c.json({ error: new ServiceError("SERVICE_UNAVAILABLE").asFailure() }, 503),
+  );
+  server.use("*", async (c, next) => {
+    const path = c.req.path;
+    const paidRoute = path.startsWith("/api/v1/paid/");
+    const write = c.req.method === "POST" || paidRoute;
+    if (write && !config.writing)
+      return c.json({ error: new ServiceError("SPONSOR_PAUSED").asFailure() }, 503);
+    // Historical receipts remain available if the ledger is unreachable.
+    if (write || path === "/api/v1/health" || path === "/api/v1/network") await health();
+    if (paidRoute && reportOrigin !== config.origin)
+      return c.json({ error: new ServiceError("NOT_FOUND").asFailure() }, 404);
+    await next();
+  });
+  if (config.role === "worker")
+    server.route("/", createDeliveryApp({ store, worker, secret: config.deliveryKey }));
+  else server.route("/", app);
+  return { app: server, health, worker, reconcileCharge: paid.reconcileCharge };
+}

@@ -1,0 +1,120 @@
+import { join } from "node:path";
+import { openStore } from "@steed/db";
+import { derive } from "@steed/engine";
+import { defaultDirectory, loadTestnet } from "@steed/provision";
+import { SQL } from "bun";
+import { testnetRuntime } from "./live";
+
+export function localSettings(args: string[], env: NodeJS.ProcessEnv) {
+  const writing = args.includes("--confirm-testnet-writes");
+  const verbose = args.includes("--metrics");
+  if (
+    args.length !== Number(writing) + Number(verbose) ||
+    env.STEED_HOSTED ||
+    env.STEED_TESTNET_CONFIG ||
+    (env.STEED_APPLE_PLANNER === "1" && env.STEED_OLLAMA_MODEL) ||
+    (env.STEED_NETWORK && env.STEED_NETWORK !== "testnet")
+  )
+    throw Error("Use local Testnet credentials only");
+  function port(s: string) {
+    if (!/^[1-9]\d{3,4}$/.test(s) || Number(s) < 1024 || Number(s) > 65535) throw Error("Invalid port");
+    return Number(s);
+  }
+  const apiPort = port(env.STEED_API_PORT ?? "4321");
+  const webPort = port(env.STEED_WEB_PORT ?? "4320");
+  if (apiPort === webPort) throw Error("Choose two ports");
+  return { writing, apiPort, webPort, origin: "http://localhost:" + webPort, verbose };
+}
+
+async function main() {
+  if (Bun.version !== "1.5.0") throw Error("Requires Bun 1.5.0");
+  process.umask(0o077);
+  const { writing, apiPort: port, origin, verbose } = localSettings(Bun.argv.slice(2), process.env);
+  const directory = process.env.STEED_TESTNET_DIR ?? defaultDirectory();
+  const release = loadTestnet({ directory, pin: process.env.STEED_TESTNET_PIN });
+  const { epoch } = release.deployment;
+  const key = (purpose: string) =>
+    Buffer.from(derive(release.authorities.secret, "loopback", purpose, epoch), "hex");
+  const databaseKey = key("database");
+  const store = await openStore({
+    sqlitePath: join(directory, "operations.sqlite"),
+    encryptionKey: databaseKey,
+    network: "testnet",
+    epoch,
+    limits: {
+      activeGlobal: 12,
+      globalStartsPerHour: 36,
+      activePerWorkspace: 4,
+      startsPerHour: 10,
+      sessionsPerMinute: 50,
+      commandsPerMinute: 45,
+    },
+  });
+  const db = new SQL("sqlite://" + join(directory, "accounts.sqlite"));
+  try {
+    const { app, worker, health } = testnetRuntime(
+      {
+        role: "combined",
+        hosted: false,
+        writing,
+        port,
+        origin,
+        localModel: process.env.STEED_OLLAMA_MODEL,
+        apple: process.env.STEED_APPLE_PLANNER === "1",
+        databaseKey,
+        deliveryKey: key("delivery"),
+      },
+      release,
+      store,
+      db,
+      verbose
+        ? (method, fee) =>
+            console.info("Testnet simulation", method, fee?.toString() ?? "unavailable", "stroops")
+        : undefined,
+    );
+    const stop = new AbortController();
+    for (const event of ["SIGINT", "SIGTERM"] as const) process.once(event, () => stop.abort());
+    await health();
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port,
+      idleTimeout: 225,
+      fetch: app.fetch,
+      error: () => Response.json({ error: "SERVICE_UNAVAILABLE" }, { status: 503 }),
+    });
+    console.info(
+      "Steed · Stellar Testnet ·",
+      writing ? "synthetic payments enabled" : "read only",
+      "· API",
+      server.url.href,
+    );
+    if (writing)
+      await worker.poll(stop.signal, 650, () => console.warn("Checking the durable queue again."));
+    else
+      await new Promise<void>((resolve) =>
+        stop.signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    await server.stop();
+  } finally {
+    await db.close();
+    await store.close();
+  }
+}
+if (import.meta.main)
+  try {
+    await main();
+  } catch (error) {
+    const code =
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      typeof error.code === "string" &&
+      /^[A-Z_]{2,36}$/.test(error.code)
+        ? error.code
+        : "UNAVAILABLE";
+    console.error("Steed Testnet loopback failed", code, "· check credentials, network and ports.");
+    process.exitCode = 1;
+  } finally {
+    // Close any retained snarkjs verification threads after the server and databases drain.
+    process.exit(process.exitCode ?? 0);
+  }

@@ -1,0 +1,288 @@
+import { Database } from "bun:sqlite";
+import { closeSync, constants, fstatSync, openSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  type ClaimInput,
+  ClientError,
+  createServiceClient,
+  type Operation,
+  type StartInput,
+} from "@steed/api/client";
+import { releaseKeys } from "@steed/engine";
+import type { DeskState, NetworkStatus } from "@steed/engine/desk";
+import { validBundle } from "@steed/prover";
+import { prove, verifyProof } from "@steed/prover/engine";
+import { defaultDirectory, deploymentPin, RPC_URL } from "@steed/provision";
+import { deployment, type Receipt, xlm } from "@steed/schema";
+import { archiveReceipt, checkArchive } from "@steed/sdk";
+import { testnetRpc } from "@steed/sdk/rpc";
+import { localSettings } from "../apps/runtime/src/loopback";
+
+class Failure extends Error {}
+function ensure(value: unknown, reason: string): asserts value {
+  if (!value) throw new Failure(reason);
+}
+const cases = {
+  clean: { kind: "mission", deviation: false },
+  offroute: { kind: "mission", deviation: true },
+  x402: { kind: "payments", rail: "x402" },
+  mpp: { kind: "payments", rail: "mpp" },
+} as const satisfies Record<string, StartInput>;
+type Case = keyof typeof cases;
+type Progress = { cookie?: string; runId?: string; proof?: ClaimInput; keys: Record<string, string> };
+const start = performance.now();
+function log(...args: unknown[]) {
+  console.info(Math.round((performance.now() - start) / 100) / 10 + "s", ...args);
+}
+async function main() {
+  const [scenario, run, ...flags] = Bun.argv.slice(2);
+  ensure(
+    scenario && Object.hasOwn(cases, scenario) && run && /^[a-z][a-z0-9-]{0,35}$/.test(run),
+    "Use clean, offroute, x402 or mpp, then a unique lowercase run name and --confirm-testnet-writes",
+  );
+  const { writing, apiPort, origin } = localSettings(flags, process.env);
+  ensure(
+    writing,
+    "This synthetic journey needs --confirm-testnet-writes and the loopback Testnet service",
+  );
+  const input = cases[scenario as Case];
+  process.umask(0o077);
+  const dir = realpathSync(process.env.STEED_TESTNET_DIR ?? defaultDirectory());
+  const stat = fstatSyncAndClose(openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY));
+  ensure(stat.uid === process.getuid?.() && !(stat.mode & 0o077), "Use the private Testnet directory");
+  const pin = deployment.parse(await Bun.file(join(dir, "deployment.json")).json());
+  ensure(
+    pin.network === "testnet" &&
+      deploymentPin(pin) === (await Bun.file(join(dir, "deployment.sha256")).text()).trim(),
+    "Missing independent pin",
+  );
+  const keys = releaseKeys();
+  const network = testnetRpc(RPC_URL, pin);
+  await network.verifyDeployment();
+  const statePath = join(dir, "journey-" + scenario + "-" + run + ".sqlite");
+  const lock = fstatSyncAndClose(
+    openSync(statePath, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600),
+  );
+  ensure(
+    lock.isFile() && lock.uid === process.getuid?.() && lock.nlink === 1 && !(lock.mode & 0o077),
+    "Unsafe checkpoint",
+  );
+  const database = new Database(statePath);
+  database.exec("CREATE TABLE IF NOT EXISTS progress(epoch TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  const saved = database
+    .query<{ value: string }, [string]>("SELECT value FROM progress WHERE epoch=?")
+    .get(pin.epoch);
+  const state: Progress = saved ? JSON.parse(saved.value) : { keys: {} };
+  const statements = database.prepare("INSERT OR REPLACE INTO progress VALUES (?,?)");
+  const save = () => statements.run(pin.epoch, JSON.stringify(state));
+  const key = (name: string) => {
+    const k = state.keys[name] ?? crypto.randomUUID();
+    state.keys[name] = k;
+    save();
+    return k;
+  };
+  const client = (anonymous = false) =>
+    createServiceClient<DeskState, Receipt>({
+      fetch: async (path, init) => {
+        const headers = new Headers(init?.headers);
+        if (!anonymous && state.cookie) headers.set("cookie", state.cookie);
+        headers.set("origin", origin);
+        const result = await fetch("http://127.0.0.1:" + apiPort + path, { ...init, headers });
+        const cookie = result.headers.get("set-cookie")?.split(";")[0];
+        if (!anonymous && cookie) {
+          ensure(cookie.startsWith("steed_testnet="), "Unexpected session");
+          state.cookie = cookie;
+          save();
+        }
+        return result;
+      },
+    });
+  const api = client(),
+    reader = client(true);
+  const ready = async (op: Operation) => {
+    const deadline = Date.now() + 170_000;
+    const first = op;
+    while (op.status !== "succeeded") {
+      if (op.status === "failed") throw new Failure(op.error?.code ?? "Operation failed");
+      ensure(Date.now() < deadline, "Operation in progress, resume the same journey");
+      await Bun.sleep(1500);
+      op = await api.operation(first.operationId);
+    }
+    return op;
+  };
+  const verify = async (id: string) => {
+    const archive = await archiveReceipt(await reader.receipt(id), reader.receipt);
+    const check = await checkArchive(archive, {
+      pin,
+      proof: async (kind, bundle) => validBundle(bundle) && verifyProof(bundle, keys[kind]),
+      settlement: network.settlement,
+    });
+    const { confirmed, revision, fees } = archive.receipt;
+    log(
+      "receipt",
+      revision,
+      id,
+      "paid",
+      xlm(fees.paid),
+      "held",
+      xlm(fees.held),
+      "refunded",
+      xlm(fees.refunded),
+      "XLM",
+      confirmed?.hash,
+      JSON.stringify(check),
+    );
+    ensure(
+      confirmed &&
+        check.ledger === "confirmed" &&
+        check.source === "pinned" &&
+        check.economics === "valid" &&
+        check.proof === "valid",
+      "Check archive and ledger history",
+    );
+    writeFileSync(join(dir, "receipt-" + id + ".json"), JSON.stringify(archive, null, 2) + "\n", {
+      mode: 0o600,
+    });
+  };
+  try {
+    const status = await api.network<NetworkStatus>();
+    ensure(
+      status.network === "testnet" &&
+        status.core === pin.core &&
+        status.epoch === pin.epoch &&
+        !status.paused,
+      "Loopback API does not match Testnet pin or is paused",
+    );
+    if (state.cookie) await api.session();
+    else await api.guest();
+    log(scenario, run, state.runId ? "resuming" : "starting");
+    if (!state.runId) {
+      const job = await api.start(input, key("start"));
+      state.runId = job.runId;
+      save();
+      await ready(job);
+    }
+    const id = state.runId;
+    const deadline = Date.now() + 200_000;
+    let last = "";
+    while (true) {
+      const view = await api.run(id);
+      const s = view.state;
+      if (!s) {
+        await ready(await api.start(input, key("start")));
+        continue;
+      }
+      if (last !== s.stage) {
+        last = s.stage;
+        log(
+          s.stage,
+          "revision",
+          s.revision,
+          s.history.at(-1)?.method,
+          s.history.at(-1)?.confirmed?.hash,
+        );
+        if (s.payment?.steps.length)
+          log(
+            "planner decisions",
+            s.payment.steps.filter((step) => step.mode === "Live AI planner").length,
+            "live of",
+            s.payment.steps.length,
+          );
+        if (s.payment?.report)
+          log(
+            s.payment.rail,
+            s.payment.report.status,
+            s.payment.report.chargedStroops,
+            s.payment.report.hash,
+          );
+      }
+      if (s.stage === "executing") {
+        ensure(Date.now() < deadline, "Execution incomplete, resume the same journey");
+        await Bun.sleep(1800);
+        continue;
+      }
+      if (s.stage === "provable") {
+        ensure(s.request, "Missing proof inputs");
+        const policy = s.agreement.kind;
+        if (state.proof?.revision !== s.revision) {
+          const base = "circuits/release/" + policy;
+          const before = performance.now();
+          const { proof, publicSignals } = await prove(s.request, {
+            vk: keys[policy],
+            wasm: await Bun.file(base + ".wasm").bytes(),
+            zkey: await Bun.file(base + ".zkey").bytes(),
+          });
+          log("verified proof", Math.round(performance.now() - before), "ms");
+          state.proof = {
+            revision: s.revision,
+            proof: { ...proof, curve: "bn128", protocol: "groth16" },
+            publicSignals,
+          };
+          save();
+        }
+        await ready(await api.claim(id, state.proof, key("claim" + s.revision)));
+        continue;
+      }
+      const receipt = s.receipts.at(-1);
+      ensure(receipt, "Expected a claim receipt");
+      await verify(receipt.publicId);
+      if (s.stage === "held" && s.payment) {
+        ensure(
+          s.fees.paid === "30000000" &&
+            s.principal?.paid === "300000000" &&
+            s.payment.transfers.length === 3,
+          "Unexpected initial disbursements",
+        );
+        await ready(await api.command(id, "repair", key("repair")));
+        continue;
+      }
+      if (s.payment) {
+        ensure(
+          s.stage === "paid" &&
+            s.payment.report?.status === "confirmed" &&
+            s.payment.report.hash &&
+            s.payment.rail === scenario &&
+            s.payment.report.chargedStroops === "100000" &&
+            s.payment.transfers.length === 4 &&
+            s.fees.paid === "40000000" &&
+            s.principal?.paid === "400000000",
+          "Check the paid report and repaired payout",
+        );
+      } else if (scenario === "clean")
+        ensure(s.stage === "paid" && s.fees.paid === "1000000000", "Expected 100 XLM");
+      else
+        ensure(
+          s.fees.paid === "750000000" &&
+            (s.fees.held === "250000000" || s.fees.refunded === "250000000"),
+          "Expected a 75/25 split",
+        );
+      break;
+    }
+  } finally {
+    database.close();
+  }
+}
+function fstatSyncAndClose(fd: number) {
+  try {
+    return fstatSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+if (import.meta.main)
+  try {
+    await main();
+  } catch (error) {
+    console.error(
+      "Testnet check stopped ·",
+      error instanceof Failure
+        ? error.message
+        : error instanceof ClientError
+          ? error.detail.code
+          : "Check the service, proof artifacts, trusted deployment and ledger access.",
+    );
+    process.exitCode = 1;
+  } finally {
+    // snarkjs keeps a verification thread pool alive beyond the final database checkpoint.
+    process.exit(process.exitCode ?? 0);
+  }

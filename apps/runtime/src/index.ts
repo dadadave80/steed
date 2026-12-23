@@ -14,6 +14,8 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
   paid,
   origins,
   queue,
+  enabled = true,
+  beforeExecute,
 }: {
   store: Store;
   ledger: Ledger;
@@ -21,12 +23,19 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
   auth?: Hono<A>;
   paid?: Hono<P>;
   origins?: string[];
+  enabled?: boolean;
+  beforeExecute?: () => Promise<void>;
   queue?: (operationId: string) => Promise<void>;
 }) {
   const d = ledger.deployment;
   if (store.network !== d.network || store.epoch !== d.epoch)
     throw new Error("Ledger and database must use the same epoch");
-  const { execute, draft, projectState } = createEngine(ledger, { clock: store.now, payments });
+  const { execute: run, draft, projectState } = createEngine(ledger, { clock: store.now, payments });
+  const execute: typeof run = async (context) => {
+    if (!enabled) throw new ServiceError("SPONSOR_PAUSED");
+    await beforeExecute?.();
+    return run(context);
+  };
   const worker = createWorker({ store, execute });
   const app = createApi<SavedState, Receipt, A, P>({
     store,
@@ -40,9 +49,9 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
       network: d.network,
       epoch: d.epoch,
       core: d.core,
-      paused: (await store.health()).paused,
-      passkeys: !!auth,
-      wallet: !!auth,
+      paused: !enabled || (await store.health()).paused,
+      passkeys: enabled && !!auth,
+      wallet: enabled && !!auth,
       rails: payments?.rails ?? [],
       now: store.now(),
     }),

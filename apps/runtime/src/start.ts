@@ -1,6 +1,7 @@
 import { openStore } from "@steed/db";
 import { localLedger } from "@steed/engine/local";
 import { createLocalPlanner } from "@steed/payment-agent";
+import { applePlanner } from "./apple";
 import { assemble, localPayments } from "./index";
 
 if (Bun.version !== "1.5.0") throw Error("Run this release with Bun 1.5.0");
@@ -19,9 +20,14 @@ const store = await openStore({
     : { sqlitePath: process.env.STEED_LOCAL_DB ?? ".steed/steed.sqlite" }),
 });
 const origins = ["http://localhost:" + web, "http://127.0.0.1:" + web];
-const planner = process.env.STEED_OLLAMA_MODEL
-  ? createLocalPlanner({ origin: "http://127.0.0.1:11434", model: process.env.STEED_OLLAMA_MODEL })
-  : undefined;
+if (process.env.STEED_APPLE_PLANNER === "1" && process.env.STEED_OLLAMA_MODEL)
+  throw Error("Choose one planner");
+const planner =
+  process.env.STEED_APPLE_PLANNER === "1"
+    ? applePlanner()
+    : process.env.STEED_OLLAMA_MODEL
+      ? createLocalPlanner({ origin: "http://127.0.0.1:11434", model: process.env.STEED_OLLAMA_MODEL })
+      : undefined;
 const { app, worker } = assemble({ store, ledger, payments: localPayments(planner), origins });
 const stop = new AbortController();
 const api = Bun.serve({ hostname: "127.0.0.1", port, fetch: app.fetch, idleTimeout: 75 });

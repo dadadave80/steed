@@ -32,7 +32,13 @@
     "testnet:provision": "bun packages/provision/src/cli.ts",
     "testnet:serve": "bun apps/runtime/src/testnet.ts",
     "test:postgres": "bun infrastructure/services/test-postgres.ts",
-    "verify": "bun examples/verify-receipt/index.ts"
+    "verify": "bun examples/verify-receipt/index.ts",
+    "testnet:demo": "bun scripts/local.ts testnet",
+    "testnet:web": "bun scripts/local.ts testnet-web",
+    "testnet:loopback": "bun apps/runtime/src/loopback.ts",
+    "test:testnet": "bun scripts/testnet-journey.ts",
+    "test:journeys": "bun scripts/quality/journeys.ts",
+    "planner:build": "bun scripts/build-apple-planner.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

@@ -22,6 +22,7 @@ export type TestnetOptions = Release &
   Signers & {
     maxFeeStroops?: bigint;
     clock?: () => number;
+    onSimulation?: (method: string, resourceFee: bigint | null) => void;
   } & ({ rpcUrl: string; server?: never } | { server: TestnetServer; rpcUrl?: never });
 export interface TestnetLedger extends Ledger {
   verifyDeployment(): Promise<void>;
@@ -126,6 +127,10 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
         await guard();
         // Supply a complete, locally scoped authorization tree. Never sign additional RPC requests.
         const result = await server.simulateTransaction(tx, undefined, "enforce");
+        options.onSimulation?.(
+          action.method,
+          rpc.Api.isSimulationSuccess(result) ? BigInt(result.minResourceFee) : null,
+        );
         requireScope(
           rpc.Api.isSimulationSuccess(result) && result.result && !rpc.Api.isSimulationRestore(result),
           call.auth ? "NOT_AUTHORIZED" : "UNTRUSTED_EVIDENCE",
