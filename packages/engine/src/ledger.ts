@@ -2,6 +2,8 @@ import type { Action, ChainJob, ChainRow, Invocation } from "@steed/chain";
 import type { ExecutionContext } from "@steed/db";
 import type { Confirmation, Deployment, Receipt } from "@steed/schema";
 import type { Authorities, Keys } from "./releases";
+
+export type { FundingRoute } from "@steed/db";
 export type RequestAuth = { func: string; auth: [string] };
 export type Call = { action: Action; auth?: RequestAuth };
 export type History = (Invocation & { at: number })[];
@@ -22,7 +24,7 @@ export type Request = {
   id: string;
   history: History;
   calls: Call[];
-  context: Pick<ExecutionContext, "now" | "effects" | "runId" | "operationId">;
+  context: Pick<ExecutionContext, "now" | "effects" | "runId" | "operationId" | "fundingRoute">;
 };
 export interface Ledger {
   deployment: Deployment;

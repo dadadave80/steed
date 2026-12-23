@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { scheduleDue } from "./commands.ts";
+import { readStart, scheduleDue } from "./commands.ts";
 import type { Query } from "./connection.ts";
 import { archiveRejectedClose, checkLease, journal } from "./effects.ts";
 import { digest, opaque } from "./private.ts";
@@ -15,7 +15,6 @@ import {
   type Lease,
   type Operation,
   ServiceError,
-  type StartInput,
 } from "./types.ts";
 
 interface JobRow extends Record<string, unknown> {
@@ -85,9 +84,12 @@ export function jobMethods(scope: Scope) {
           attempts = ${lease.attempt} WHERE epoch = ${epoch} AND operation_id = ${job.id}`);
         await q(sql`UPDATE steed_operation SET status = 'running', error_code = NULL, updated_at = ${time}
           WHERE epoch = ${epoch} AND id = ${job.id}`);
-        const input = vault.open<ExecutionInput["input"]>("input", job.id, job.input_box);
+        const command =
+          job.kind === "start" && scope.network === "testnet"
+            ? { kind: job.kind, ...readStart(scope, job.id, job.input_box) }
+            : ({ kind: job.kind, input: vault.open("input", job.id, job.input_box) } as ExecutionInput);
         const context: ExecutionContext<State> = {
-          ...({ kind: job.kind, input } as ExecutionInput),
+          ...command,
           runId: job.run_id,
           workspaceId: job.workspace_id,
           principalId: job.principal,
@@ -201,21 +203,25 @@ export function jobMethods(scope: Scope) {
         }>(sql`SELECT name, phase FROM steed_effect WHERE epoch = ${epoch}
           AND operation_id = ${operationId} AND phase IN ('broadcast','confirmed')`);
         let uncertain = sent.length > 0 || error === "PENDING_CHAIN";
+        const approvalId =
+          revision === 0 && sent.length === 1 && sent[0]?.phase === "confirmed"
+            ? /^core\.([0-9a-f]{64})\.approve$/.exec(sent[0].name)?.[1]
+            : undefined;
+        if (approvalId && error === "SPONSOR_PAUSED") {
+          // A stale policy can block funding after the owner's approval. Release only the
+          // empty sponsor reservation under this lease. Signed attempts retain their lane.
+          await q(sql`DELETE FROM steed_effect WHERE epoch = ${epoch} AND run_id = ${runId}
+            AND operation_id = ${operationId} AND name = ${`core.${approvalId}.fund`} AND phase = 'reserved'`);
+        }
         // A temporary owner approval moves no funds. Only a verified, expired approval with
         // no other transmitted effect may release the failed start's workspace capacity.
-        if (
-          revision === 0 &&
-          error === "EXPIRED" &&
-          sent.length === 1 &&
-          sent[0]?.phase === "confirmed" &&
-          /^core\.[0-9a-f]{64}\.approve$/.test(sent[0].name)
-        ) {
+        if (approvalId && error === "EXPIRED") {
           const [start] = await q<{ input_box: string; principal: string }>(
             sql`SELECT input_box, principal FROM steed_operation WHERE epoch = ${epoch}
               AND id = ${operationId} AND kind = 'start' AND principal IS NOT NULL`,
           );
           if (start) {
-            const { approval } = vault.open<StartInput>("input", operationId, start.input_box);
+            const { approval } = readStart(scope, operationId, start.input_box).input;
             if (approval?.owner === start.principal && approval.expires <= time) uncertain = false;
           }
         }
