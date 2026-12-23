@@ -262,3 +262,21 @@ test("errors from untrusted services are redacted", async () => {
   expect(error.code).toBe("UNAVAILABLE");
   expect(inspect(error).includes(f.state.readFailure)).toBe(false);
 });
+
+test("the core constructor has a separate bounded rent budget including the inclusion fee", async () => {
+  for (const fee of [75_145_145, 99_999_950, 101_000_000]) {
+    const f = fixture();
+    const simulate = f.server.simulateTransaction.bind(f.server);
+    f.server.simulateTransaction = async (tx, ...args) => {
+      if (f.sent.length === 5) f.state.premium = fee;
+      return simulate(tx, ...args);
+    };
+    if (fee === 75_145_145) {
+      await provision(f.options);
+      expect(f.sent.length).toBe(6);
+    } else {
+      await expect(provision(f.options)).rejects.toMatchObject({ code: "QUOTA" });
+      expect(f.sent.length).toBe(5);
+    }
+  }
+});

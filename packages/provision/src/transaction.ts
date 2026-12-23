@@ -12,7 +12,7 @@ import type { Step, snapshot } from "./health";
 import { type Artifacts, instances, PASSPHRASE, type TestnetRelease } from "./release";
 
 const XLM = 10_000_000n;
-const MAX_FEE = 5n * XLM;
+
 type Snapshot = Awaited<ReturnType<typeof snapshot>>;
 type Action = Exclude<Step, "friendbot">;
 
@@ -26,6 +26,8 @@ export async function prepare(
   server: Pick<rpc.Server, "simulateTransaction">,
 ) {
   const { deployment: d, accounts, keys } = release;
+  // Extending the larger settlement instance and code costs more rent than the two verifiers.
+  const maxFee = (step === "core" ? 10n : 5n) * XLM;
   check(state.sponsor, "MISSING");
   const source = new Account(d.sponsor, state.sponsor.seqNum.toString());
   const builder = new TransactionBuilder(source, {
@@ -72,7 +74,7 @@ export async function prepare(
         sim.result?.retval.toXdr("hex") === expected.toXdr("hex"),
       "MISMATCH",
     );
-    check(/^\d+$/.test(sim.minResourceFee) && BigInt(sim.minResourceFee) <= MAX_FEE, "QUOTA");
+    check(/^\d+$/.test(sim.minResourceFee) && BigInt(sim.minResourceFee) <= maxFee, "QUOTA");
     tx = rpc.assembleTransaction(raw, sim).build();
     const op = tx.operations[0];
     const initial = raw.operations[0];
@@ -112,7 +114,7 @@ export async function prepare(
   );
   const fee = BigInt(tx.fee);
   check(
-    fee >= BigInt(BASE_FEE) && fee <= MAX_FEE && state.sponsor.balance >= grant + 2n * XLM + fee,
+    fee >= BigInt(BASE_FEE) && fee <= maxFee && state.sponsor.balance >= grant + 2n * XLM + fee,
     "QUOTA",
   );
   tx.sign(accounts.sponsor);
