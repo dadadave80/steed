@@ -3,8 +3,32 @@ import type { PaymentProgress } from "@steed/api/client";
 import type { PaymentView } from "@steed/engine/desk";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { activityLabel, toolStatus, visibleTransfers } from "../lib/progress";
+import { activityLabel, paymentWindow, toolStatus, visibleTransfers } from "../lib/progress";
 import { PaymentGraph } from "./payment-graph";
+
+test("payment and proof deadlines govern different actions, even before the refund settles", () => {
+  const held = { agreement: { workEnd: 600, claimEnd: 900 }, revoked: false, stage: "held" } as const;
+  expect(paymentWindow(held, 599).canRepair).toBe(true);
+  expect(paymentWindow({ ...held, revoked: true }, 599).canRepair).toBe(false);
+  expect(paymentWindow(held, 600)).toEqual({
+    workExpired: true,
+    expired: false,
+    ready: false,
+    canRepair: false,
+  });
+  const timely = { ...held, stage: "provable" } as const;
+  expect(paymentWindow(timely, 899).ready).toBe(true);
+  expect(paymentWindow({ ...timely, revoked: true }, 899).ready).toBe(true);
+  expect(paymentWindow(timely, 900)).toEqual({
+    workExpired: true,
+    expired: true,
+    ready: false,
+    canRepair: false,
+  });
+  for (const stage of ["paid", "returned"] as const) {
+    expect(paymentWindow({ ...held, stage }, 901).expired).toBe(false);
+  }
+});
 
 const snapshot: PaymentProgress = {
   status: "running",

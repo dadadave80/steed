@@ -68,7 +68,7 @@ export const exhibits: Record<
     shots: [
       {
         label: "Payment plan",
-        detail: "Four people should receive 10 XLM each. The agent earns 1 XLM per completed transfer.",
+        detail: "Four people are due 10 XLM each. Each proven transfer earns the agent 1 XLM.",
         point: [0, 1.4, 0],
         elevation: 29,
         yaw: 0,
@@ -84,8 +84,7 @@ export const exhibits: Record<
       },
       {
         label: "Missing transfer",
-        detail:
-          "Recipient 04 is still due 10 XLM. Paying them before the deadline earns the final 1 XLM fee.",
+        detail: "Pay 04 before work ends. File proof before claims close to earn the last 1 XLM.",
         point: [4.043, 0.224, 4.111],
         elevation: 25,
         yaw: -35,

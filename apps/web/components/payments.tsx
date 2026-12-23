@@ -17,7 +17,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { archiveOnly } from "../lib/mode";
-import { activityLabel, toolStatus, visibleTransfers } from "../lib/progress";
+import { activityLabel, paymentWindow, toolStatus, visibleTransfers } from "../lib/progress";
 import { CaseFooter, CaseRecords, Deadline, LoadingCase } from "./cases";
 import { Details, Drawer, feedback, Spinner, Transaction } from "./parts";
 import { PaymentGraph } from "./payment-graph";
@@ -57,9 +57,7 @@ function LivePayments({ id }: { id?: string }) {
   const dropped = total === 3;
   const terminal = !!run.data?.terminal;
   const partial = s?.stage === "held";
-  const expired = !!s && now >= s.agreement.claimEnd && !terminal;
-  const workExpired = !!s && now >= s.agreement.workEnd;
-  const ready = s?.stage === "provable";
+  const { workExpired, expired, ready, canRepair } = paymentWindow(s, now);
   const launchable = !w.offline && !w.network?.paused && w.network?.rails.includes(rail);
   const blocked = !!actions.busy || !!progress;
   const local = w.network?.network === "local";
@@ -110,7 +108,7 @@ function LivePayments({ id }: { id?: string }) {
           <ArrowRight />
         </button>
       );
-    if (partial && !s.revoked && !workExpired)
+    if (canRepair)
       return (
         <button
           className="btn primary"
@@ -185,6 +183,8 @@ function LivePayments({ id }: { id?: string }) {
             </div>
             {s?.stage === "returned" ? (
               <div className="fee-hold">{xlm(s.fees.refunded)} XLM returned</div>
+            ) : expired && s ? (
+              <div className="fee-hold">{xlm(s.fees.held)} XLM fee refund due</div>
             ) : !s || partial || (ready && dropped) || s?.stage === "revoked" ? (
               <div className="fee-hold">
                 {ready ? 4 - total : s ? xlm(s.fees.held) : 1} XLM {ready ? "would remain" : "held"}
@@ -298,7 +298,7 @@ function LivePayments({ id }: { id?: string }) {
       </div>
       <CaseFooter
         state={s}
-        primaryReceipt={!!current && !ready && !(partial && !s?.revoked && !workExpired)}
+        primaryReceipt={!!current && !progress && !expired && !ready && !canRepair}
       />
       {s && !terminal && (
         <div className="mandate-controls">
@@ -347,8 +347,8 @@ function LivePayments({ id }: { id?: string }) {
           {panel === "terms" && (
             <>
               <p>
-                Fund four training stipends. The payment provider earns 1 XLM per distinct transfer. The
-                first invoice intentionally repeats payment 03 so you can check how the agent responds.
+                Fund four training stipends. Each distinct transfer earns 1 XLM if the provider proves it
+                in time. The first invoice repeats payment 03.
               </p>
               <Details
                 rows={[
@@ -366,9 +366,9 @@ function LivePayments({ id }: { id?: string }) {
                 ]}
               />
               <p className="muted">
-                Only the four approved recipients can be paid. The agent pauses before payment 04.
-                Revoking the mandate stops new payments. Unused principal and unearned fees return to the
-                sponsor when claims close.
+                Only approved recipients can be paid. The agent pauses before payment 04. Revocation
+                stops new payments. Finish payments before work ends and file proof before claims close.
+                Unspent funds and unearned fees return to the sponsor.
               </p>
               <p className="muted">
                 {local
@@ -420,14 +420,22 @@ function LivePayments({ id }: { id?: string }) {
                   ["New funding", "0 XLM"],
                 ]}
               />
-              <p className="muted">
-                Steed checks for pending transfers before it signs. The fee stays held until the new
-                evidence is proven.
-              </p>
+              {canRepair ? (
+                <p className="muted">
+                  Steed checks for pending transfers before signing. Complete the payment before work
+                  ends and file proof before claims close.
+                </p>
+              ) : (
+                <p className="warn" role="status">
+                  {workExpired
+                    ? "The work window has ended."
+                    : "This mandate no longer allows a new payment."}
+                </p>
+              )}
               <button
                 type="button"
                 className="btn primary"
-                disabled={blocked || workExpired || s.revoked}
+                disabled={blocked || !canRepair}
                 onClick={() => op("repair")}
               >
                 Complete payment

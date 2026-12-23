@@ -224,9 +224,9 @@ function NextStep({ r, historical }: { r: Receipt; historical: boolean }) {
         ? "A signed handoff earns 75 XLM. The 25 XLM bonus requires all samples to pass, and a recorded flight cannot be changed. The sponsor can recover the balance after " +
           end +
           "."
-        : "Each different matched obligation earns 1 XLM. New work must finish by " +
+        : "Each distinct payment can earn 1 XLM. Complete transfers before " +
           mediumDate(r.agreement.workEnd) +
-          ". Claims close at " +
+          ". File proof before " +
           end +
           ". Any unused reserve goes back to the sponsor at close.";
   return (

@@ -50,8 +50,8 @@ bun run demo
 
 Open [localhost:4310](http://localhost:4310). The launcher builds the Wasm contracts and browser worker, starts a production Next.js build, then runs Hono and a worker with local SQLite. This rehearsal computes proofs and executes contracts locally with simulated authorization. It makes no Testnet payments.
 
-1. **Dispatch a drone.** Introduce a deviation, inspect sample 11, prove the flight and open the receipt. Try a second flight that stays inside the corridor.
-2. **Run the payment agent.** Inspect the 40 XLM principal and 4 XLM service fee. Follow line 04 back to transfer 03, prove the earned fees, then complete the missing transfer before the deadline.
+1. **Dispatch a drone.** Choose **Stay inside**, review the terms and fund the flight. While the drone is moving, select **Introduce deviation**. Inspect sample 11, prove the flight and open the receipt. Try a second **Stay inside** flight without intervening.
+2. **Run the payment agent.** Inspect the 40 XLM principal and 4 XLM fee reserve. Follow line 04 back to transfer 03 and prove the three earned fees. Pay recipient 04 before minute 10, then file the updated proof before minute 15 to earn the final 1 XLM. Both windows start when the agreement is funded.
 3. **Verify independently.** Download a receipt, open [the verifier](http://localhost:4310/verify) and check it. Try [the saved Testnet cases](http://localhost:4310/examples) to compare against the local results.
 
 Stop with Ctrl-C. Override both ports with `STEED_WEB_PORT` and `STEED_API_PORT` if needed. Use separate checkouts for simultaneous builds. Each Next.js build binds its own API origin. The optional local timing display requires `STEED_LOCAL_DIAGNOSTICS=1 bun run demo` and a visit to `http://localhost:4310/?measure=1`.

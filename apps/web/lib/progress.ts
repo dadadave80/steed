@@ -1,5 +1,18 @@
 import type { PaymentProgress } from "@steed/api/client";
-import type { PaymentView } from "@steed/engine/desk";
+import type { DeskState, PaymentView } from "@steed/engine/desk";
+
+type WindowState = Pick<DeskState, "stage" | "revoked"> & {
+  agreement: Pick<DeskState["agreement"], "claimEnd" | "workEnd">;
+};
+
+export function paymentWindow(state: WindowState | undefined, now: number) {
+  const workExpired = !!state && now >= state.agreement.workEnd;
+  const expired =
+    !!state && state.stage !== "paid" && state.stage !== "returned" && now >= state.agreement.claimEnd;
+  const ready = state?.stage === "provable" && !expired;
+  const canRepair = state?.stage === "held" && !state.revoked && !workExpired;
+  return { workExpired, expired, ready, canRepair };
+}
 
 export function visibleTransfers(
   payment?: Pick<PaymentView, "transfers"> | null,
