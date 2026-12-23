@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "network": "testnet",
+  "epoch": "testnet-v1-3e847c3c05feedf9fe76e4a0252379dd",
+  "networkId": "cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472",
+  "core": "CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2",
+  "coreHash": "9e700c8bbddbb124ce5aa2e46aa093732b7f7b906eeeee27c25b2f4cc042c0cd",
+  "verifierHash": "de49a218ab5639787458f194b9aad4d7cfe33293a9dec042d83d5f75b665d2ac",
+  "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+  "scale": 7,
+  "sponsor": "GAVDZPT65I45QV5EK5G6CUS5AUXJG2GA3ENWI377BCZKTBQLF6QZ6I6X",
+  "payee": "GDIUCRPRNSEKXCV2P5KTP5BOZKD52F4DXAOBQRUWNFLBUS7UHWQJ4GML",
+  "worker": "GDRHQICVSNVXJHV2IPLV7SIH4GJ4CXYBD2KMIQLXUZ6JHM45A3CJK5HE",
+  "sensor": "24270671fc39051d5f3d6eb092be7aa8af04fea9e1fd794d0ed26f55a7144ad8",
+  "dock": "db40b8f1d7dad8fe40e94b842ae128b2ff5d61dfd32b9e3d54c9cdc5e3b1f68c",
+  "observer": "c0cc3a1cc8270d6c964f3c1f2a1ed6482bfab65c381d6f4da1cb3278377a6abd",
+  "setup": "test-only",
+  "mission": {
+    "verifier": "CA425XQXYOU7X7XUUQZCVIIRWSOIFESPFPZDKMLS2OM7GTLBAWOALBT3",
+    "keyHash": "c53f899a3d2093cb54d47ba3c6a0da513bcccd098e587ab9b57fae4b8b098e0f",
+    "programHash": "fc63a97ba10e983c3503e84b3fcdb11fdc88185b50cff600531f78e989936b2e",
+    "provingKeyHash": "c3a8672b88114cf5e2b0b92c4cef1e3617ee7d0a2cb065ce03fb783ef18f3a7f",
+    "circuitHash": "de449f052ec8e2ef88a9b62be9d64acd3afa2a065a070de2e642fabec3033f54"
+  },
+  "payments": {
+    "verifier": "CCCDQZHKHS3EBJTUOIGMPTYMX6B3SKWLAV7RD7HJ42QJXO3FVNO2H63W",
+    "keyHash": "70f3823a8699b2e4e6a90766774f0cd3bfe3256bc8e9f8449d0e010823d1cc17",
+    "programHash": "1fdd77671765df9eb40d1fef96349fee37fd3a43ad8edcabb3923bdd3ec0a576",
+    "provingKeyHash": "e92a4d2724436d176e91e17a008ef44781ab8b3e0a3f7b715f30e1c328a801d1",
+    "circuitHash": "43ba356e96de165141c016963b8cda1c223f5f84f6abd3842c1b4e8dd0267c50"
+  }
+}
