@@ -40,9 +40,9 @@ export function Navigation() {
       ? "Check"
       : who
         ? shorten(who, 4)
-        : w.savedSession === undefined
-          ? "Account"
-          : "Guest";
+        : w.savedSession
+          ? "Guest"
+          : "Account";
   const accessLabel = w.accessNotice ? "Review access" : w.walletIssue ? "Check wallet" : identity;
   const links = destinations.map(([to, label]) => {
     const current =

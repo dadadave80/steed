@@ -78,6 +78,8 @@ export const errorMessage = (error: unknown) => {
   return "Something interrupted this action. Refresh to check the case before trying again.";
 };
 export class UserNotice extends Error {}
+// The account drawer owns these notices. A second copy on a case would survive sign-in.
+class AccessReview extends UserNotice {}
 export function Workspace({ children }: { children: ReactNode }) {
   const [client] = useState(
     () =>
@@ -309,10 +311,6 @@ function Scope({ children }: { children: ReactNode }) {
 
   const guest = async (explicit = false) => {
     if (archiveOnly) throw new UserNotice("This archive is read-only.");
-    const stop = (message: string): never => {
-      setAccessOpen(true);
-      throw new UserNotice(message);
-    };
     const before = serverSession.current;
     const token = ++revision.current;
     const { state, blocked } = await fundingSession(api, before, {
@@ -320,11 +318,14 @@ function Scope({ children }: { children: ReactNode }) {
       explicit,
       review: decision.current ?? (!before && needsReview(null) ? accessChanged : null),
     });
-    if (token !== revision.current)
-      return stop("Your session changed. Review access before starting again.");
+    if (token !== revision.current) {
+      setAccessOpen(true);
+      throw new UserNotice("Your session changed. Review access before starting again.");
+    }
     if (blocked || !state) {
       update(state, "restore", blocked ?? accessChanged);
-      return stop(blocked ?? accessChanged);
+      setAccessOpen(true);
+      throw new AccessReview(blocked ?? accessChanged);
     }
     update(state, explicit ? "accept" : "restore");
     return state;
@@ -483,11 +484,17 @@ export function useActions(run?: DeskRun) {
     try {
       await fn();
     } catch (e) {
-      if (sessionGone(e)) w.lostAccess();
+      if (e instanceof AccessReview) return;
+      if (sessionGone(e)) {
+        w.lostAccess();
+        w.manage();
+        return;
+      }
       if (e instanceof Error && e.name === "AccountError" && "code" in e) {
         if (["ACCOUNT_CHANGED", "WRONG_NETWORK", "REVOKED", "SIGN_IN"].includes(String(e.code))) {
           w.lostAccess(errorMessage(e));
           w.manage();
+          return;
         } else if (e.code === "WALLET_UNAVAILABLE") {
           w.manage();
         }
