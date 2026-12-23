@@ -1,0 +1,80 @@
+# A classic Stellar payment run
+
+A provider sends three ordinary 10 XLM payments to synthetic beneficiaries. A read-only observer checks each confirmed operation and signs the cumulative record. The sponsor’s agreement releases 3 XLM of its 4 XLM service fee. The separate repair command authorizes only the missing fourth payment, proves all four records and releases the final 1 XLM.
+
+The contract holds the fee reserve. The provider controls its own principal, so receipt `principal` is `null`. An unspent transfer stays with the provider. A payment already sent remains final even when the filing window closes.
+
+## Try it offline
+
+From the repository root with the pinned Bun release, run
+
+```sh
+bun install --frozen-lockfile
+bun test examples/observer-run
+bun examples/observer-run/index.ts --help
+```
+
+The tests use disposable local keys, real signed envelopes, observer statements, Groth16 proofs and a separate receipt verifier process. RPC responses are simulated. No faucet, existing credential or network access is needed to run the installed tests.
+
+## Connect an authorized Testnet release
+
+Use the private directory from the Steed provisioner, outside a Git checkout and accessible only to its owner. Use one durable copy of the journal per release. Avoid concurrent use of the same signing accounts by other services, which can compete for account sequence numbers. A separate synthetic release works well for this example.
+
+If the project already has an approved release, set `STEED_TESTNET_DIR` to its directory and run the read-only check.
+
+```sh
+export STEED_TESTNET_DIR="$HOME/.config/steed/observer-example"
+bun packages/provision/src/cli.ts check
+```
+
+If you need a new release, the following commands build and inspect local Wasm, provision disposable accounts and contracts on **public Stellar Testnet**, then check the resulting deployment. Provisioning writes to Testnet and requests faucet funding. It requires the Stellar CLI and the project’s Rust toolchain.
+
+```sh
+bun run contracts:build
+bun packages/provision/src/cli.ts inspect
+bun packages/provision/src/cli.ts provision --confirm-testnet-writes
+bun packages/provision/src/cli.ts check
+```
+
+Compare `deployment.sha256` with the trusted release digest. You can set `STEED_TESTNET_PIN` to that public digest to require a particular release. The local loader validates the journal, public deployment manifest and saved pin. An explicit `--directory` selects a local packet.
+
+For a server packet, provide `STEED_TESTNET_CONFIG` through the operator’s secret manager and `STEED_TESTNET_PIN` through a trusted release channel. Use `STEED_TESTNET_DIR` for persistent private state and omit `--directory`. The packet grants signing authority. Keep it out of source control, browser environments, command arguments and logs. The provisioner’s `export` command writes `server.env` privately. Receipt verification needs neither that file nor signing access.
+
+## Make the payments
+
+All changes require `--confirm-testnet-writes`. Use the same run name and directory for the whole agreement. Each new name with `initial` starts a new budget. The default name is `demo`.
+
+```sh
+bun examples/observer-run/index.ts initial --run case-01 --confirm-testnet-writes
+bun examples/observer-run/index.ts status --run case-01
+bun examples/observer-run/index.ts repair --run case-01 --confirm-testnet-writes
+```
+
+| Command   | Provider transfers to date | Fees released | Fees held |
+| --------- | -------------------------: | ------------: | --------: |
+| `initial` |                     30 XLM |         3 XLM |     1 XLM |
+| `repair`  |                     40 XLM |         4 XLM |     0 XLM |
+
+All amounts are Testnet XLM. Network fees are additional. The operator gets the current settlement hash and the saved archive filename. New claims require a matching pinned release, valid observer signatures and proof, matching fee deltas, a confirmed transaction and the latest ledger revision. The independent SDK checks every earlier claim in the archive. `status` reruns proof and accounting checks offline and restores the latest export. It reports ledger availability and freshness as unknown or unavailable.
+
+The work window is ten minutes from funding. Filing remains open for another five minutes. `workEnd` and `claimEnd` use Unix seconds. To return a held fee after filing ends, use
+
+```sh
+bun examples/observer-run/index.ts close --run case-01 --confirm-testnet-writes
+```
+
+## Resume and verify
+
+After interruption, repeat the same command and name. A reclaimed lease can take up to 45 seconds after a crash. Pending transactions back off for up to 120 seconds. The encrypted journal saves the proof and exact payment intent before submission. A lost reply is reconciled by the original transaction hash. An unresolved transfer blocks a replacement and the refund until its outcome can be checked. Keep the journal and avoid switching directories or run names to retry.
+
+If work expired during a partial run, repeat the interrupted command while filing remains open. The observer can still submit the timely prefix. After filing ends, use `close` to return unearned fees. A lost funding response must first be reconciled with `initial`. Network history can expire, so preserve receipts and verify promptly.
+
+The portable file is under `<private directory>/observer/<pin>/<archive>`. Only the receipt archive and the public deployment manifest are needed for [independent verification](../verify-receipt/README.md). Obtain the trusted manifest separately. With `RECEIPT` and `PUBLIC_MANIFEST` set to those file paths, run either check.
+
+```sh
+bun examples/verify-receipt/index.ts check --file "$RECEIPT" --pin "$PUBLIC_MANIFEST"
+bun examples/verify-receipt/index.ts check --file "$RECEIPT" --pin "$PUBLIC_MANIFEST" \
+  --rpc https://soroban-testnet.stellar.org
+```
+
+The archive excludes the private roster, ticket openings, payment references, witness and signing material. Stellar still exposes the classic transfers, addresses, amounts, memo commitments and timestamps. This example trusts the registered observer for payment facts. The observer, payer and relayer use distinct keys under one disposable operator packet. The proofs use the project’s test-only setup.
