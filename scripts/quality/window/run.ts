@@ -1,27 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import type { ClaimInput, Store } from "@steed/db";
+import { type ClaimInput, ServiceError, type Store } from "@steed/db";
 import { checkClaimReplay } from "@steed/engine";
 import { validBundle } from "@steed/prover";
 import { prove, verifyProof } from "@steed/prover/engine";
-import type { TestnetRelease } from "@steed/provision";
+import { type TestnetRelease, testnetServer } from "@steed/provision";
 import { archiveReceipt, checkArchive } from "@steed/sdk";
 import { CheckFailure, check, type Flags, openCase, type PaymentScenario, windows } from "./case";
+import { closeSeparately, externalRecord, watchAdoption } from "./external";
 import { visits } from "./payments";
 
 export function expected(scenario: PaymentScenario) {
   return {
     paid: "30000000",
     returned: "10000000",
-    principal: scenario === "partial" ? "300000000" : "400000000",
-    unspent: scenario === "partial" ? "100000000" : "0",
+    principal: scenario !== "unfiled" ? "300000000" : "400000000",
+    unspent: scenario !== "unfiled" ? "100000000" : "0",
   };
 }
 export async function exercise(store: Store, release: TestnetRelease, flags: Flags) {
   const { scenario } = flags;
-  check(scenario === "partial" || scenario === "unfiled", "Expected a payment case");
+  const independent = scenario === "external-close";
+  check(scenario === "partial" || scenario === "unfiled" || independent, "Expected a payment case");
+  const record = independent ? await externalRecord(store).get("only") : null;
   const { deployment: pin, keys } = release;
   const {
     worker,
+    rpc,
+    checkReadOnly,
     reader,
     ledger,
     files,
@@ -33,7 +38,8 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
     first,
     read,
     fetchReceipt,
-  } = await openCase(store, release, flags);
+  } = await openCase(store, release, flags, !!record);
+  const verify = record ? await watchAdoption(store, release, rpc, runId, record) : null;
   const proofBox = store.cas<ClaimInput>("window.claim");
   const repeats = store.cas<Awaited<ReturnType<typeof checkClaimReplay>>>("window.replay");
   let seen = "";
@@ -57,6 +63,12 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
         }),
       );
     seen = phase;
+    if (independent) {
+      check(
+        p.rail === "x402" && (!record || (record.id === a.id && s.revision > 0)),
+        "Wrong case after restart",
+      );
+    }
     if (s.stage === "returned") {
       const e = expected(scenario);
       check(
@@ -91,14 +103,29 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
           requests.some((v) => v.challenge) &&
           requests.filter((v) => v.status === 200).length >= 2 &&
           requests.every((v) => !v.hash || v.hash === report.hash) &&
-          (scenario === "partial"
+          (scenario !== "unfiled"
             ? requests.some((v) => v.dropped)
             : requests.some((v) => v.count === 4)),
         "Check report billing",
       );
       const repeat = await repeats.get("proof");
-      check(repeat?.additionalStroops === "0", "Missing replay check");
+      // A restart after the deadline can no longer simulate a stale open claim.
+      check((independent && !repeat) || repeat?.additionalStroops === "0", "Missing replay check");
       check(!(await worker.runOnce()), "Unexpected duplicate scheduler work");
+      checkReadOnly();
+      let adoption: Awaited<ReturnType<NonNullable<typeof verify>>> | undefined;
+      if (independent) {
+        check(
+          verify && archive.history.length === 1 && report.rail === "x402",
+          "Missing separate closing evidence",
+        );
+        check(
+          (await store.getEvents(actor, runId)).filter((e) => e.type === "reserve.returned").length ===
+            1,
+          "Expected one application refund event",
+        );
+        adoption = await verify(await read(), archive.history[0], archive.receipt);
+      }
       const current = await reader.readJob(a.id);
       check(current.closed && current.revision === 2, "Unexpected extra settlement");
       return {
@@ -110,6 +137,7 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
           funding: first,
           proof: s.receipts[0]?.confirmed,
           close: r.confirmed,
+          adoption,
           fees: s.fees,
           principal: s.principal,
           repeat,
@@ -135,7 +163,7 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
       );
       continue;
     }
-    if (s.stage === "held" && s.revision === 1 && store.now() < a.claimEnd) {
+    if (!record && s.stage === "held" && s.revision === 1 && store.now() < a.claimEnd) {
       const original = s.receipts[0]!;
       if (!(await repeats.get("proof")))
         await repeats.put(
@@ -155,8 +183,37 @@ export async function exercise(store: Store, release: TestnetRelease, flags: Fla
         continue;
       }
     }
+    if (independent && !record && s.stage === "held" && s.revision === 1) {
+      check(
+        p.transfers.length === 3 && s.receipts.length === 1 && p.report?.rail === "x402",
+        "Missing the paid partial case",
+      );
+      // Keep the ordinary scheduler completely idle while the independent payer closes.
+      if (store.now() >= a.claimEnd) {
+        const closed = await closeSeparately(
+          store,
+          release,
+          testnetServer(),
+          runId,
+          await fetchReceipt(s.receipts[0]!.publicId),
+        ).catch((error) => {
+          // Only reconcile the exact journaled hash while the RPC result is pending.
+          if (error instanceof ServiceError && error.code === "PENDING_CHAIN") return null;
+          throw error;
+        });
+        if (closed) {
+          console.info(
+            JSON.stringify({ scenario, phase: "independent-close", confirmed: closed.confirmed }),
+          );
+          return { reopen: true } as const;
+        }
+      }
+      await Bun.sleep(2500);
+      continue;
+    }
     // Leave the last transfer undone or deliberately withhold the final claim.
     if (!(await worker.runOnce())) await Bun.sleep(s.stage === "held" || s.revision > 0 ? 3000 : 1050);
+    checkReadOnly();
   }
   throw new CheckFailure("Timed out. Resume the same case.");
 }

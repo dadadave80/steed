@@ -4,13 +4,13 @@ import { createEngine, derive, digest, releaseDir, type SavedState } from "@stee
 import { type TestnetRelease, testnetHealth, testnetServer } from "@steed/provision";
 import type { Receipt } from "@steed/schema";
 import { gatewayFundingEffects, testnetRpc } from "@steed/sdk/rpc";
-import { createTestnetLedger } from "@steed/testnet";
+import { createTestnetLedger, type TestnetServer } from "@steed/testnet";
 import { createWorker } from "@steed/worker";
 import manifest from "../../../circuits/release/manifest.json";
 import { buildPlan, initial } from "../../../packages/engine/src/jobs";
 import { measurePayments } from "./payments";
 
-export type PaymentScenario = "partial" | "unfiled";
+export type PaymentScenario = "partial" | "unfiled" | "external-close";
 export type FlightScenario = "late-dock" | "missing-dock";
 export type Scenario = PaymentScenario | FlightScenario;
 export const flightWindows = { work: 50, filing: 90 } as const;
@@ -25,13 +25,27 @@ export class CheckFailure extends Error {}
 export function check(value: unknown, message: string): asserts value {
   if (!value) throw new CheckFailure(message);
 }
+// Block transaction construction upstream of the relay's signature. A worker
+// can swallow a rejected attempt while retrying, so check the counter as well.
+export function readOnlyAdoption(rpc: TestnetServer) {
+  let blocked = 0;
+  const deny = async (): Promise<never> => {
+    blocked++;
+    throw new CheckFailure("Unexpected service transaction during adoption");
+  };
+  rpc.getAccount = deny;
+  rpc.simulateTransaction = deny;
+  rpc.sendTransaction = deny;
+  return () => check(blocked === 0, "Unexpected service transaction during adoption");
+}
+
 type RunKey = { token: string; key: string };
-export async function openCase(store: Store, release: TestnetRelease, flags: Flags) {
+export async function openCase(store: Store, release: TestnetRelease, flags: Flags, adoption = false) {
   const { scenario, gateway, apple, stopAfterSubmit } = flags;
   const { deployment: pin, authorities, accounts, keys } = release;
   const flight = scenario === "late-dock" || scenario === "missing-dock";
   const timing = flight ? flightWindows : windows;
-  const rail = scenario === "partial" ? "x402" : "mpp";
+  const rail = scenario === "unfiled" ? "mpp" : "x402";
   const input = flight
     ? ({ kind: "mission", deviation: true } as const)
     : ({ kind: "payments", rail } as const);
@@ -77,6 +91,7 @@ export async function openCase(store: Store, release: TestnetRelease, flags: Fla
     }
     return result;
   };
+  const checkReadOnly = adoption ? readOnlyAdoption(rpc) : () => {};
   const ledger = createTestnetLedger({
     deployment: pin,
     authorities,
@@ -89,10 +104,16 @@ export async function openCase(store: Store, release: TestnetRelease, flags: Fla
   });
   await ledger.verifyDeployment();
   const engine = createEngine(ledger, {
-    payments: flight ? undefined : measurePayments(store, release, rail, apple),
+    payments: flight || adoption ? undefined : measurePayments(store, release, rail, apple),
   });
   // Only the synthetic guest's initial window differs. No client can set a custom deadline.
   const execute: Execute<SavedState, Receipt> = async (context) => {
+    if (scenario === "external-close") {
+      check(
+        adoption === (context.kind === "close"),
+        "Unexpected worker action in the external-close case",
+      );
+    }
     if (context.kind !== "start") return engine.execute(context);
     check(
       !context.principalId &&
@@ -119,6 +140,7 @@ export async function openCase(store: Store, release: TestnetRelease, flags: Fla
   const worker = createWorker({ store, execute });
   let key = await state.get("guest");
   if (!key) {
+    check(!adoption, "Missing the original guest");
     key = { token: (await store.createSession()).token, key: crypto.randomUUID() };
     await state.put("guest", key);
   }
@@ -136,6 +158,7 @@ export async function openCase(store: Store, release: TestnetRelease, flags: Fla
       op = await store.getOperation(actor, op.operationId);
     }
   }
+  if (adoption) check(start.status === "succeeded", "Missing the original funding operation");
   await waitFor(start);
   const read = async () => {
     const s = (await store.getRun<SavedState>(actor, runId)).state;
@@ -157,6 +180,7 @@ export async function openCase(store: Store, release: TestnetRelease, flags: Fla
   const fetchReceipt = (id: string) => store.getReceipt<Receipt>(id);
   return {
     worker,
+    checkReadOnly,
     reader,
     ledger,
     files,

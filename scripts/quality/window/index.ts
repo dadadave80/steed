@@ -13,6 +13,7 @@ import { exercise } from "./run";
 const usage = `Steed · short-window agreement checks · separate local Testnet journal
 bun --no-env-file scripts/quality/window/index.ts partial --confirm-testnet-writes [--stop-after-submit]
 bun --no-env-file scripts/quality/window/index.ts unfiled --confirm-testnet-writes
+bun --no-env-file scripts/quality/window/index.ts external-close --confirm-testnet-writes
 
 bun --no-env-file scripts/quality/window/index.ts late-dock --confirm-testnet-writes
 bun --no-env-file scripts/quality/window/index.ts missing-dock --confirm-testnet-writes
@@ -21,6 +22,7 @@ Synthetic actors only. Each flight reserves 100 Testnet XLM for 50 seconds of wo
 Late-dock files a timely record after revocation. Missing-dock leaves the job without a handoff.
 Each payment case funds one 44 Testnet XLM agreement, a 0.01 XLM report and network fees.
 Partial sends three stipends and drops one successful x402 response. Unfiled sends four and omits the final proof.
+External-close pays three, closes from the separate MPP fee payer and reopens the worker to adopt that refund.
 Payment work lasts 120 seconds. Filing lasts 60 seconds. Resume an interrupted case in the original directory.
 Stop-after-submit intentionally exits 75 after sending funding. Run the same case again without that flag.
 No custom destination, credential input, claim amount, clock, host or short-window option in the public API.`;
@@ -30,6 +32,7 @@ export function options(args: string[]) {
   if (
     (scenario !== "partial" &&
       scenario !== "unfiled" &&
+      scenario !== "external-close" &&
       scenario !== "late-dock" &&
       scenario !== "missing-dock") ||
     (scenario !== "partial" && rest.includes("--stop-after-submit")) ||
@@ -70,25 +73,34 @@ async function run(args: string[]) {
     } finally {
       closeSync(fd);
     }
-    const store = await openStore({
-      sqlitePath,
-      network: "testnet",
-      epoch,
-      sessionSeconds: 86400,
-      leaseSeconds: 10,
-      encryptionKey: Buffer.from(derive(release.authorities.secret, "window", name, epoch), "hex"),
-    });
-    try {
-      const result = await (flight ? flightCase : exercise)(store, release, {
-        ...flags,
-        gateway,
-        apple: process.env.STEED_APPLE_PLANNER === "1",
+    // A confirmed independent close must survive a real database and worker restart.
+    for (let pass = 0; pass < 2; pass++) {
+      const store = await openStore({
+        sqlitePath,
+        network: "testnet",
+        epoch,
+        sessionSeconds: 86400,
+        leaseSeconds: 10,
+        encryptionKey: Buffer.from(derive(release.authorities.secret, "window", name, epoch), "hex"),
       });
-      writePrivateFile(dir, name + ".json", JSON.stringify(result.archive, null, 2));
-      writePrivateFile(dir, name + "-summary.json", JSON.stringify(result.summary, null, 2));
-      console.info(JSON.stringify(result.summary, null, 2));
-    } finally {
-      await store.close();
+      try {
+        const result = await (flight ? flightCase : exercise)(store, release, {
+          ...flags,
+          gateway,
+          apple: process.env.STEED_APPLE_PLANNER === "1",
+        });
+        if ("reopen" in result) {
+          if (pass !== 0 || flags.scenario !== "external-close")
+            throw new CheckFailure("Unexpected restart");
+          continue;
+        }
+        writePrivateFile(dir, name + ".json", JSON.stringify(result.archive, null, 2));
+        writePrivateFile(dir, name + "-summary.json", JSON.stringify(result.summary, null, 2));
+        console.info(JSON.stringify(result.summary, null, 2));
+        return;
+      } finally {
+        await store.close();
+      }
     }
   });
 }
