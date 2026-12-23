@@ -2,11 +2,16 @@ name: Verify Steed
 on: [push, pull_request]
 permissions:
   contents: read
+
 jobs:
   bun:
+    name: Bun and independent receipts
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -14,16 +19,47 @@ jobs:
       - run: bun run doctor
       - run: bun run typecheck
       - run: bun run lint
-      - run: bun test
+      - run: bun test --timeout 30000
+      - name: Verify exported receipts against the pinned public release offline
+        shell: bash
+        run: |
+          samples=apps/web/lib/samples
+          for name in delivery clean payments; do
+            bun --no-env-file scripts/quality/trace.ts \
+              --pin "$samples/deployment.json" --receipt "$samples/$name.json"
+          done
+
   soroban:
+    name: Soroban contracts and local rehearsal
     runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      CARGO_BUILD_JOBS: "2"
+      NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v5
-      - run: rustup show
-      - run: cargo fmt --all -- --check
-      - run: cargo test --locked
-      - uses: stellar/stellar-cli@v30.1.0
         with:
-          version: 30.1.0
-      - run: stellar contract build --locked
-      - run: cargo test --locked --workspace -- --ignored
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      # The official action installs the release matching its tag and verifies its attestation.
+      - uses: stellar/stellar-cli@v30.1.0
+      - name: Resolve the pinned Rust toolchain and contract target
+        run: |
+          rustup show
+          rustup target list --installed | grep -Fx wasm32v1-none
+          cargo fmt --all -- --check
+      - run: bun install --frozen-lockfile
+      - run: cargo test --locked --workspace
+      - name: Build both contracts, check their ABIs and rehearse on the Rust host
+        run: bun run test:host
+      - name: Exercise the compiled Wasm with the committed proof vectors
+        run: cargo test --frozen --workspace -- --ignored
+      - name: Replay 20 isolated journeys, including deadline recovery
+        run: bun run test:journeys
+      - name: Start the production demo on loopback and settle both guest flows
+        run: bun --no-env-file scripts/quality/demo.ts
