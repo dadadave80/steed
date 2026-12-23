@@ -1,0 +1,21 @@
+{
+  "name": "@steed/observer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "exports": {
+    ".": "./src/index.ts",
+    "./example": "./src/example.ts"
+  },
+  "scripts": {
+    "typecheck": "bun run --bun tsc --noEmit --project tsconfig.json"
+  },
+  "dependencies": {
+    "@steed/chain": "workspace:*",
+    "@steed/db": "workspace:*",
+    "@steed/prover": "workspace:*",
+    "@steed/schema": "workspace:*",
+    "@stellar/stellar-sdk": "17.5.0"
+  }
+}
