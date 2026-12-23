@@ -1,0 +1,211 @@
+import { type ChainJob, type ChainRow, toInvocation } from "@steed/chain";
+import { ServiceError } from "@steed/db";
+import type { Call, Ledger, LedgerResult, Request } from "@steed/engine";
+import { createTestnetRelay, type RelayRpc } from "@steed/relay";
+import { LedgerError, type LedgerReader, ledgerTimestamp, testnetPin, testnetRpc } from "@steed/sdk/rpc";
+import { BASE_FEE, rpc } from "@stellar/stellar-sdk";
+import { checkpoint, verifyOperation } from "./confirmation.ts";
+import {
+  authorizeFresh,
+  checkBatch,
+  checkKeys,
+  type Release,
+  requestFor,
+  requireScope,
+  type Signers,
+} from "./policy.ts";
+
+export type TestnetServer = LedgerReader &
+  Pick<rpc.Server, "getLatestLedger" | "getAccount" | "simulateTransaction" | "sendTransaction"> &
+  Partial<Pick<rpc.Server, "pollTransaction">>;
+export type TestnetOptions = Release &
+  Signers & {
+    maxFeeStroops?: bigint;
+    clock?: () => number;
+  } & ({ rpcUrl: string; server?: never } | { server: TestnetServer; rpcUrl?: never });
+export interface TestnetLedger extends Ledger {
+  verifyDeployment(): Promise<void>;
+}
+
+function connection(options: TestnetOptions): TestnetServer {
+  if (options.server) return options.server;
+  const url = new URL(options.rpcUrl);
+  requireScope(url.protocol === "https:" && !url.username && !url.password && !url.hash, "BAD_REQUEST");
+  return new rpc.Server(url.href, { allowHttp: false, timeout: 12000 });
+}
+
+function failure(error: unknown) {
+  if (error instanceof ServiceError) return error;
+  if (error instanceof LedgerError) {
+    switch (error.code) {
+      case "WRONG_NETWORK":
+      case "ARTIFACT_MISMATCH":
+      case "HISTORY_UNAVAILABLE":
+        return new ServiceError(error.code);
+      case "INVALID_INPUT":
+        return new ServiceError("BAD_REQUEST");
+      case "SETTLEMENT_MISMATCH":
+        return new ServiceError("UNTRUSTED_EVIDENCE");
+    }
+  }
+  // SDK failures can include authorization XDR, response bodies and endpoint details.
+  return new ServiceError("SERVICE_UNAVAILABLE");
+}
+
+/** Testnet only. The application supplies private identities and a leased job's encrypted journal. */
+export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
+  const { sponsor, worker, relayer, keys } = options;
+  const maxFeeStroops = options.maxFeeStroops ?? 1_000_000n;
+  const clock = options.clock ?? (() => Math.floor(Date.now() / 1000));
+  const signers: Signers = { sponsor, worker, relayer };
+  const release: Release = {
+    deployment: testnetPin(options.deployment),
+    keys,
+    authorities: {
+      ...options.authorities,
+      recipients: [...options.authorities.recipients],
+      secret: Uint8Array.from(options.authorities.secret),
+    },
+  };
+  requireScope(
+    typeof maxFeeStroops === "bigint" &&
+      maxFeeStroops >= BigInt(BASE_FEE) &&
+      maxFeeStroops <= 0xffff_ffffn,
+    "LIMIT_EXCEEDED",
+  );
+  checkKeys(release, signers);
+  const server = connection(options);
+  const client = testnetRpc(server, release.deployment);
+  const pin = release.deployment;
+  const verifyDeployment = async () => {
+    try {
+      await client.verifyDeployment();
+      requireScope(Number((await server.getNetwork()).protocolVersion) >= 30, "WRONG_NETWORK");
+    } catch (error) {
+      throw failure(error);
+    }
+  };
+
+  async function invoke(id: string, call: Call, context: Request["context"], approvedUntil?: number) {
+    const { action } = call;
+    const job =
+      action.method === "approve" || action.method === "fund" ? undefined : await client.readJob(id);
+    const { request, signer, ownerCheck, entries } = requestFor(
+      release,
+      signers,
+      id,
+      call,
+      job,
+      approvedUntil,
+    );
+    const state = checkpoint(context.effects, action);
+    let checked = false;
+    const guard = async () => {
+      // Only signed owner calls need a ledger-limited Soroban authorization entry.
+      if (call.auth) ownerCheck((await server.getLatestLedger()).sequence);
+      if (!checked) {
+        await authorizeFresh(release, action, job, clock());
+        // Simulations use the latest closed ledger, which can lag the worker clock.
+        const minimum =
+          action.method === "close"
+            ? Number(job?.claim_end)
+            : action.method === "seal" || action.method === "observe"
+              ? action.at
+              : undefined;
+        if (minimum !== undefined) {
+          const latest = await server.getLatestLedger();
+          requireScope(ledgerTimestamp(latest.closeTime) >= minimum, "SERVICE_UNAVAILABLE");
+        }
+        checked = true;
+      }
+    };
+    const transport: RelayRpc = {
+      getNetwork: () => server.getNetwork(),
+      getAccount: (source) => server.getAccount(source),
+      async prepareTransaction(tx) {
+        await guard();
+        // Supply a complete, locally scoped authorization tree. Never sign additional RPC requests.
+        const result = await server.simulateTransaction(tx, undefined, "enforce");
+        requireScope(
+          rpc.Api.isSimulationSuccess(result) && result.result && !rpc.Api.isSimulationRestore(result),
+          call.auth ? "NOT_AUTHORIZED" : "UNTRUSTED_EVIDENCE",
+        );
+        const recorded = result.result.auth;
+        requireScope(
+          !recorded.length ||
+            (recorded.length === entries.length &&
+              recorded.every((entry, index) => entry.equals(entries[index]!))),
+        );
+        return rpc.assembleTransaction(tx, result).build();
+      },
+      sendTransaction: (tx) => server.sendTransaction(tx),
+      getTransaction: (hash) =>
+        server.pollTransaction
+          ? server.pollTransaction(hash, { attempts: 6, sleepStrategy: () => 1000 })
+          : server.getTransaction(hash),
+    };
+    const relay = createTestnetRelay({
+      payer: signer,
+      server: transport,
+      allowed: { [pin.core]: [action.method] },
+      maxFeeStroops,
+      now: clock,
+      async authorize(_request, prepared) {
+        await guard();
+        return (
+          entries.length === prepared.length &&
+          entries.every((entry, index) => entry.equals(prepared[index]!))
+        );
+      },
+      async verify(_request, tx) {
+        try {
+          state.record(await verifyOperation(tx, pin, id, action, client));
+          return true;
+        } catch {
+          // A transaction may already have spent the principal. Preserve the same hash for recovery.
+          return false;
+        }
+      },
+    });
+    return state.recover(await relay.invoke(state.wrapped, request));
+  }
+
+  async function perform(request: Request): Promise<LedgerResult> {
+    const { id, context } = request;
+    const calls = structuredClone(request.calls);
+    try {
+      // Never use caller-supplied history as proof of either authority or prior work.
+      checkBatch(release, id, calls);
+      for (const { action } of calls) toInvocation(action);
+    } catch (error) {
+      throw error instanceof ServiceError ? error : new ServiceError("BAD_REQUEST");
+    }
+    const history = [...request.history];
+    const effects: LedgerResult["effects"] = [];
+    try {
+      const first = calls[0]?.action;
+      if (!first || first.method === "get" || first.method === "receipt") {
+        const job = await client.readJob(id);
+        const row =
+          first?.method === "receipt" ? await client.readReceipt(id, first.revision) : undefined;
+        return { job, row, history, effects };
+      }
+      if (first.method === "fund" || first.method === "approve") await verifyDeployment();
+      const approvedUntil = first.method === "approve" ? first.expires - 1 : undefined;
+      let job: ChainJob | undefined;
+      let row: ChainRow | undefined;
+      for (const call of calls) {
+        const result = await invoke(id, call, context, approvedUntil);
+        effects.push(result.effect);
+        history.push({ ...toInvocation(call.action), at: result.at });
+        job = result.job;
+        row = result.row;
+      }
+      requireScope(job, "UNTRUSTED_EVIDENCE");
+      return { history, effects, job, row };
+    } catch (error) {
+      throw failure(error);
+    }
+  }
+  return { ...release, perform, verifyDeployment };
+}
