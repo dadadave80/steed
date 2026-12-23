@@ -57,9 +57,9 @@ Each linked revision is checked against its own stored row, successful transacti
 
 The observer’s signature attests to the payment records. The commitment only counts matching tickets. Public Stellar transfers can disclose destinations, amounts and times. Simulator signatures establish the source of simulated evidence. Neither type of proof validates physical hardware.
 
-| Exit | Meaning |
-| --- | --- |
-| 0 | Requested checks passed, or the requested export succeeded. An offline check makes no ledger claim. |
-| 1 | Invalid file, release conflict, altered proof, accounting error or ledger mismatch. |
-| 2 | A required check could not finish, including missing history or an incomplete archive. |
-| 64 | Invalid command options. |
+| Exit | Meaning                                                                                             |
+| ---- | --------------------------------------------------------------------------------------------------- |
+| 0    | Requested checks passed, or the requested export succeeded. An offline check makes no ledger claim. |
+| 1    | Invalid file, release conflict, altered proof, accounting error or ledger mismatch.                 |
+| 2    | A required check could not finish, including missing history or an incomplete archive.              |
+| 64   | Invalid command options.                                                                            |

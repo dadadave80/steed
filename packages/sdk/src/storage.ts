@@ -8,7 +8,7 @@ import {
   setupArg,
   termsHash,
 } from "@steed/chain";
-import { type Deployment, field, rawDigest, sourceTag, statement, TERMS } from "@steed/schema";
+import { type Deployment, feeCap, field, rawDigest, sourceTag, statement, TERMS } from "@steed/schema";
 import { Address, hash, type rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { LedgerError, release, requireMatch } from "./pins";
 
@@ -66,6 +66,8 @@ export function planFor(pin: Deployment, id: string, job: ChainJob): JobSpec {
       p.operator === pin.payee &&
       jobId(pin.core, p.sponsor, plan.nonce) === id &&
       asHex(job.terms) === termsHash(id, plan) &&
+      plan.nonce !== "0".repeat(64) &&
+      !plan.tickets.includes("0".repeat(64)) &&
       plan.policyRoot !== "0" &&
       field.safeParse(plan.policyRoot).success &&
       p.work_secs >= 10 &&
@@ -77,6 +79,24 @@ export function planFor(pin: Deployment, id: string, job: ChainJob): JobSpec {
       job.claim_end <= BigInt(Number.MAX_SAFE_INTEGER) &&
       job.revision <= (source === "simulator" ? 2 : 5) &&
       job.count <= (source === "simulator" ? 1 : source === "contract" ? 4 : 8),
+  );
+  const cap = feeCap(source === "simulator" ? "mission" : "payments");
+  const claims = job.revision - (job.returned > 0n ? 1 : 0);
+  requireMatch(
+    job.paid >= 0n &&
+      job.paid <= cap &&
+      job.returned === (job.closed ? cap - job.paid : 0n) &&
+      job.closed === (job.paid + job.returned === cap) &&
+      claims >= 0 &&
+      (claims === 0) === (job.paid === 0n) &&
+      (job.revoked
+        ? job.revoked_at >= job.opened && job.revoked_at >= job.observed
+        : job.revoked_at === 0n) &&
+      (source === "simulator"
+        ? claims <= job.count && [0n, TERMS.delivery, cap].includes(job.paid)
+        : job.paid % TERMS.commission === 0n &&
+          job.paid >= BigInt(claims) * TERMS.commission &&
+          job.paid <= BigInt(job.count) * TERMS.commission),
   );
   if (source === "contract") {
     requireMatch(job.mask < 16 && job.mask.toString(2).replaceAll("0", "").length === job.count);

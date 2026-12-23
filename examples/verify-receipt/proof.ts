@@ -4,7 +4,14 @@ import { checkAsset, checkRelease, type ProofRelease, sha256 } from "@steed/prov
 import { checkKey, prove, verifyProof } from "@steed/prover/engine";
 import { type ProofRequest, validBundle } from "@steed/prover/signals";
 import { type Deployment, type Kind, proofBundle } from "@steed/schema";
-import { type ProofAdapter, type ProofCheck, parseReceipt, trusted } from "@steed/sdk";
+import {
+  type PolicyAdapter,
+  type PolicyRegistration,
+  type ProofAdapter,
+  type ProofCheck,
+  parseReceipt,
+  trusted,
+} from "@steed/sdk";
 import { checkProofRelease, PROOF_MANIFEST_SHA256 } from "@steed/sdk/rpc";
 
 const base = `${import.meta.dir}/../../circuits/release/`;
@@ -54,5 +61,28 @@ export async function proofAdapter(pin: Deployment) {
       return !!r.proof && trusted(r, pin) && check(r.agreement.kind, r.proof, r.keyHash);
     },
   };
-  return { ...adapter, check };
+  function policy(registration: PolicyRegistration): PolicyAdapter<ProofRequest["witness"]> {
+    const kind = registration.policy;
+    if (
+      (kind !== "mission" && kind !== "payments") ||
+      registration.verifier !== pin[kind].verifier ||
+      registration.keyHash !== pin[kind].keyHash ||
+      (kind === "mission") !== (registration.source === "simulator")
+    )
+      throw Error("ARTIFACT_MISMATCH");
+    return {
+      registration: Object.freeze({ ...registration }),
+      prove: adapter.prove,
+      verify: async (proof, context) => {
+        const [, root, , , hi, lo] = proof.publicSignals;
+        return (
+          root === registration.policyRoot &&
+          hi === BigInt(`0x${context.slice(0, 32)}`).toString() &&
+          lo === BigInt(`0x${context.slice(32)}`).toString() &&
+          check(kind, proof, pin[kind].keyHash)
+        );
+      },
+    };
+  }
+  return { ...adapter, check, policy };
 }

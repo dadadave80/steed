@@ -10,6 +10,8 @@ import { archiveReceipt, type CheckOptions, checkReceipt, parseReceipt, ReceiptE
 
 export {
   type Action,
+  type ChainJob,
+  type ChainRow,
   coreABI,
   type JobSpec,
   jobId,
@@ -31,6 +33,7 @@ export {
   TERMS,
   xlm,
 } from "@steed/schema";
+export * from "./actions";
 export * from "./check";
 
 export type Request = (url: string, options: RequestInit) => Promise<Response>;
