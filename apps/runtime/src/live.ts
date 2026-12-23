@@ -84,6 +84,7 @@ export function testnetRuntime(
       rails: ["x402", "mpp"],
       deny: checkScope,
       buy: paid.buy,
+      reportExpiry: paid.reportExpiry,
       run: (input) => runAgent({ ...input, planner }),
     },
     paid: paid.router,
