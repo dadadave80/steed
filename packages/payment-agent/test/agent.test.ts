@@ -168,6 +168,7 @@ test("T16 / T20 · bounds, one-use commitments, pending status and repair approv
     [{ phase: "repair", confirmed: [0, 1, 2] }, "NOT_AUTHORIZED"],
     [{ phase: "repair", confirmed: [0, 1], judgeApproved: true }, "EVIDENCE_INCOMPLETE"],
     [{ mandate: { ...mandate, maxToolStroops: "100001" } }, "NOT_AUTHORIZED"],
+    [{ mandate: { ...mandate, maxToolStroops: "99999" } }, "LIMIT_EXCEEDED"],
     [{ mandate: { ...mandate, ticketCommitments: Array(4).fill("b".repeat(64)) } }, "NOT_AUTHORIZED"],
   ];
   for (const [input, code] of cases) {
@@ -189,6 +190,33 @@ test("T20 · a provider failure cannot retry a transfer or fall through to charg
   expect(reports).toEqual([]);
   await runAgent({ ...options, confirmed: [0, 1] });
   expect(calls).toEqual([0, 1, 2]);
+});
+
+test("T17 · discard an oversized chunked reply without reading the remainder", async () => {
+  let cancelled = false,
+    calls = 0;
+  const planner = createLocalPlanner({
+    model: "test",
+    origin: "http://localhost:11434",
+    fetch: async () => {
+      calls++;
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(32768));
+            controller.enqueue(new Uint8Array(1));
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+      );
+    },
+  });
+  const run = await runAgent(harness({ planner }).options);
+  expect(cancelled).toBeTrue();
+  expect(calls).toBe(1);
+  expect(run.steps.every((step) => step.mode === "Deterministic fallback")).toBeTrue();
 });
 
 test("T17 / T21 · planner validates loopback origin, checks allowance and discards provider text", async () => {

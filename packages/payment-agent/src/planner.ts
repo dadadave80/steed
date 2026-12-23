@@ -79,9 +79,27 @@ function chatPlanner(url: string, model: string, send: Transport, auth?: Gateway
         response_format: { type: "json_object" },
       }),
     });
-    if (!response.ok || Number(response.headers.get("content-length")) > 32768) return null;
-    const body = await response.text();
-    if (body.length > 32768) return null;
+    const reader = response.body?.getReader();
+    if (!reader) return null;
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let body = "",
+      bytes = 0,
+      done = false;
+    try {
+      if (!response.ok || Number(response.headers.get("content-length")) > 32768) return null;
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        bytes += chunk.value.byteLength;
+        if (bytes > 32768) return null;
+        body += decoder.decode(chunk.value, { stream: true });
+      }
+      done = true;
+      body += decoder.decode();
+    } finally {
+      if (!done) await reader.cancel();
+      reader.releaseLock();
+    }
     const result = z
       .object({
         choices: z.array(z.object({ message: z.object({ content: z.string().max(512) }) })).length(1),
