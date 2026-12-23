@@ -29,11 +29,11 @@ import { checkArchive } from "@steed/sdk/check";
 import { testnetRpc } from "@steed/sdk/rpc";
 
 const archive = await reader(origin).archive(publicId);
-const ledger = testnetRpc("https://soroban-testnet.stellar.org", pin);
-const checks = await checkArchive(archive, {
-  pin,
-  settlement: ledger.settlement,
-});`;
+const settlement = pin.network === "testnet"
+  ? testnetRpc("https://soroban-testnet.stellar.org", pin).settlement
+  : undefined;
+const checks = await checkArchive(archive, { pin, settlement });
+console.log(checks);`;
 const observe = `bun examples/observer-run/index.ts initial --run case-01 --confirm-testnet-writes
 bun examples/observer-run/index.ts status --run case-01
 bun examples/observer-run/index.ts repair --run case-01 --confirm-testnet-writes`;
@@ -128,18 +128,22 @@ export default function Guide() {
             <ol>
               <li>
                 {archiveOnly ? <strong>Missions</strong> : <Link href="/missions">Missions</Link>} ·
-                Choose the off-route branch. Review the terms and dispatch the flight. Inspect sample 11,
-                prove the result and open the receipt. Compare with a new run inside the corridor.
+                Choose <strong>Off route at 11</strong>, review the terms and dispatch the flight.
+                Inspect sample 11 and prove the result. For an interactive run, choose{" "}
+                <strong>Stay inside</strong> and introduce a deviation within the first 12 seconds of the
+                18-second flight.
               </li>
               <li>
                 {archiveOnly ? <strong>Payments</strong> : <Link href="/payments">Payments</Link>} ·
-                Review the mandate, run the agent and select row 04. Prove the three distinct transfers.
+                Select x402 or MPP under <strong>Report via</strong> before funding. Both report previews
+                are free locally. Run the agent, select row 04 and prove three distinct transfers.
                 Approve the missing payment and file a second proof. Confirm the new fee is 1 XLM.
               </li>
             </ol>
             <p className="fine">
-              Use the Testnet commands in the project README for fresh, public transactions. Opening a
-              page never funds an agreement.
+              Guest sessions last one hour. Keep the original tab and checkout when restarting the demo.
+              Save receipt JSON before signing out. The project README covers fresh Testnet transactions
+              on both payment rails.
             </p>
           </section>
           <section id="agreement">
@@ -316,15 +320,16 @@ export default function Guide() {
           <section id="sdk">
             <h2>Use the SDK</h2>
             <p>
-              In the full checkout, set <code>origin</code> to a running live or rehearsal API,{" "}
-              <code>publicId</code> to the identifier in a public receipt link and <code>pin</code> to
-              the trusted deployment. This read-only example needs no private session.
+              Set <code>origin</code> to a running service’s web origin without a trailing slash,{" "}
+              <code>publicId</code> to the ID from a receipt that service issued at <code>/r/…</code> and{" "}
+              <code>pin</code> to its parsed deployment manifest. For saved gallery examples, use the
+              file check above. This public reader needs no session.
             </p>
             <Snippet label="TypeScript · public reader">{check}</Snippet>
             <p>
-              Supply a <code>proof</code> callback to check claim proofs. Without it, the SDK reports
-              proof verification as unavailable. The CLI above wires the verifier in{" "}
-              <code>examples/verify-receipt</code>.
+              A rehearsal reports a local ledger. A Testnet pin enables read-only RPC checks. Both paths
+              report claim proofs as unavailable until you supply a <code>proof</code> callback. The CLI
+              in <code>examples/verify-receipt</code> includes that verifier.
             </p>
             <h3>Integrate an executor</h3>
             <p>
