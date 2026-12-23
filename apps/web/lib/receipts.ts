@@ -170,20 +170,25 @@ export function comparison(ids: string[], data: Revision[]) {
   }
 }
 
-export function receiptId(value: string, origin: string): string | null {
+export type SavedLink = { id: string; path: string };
+
+// Accept only the site's own canonical URLs and rebuild navigation from the
+// public ID or the server-provided example path. Never forward pasted URL state.
+export function receiptLink(value: string, origin: string, saved: readonly SavedLink[]) {
   const input = value.trim();
+  const path = input.startsWith(origin + "/") ? input.slice(origin.length) : input;
+  const anchor = path.endsWith("#check") ? "#check" : "";
+  const route = path.slice(0, path.length - anchor.length);
+  const alias = saved.find((item) => item.path === route);
+  const id = alias?.id ?? route.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? input;
   // Never put a pasted Stellar secret in a public lookup URL.
-  const acceptable = (value: string) =>
-    publicId.safeParse(value).success && !/^S[A-Z2-7]{55}$/i.test(value);
-  if (acceptable(input)) return input;
-  try {
-    const url = new URL(input, origin);
-    if (url.origin !== origin || url.username || url.password || url.search || url.hash) return null;
-    const match = url.pathname.match(/^\/r\/([^/]+)\/?$/);
-    return match && acceptable(match[1]!) ? match[1]! : null;
-  } catch {
-    return null;
-  }
+  if (!publicId.safeParse(id).success || /^S[A-Z2-7]{55}$/i.test(id)) return null;
+  const sample = alias ?? saved.find((item) => item.id === id);
+  return { id, href: (sample?.path ?? "/r/" + id) + anchor, saved: !!sample };
+}
+
+export function receiptId(value: string, origin: string, saved: readonly SavedLink[] = []) {
+  return receiptLink(value, origin, saved)?.id ?? null;
 }
 type Reserves = Pick<Receipt, "fees" | "principal">;
 

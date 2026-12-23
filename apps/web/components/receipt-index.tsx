@@ -293,7 +293,7 @@ function constraint(r: Receipt) {
   const d = describe(r);
   if (d.closed) return "Claim window closed";
   if (!d.held) return "All fees earned";
-  return d.mission ? "Recorded flight is final" : "Missing work allowed before the deadline";
+  return d.mission ? "Recorded flight is final" : "Transfers must finish before the work deadline";
 }
 
 function columnTitles({ a, b, mode, linked }: Pair) {
@@ -516,6 +516,7 @@ function ComparisonTable({ pair, saved = false }: { pair: Pair; saved?: boolean 
   }
   rows.push(
     ["Correction", ({ r }) => constraint(r)],
+    ["Work deadline", ({ r }) => mediumDate(r.agreement.workEnd)],
     ["Claim deadline", ({ r }) => mediumDate(r.agreement.claimEnd)],
     [
       "Core",

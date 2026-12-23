@@ -5,11 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { archiveOnly } from "../lib/mode";
-import { receiptId, validPairIds } from "../lib/receipts";
+import { receiptId, type SavedLink, validPairIds } from "../lib/receipts";
 import "./paper.css";
 import "./receipt-index.css";
-
-export type SavedLink = { id: string; path: string };
 
 export function pairTarget(
   input: [string, string],
@@ -19,9 +17,7 @@ export function pairTarget(
 ): { field: 0 | 1; message: string } | { href: string } {
   const ids: string[] = [];
   for (const field of [0, 1] as const) {
-    const raw = input[field].trim();
-    const alias = saved.find(({ path }) => raw === path || raw === origin + path);
-    const id = alias?.id ?? receiptId(raw, origin);
+    const id = receiptId(input[field], origin, saved);
     if (!id)
       return { field, message: "Enter a public receipt ID or a receipt link from this Steed site." };
     if (archive && !saved.some((row) => row.id === id))
