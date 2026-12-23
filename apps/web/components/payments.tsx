@@ -1,7 +1,7 @@
 "use client";
 import { type ClaimReplay, ClientError } from "@steed/api/client";
 import type { DeskState, Rail, ReceiptSummary } from "@steed/engine/desk";
-import { xlm } from "@steed/schema";
+import { TERMS, xlm } from "@steed/schema";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -52,9 +52,9 @@ function LivePayments({ id }: { id?: string }) {
   const current = s?.receipts.at(-1);
   const progress = run.data?.progress;
   const total = s ? visibleTransfers(p, progress).size : 3;
-  const outstanding = s ? xlm((BigInt(total) * 10_000_000n - BigInt(s.fees.paid)).toString()) : "3";
+  const outstanding = s ? xlm((BigInt(total) * TERMS.commission - BigInt(s.fees.paid)).toString()) : "3";
   const served = p?.report;
-  const dropped = total === 3;
+  const remaining = xlm(BigInt(TERMS.count - total) * TERMS.commission);
   const terminal = !!run.data?.terminal;
   const partial = s?.stage === "held";
   const { workExpired, expired, ready, canRepair } = paymentWindow(s, now);
@@ -173,7 +173,13 @@ function LivePayments({ id }: { id?: string }) {
         </div>
       </section>
       <div className="payment-work">
-        <PaymentGraph key={s?.reference ?? "new"} payment={p ?? null} preview={!s} progress={progress} />
+        <PaymentGraph
+          key={s?.reference ?? "new"}
+          payment={p ?? null}
+          preview={!s}
+          progress={progress}
+          workClosed={workExpired || !!s?.revoked || terminal}
+        />
         <section className="fee-side" id="payment-terms" aria-label="Operator fee and next step">
           <div className="fee-budget">
             <h2>{!s ? "Example agent fee" : ready ? "Eligible agent fee" : "Agent fee"}</h2>
@@ -185,9 +191,9 @@ function LivePayments({ id }: { id?: string }) {
               <div className="fee-hold">{xlm(s.fees.refunded)} XLM returned</div>
             ) : expired && s ? (
               <div className="fee-hold">{xlm(s.fees.held)} XLM fee refund due</div>
-            ) : !s || partial || (ready && dropped) || s?.stage === "revoked" ? (
+            ) : !s || partial || (ready && total < TERMS.count) || s?.stage === "revoked" ? (
               <div className="fee-hold">
-                {ready ? 4 - total : s ? xlm(s.fees.held) : 1} XLM {ready ? "would remain" : "held"}
+                {ready ? remaining : s ? xlm(s.fees.held) : 1} XLM {ready ? "would remain" : "held"}
               </div>
             ) : ready && current ? (
               <p className="muted">{xlm(s.fees.paid)} XLM already paid</p>
@@ -197,7 +203,7 @@ function LivePayments({ id }: { id?: string }) {
                 All stipends paid
               </div>
             ) : (
-              <p className="muted">4 XLM reserved</p>
+              <p className="muted">{xlm(s.fees.held)} XLM reserved</p>
             )}
             {s?.revoked && <p className="warn">Authority revoked</p>}
           </div>

@@ -378,6 +378,7 @@
   display: flex;
   align-items: center;
   min-height: 36px;
+  margin-top: 5px;
   gap: 6px;
   font-size: 0.875em;
   width: fit-content;

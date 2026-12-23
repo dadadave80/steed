@@ -15,17 +15,21 @@ export function PaymentGraph({
   preview,
   progress,
   corrected = false,
+  workClosed = false,
 }: {
   payment: PaymentView | null;
   preview: boolean;
   progress?: PaymentProgress;
   corrected?: boolean;
+  workClosed?: boolean;
 }) {
   const [view, setView] = useState<"graph" | "list">("graph");
   const [row, setRow] = useState(3);
   const detailId = useId();
-  const confirmed = visibleTransfers(payment, progress);
-  const n = preview ? (corrected ? 4 : 3) : confirmed.size;
+  const confirmed = preview
+    ? new Set(corrected ? [0, 1, 2, 3] : [0, 1, 2])
+    : visibleTransfers(payment, progress);
+  const n = confirmed.size;
   const updating = progress?.action === "repair" && confirmed.has(3);
   const billed = preview
     ? corrected
@@ -34,7 +38,12 @@ export function PaymentGraph({
     : updating
       ? []
       : (payment?.assessment?.billed ?? []);
-  const duplicate = billed[3] === 2;
+  const linkedToThird = billed[3] === 2 && billed[2] === 2;
+  const duplicate = linkedToThird && confirmed.has(2);
+  const matched = (i: number) => {
+    const ticket = billed[i];
+    return ticket !== undefined && confirmed.has(ticket);
+  };
   const selected = billed[row];
   const transfer =
     selected === undefined ? null : payment?.transfers.find((item) => item.index === selected);
@@ -44,6 +53,7 @@ export function PaymentGraph({
     const match = billed[i];
     if (match === undefined)
       return `Recipient ${names[i]}, ${confirmed.has(i) ? "10 XLM paid" : "pending"}, invoice pending`;
+    if (!matched(i)) return `Invoice row ${names[i]}, no payment for ${names[match]}, 0 XLM fee`;
     return `Invoice row ${names[i]}, payment ${names[match]}, ${repeated(i) ? "duplicate, 0 XLM" : "1 XLM"} fee`;
   };
   return (
@@ -103,11 +113,11 @@ export function PaymentGraph({
                   <path
                     vectorEffect="non-scaling-stroke"
                     key={d}
-                    d={repeated(i) ? exception : d}
+                    d={linkedToThird && i === 3 ? exception : d}
                     className={
                       (repeated(i) ? "repeat " : "") +
                       (billed[i] === selected ? "linked " : "") +
-                      (billed.length ? "" : "waiting")
+                      (matched(i) ? "" : "waiting")
                     }
                   />
                 ))}
@@ -121,7 +131,7 @@ export function PaymentGraph({
             </div>
             <div className="transfer-col">
               {names.map((name, i) =>
-                (preview ? i < n : confirmed.has(i)) ? (
+                confirmed.has(i) ? (
                   <button
                     type="button"
                     key={name}
@@ -148,7 +158,7 @@ export function PaymentGraph({
                     <i />
                     <span>
                       <span className="sr-only">Recipient {name}, </span>
-                      {billed.length && n === 3 && !progress ? "Unpaid" : "Pending"}
+                      {billed.length && !progress ? "Unpaid" : "Pending"}
                     </span>
                   </div>
                 ),
@@ -176,17 +186,27 @@ export function PaymentGraph({
             >
               <span>{name}</span>
               <span>
-                {billed.length ? names[billed[i]!] : confirmed.has(i) ? "10 XLM paid" : "Pending"}
+                {billed.length
+                  ? matched(i)
+                    ? names[billed[i]!]
+                    : "No match"
+                  : confirmed.has(i)
+                    ? "10 XLM paid"
+                    : "Pending"}
                 {repeated(i) ? " · duplicate" : ""}
               </span>
-              <span>{billed.length ? (repeated(i) ? "0 XLM" : "1 XLM") : "—"}</span>
+              <span>{billed.length ? (matched(i) && !repeated(i) ? "1 XLM" : "0 XLM") : "—"}</span>
             </button>
           ))}
         </div>
       )}
       <div id={detailId} className="graph-inspector">
         <div className={"inspect-copy" + (duplicate && selected === 2 ? " exception" : "")}>
-          {duplicate && selected === 2 ? <FileWarning /> : <Workflow />}
+          {(billed.length > 0 && !matched(row)) || (duplicate && selected === 2) ? (
+            <FileWarning />
+          ) : (
+            <Workflow />
+          )}
           <div aria-live="polite" aria-atomic="true">
             {progress ? (
               <>
@@ -200,7 +220,7 @@ export function PaymentGraph({
                       : "Fees depend on distinct matches."}
                 </p>
               </>
-            ) : n === 0 ? (
+            ) : n === 0 && !billed.length ? (
               <>
                 <h3>Checking the mandate</h3>
                 <p>Each confirmed stipend can earn one fee.</p>
@@ -210,13 +230,26 @@ export function PaymentGraph({
                 <h3>{n} of 4 transfers recorded</h3>
                 <p>No invoice match has been established.</p>
               </>
+            ) : !matched(row) ? (
+              <>
+                <h3>Row {names[row]} has no matching payment</h3>
+                <p>
+                  {linkedToThird && selected === 2 ? "Rows 03 and 04 refer to 03. " : ""}No transfer to
+                  recipient {names[selected!]} was recorded. This row earns no fee.
+                </p>
+              </>
             ) : duplicate && selected === 2 ? (
               <>
                 <h3>
                   <span className="sr-only">Selected row {names[row]}. </span>
                   Rows 03 and 04 point to payment 03
                 </h3>
-                <p>Recipient 04 is still owed 10 XLM. The provider earns one fee for payment 03.</p>
+                <p>
+                  {workClosed
+                    ? "No transfer to recipient 04 was recorded."
+                    : "Recipient 04 is still owed 10 XLM."}{" "}
+                  Only one fee can count for payment 03.
+                </p>
               </>
             ) : (
               <>

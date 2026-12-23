@@ -49,6 +49,33 @@ test("Testnet progress reveals confirmed tickets only, regardless of gaps", () =
   expect(html).not.toContain("Unpaid");
   expect(html).not.toContain("Duplicate");
 });
+for (const count of [1, 2]) {
+  test("a recovered prefix of " + count + " payments earns no fee for a missing reference", () => {
+    const payment = {
+      transfers: Array.from({ length: count }, (_, index) => ({
+        index,
+        ticket: "t" + index,
+        recipient: "r" + index,
+        confirmed: null,
+      })),
+      assessment: { billed: [0, 1, 2, 2] },
+    } as PaymentView;
+    const html = renderToStaticMarkup(
+      createElement(PaymentGraph, { payment, preview: false, workClosed: true }),
+    );
+    expect(html.match(/, 1 XLM fee/g)).toHaveLength(count);
+    expect(html.match(/, 0 XLM fee/g)).toHaveLength(4 - count);
+    expect(html).toContain("Invoice row 03, no payment for 03, 0 XLM fee");
+    expect(html).toContain("Invoice row 04, no payment for 03, 0 XLM fee");
+    expect(html).toContain("Rows 03 and 04 refer to 03.");
+    expect(html).toContain("No transfer to recipient 03 was recorded.");
+    expect(html).not.toContain("Duplicate");
+    expect(html).not.toContain("Inspect transfer 03");
+    expect(html.match(/Unpaid/g)).toHaveLength(4 - count);
+    expect(html.match(/class="[^"]*waiting"/g)).toHaveLength(4 - count);
+  });
+}
+
 test("repair never presents the old duplicate as a current match after payment 04", () => {
   const transfers = [0, 1, 2].map((index) => ({
     index,

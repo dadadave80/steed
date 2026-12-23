@@ -54,6 +54,24 @@ test("unverified steps are explicitly incomplete without relying on check icons"
   expect(approved.match(/, complete</g)).toHaveLength(3);
 });
 
+test("the new proof is pending without reversing the first three paid fees", () => {
+  const { history, receipt } = example("payments")!.archive;
+  const html = render(
+    createElement(CaseFooter, {
+      state: {
+        stage: "provable",
+        evidence: receipt.evidence,
+        fees: history[0]!.fees,
+        receipts: history,
+      },
+    }),
+  );
+  expect(html).toContain("3 XLM already paid in revision 1.");
+  expect(html).toContain("Extra fee paid");
+  expect(html).toContain("New proof verified");
+  expect(html.match(/, incomplete</g)).toHaveLength(2);
+});
+
 test("a paused replay describes the nearest point and how to inspect it from the keyboard", () => {
   const track = replay(EXCEPTION_PROGRESS, false);
   const html = render(

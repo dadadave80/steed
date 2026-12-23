@@ -79,15 +79,15 @@ export function CaseFooter({
   primaryReceipt?: boolean;
 }) {
   const current = state?.receipts.at(-1);
-  const proofDone =
-    !!current && state?.stage !== "provable" && !!state?.receipts.some((r) => r.action === "claim");
+  const correcting = !!current && state?.stage === "provable";
+  const proofDone = !correcting && !!state?.receipts.some((r) => r.action === "claim");
   return (
     <div className="case-steps">
       <ol aria-label="Settlement progress" aria-live="polite" aria-atomic="true">
         {[
           ["Evidence checked", !!state?.evidence],
-          ["Proof verified", proofDone],
-          ["Fee paid", proofDone && state?.fees.paid !== "0"],
+          [correcting ? "New proof verified" : "Proof verified", proofDone],
+          [correcting ? "Extra fee paid" : "Fee paid", proofDone && state?.fees.paid !== "0"],
         ].map(([step, done], index) => (
           <li key={String(step)} data-done={done === true}>
             <span className="step-dot" aria-hidden="true">
@@ -98,6 +98,11 @@ export function CaseFooter({
           </li>
         ))}
       </ol>
+      {correcting && (
+        <span className="sr-only">
+          {xlm(current.fees.paid)} XLM already paid in revision {current.revision}.
+        </span>
+      )}
       {current && primaryReceipt ? (
         <span className="muted">Receipt · Revision {current.revision}</span>
       ) : current ? (
