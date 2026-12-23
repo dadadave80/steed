@@ -73,10 +73,10 @@ bun examples/observer-run/index.ts status --mixed --run mixed-01
 bun examples/observer-run/index.ts repair --mixed --run mixed-01 --confirm-testnet-writes
 ```
 
-| Command | Confirmed records | Stipends matched | Stipend principal | Other principal | Total provider payments | New service fee | Fee held |
-| ------- | ----------------: | ---------------: | ----------------: | --------------: | ----------------------: | --------------: | -------: |
-| `initial` | 4 | 3 | 30 XLM | 0.1 XLM | 30.1 XLM | 3 XLM | 1 XLM |
-| `repair` | 5 | 4 | 40 XLM | 0.1 XLM | 40.1 XLM | 1 XLM | 0 XLM |
+| Command   | Confirmed records | Stipends matched | Stipend principal | Other principal | Total provider payments | New service fee | Fee held |
+| --------- | ----------------: | ---------------: | ----------------: | --------------: | ----------------------: | --------------: | -------: |
+| `initial` |                 4 |                3 |            30 XLM |         0.1 XLM |                30.1 XLM |           3 XLM |    1 XLM |
+| `repair`  |                 5 |                4 |            40 XLM |         0.1 XLM |                40.1 XLM |           1 XLM |    0 XLM |
 
 The totals exclude network fees. In a normal mixed run, initial funding, four classic payments, observation and settlement take seven transactions. Repair takes three more for the last stipend, observation and settlement. The contract reserves 4 XLM for service fees. It never holds provider principal.
 

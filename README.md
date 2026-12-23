@@ -73,7 +73,7 @@ Open [localhost:4320](http://localhost:4320) and use sponsored guest access. For
 - **Accounts.** Smart Account Kit supports passkeys and a separately enrolled backup. Either owner can control the account. Test recovery and revoke a lost key while you still have a working owner. A passkey belongs to its relying party. External-wallet actions need a compatible wallet on Testnet.
 - **Planner.** The agent can choose allowed tools. A separate executor validates the mandate, destination, amount, budget and expiry before signing. The interface identifies deterministic fallback. For an optional local model use `STEED_OLLAMA_MODEL` with an installed model, or run `bun run planner:build` on supported Apple hardware and set `STEED_APPLE_PLANNER=1` for the Testnet launch. Choose one.
 - **Machine payments.** x402 and MPP Charge share Stellar SDK 17.5.0. A paid reconciliation report costs up to 0.01 Testnet XLM, separate from principal, earned fees and network charges. The local rehearsal previews it for free. Bun can report a blocked upstream MPP prepare script. Keep it blocked. The [workspace build](packages/paid-service/scripts/build-mpp.ts) checks the pinned source and compiles the required exports.
-- **Alternate payment evidence.** The [observer example](examples/observer-run/README.md) uses ordinary Stellar payments with an independently signed observation. The agreement fixes its evidence source when funded. This example is available through the SDK and has a different trust assumption from contract-recorded transfers.
+- **Alternate payment evidence.** The [observer example](examples/observer-run/README.md) uses ordinary Stellar payments with an independently signed observation. The agreement fixes its evidence source when funded. This example is available through the SDK and has a different trust assumption from contract-recorded transfers. Its optional mixed run adds an unrelated provider transfer so you can check that it earns no fee.
 
 ## How the decision works
 
@@ -94,7 +94,7 @@ The browser uses a [worker](packages/prover-worker) and [Groth16 circuits](circu
 | `bun run test:postgres`                                           | Disposable PostgreSQL integration checks with local PostgreSQL 18 tools      |
 | `bun packages/prover-worker/scripts/browser.ts --bench --vectors` | Local browser proof checks and five fresh and cached measurements per policy |
 
-See the [hosting guide](infra/README.md) for the separate read-only web build, PostgreSQL service configuration and worker delivery. The [Bay scene notes](packages/bay-scene/README.md) describe the terrain and simulated sites. The simulation provides no flight clearance or navigation advice.
+See the [hosting guide](infra/README.md) for the separate read-only web build, PostgreSQL service configuration and worker delivery. The [Bay scene notes](packages/bay-scene/README.md) describe the terrain and simulated sites. Run `bun examples/telemetry-run/index.ts` for a [synthetic MAVLink log](examples/telemetry-run/README.md) that exercises both outcomes and rejects a missing reading. The simulation provides no flight clearance or navigation advice.
 
 ## License
 
