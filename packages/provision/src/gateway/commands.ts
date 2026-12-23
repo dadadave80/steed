@@ -43,8 +43,11 @@ export function nextAction(
     return;
   }
   const g = s.live;
-  check(g && s.uploaded.has(command.target), "MISSING");
+  check(g, "MISSING");
   if (confirmed.includes(intent(command))) return;
+  // Cancellation only matches the pending hash and revision. An inactive
+  // candidate may have expired on the ledger since the proposal was made.
+  if (command.step !== "cancel") check(s.uploaded.has(command.target), "MISSING");
   const p = g.pending;
   if (command.step === "propose") {
     check(

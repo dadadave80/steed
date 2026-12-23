@@ -71,7 +71,7 @@ bun run testnet:gateway propose --hash "$NEXT" --revision "$REV" --confirm-testn
 bun run testnet:gateway status
 ```
 
-The proposer can cancel. Cancellation leaves the previous rule active. A replacement proposal always uses a new number, even with the same target.
+The proposer can cancel the exact pending hash and revision even if the candidate Wasm has expired on Testnet. Cancellation leaves the previous rule active. A replacement proposal always uses a new number, even with the same target. Fresh proposals and activations require the candidate code on Testnet.
 
 ```sh
 bun run testnet:gateway cancel --hash "$NEXT" --revision "$REV" --confirm-testnet-writes
