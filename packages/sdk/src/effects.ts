@@ -50,7 +50,8 @@ export type InvocationEffects = {
   changes: xdr.LedgerEntryChange[];
 };
 
-function successfulResult(tx: rpc.Api.GetSuccessfulTransactionResponse, action: Action, core: string) {
+/** Check the signed envelope, any fee-bump wrapper and the one executed host result together. */
+export function confirmedInvocation(tx: rpc.Api.GetSuccessfulTransactionResponse) {
   const envelope = TransactionBuilder.fromXdr(tx.envelopeXdr, TESTNET);
   const outer = tx.resultXdr.result;
   const bumped = envelope instanceof FeeBumpTransaction;
@@ -69,7 +70,17 @@ function successfulResult(tx: rpc.Api.GetSuccessfulTransactionResponse, action: 
       operation?.type === "invokeHostFunction" &&
       operation.func.type === "hostFunctionTypeInvokeContract",
   );
-  const call = operation.func.invokeContract;
+  const result = outer.type === "txFeeBumpInnerSuccess" ? outer.innerResultPair.result.result : outer;
+  requireMatch(result.type === "txSuccess" && result.results.length === 1);
+  const op = result.results[0];
+  requireMatch(op?.type === "opInner" && op.value.type === "invokeHostFunction");
+  const invocation = op.value.invokeHostFunctionResult;
+  requireMatch(invocation.type === "invokeHostFunctionSuccess");
+  return { inner, call: operation.func.invokeContract, success: invocation.success };
+}
+
+function successfulResult(tx: rpc.Api.GetSuccessfulTransactionResponse, action: Action, core: string) {
+  const { call, success } = confirmedInvocation(tx);
   const expected = toInvocation(action);
   requireMatch(
     call.contractAddress.equals(address(core)) &&
@@ -77,13 +88,7 @@ function successfulResult(tx: rpc.Api.GetSuccessfulTransactionResponse, action: 
       call.args.length === expected.args.length &&
       call.args.every((arg, index) => arg.toXdr("hex") === expected.args[index]),
   );
-  const result = outer.type === "txFeeBumpInnerSuccess" ? outer.innerResultPair.result.result : outer;
-  requireMatch(result.type === "txSuccess" && result.results.length === 1);
-  const op = result.results[0];
-  requireMatch(op?.type === "opInner" && op.value.type === "invokeHostFunction");
-  const invocation = op.value.invokeHostFunctionResult;
-  requireMatch(invocation.type === "invokeHostFunctionSuccess");
-  return invocation.success;
+  return success;
 }
 
 /** Public RPC serializes some 64-bit timestamps as strings despite SDK 17's numeric declaration. */

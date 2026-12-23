@@ -2,16 +2,14 @@ import { createHash } from "node:crypto";
 import { NATIVE } from "@steed/chain";
 import { ServiceError } from "@steed/db";
 import { TERMS } from "@steed/schema";
-import { ledgerTimestamp } from "@steed/sdk/rpc";
+import { confirmedInvocation, ledgerTimestamp } from "@steed/sdk/rpc";
 import {
   Address,
-  FeeBumpTransaction,
   Networks,
   nativeToScVal,
   type rpc,
   scValToNative,
   Transaction,
-  TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
 import { PRICE, PROVIDER, type Rail, type ServiceReceipt } from "./receipt.ts";
@@ -115,18 +113,17 @@ export async function confirmTransfer(
   const closedAt = ledgerTimestamp(result.createdAt);
   requirePayment(
     result.txHash === hash &&
-      result.resultXdr.result.type === "txSuccess" &&
       Number.isSafeInteger(result.ledger) &&
       result.ledger > 0 &&
       closedAt >= submitted.started - 30 &&
       closedAt <= submitted.started + TTL + 30,
   );
-  const envelope = TransactionBuilder.fromXDR(result.envelopeXdr.toXdr("base64"), Networks.TESTNET);
-  requirePayment(
-    Buffer.from(envelope.hash()).toString("hex") === hash &&
-      result.feeBump === envelope instanceof FeeBumpTransaction,
-  );
-  const tx = envelope instanceof FeeBumpTransaction ? envelope.innerTransaction : envelope;
+  let tx: Transaction;
+  try {
+    tx = confirmedInvocation(result).inner;
+  } catch {
+    throw new ServiceError("NOT_AUTHORIZED");
+  }
   const { authHash, expires } = inspect(tx, parties);
   requirePayment(submitted.authHash === authHash && result.ledger <= expires);
   const events = result.events.contractEventsXdr.flat().filter((e) => e.type.name === "contract");
