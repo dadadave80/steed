@@ -291,15 +291,25 @@ function constraint(r: Receipt) {
   return d.mission ? "Recorded flight is final" : "Missing work allowed before the deadline";
 }
 
-function heading({ r, historical, claim }: Column, pair: Pair) {
-  let label = describe(r).title;
-  if (pair.mode === "mission" && claim) label = claim.outcome === 1 ? "Inside" : "Off route";
-  if (pair.linked) label = r === pair.a.r ? "Before" : "After";
+function columnTitles({ a, b, mode, linked }: Pair) {
+  if (linked) return ["Before", "After"];
+  if (mode === "mixed") return [describe(a.r).title, describe(b.r).title];
+  const result = ({ claim }: Column) => {
+    if (!claim) return "No claim";
+    if (mode === "mission") return claim.outcome === 1 ? "Inside" : "Off route";
+    return claim.outcome + " of " + TERMS.count;
+  };
+  const left = result(a);
+  const right = result(b);
+  if (left !== right) return [left, right];
+  return mode === "mission" ? ["Flight A", "Flight B"] : ["Payment A", "Payment B"];
+}
+
+function revision({ r, historical }: Column) {
   return (
     <>
-      <span className="comparison-title">{label}</span>
-      <small>{refName(r)}</small>
-      <Link href={"/r/" + r.publicId} className="inline-link">
+      <small aria-hidden="true">{refName(r)}</small>
+      <Link href={"/r/" + r.publicId} className="inline-link comparison-revision">
         Revision {r.revision}
         <span className="sr-only">, {refName(r)}</span>
         <ArrowUpRight size={17} />
@@ -453,6 +463,7 @@ function ComparisonTable({ pair, saved = false }: { pair: Pair; saved?: boolean 
             ],
           ];
   const rows: Row[] = [
+    ["Receipt", revision],
     ["Evidence", ({ r }) => describe(r).sourceName],
     ...specifics,
     ["Fee funded", ({ r }) => xlm(r.fees.funded) + " XLM"],
@@ -542,8 +553,11 @@ function ComparisonTable({ pair, saved = false }: { pair: Pair; saved?: boolean 
         <thead>
           <tr>
             <th scope="col">Agreement</th>
-            <th scope="col">{heading(a, pair)}</th>
-            <th scope="col">{heading(b, pair)}</th>
+            {columnTitles(pair).map((label) => (
+              <th scope="col" key={label}>
+                <span className="comparison-title">{label}</span>
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>

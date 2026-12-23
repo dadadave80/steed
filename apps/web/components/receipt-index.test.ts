@@ -34,6 +34,51 @@ test("saved examples work without a workspace and preselect mixed, separate flig
   expect(mixed.indexOf("Delivery</span>")).toBeLessThan(mixed.indexOf("Disbursement</span>"));
 });
 
+test("one compact heading row identifies the cases while receipt links scroll with the details", () => {
+  for (const [html, left, right] of [
+    [page(three, off), "Delivery", "Disbursement"],
+    [page(off, clean), "Off route", "Inside"],
+    [page(four, three), "Before", "After"],
+    [page(off, close), "Before", "After"],
+  ] as const) {
+    const heading = html.match(/<thead>.*?<\/thead>/g)!;
+    expect(heading).toHaveLength(1);
+    expect(heading[0]!.match(/scope="col"/g)).toHaveLength(3);
+    expect(heading[0]!.replace(/<[^>]+>/g, "")).toBe("Agreement" + left + right);
+    const links = html.match(/<tbody><tr><th scope="row">Receipt<\/th>.*?<\/tr>/)![0];
+    expect(links.match(/href="\/r\//g)).toHaveLength(2);
+    expect(links.match(/<small aria-hidden="true">/g)).toHaveLength(2);
+    expect(links.match(/<span class="sr-only">, (Flight|Payment) [A-F0-9]{6}<\/span>/g)).toHaveLength(2);
+    expect(links).toContain("Historical");
+  }
+});
+
+test("equal results on independent agreements have distinct headings without implying a revision", () => {
+  for (const sample of [clean, three]) {
+    const saved = ["8", "9"].map((prefix) => ({
+      receipt: {
+        ...close,
+        publicId: "local_receipt_" + prefix,
+        revision: 1,
+        previous: null,
+        agreement: { ...sample.agreement, network: "local", id: prefix.repeat(64) },
+        keyHash: sample.keyHash,
+        fees: allocation(BigInt(sample.fees.funded), 0n, true),
+        principal: sample.principal && allocation(BigInt(sample.principal.funded), 0n, true),
+        confirmed: null,
+        settledAt: sample.agreement.claimEnd,
+      } satisfies Receipt,
+      history: [],
+      historical: false,
+    }));
+    const ids = saved.map(({ receipt }) => receipt.publicId);
+    const html = render(createElement(CompareReceipts, { ids, saved }));
+    const name = sample.agreement.kind === "mission" ? "Flight" : "Payment";
+    const heading = html.match(/<thead>.*?<\/thead>/)![0];
+    expect(heading.replace(/<[^>]+>/g, "")).toBe("Agreement" + name + " A" + name + " B");
+  }
+});
+
 test("unchecking either selection keeps its partner, allows a replacement and rejects a third receipt", () => {
   const rows = [close, four, clean, three, off].map(entry);
   const pair = receiptSelection(rows, null);
