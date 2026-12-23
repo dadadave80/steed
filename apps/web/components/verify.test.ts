@@ -1,12 +1,16 @@
 import { expect, test } from "bun:test";
+import { verifyProof } from "@steed/prover/engine";
+import { validBundle } from "@steed/prover/signals";
 import type { Deployment } from "@steed/schema";
+import { checkArchive, parseArchive, type ReceiptArchive } from "@steed/sdk/check";
 import {
   AppRouterContext,
   type AppRouterInstance,
 } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
-import { example, samplePin } from "../lib/samples";
+import { example, sampleLink, samplePin } from "../lib/samples";
+import { revisionStatus } from "./receipt-checks";
 import { ImportedReceipt, importRelease, VerifyReceipt } from "./verify";
 
 const active = { ...samplePin, epoch: "testnet-v1-" + "a".repeat(32) };
@@ -34,8 +38,8 @@ function form(pin: Deployment | null, examplePin?: Deployment) {
     ),
   );
 }
-function result(release: ReturnType<typeof importRelease>) {
-  return render(createElement(ImportedReceipt, { archive, release, select() {}, onReset() {} }));
+function result(release: ReturnType<typeof importRelease>, file: ReceiptArchive = archive) {
+  return render(createElement(ImportedReceipt, { archive: file, release, select() {}, onReset() {} }));
 }
 
 test("a distinct example release is opt-in for JSON only, with one keyboard radio group", () => {
@@ -61,6 +65,7 @@ test("a saved file never chooses its own release, and switching back blocks chec
   const initial = result(importRelease(pins));
   expect(initial).toContain("Active deployment · <code>" + active.epoch);
   expect(initial).toContain("This receipt does not match the selected release.");
+  expect(initial).toContain("Choose the issuing release if listed.");
   expect(initial).toContain('aria-disabled="true"');
   const selected = result(importRelease(pins, "examples"));
   expect(selected).toContain("Saved Testnet examples · <code>" + samplePin.epoch);
@@ -73,8 +78,9 @@ test("a saved file never chooses its own release, and switching back blocks chec
     expect(html).toContain("<legend>Release for this receipt</legend>");
     expect(html).toContain("Unchecked");
     expect(html).toContain("Offline check");
-    expect(html.match(/<input type="checkbox"[^>]*>/g)).toEqual(['<input type="checkbox"/>']);
   }
+  expect(initial).toMatch(/<input type="checkbox" disabled=""/);
+  expect(selected).toContain('<input type="checkbox"/>');
   expect(result(importRelease(pins, "active"))).toEqual(initial);
 });
 
@@ -122,4 +128,101 @@ test("a missing active pin cannot fall back to the examples for imported JSON", 
   expect(html).not.toContain("Paste receipt JSON");
   expect(html).not.toContain("Download release manifest");
   expect(html).not.toContain('type="radio"');
+});
+
+// A public Testnet payment from the same deployment, outside the saved gallery.
+// Keep test data out of the web bundle and the archive build inputs.
+async function externalFile(): Promise<ReceiptArchive> {
+  const path = import.meta.dir + "/../../../examples/policy-change/fixtures/gateway-payment-2.json";
+  return { format: "steed-receipt-v1", ...parseArchive(await Bun.file(path).json()) };
+}
+const explorer = "https://stellar.expert/explorer/testnet/tx/";
+
+test("a matching external file links each recorded transaction without claiming confirmation", async () => {
+  const file = await externalFile();
+  const html = result(importRelease({ pin: samplePin }), file);
+  const log = html.split("<h2>Revision history</h2>")[1]!;
+  expect(log).toContain("Ledger confirmation requires a match for every revision.");
+  for (const item of [file.receipt, ...file.history]) {
+    expect(sampleLink(item.publicId)).toBeNull();
+    expect(log).toContain(
+      `href="${explorer}${item.confirmed!.hash}" target="_blank" rel="noreferrer">Revision ${item.revision}`,
+    );
+  }
+  expect(log.match(/href="https:\/\/stellar\.expert/g)).toHaveLength(2);
+  expect(html).not.toMatch(/href="\/r\/|href="\/receipts\/compare|Confirmed|Latest|Superseded/);
+  expect(html).toContain("Transaction in file");
+  expect(html).toContain("How to verify with the SDK");
+  expect(html).toContain("Download release manifest");
+  expect(html).toContain("Offline check");
+  expect(html).toContain('<input type="checkbox"/>');
+  expect(html).toContain('aria-disabled="false"');
+});
+
+test("unavailable history for a prior transaction keeps settlement and freshness unresolved", async () => {
+  const file = await externalFile();
+  const key = await Bun.file(import.meta.dir + "/../../../circuits/release/payments.vk.json").json();
+  const lookups: number[] = [];
+  const checked = await checkArchive(file, {
+    pin: samplePin,
+    proof: async (_, bundle) => validBundle(bundle) && verifyProof(bundle, key),
+    settlement: async (r) => {
+      lookups.push(r.revision);
+      return r.revision === 2 ? { result: "confirmed", latest: 2 } : { result: "unavailable" };
+    },
+  });
+  expect(lookups).toEqual([2, 1]);
+  expect(checked).toEqual({
+    source: "pinned",
+    proof: "valid",
+    economics: "valid",
+    ledger: "unavailable",
+    freshness: "unknown",
+  });
+  expect(revisionStatus(file.receipt, undefined, checked.freshness).value).toBe("Unknown");
+});
+
+test("an imported earlier claim is a snapshot even before Stellar reports its successor", async () => {
+  const first = (await externalFile()).history[0]!;
+  const html = result(importRelease({ pin: samplePin }), {
+    format: "steed-receipt-v1",
+    receipt: first,
+    history: [],
+  });
+  expect(html).toContain("Balances reflect revision 1.");
+  expect(html).toContain("Terms at this revision");
+  expect(html).not.toMatch(
+    /Why funds are held|Complete transfers before|File proof before|Latest|Superseded/,
+  );
+  const checked = await checkArchive(first, {
+    pin: samplePin,
+    settlement: async () => ({ result: "confirmed", latest: 2 }),
+  });
+  expect(revisionStatus(first, undefined, checked.freshness).value).toBe("Superseded");
+});
+
+test("a lone later receipt requests the complete archive and never invents links to missing revisions", async () => {
+  const file = await externalFile();
+  const html = result(importRelease({ pin: samplePin }), { ...file, history: [] });
+  expect(html).toContain("History missing");
+  expect(html).toContain("Ask the sender for the complete JSON archive.");
+  expect(html).not.toContain(explorer + file.history[0]!.confirmed!.hash);
+  expect(html).not.toContain("Ledger confirmation requires a match for every revision.");
+  expect(html).not.toContain('href="/r/');
+  expect(html).toContain(explorer + file.receipt.confirmed!.hash);
+});
+
+test("a single mismatched pin offers recovery without a misleading manifest, lookup or explorer link", async () => {
+  const file = await externalFile();
+  const html = result(importRelease({ pin: active }), file);
+  expect(html).toContain("This receipt does not match the release on this site.");
+  expect(html).toContain("Use the CLI with a matching release manifest");
+  expect(html).toContain("How to verify with the CLI");
+  expect(html).toContain('href="/docs#verification"');
+  expect(html).toContain("Testnet lookup requires a matching release.");
+  expect(html).toMatch(/<input type="checkbox" disabled=""/);
+  expect(html).toContain('aria-disabled="true"');
+  expect(html).not.toContain('type="radio"');
+  expect(html).not.toContain(explorer);
+  expect(html).not.toContain("Download release manifest");
 });

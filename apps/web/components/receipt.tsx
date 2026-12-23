@@ -1,7 +1,7 @@
 "use client";
 
 import { type Deployment, publicId, type Receipt, xlm } from "@steed/schema";
-import { archiveReceipt, parseReceipt, type ReceiptArchive } from "@steed/sdk/check";
+import { archiveReceipt, parseReceipt, type ReceiptArchive, trusted } from "@steed/sdk/check";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -226,25 +226,31 @@ function closeSummary(r: Receipt) {
   return `The provider kept ${paid} XLM in fees. The sponsor recovered ${total} XLM at close.`;
 }
 
-function NextStep({ r, historical }: { r: Receipt; historical: boolean }) {
+function NextStep({ r, historical, fromFile }: { r: Receipt; historical: boolean; fromFile: boolean }) {
   const { mission, closed, held } = describe(r);
   const end = mediumDate(r.agreement.claimEnd);
-  const text = closed
-    ? closeSummary(r)
-    : !held
-      ? "The full fee has been released. No fee remains to claim."
-      : mission
-        ? "A signed handoff earns 75 XLM. The 25 XLM bonus requires all samples to pass, and a recorded flight cannot be changed. The sponsor can recover the balance after " +
-          end +
-          "."
-        : "Each distinct payment can earn 1 XLM. Complete transfers before " +
-          mediumDate(r.agreement.workEnd) +
-          ". File proof before " +
-          end +
-          ". Any unused reserve goes back to the sponsor at close.";
+  const snapshot = fromFile && held;
+  let text: string;
+  if (closed) text = closeSummary(r);
+  else if (!held) text = "The full fee has been released. No fee remains to claim.";
+  else if (snapshot) {
+    text = mission
+      ? `A signed handoff earns 75 XLM. The 25 XLM bonus requires all 16 samples to pass. The agreement allows a refund of unused fees after ${end}.`
+      : `Each distinct payment can earn 1 XLM. The agreement requires transfers before ${mediumDate(r.agreement.workEnd)} and proof before ${end}. Closing returns any unused reserve to the sponsor.`;
+  } else {
+    text = mission
+      ? `A signed handoff earns 75 XLM. The 25 XLM bonus requires all samples to pass, and a recorded flight cannot be changed. The sponsor can recover the balance after ${end}.`
+      : `Each distinct payment can earn 1 XLM. Complete transfers before ${mediumDate(r.agreement.workEnd)}. File proof before ${end}. Any unused reserve goes back to the sponsor at close.`;
+  }
   return (
     <div className="next-step">
-      <h3>{historical ? "Terms at this revision" : held ? "Why funds are held" : "What changed"}</h3>
+      <h3>
+        {historical || snapshot
+          ? "Terms at this revision"
+          : held
+            ? "Why funds are held"
+            : "What changed"}
+      </h3>
       <p>{text}</p>
     </div>
   );
@@ -349,6 +355,9 @@ export function Statement({
     describe(r);
   const latest = head && head.revision > r.revision ? head : null;
   const completeness = r.revision === history.length + 1;
+  const fromFile = imported && !samplePath;
+  const mismatch = fromFile && (!pin || !trusted(r, pin));
+  const fileTransactions = fromFile && !mismatch && !local && completeness;
   const Icon = held ? Pause : closed ? RotateCcw : Check;
   const historyRows = [r, ...history];
   const earlier = closed && history[0]?.action === "claim" ? history[0] : undefined;
@@ -382,9 +391,9 @@ export function Statement({
         <p className="superseded" id={warningId}>
           {samplePath
             ? "Saved Testnet run. Use the settlement checks to verify this revision against Stellar."
-            : closed && !r.previous
-              ? "Imported archive. Check the settlement before relying on these amounts."
-              : "Imported archive. Check the proof and settlement before relying on these amounts."}
+            : mismatch
+              ? `Imported archive. Balances reflect revision ${r.revision}. This release cannot verify them.`
+              : `Imported archive. Balances reflect revision ${r.revision}. ${closed && !r.previous ? "Check the settlement" : "Check the proof and settlement"} before relying on them.`}
         </p>
       )}
       <div className="headline">
@@ -425,7 +434,7 @@ export function Statement({
       <div className="receipt-body">
         <div className="receipt-ledger">
           <Allocation r={r} />
-          <NextStep r={r} historical={!!latest} />
+          <NextStep r={r} historical={!!latest} fromFile={fromFile} />
           {r.principal && (
             <section className="principal-sheet">
               <h3>Beneficiary funds</h3>
@@ -463,12 +472,15 @@ export function Statement({
               reportedHead={
                 head ? { source: samplePath ? "archive" : "host", revision: head.revision } : undefined
               }
-              imported={imported && !samplePath}
+              imported={fromFile}
               onRefresh={refresh}
             />
           )}
           {!completeness && !loadingHistory && (
-            <p className="warn">Earlier receipts are missing. The full fee history cannot be checked.</p>
+            <p className="warn">
+              Earlier receipts are missing. The full fee history cannot be checked.
+              {fromFile && " Ask the sender for the complete JSON archive."}
+            </p>
           )}
           <div className="paper-tools">
             <button
@@ -542,7 +554,16 @@ export function Statement({
               ["Core contract", <CopyValue key="core" value={a.core} label="core contract" />],
               [closed ? "Agreed source" : "Source", sourceName],
               ["Action", r.action === "claim" ? "Claim" : "Close"],
-              r.confirmed ? ["Transaction", <Transaction hash={r.confirmed.hash} key="tx" />] : null,
+              r.confirmed
+                ? [
+                    fromFile ? "Transaction in file" : "Transaction",
+                    mismatch ? (
+                      <CopyValue key="tx" value={r.confirmed.hash} label="transaction ID from file" />
+                    ) : (
+                      <Transaction hash={r.confirmed.hash} key="tx" />
+                    ),
+                  ]
+                : null,
               r.confirmed
                 ? ["Ledger and event", r.confirmed.ledger + " · " + r.confirmed.eventIndex]
                 : null,
@@ -556,9 +577,17 @@ export function Statement({
       {r.revision > 1 && (
         <section className="revision-log">
           <h2>Revision history</h2>
+          {fileTransactions && (
+            <p className="muted fine">
+              Links open the transaction IDs in this file on Stellar Expert. Ledger confirmation requires
+              a match for every revision.
+            </p>
+          )}
           {historyRows.map((item) => (
             <div className="revision" key={item.publicId}>
-              {(imported && !samplePath) || item === r ? (
+              {fileTransactions && item.confirmed ? (
+                <Transaction hash={item.confirmed.hash} label={`Revision ${item.revision}`} />
+              ) : fromFile || item === r ? (
                 <strong>Revision {item.revision}</strong>
               ) : (
                 <Link
@@ -603,10 +632,10 @@ export function Statement({
           </Link>
         )}
         <Link href="/docs#verification" className="inline-link">
-          How to verify with the SDK
+          {mismatch ? "How to verify with the CLI" : "How to verify with the SDK"}
           <ArrowUpRight size={16} />
         </Link>
-        {pin && (
+        {pin && !mismatch && (
           <button
             className="inline-link"
             type="button"

@@ -127,6 +127,15 @@ export function Checks({
   const economics = result?.economics;
   const ledger = result?.ledger;
   const revision = revisionStatus(r, reportedHead, result?.freshness, headUnavailable);
+  let guidance = revision.guidance;
+  if (ledger === "unavailable" && online) {
+    guidance =
+      imported && prior.length
+        ? "Stellar RPC could not confirm every revision. The service may be offline or missing history. Settlement is unconfirmed."
+        : "The RPC may be offline or missing history. Settlement is unconfirmed.";
+  } else if (imported && result?.freshness === "historical") {
+    guidance = "Stellar reports a newer revision. Ask for the latest receipt to see updated balances.";
+  }
   const invalid =
     proof === "invalid" ||
     ledger === "mismatch" ||
@@ -208,7 +217,9 @@ export function Checks({
           </p>
         ) : !pinned ? (
           <p className="alert">
-            The agreement or key differs from this release. Check the receipt’s source before proceeding.
+            {imported
+              ? "Use the CLI with a matching release manifest obtained independently from a trusted source."
+              : "The agreement or key differs from this release. Check the receipt’s source before proceeding."}
           </p>
         ) : invalid ? (
           <p className="alert">The checks found a conflict. Do not rely on this receipt.</p>
@@ -221,11 +232,7 @@ export function Checks({
         ) : checked ? (
           <p className="muted">
             Checked {mediumDate(checked.checkedAt)}
-            {ledger === "unavailable" && online
-              ? ". The RPC may be offline or missing history. Settlement is unconfirmed."
-              : revision.guidance
-                ? ". " + revision.guidance
-                : ""}
+            {guidance && `. ${guidance}`}
           </p>
         ) : revision.guidance ? (
           <p className="warn">{revision.guidance}</p>
@@ -236,7 +243,7 @@ export function Checks({
           <input
             type="checkbox"
             checked={online}
-            disabled={busy}
+            disabled={busy || !pinned}
             onChange={(e) => {
               set(null);
               fail(false);
@@ -244,7 +251,9 @@ export function Checks({
               setOnline(e.currentTarget.checked);
             }}
           />
-          Check Testnet too. Sends public transaction and contract IDs to Stellar RPC.
+          {pinned
+            ? "Check Testnet too. Sends public transaction and contract IDs to Stellar RPC."
+            : "Testnet lookup requires a matching release."}
         </label>
       )}
       <button
