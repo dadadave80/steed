@@ -667,6 +667,10 @@ details[open] > summary {
 @media (max-width: 365px) {
   .topline {
     padding: 0 11px;
+    gap: 6px;
+  }
+  .account-toggle svg {
+    display: none;
   }
   .net {
     padding-inline: 6px;
@@ -679,6 +683,12 @@ details[open] > summary {
   }
   .brand {
     font-size: 1.2rem;
+    gap: 4px;
+  }
+}
+@media (max-width: 340px) {
+  .net i {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

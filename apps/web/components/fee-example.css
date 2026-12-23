@@ -97,6 +97,7 @@
   gap: 8px;
   margin-bottom: 6px;
 }
+.fee-example tbody tr[data-changed="true"],
 .fee-outcome strong[data-changed="true"] {
   color: var(--amber);
 }

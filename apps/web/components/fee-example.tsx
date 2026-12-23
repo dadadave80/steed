@@ -102,7 +102,7 @@ export function FeeExample({ examples }: { examples: FeeExamples }) {
               <td>{xlm(original.fees.held)}</td>
               <td>{total}</td>
             </tr>
-            <tr>
+            <tr data-changed={changed}>
               <th scope="row">Your copy</th>
               <td>{fee}</td>
               <td>{xlm(copy.fees.held)}</td>
@@ -153,7 +153,7 @@ export function FeeExample({ examples }: { examples: FeeExamples }) {
                 The original proof is valid.{" "}
                 {changed
                   ? `The agreement allows ${earned} XLM. Your copy says ${fee} XLM.`
-                  : `Both receipts assign ${earned} XLM to the provider.`}
+                  : `Both receipts assign ${earned} XLM to the ${delivery ? "operator" : "provider"}.`}
               </p>
             </>
           ) : status === "unavailable" ? (
