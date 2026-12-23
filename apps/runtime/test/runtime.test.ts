@@ -206,6 +206,36 @@ test("The private worker accepts a signed delivery twice but processes one inten
     await store.close();
   }
 });
+test("health and network agree on both runtime and database pauses", () =>
+  scenario(async ({ ledger }) => {
+    const store = await openStore({
+      sqlitePath: ":memory:",
+      network: "testnet",
+      epoch: ledger.deployment.epoch,
+      encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+    });
+    try {
+      for (const enabled of [false, true]) {
+        const { app } = assemble({ store, ledger, enabled });
+        for (const paused of [true, false]) {
+          await store.setPaused(paused);
+          const health = await app.request("/api/v1/health");
+          const network = await app.request("/api/v1/network");
+          expect(health.status).toBe(200);
+          expect(network.status).toBe(200);
+          expect(await health.json()).toEqual({
+            ok: true,
+            network: "testnet",
+            paused: !enabled || paused,
+          });
+          expect(await network.json()).toMatchObject({ paused: !enabled || paused });
+        }
+      }
+    } finally {
+      await store.close();
+    }
+  }));
+
 test("The read-only Testnet profile serves the deployment and refuses writes before RPC access", async () => {
   const release = await provision(fixture().options);
   const cfg = runtimeConfig(config);

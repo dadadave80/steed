@@ -119,6 +119,7 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
     checkRepeat: (state, publicId) =>
       checkClaimReplay(ledger, state, publicId, () => store.getReceipt(publicId), store.now()),
     ...(queue ? { onEnqueued: queue } : { execute }),
+    writesPaused: !enabled,
     networkStatus: async (): Promise<NetworkStatus> => ({
       network: d.network,
       ...(d.network === "testnet" ? { fundingRoute: configured ?? null } : {}),

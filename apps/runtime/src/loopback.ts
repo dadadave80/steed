@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { prepareAccountSchema } from "@steed/auth-service";
 import { openStore } from "@steed/db";
 import { derive } from "@steed/engine";
 import { defaultDirectory, loadTestnet } from "@steed/provision";
@@ -53,6 +54,7 @@ async function main() {
   });
   const db = new SQL("sqlite://" + join(directory, "accounts.sqlite"));
   try {
+    await prepareAccountSchema(db);
     const { app, worker, health } = testnetRuntime(
       {
         role: "combined",

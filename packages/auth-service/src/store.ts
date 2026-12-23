@@ -72,48 +72,60 @@ export function publicBinding(owner: StoredOwner): VerifiedOwner {
   };
 }
 
+const schemas = new WeakMap<SQL, Promise<void>>();
+
+/** Share a single schema check per pool and wait for it before announcing account support. */
+export function prepareAccountSchema(pool: SQL): Promise<void> {
+  const pending = schemas.get(pool);
+  if (pending) return pending;
+  const ready = pool
+    .begin(async (db) => {
+      // Other replicas can start before the first DDL transaction is visible.
+      if (pool.options.adapter === "postgres") await db`SELECT pg_advisory_xact_lock(2038851613)`;
+      await db`CREATE TABLE IF NOT EXISTS steed_auth_challenges (
+        scope TEXT NOT NULL, id TEXT NOT NULL, session_id TEXT NOT NULL,
+        expires BIGINT NOT NULL, challenge TEXT NOT NULL, PRIMARY KEY (scope, id)
+      )`;
+      await db`CREATE TABLE IF NOT EXISTS steed_auth_owners (
+        scope TEXT NOT NULL, credential_id TEXT NOT NULL, public_key TEXT NOT NULL, address TEXT NOT NULL,
+        rule_id BIGINT NOT NULL, binding TEXT NOT NULL, counter BIGINT NOT NULL,
+        verified INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (scope, credential_id), UNIQUE (scope, public_key), UNIQUE (scope, address, rule_id)
+      )`;
+      await db`CREATE TABLE IF NOT EXISTS steed_auth_actions (
+        scope TEXT NOT NULL, id TEXT NOT NULL, workspace_id TEXT NOT NULL, address TEXT NOT NULL,
+        state TEXT NOT NULL, action TEXT NOT NULL, tx_hash TEXT, rule_id BIGINT, created_at BIGINT NOT NULL,
+        PRIMARY KEY (scope, id), UNIQUE (scope, tx_hash)
+      )`;
+      await db`CREATE UNIQUE INDEX IF NOT EXISTS steed_auth_pending
+        ON steed_auth_actions(scope, address) WHERE state = 'pending'`;
+      await db`CREATE TABLE IF NOT EXISTS steed_auth_limits (
+        scope TEXT NOT NULL, bucket TEXT NOT NULL, day BIGINT NOT NULL, spent INTEGER NOT NULL,
+        PRIMARY KEY (scope, bucket, day)
+      )`;
+    })
+    .catch((error) => {
+      schemas.delete(pool);
+      throw error;
+    });
+  schemas.set(pool, ready);
+  return ready;
+}
+
 /**
  * Bun SQL over SQLite or PostgreSQL. Only public credential data and hashes of
  * submissions are retained. An epoch change isolates a Stellar Testnet reset.
  */
 export class AccountStore {
-  private readonly ready: Promise<void>;
-
   constructor(
     private readonly db: SQL,
     readonly scope: string,
   ) {
     requireAccount(scope.length > 0);
-    this.ready = this.initialize();
-  }
-
-  private async initialize() {
-    const db = this.db;
-    await db`CREATE TABLE IF NOT EXISTS steed_auth_challenges (
-      scope TEXT NOT NULL, id TEXT NOT NULL, session_id TEXT NOT NULL,
-      expires BIGINT NOT NULL, challenge TEXT NOT NULL, PRIMARY KEY (scope, id)
-    )`;
-    await db`CREATE TABLE IF NOT EXISTS steed_auth_owners (
-      scope TEXT NOT NULL, credential_id TEXT NOT NULL, public_key TEXT NOT NULL, address TEXT NOT NULL,
-      rule_id BIGINT NOT NULL, binding TEXT NOT NULL, counter BIGINT NOT NULL,
-      verified INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0,
-      PRIMARY KEY (scope, credential_id), UNIQUE (scope, public_key), UNIQUE (scope, address, rule_id)
-    )`;
-    await db`CREATE TABLE IF NOT EXISTS steed_auth_actions (
-      scope TEXT NOT NULL, id TEXT NOT NULL, workspace_id TEXT NOT NULL, address TEXT NOT NULL,
-      state TEXT NOT NULL, action TEXT NOT NULL, tx_hash TEXT, rule_id BIGINT, created_at BIGINT NOT NULL,
-      PRIMARY KEY (scope, id), UNIQUE (scope, tx_hash)
-    )`;
-    await db`CREATE UNIQUE INDEX IF NOT EXISTS steed_auth_pending
-      ON steed_auth_actions(scope, address) WHERE state = 'pending'`;
-    await db`CREATE TABLE IF NOT EXISTS steed_auth_limits (
-      scope TEXT NOT NULL, bucket TEXT NOT NULL, day BIGINT NOT NULL, spent INTEGER NOT NULL,
-      PRIMARY KEY (scope, bucket, day)
-    )`;
   }
 
   async challenge(sessionId: string, data: Challenge, now: number) {
-    await this.ready;
+    await prepareAccountSchema(this.db);
     const db = this.db;
     // Retain unused challenges for one session after expiry. This never extends
     // their two-minute authorization window or keeps a consumed challenge.
@@ -123,7 +135,7 @@ export class AccountStore {
   }
 
   async consume(sessionId: string, challengeId: string, now: number): Promise<Challenge> {
-    await this.ready;
+    await prepareAccountSchema(this.db);
     const [row] = await this.db`DELETE FROM steed_auth_challenges WHERE
       scope=${this.scope} AND id=${challengeId} AND session_id=${sessionId}
       AND session_id<>'' AND expires>${now} RETURNING challenge`;
@@ -132,7 +144,7 @@ export class AccountStore {
   }
 
   async find(credentialId: string) {
-    await this.ready;
+    await prepareAccountSchema(this.db);
     const [row] = await this.db`SELECT binding, counter, verified FROM steed_auth_owners
       WHERE scope=${this.scope} AND credential_id=${credentialId} AND revoked=0`;
     requireAccount(row, "SIGN_IN");
@@ -140,14 +152,14 @@ export class AccountStore {
   }
 
   async owners(address: string): Promise<StoredOwner[]> {
-    await this.ready;
+    await prepareAccountSchema(this.db);
     const rows = await this.db`SELECT binding, counter, verified FROM steed_auth_owners
       WHERE scope=${this.scope} AND address=${address} AND revoked=0 ORDER BY rule_id`;
     return rows.map(ownerFromRow);
   }
 
   async verify(owner: StoredOwner, newCounter: number) {
-    await this.ready;
+    await prepareAccountSchema(this.db);
     const [row] = await this.db`UPDATE steed_auth_owners SET counter=${newCounter}, verified=1
       WHERE scope=${this.scope} AND credential_id=${owner.credentialId}
       AND counter=${owner.counter} AND revoked=0 RETURNING credential_id`;
@@ -155,7 +167,7 @@ export class AccountStore {
   }
 
   async reserve(action: PendingAction, limits: Limits, now: number) {
-    await this.ready;
+    await prepareAccountSchema(this.db);
     const day = Math.floor(now / 86400);
     await this.db.begin(async (db) => {
       // Acquire the shared daily counter first, serializing concurrent budget checks.
@@ -231,7 +243,7 @@ export class AccountStore {
   }
 
   async action(workspaceId: string, operationId: string, recovery?: Recovery): Promise<ActionStatus> {
-    await this.ready;
+    await prepareAccountSchema(this.db);
     const [row] = await this.db`SELECT action, state, tx_hash, rule_id FROM steed_auth_actions
       WHERE scope=${this.scope} AND workspace_id=${workspaceId} AND id=${operationId}`;
     if (!row && recovery?.principalId) await this.checkUnused(workspaceId, operationId, recovery);
@@ -245,7 +257,7 @@ export class AccountStore {
   }
 
   async submitted(operationId: string, hash: string) {
-    await this.ready;
+    await prepareAccountSchema(this.db);
     requireAccount(/^[0-9a-f]{64}$/.test(hash), "INVALID");
     const [row] = await this.db`UPDATE steed_auth_actions SET tx_hash=${hash}
       WHERE scope=${this.scope} AND id=${operationId} AND state='pending'
@@ -254,13 +266,13 @@ export class AccountStore {
   }
 
   async fail(operationId: string) {
-    await this.ready;
+    await prepareAccountSchema(this.db);
     await this.db`UPDATE steed_auth_actions SET state='failed'
       WHERE scope=${this.scope} AND id=${operationId} AND state='pending'`;
   }
 
   async complete(action: PendingAction, owner?: StoredOwner) {
-    await this.ready;
+    await prepareAccountSchema(this.db);
     const ruleId = action.type === "remove" ? action.targetRuleId : owner?.ruleId;
     requireAccount(ruleId !== undefined);
     await this.db.begin(async (db) => {

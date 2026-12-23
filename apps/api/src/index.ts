@@ -50,6 +50,8 @@ export interface ApiOptions<
   mount?: (router: Hono<ServiceEnv>) => void;
   draft?: (actor: Actor, input: StartInput) => MaybePromise<unknown>;
   networkStatus?: () => MaybePromise<unknown>;
+  /** Reflect a runtime pause in the health response even while the store is available. */
+  writesPaused?: boolean;
   /** Evaluate a previously successful claim only. No command or worker job is created. */
   checkRepeat?: (state: State, publicId: string) => Promise<ClaimReplay>;
   deployment?: (version: string) => MaybePromise<unknown>;
@@ -149,7 +151,11 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
   app.get("/health", async (c) => {
     const status = await store.health();
     return c.json(
-      { ok: status.available, network: store.network, paused: status.paused },
+      {
+        ok: status.available,
+        network: store.network,
+        paused: options.writesPaused === true || status.paused,
+      },
       status.available ? 200 : 503,
     );
   });

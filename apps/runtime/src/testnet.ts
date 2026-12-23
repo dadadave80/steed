@@ -1,3 +1,4 @@
+import { prepareAccountSchema } from "@steed/auth-service";
 import { openStore } from "@steed/db";
 import { loadTestnet } from "@steed/provision";
 import { SQL } from "bun";
@@ -35,6 +36,7 @@ async function serve() {
           ...(loopback ? {} : { tls: { rejectUnauthorized: true } }),
         });
   try {
+    if (accountSql) await prepareAccountSchema(accountSql);
     const { app, worker } = testnetRuntime(config, release, store, accountSql);
     const server = Bun.serve({
       hostname: config.hosted ? "0.0.0.0" : "127.0.0.1",
