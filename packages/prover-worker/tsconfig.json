@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "types": ["bun"], "lib": ["ES2023", "DOM", "DOM.Iterable", "WebWorker"] },
+  "compilerOptions": { "types": ["bun"] },
   "include": ["src", "scripts", "tests"]
 }

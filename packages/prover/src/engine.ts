@@ -1,8 +1,12 @@
 import { groth16 } from "snarkjs";
 import { proofInputs } from "./inputs";
 import {
-  ProofError, SIGNAL_ORDER, validBundle, validSignals,
-  type ProofBundle, type ProofRequest,
+  type ProofBundle,
+  ProofError,
+  type ProofRequest,
+  SIGNAL_ORDER,
+  validBundle,
+  validSignals,
 } from "./signals";
 
 export interface ProvingAssets {
@@ -14,10 +18,14 @@ export interface ProvingAssets {
 /** Accept only the caller's pinned verification key, never one supplied inside a receipt. */
 export function checkKey(vk: unknown): void {
   const key = vk as Record<string, unknown> | null;
-  if (!key || key.curve !== "bn128" || key.protocol !== "groth16" ||
+  if (
+    key?.curve !== "bn128" ||
+    key.protocol !== "groth16" ||
     key.nPublic !== SIGNAL_ORDER.length ||
-    !Array.isArray(key.IC) || key.IC.length !== SIGNAL_ORDER.length + 1 ||
-    JSON.stringify(key.vk_gamma_2) === JSON.stringify(key.vk_delta_2)) {
+    !Array.isArray(key.IC) ||
+    key.IC.length !== SIGNAL_ORDER.length + 1 ||
+    JSON.stringify(key.vk_gamma_2) === JSON.stringify(key.vk_delta_2)
+  ) {
     throw new ProofError("ARTIFACT_MISMATCH");
   }
 }
@@ -37,7 +45,12 @@ export async function prove(
   checkKey(assets.vk);
   const { input, policy, publicSignals: expected } = proofInputs(request);
   const { proof, publicSignals } = await groth16.fullProve(
-    input, assets.wasm, assets.zkey, undefined, {}, { singleThread: true },
+    input,
+    assets.wasm,
+    assets.zkey,
+    undefined,
+    {},
+    { singleThread: true },
   );
   if (!validSignals(policy, publicSignals) || publicSignals.some((s, i) => s !== expected[i])) {
     throw new ProofError("INVALID_PROOF");

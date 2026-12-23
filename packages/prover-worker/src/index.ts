@@ -1,6 +1,16 @@
-import { checkAsset, checkRelease, sha256, type Asset, type SiteManifest } from "@steed/prover/artifacts";
 import {
-  ProofError, validBundle, type Policy, type ProofBundle, type ProofRequest,
+  type Asset,
+  checkAsset,
+  checkRelease,
+  type SiteManifest,
+  sha256,
+} from "@steed/prover/artifacts";
+import {
+  type Policy,
+  type ProofBundle,
+  ProofError,
+  type ProofRequest,
+  validBundle,
 } from "@steed/prover/signals";
 import type { Operation, Response as WorkerResponse } from "./protocol";
 
@@ -19,12 +29,22 @@ export interface WorkerOptions {
   onProgress?: (event: Progress) => void;
 }
 
-const mismatch = (): never => { throw new ProofError("ARTIFACT_MISMATCH"); };
+const mismatch = (): never => {
+  throw new ProofError("ARTIFACT_MISMATCH");
+};
 
 async function readAsset(
-  url: URL, signal: AbortSignal, max: number, notify?: (bytes: number) => void,
+  url: URL,
+  signal: AbortSignal,
+  max: number,
+  notify?: (bytes: number) => void,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const result = await fetch(url, { signal, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" });
+  const result = await fetch(url, {
+    signal,
+    redirect: "error",
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+  });
   if (!result.ok || !result.body) return mismatch();
   const storage = new Uint8Array(max);
   const reader = result.body.getReader();
@@ -45,10 +65,16 @@ async function readAsset(
 
 async function load(policy: Policy, proving: boolean, options: WorkerOptions, signal: AbortSignal) {
   const base = new URL(options.baseUrl ?? "/proofs/", window.location.href);
-  if (base.origin !== window.location.origin || !base.pathname.endsWith("/") || base.search || base.hash ||
-    !/^[0-9a-f]{64}$/.test(options.manifestSha256)) return mismatch();
+  if (
+    base.origin !== window.location.origin ||
+    !base.pathname.endsWith("/") ||
+    base.search ||
+    base.hash ||
+    !/^[0-9a-f]{64}$/.test(options.manifestSha256)
+  )
+    return mismatch();
   const raw = await readAsset(new URL("manifest.json", base), signal, 32_768);
-  if (await sha256(raw) !== options.manifestSha256) return mismatch();
+  if ((await sha256(raw)) !== options.manifestSha256) return mismatch();
   const site: SiteManifest = JSON.parse(new TextDecoder().decode(raw));
   checkRelease(site);
   if (site.worker?.file !== "worker.js") return mismatch();
@@ -61,8 +87,9 @@ async function load(policy: Policy, proving: boolean, options: WorkerOptions, si
     if (!signal.aborted) options.onProgress?.({ phase, loaded, total });
   };
   const get = async (asset: Asset) => {
-    if (!Number.isSafeInteger(asset.bytes) || asset.bytes < 1 || asset.bytes > 16_777_216) return mismatch();
-    const bytes = await readAsset(new URL(asset.file, base), signal, asset.bytes, size => {
+    if (!Number.isSafeInteger(asset.bytes) || asset.bytes < 1 || asset.bytes > 16_777_216)
+      return mismatch();
+    const bytes = await readAsset(new URL(asset.file, base), signal, asset.bytes, (size) => {
       loaded += size;
       progress("loading");
     });
@@ -71,11 +98,17 @@ async function load(policy: Policy, proving: boolean, options: WorkerOptions, si
   };
   progress("loading");
   const [source, key, wasmData, zkeyData] = await Promise.all([
-    get(worker), get(vk), proving ? get(wasm) : null, proving ? get(zkey) : null,
+    get(worker),
+    get(vk),
+    proving ? get(wasm) : null,
+    proving ? get(zkey) : null,
   ]);
   signal.throwIfAborted();
   return {
-    source, progress, wasm: wasmData, zkey: zkeyData,
+    source,
+    progress,
+    wasm: wasmData,
+    zkey: zkeyData,
     vk: JSON.parse(new TextDecoder().decode(key)) as unknown,
   };
 }
@@ -98,7 +131,7 @@ async function execute(
     const { source, progress, vk, wasm, zkey } = await load(policy, proving, options, signal);
     // Authenticate the executable before it receives any private input.
     objectUrl = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
-    worker = new Worker(objectUrl, { type: "module", name: "steed-" + policy });
+    worker = new Worker(objectUrl, { type: "module", name: `steed-${policy}` });
     const thread = worker;
     const result = await new Promise<ProofBundle | boolean>((resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
@@ -106,7 +139,12 @@ async function execute(
       thread.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
         if (signal.aborted) return;
         if (data.type === "verifying") progress("verifying");
-        else if (proving && data.type === "proof" && validBundle(data.bundle) && data.bundle.policy === policy) {
+        else if (
+          proving &&
+          data.type === "proof" &&
+          validBundle(data.bundle) &&
+          data.bundle.policy === policy
+        ) {
           resolve(data.bundle);
         } else if (!proving && data.type === "verified" && typeof data.valid === "boolean") {
           resolve(data.valid);
@@ -114,7 +152,7 @@ async function execute(
           reject(new ProofError(data.type === "failed" ? data.code : "WORKER_FAILED"));
         }
       };
-      thread.onerror = event => {
+      thread.onerror = (event) => {
         event.preventDefault();
         reject(new ProofError("WORKER_FAILED"));
       };
@@ -145,7 +183,10 @@ async function execute(
   }
 }
 
-export async function proveInWorker(request: ProofRequest, options: WorkerOptions): Promise<ProofBundle> {
+export async function proveInWorker(
+  request: ProofRequest,
+  options: WorkerOptions,
+): Promise<ProofBundle> {
   const result = await execute({ request }, options);
   if (typeof result === "boolean") throw new ProofError("WORKER_FAILED");
   return result;

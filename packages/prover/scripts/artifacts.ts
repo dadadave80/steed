@@ -1,8 +1,15 @@
 // Offline build. Reject stale sources or replaced public keys before exposing a worker.
+
+import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import assert from "node:assert/strict";
-import { checkAsset, checkRelease, sha256, type ProofRelease, type SiteManifest } from "../src/artifacts";
+import {
+  checkAsset,
+  checkRelease,
+  type ProofRelease,
+  type SiteManifest,
+  sha256,
+} from "../src/artifacts";
 import { verifyProof } from "../src/engine";
 import { EXAMPLE_CONTEXT, exampleMission, examplePayments } from "../src/fixtures";
 import { proofInputs } from "../src/inputs";
@@ -20,7 +27,7 @@ async function build() {
   const files = new Map<string, Uint8Array>();
   for (const policy of policies) {
     const c = manifest.policies[policy];
-    assert.equal(c.sourceSha256, (await fingerprint(circuits, policy + ".circom")).sha256);
+    assert.equal(c.sourceSha256, (await fingerprint(circuits, `${policy}.circom`)).sha256);
     for (const asset of [c.vk, c.vector, c.wasm, c.zkey]) {
       const data = await Bun.file(resolve(release, asset.file)).bytes();
       await checkAsset(asset, data);
@@ -30,13 +37,19 @@ async function build() {
     const vk = JSON.parse(new TextDecoder().decode(files.get(c.vk.file)));
     const witness = policy === "mission" ? exampleMission() : examplePayments();
     assert.equal(vector.policy, policy);
-    assert.deepEqual(vector.publicSignals, proofInputs({ context: EXAMPLE_CONTEXT, witness }).publicSignals);
+    assert.deepEqual(
+      vector.publicSignals,
+      proofInputs({ context: EXAMPLE_CONTEXT, witness }).publicSignals,
+    );
     assert(await verifyProof(vector, vk), "Invalid cross-language proof vector");
   }
 
   const build = await Bun.build({
     entrypoints: [resolve(root, "packages/prover-worker/src/worker.ts")],
-    target: "browser", minify: true, sourcemap: "none", format: "esm",
+    target: "browser",
+    minify: true,
+    sourcemap: "none",
+    format: "esm",
   });
   if (!build.success) throw new AggregateError(build.logs, "Proof worker build failed");
   assert.equal(build.outputs.length, 1, "Worker must be self-contained");
@@ -55,7 +68,10 @@ async function build() {
   console.log("Manifest SHA-256:", digest);
 }
 
-build().then(() => process.exit(0), error => {
-  console.error(error);
-  process.exit(1);
-});
+build().then(
+  () => process.exit(0),
+  (error) => {
+    console.error(error);
+    process.exit(1);
+  },
+);
