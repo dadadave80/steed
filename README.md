@@ -85,10 +85,10 @@ Open [localhost:4320](http://localhost:4320) and use sponsored guest access. For
 
 With the Testnet demo running, choose **one** command in a second terminal with the same checkout, private directory, ports and optional gateway pin. Each new rail and run-name pair funds a separate 44 Testnet XLM agreement, plus a 0.01 XLM report and network fees.
 
-| Report | Command |
-| --- | --- |
-| x402 | `bun run test:testnet x402 review-x402 --confirm-testnet-writes` |
-| MPP Charge | `bun run test:testnet mpp review-mpp --confirm-testnet-writes` |
+| Report     | Command                                                          |
+| ---------- | ---------------------------------------------------------------- |
+| x402       | `bun run test:testnet x402 review-x402 --confirm-testnet-writes` |
+| MPP Charge | `bun run test:testnet mpp review-mpp --confirm-testnet-writes`   |
 
 Both commands check the 3 XLM claim and 1 XLM correction. Add `--pause-after-claim` to inspect the first receipt. Resume without that flag before the ten-minute work deadline. After an interruption, reuse the same rail, name and directory so the CLI can look up the original command. The private checkpoint requires the original one-hour guest session. Save the exported `receipt-<id>.json` files and public deployment manifest for later verification.
 
@@ -121,7 +121,7 @@ The browser uses a [worker](packages/prover-worker) and [Groth16 circuits](circu
 | `bun run typecheck` · `bun run lint` · `bun test`                   | TypeScript, Biome and workspace tests                                                                                         |
 | `bun run contracts:test`                                            | Rust unit tests and compiled Wasm against proof vectors                                                                       |
 | [`bun run test:browser --check`](scripts/quality/browser/README.md) | Check browser-test setup without launching a browser. The full journeys require the compiled local app and browser binaries.  |
-| `bun run test:host` then `bun run test:journeys`                     | Build the local host before testing concurrent sessions, recovery, privacy and accounting                                     |
+| `bun run test:host` then `bun run test:journeys`                    | Build the local host before testing concurrent sessions, recovery, privacy and accounting                                     |
 | `bun --no-env-file scripts/quality/demo.ts`                         | Production build and both guest paths in a fresh checkout after `test:host`                                                   |
 | `bun run test:postgres`                                             | Disposable PostgreSQL integration checks with local PostgreSQL 18 tools                                                       |
 | `bun packages/prover-worker/scripts/browser.ts --bench --vectors`   | Run `bun run proofs:build` first. Open the [browser benchmark](circuits/README.md#run-the-frozen-release) at the printed URL. |

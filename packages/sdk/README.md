@@ -18,9 +18,10 @@ import { checkArchive } from "@steed/sdk/check";
 import { testnetRpc } from "@steed/sdk/rpc";
 
 const archive = await reader(origin).archive(publicId);
-const settlement = pin.network === "testnet"
-  ? testnetRpc("https://soroban-testnet.stellar.org", pin).settlement
-  : undefined;
+const settlement =
+  pin.network === "testnet"
+    ? testnetRpc("https://soroban-testnet.stellar.org", pin).settlement
+    : undefined;
 const checks = await checkArchive(archive, { pin, settlement });
 console.log(checks);
 ```
