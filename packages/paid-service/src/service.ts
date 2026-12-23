@@ -1,0 +1,346 @@
+import { createHmac } from "node:crypto";
+import { NATIVE } from "@steed/chain";
+import { type Effect, type EffectJournal, equalToken, ServiceError, type Store } from "@steed/db";
+import { reconcile } from "@steed/payment-agent";
+import { type Keypair, rpc, StrKey } from "@stellar/stellar-sdk";
+import { readLimitedText } from "@x402/core/http";
+import type { FacilitatorClient } from "@x402/core/server";
+import { Hono } from "hono";
+import { z } from "zod";
+import { mppRail } from "./mpp.ts";
+import { PRICE, PROVIDER, type Rail, type ServiceReceipt } from "./receipt.ts";
+import {
+  checkNetwork,
+  confirmTransfer,
+  digest,
+  NETWORK,
+  now,
+  requirePayment,
+  type SignedCharge,
+  TTL,
+} from "./transfer.ts";
+import { x402Rail } from "./x402.ts";
+
+const prefix = "/api/v1/paid";
+const hashPattern = /^[a-f0-9]{64}$/;
+const pending = () => new ServiceError("PENDING_CHAIN");
+const unavailable = () => new ServiceError("SERVICE_UNAVAILABLE");
+const credentialKey = (rail: Rail) => (rail === "x402" ? "payment-signature" : "authorization");
+const offerKey = (rail: Rail) => (rail === "x402" ? "payment-required" : "www-authenticate");
+const confirmedReceipt = z.strictObject({
+  status: z.literal("confirmed"),
+  rail: z.enum(["x402", "mpp"]),
+  provider: z.literal(PROVIDER),
+  priceStroops: z.literal(PRICE),
+  chargedStroops: z.literal(PRICE),
+  asset: z.literal("XLM"),
+  hash: z.string().regex(hashPattern),
+  ledger: z.int().positive(),
+});
+type Confirmed = z.infer<typeof confirmedReceipt>;
+
+export interface PaidServiceOptions {
+  store: Pick<Store, "cas" | "epoch" | "network">;
+  /** A dedicated machine-payment identity. Never reuse the principal or provider fee account. */
+  buyer: Keypair;
+  seller: string;
+  origin: string;
+  secret: Uint8Array;
+  /** Supplying a dedicated fee payer enables the second, sponsored Charge rail. */
+  mppFeePayer?: Keypair;
+  rpcUrl?: string;
+  horizonUrl?: string;
+  facilitator?: FacilitatorClient;
+  transport?: (request: Request) => Promise<Response>;
+}
+export interface Purchase {
+  caseId: string;
+  rail: Rail;
+  effects: EffectJournal;
+  confirmed: readonly number[];
+}
+type ChargeRecord = {
+  rail: Rail;
+  authHash: string;
+  started: number;
+  hash?: string;
+  receipt?: Confirmed;
+};
+
+function snapshot(count: number) {
+  return reconcile(Array.from({ length: count }, (_, index) => index));
+}
+
+function endpoint(url: string) {
+  const parsed = new URL(url);
+  requirePayment(parsed.protocol === "https:" && !parsed.username && !parsed.password);
+  return parsed;
+}
+
+export function createPaidService(options: PaidServiceOptions) {
+  const { store, buyer, seller, origin, mppFeePayer } = options;
+  const parties = { from: buyer.publicKey(), to: seller };
+  const host = endpoint(origin);
+  requirePayment(
+    host.origin === origin &&
+      options.secret.byteLength === 32 &&
+      store.network === "testnet" &&
+      buyer.canSign() &&
+      StrKey.isValidEd25519PublicKey(seller) &&
+      seller !== parties.from &&
+      (!mppFeePayer ||
+        (mppFeePayer.canSign() && ![parties.from, seller].includes(mppFeePayer.publicKey()))),
+  );
+  const secret = Buffer.from(options.secret);
+  const mac = (label: string, ...data: (string | number)[]) =>
+    createHmac("sha256", secret)
+      .update(JSON.stringify([label, store.epoch, ...data]))
+      .digest("hex");
+  const alias = (caseId: string) => {
+    requirePayment(/^[A-Za-z0-9_-]{8,128}$/.test(caseId));
+    return mac("case-v1", caseId);
+  };
+  const url = (opaque: string) => `${origin}${prefix}/v1/reports/${opaque}`;
+  const cases = store.cas<ChargeRecord>("report.case.v1");
+  const references = store.cas<string>("report.reference.v1");
+  const rpcUrl = endpoint(options.rpcUrl ?? "https://soroban-testnet.stellar.org").href;
+  const horizonUrl = endpoint(options.horizonUrl ?? "https://horizon-testnet.stellar.org").href;
+  const server = new rpc.Server(rpcUrl);
+  const common = { buyer, parties, rpcUrl, server };
+  const x402 = x402Rail({ ...common, horizonUrl, facilitator: options.facilitator });
+  const mpp = mppFeePayer
+    ? mppRail({
+        ...common,
+        feePayer: mppFeePayer,
+        realm: host.host,
+        secretKey: mac("mpp-v1"),
+        store: store.cas("report.mpp.v1"),
+      })
+    : undefined;
+  function adapter(rail: Rail) {
+    const service = rail === "x402" ? x402 : mpp;
+    if (!service) throw unavailable();
+    return service;
+  }
+
+  async function bind(identity: string, opaque: string) {
+    await references.update(identity, (prior) => {
+      if (prior && prior !== opaque) throw new ServiceError("ALREADY_APPLIED");
+      return { op: "set", value: opaque, result: undefined };
+    });
+  }
+
+  async function confirm(opaque: string, charge: ChargeRecord, hash: string) {
+    requirePayment(hashPattern.test(hash) && (!charge.hash || charge.hash === hash));
+    if (charge.receipt) return charge.receipt;
+    const receipt = confirmedReceipt.parse(await confirmTransfer(server, parties, { ...charge, hash }));
+    await bind(`tx:${hash}`, opaque);
+    return cases.update(opaque, (current) => {
+      requirePayment(
+        current && current.authHash === charge.authHash && (!current.hash || current.hash === hash),
+      );
+      return { op: "set", value: { ...current, hash, receipt }, result: receipt };
+    });
+  }
+
+  const reportBody = (opaque: string, count: number, receipt: Confirmed) =>
+    JSON.stringify({
+      caseId: opaque,
+      assessment: snapshot(count),
+      receipt,
+    });
+  const report = (opaque: string, count: number, receipt: Confirmed) => {
+    const body = reportBody(opaque, count, receipt);
+    return new Response(body, {
+      headers: { "Content-Type": "application/json", "X-Steed-Report": mac("report-v1", body) },
+    });
+  };
+  const router = new Hono();
+  router.use("*", async (c, next) => {
+    c.header("Cache-Control", "private, no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    await next();
+  });
+  router.onError((error, c) => {
+    const status = error instanceof ServiceError ? error.status : 503;
+    return c.json({ error: "Report unavailable" }, status);
+  });
+  router.get("/v1/reports/:opaque", async (c) => {
+    const request = c.req.raw;
+    const opaque = c.req.param("opaque");
+    const [rail, n, time, signature, ...extra] = (request.headers.get("x-steed-case") ?? "").split(".");
+    const count = Number(n),
+      expires = Number(time);
+    requirePayment(
+      request.method === "GET" &&
+        hashPattern.test(opaque) &&
+        request.url === url(opaque) &&
+        !extra.length &&
+        (rail === "x402" || rail === "mpp") &&
+        (count === 3 || count === 4) &&
+        Number.isSafeInteger(expires) &&
+        expires >= now() &&
+        expires <= now() + TTL &&
+        signature,
+    );
+    const credential = request.headers.get(credentialKey(rail)) ?? "";
+    requirePayment(
+      credential.length <= 49152 &&
+        !request.headers.has("x-payment") &&
+        !request.headers.has(credentialKey(rail === "x402" ? "mpp" : "x402")) &&
+        equalToken(signature, mac("request-v1", opaque, rail, count, expires, digest(credential))),
+    );
+    const prior = await cases.get(opaque);
+    if (prior) {
+      if (prior.receipt) return report(opaque, count, prior.receipt);
+      if (!prior.hash) throw pending();
+      return report(opaque, count, await confirm(opaque, prior, prior.hash));
+    }
+    const processor = adapter(rail);
+    if (!credential) {
+      const challenge = await processor.accept(request);
+      if (challenge.status !== 402) throw unavailable();
+      const name = offerKey(rail);
+      const value = challenge.headers.get(name);
+      requirePayment(value);
+      return new Response(null, {
+        status: 402,
+        headers: {
+          [name]: value,
+          "x-steed-offer": mac("offer-v1", opaque, rail, count, signature, value),
+        },
+      });
+    }
+
+    const authHash = await processor.credentialHash(credential, request.url);
+    await bind(`auth:${authHash}`, opaque);
+    // Leave the durable lock in place on any unknown outcome, including a lost facilitator response.
+    const record = await cases.update<ChargeRecord>(opaque, (current) => {
+      if (current) throw pending();
+      const value: ChargeRecord = { rail, authHash, started: now() };
+      return { op: "set", value, result: value };
+    });
+    const response = await processor.accept(request);
+    const hash = processor.reference(response);
+    requirePayment(hashPattern.test(hash));
+    await cases.update(opaque, (current) => {
+      requirePayment(
+        current && current.authHash === authHash && (!current.hash || current.hash === hash),
+      );
+      return { op: "set", value: { ...current, hash }, result: undefined };
+    });
+    return report(opaque, count, await confirm(opaque, record, hash));
+  });
+  const local = new Hono().route(prefix, router);
+
+  async function request(opaque: string, rail: Rail, count: number, credential = "") {
+    const expires = now() + TTL;
+    const signature = mac("request-v1", opaque, rail, count, expires, digest(credential));
+    const req = new Request(url(opaque), {
+      method: "GET",
+      cache: "no-store",
+      redirect: "error",
+      credentials: "omit",
+      headers: {
+        accept: "application/json",
+        "x-steed-case": `${rail}.${count}.${expires}.${signature}`,
+        ...(credential ? { [credentialKey(rail)]: credential } : {}),
+      },
+    });
+    const response = await (options.transport ? options.transport(req) : local.request(req));
+    if (response.status === 402) {
+      const offer = response.headers.get(offerKey(rail));
+      requirePayment(
+        offer &&
+          offer.length <= 16384 &&
+          equalToken(
+            mac("offer-v1", opaque, rail, count, signature, offer),
+            response.headers.get("x-steed-offer") ?? "",
+          ),
+      );
+    }
+    return response;
+  }
+
+  async function read(response: Response, opaque: string, count: number) {
+    if (!response.ok) throw pending();
+    const text = await readLimitedText(response, 8192);
+    requirePayment(equalToken(mac("report-v1", text), response.headers.get("x-steed-report") ?? ""));
+    const receipt = confirmedReceipt.parse(JSON.parse(text).receipt);
+    requirePayment(text === reportBody(opaque, count, receipt));
+    return receipt;
+  }
+
+  async function buy({ caseId, rail, confirmed, effects }: Purchase): Promise<ServiceReceipt> {
+    const opaque = alias(caseId);
+    const count = confirmed.length;
+    requirePayment(
+      (rail === "x402" || rail === "mpp") &&
+        (count === 3 || count === 4) &&
+        confirmed.every((ticket, index) => ticket === index),
+    );
+    // One entitlement spans both rails and every later revision of the case.
+    const effect: Effect = {
+      name: "report.v1",
+      source: parties.from,
+      fingerprint: JSON.stringify([opaque, origin, NETWORK, NATIVE, PRICE, seller]),
+    };
+    let state = await effects.reserve(effect);
+    if (state.phase === "rejected") throw new ServiceError("NOT_AUTHORIZED");
+    try {
+      if (state.phase === "confirmed") {
+        const known = confirmedReceipt.parse(state.result);
+        const refreshed = await read(await request(opaque, known.rail, count), opaque, count);
+        requirePayment(JSON.stringify(refreshed) === JSON.stringify(known));
+        return known;
+      }
+      if (state.phase === "reserved") {
+        await checkNetwork(server);
+        const processor = adapter(rail);
+        const response = await request(opaque, rail, count);
+        if (response.status !== 402) throw unavailable();
+        const signed = await processor.sign(response, url(opaque));
+        state = await effects.prepare(effect, {
+          reference: `report:${signed.authHash}`,
+          material: JSON.stringify(signed),
+          validUntil: signed.expires,
+        });
+      }
+      if (!state.attempt) throw pending();
+      const attempt = JSON.parse(state.attempt.material) as SignedCharge;
+      requirePayment(state.attempt.reference === `report:${attempt.authHash}`);
+      let credential = "";
+      if (state.phase === "prepared") {
+        requirePayment(attempt.expires > now());
+        if (await effects.beginBroadcast(effect)) credential = attempt.credential;
+      }
+      const receipt = await read(await request(opaque, attempt.rail, count, credential), opaque, count);
+      requirePayment(receipt.rail === attempt.rail);
+      const verified = await confirmTransfer(server, parties, {
+        rail: attempt.rail,
+        authHash: attempt.authHash,
+        hash: receipt.hash,
+        started: attempt.expires - TTL,
+      });
+      requirePayment(verified.ledger === receipt.ledger);
+      await effects.settle(effect, "confirmed", receipt);
+      return receipt;
+    } catch (error) {
+      if (state.phase === "broadcast" || state.phase === "prepared") throw pending();
+      if (error instanceof ServiceError) throw error;
+      throw unavailable();
+    }
+  }
+
+  return {
+    router,
+    buy,
+    /** Trusted reconciliation only. No public route accepts a transaction reference. */
+    async reconcileCharge({ caseId, hash }: { caseId: string; hash: string }) {
+      const opaque = alias(caseId);
+      const charge = await cases.get(opaque);
+      if (!charge) throw new ServiceError("NOT_FOUND");
+      return confirm(opaque, charge, hash);
+    },
+  };
+}
