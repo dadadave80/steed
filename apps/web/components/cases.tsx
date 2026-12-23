@@ -69,7 +69,13 @@ export function Deadline({ state, now }: { state: DeskState; now: number }) {
     </span>
   );
 }
-export function CaseFooter({ state }: { state: DeskState | undefined }) {
+export function CaseFooter({
+  state,
+  primaryReceipt = false,
+}: {
+  state: DeskState | undefined;
+  primaryReceipt?: boolean;
+}) {
   const current = state?.receipts.at(-1);
   const proofDone =
     !!current && state?.stage !== "provable" && !!state?.receipts.some((r) => r.action === "claim");
@@ -87,7 +93,9 @@ export function CaseFooter({ state }: { state: DeskState | undefined }) {
           </li>
         ))}
       </ol>
-      {current ? (
+      {current && primaryReceipt ? (
+        <span className="muted">Receipt · Revision {current.revision}</span>
+      ) : current ? (
         <Link className="inline-link" href={"/r/" + current.publicId}>
           Open public receipt <ArrowUpRight size={18} />
         </Link>

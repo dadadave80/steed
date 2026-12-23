@@ -1,0 +1,41 @@
+Steed
+=====
+
+Copyright 2026 the respective Steed contributors.
+
+Steed's original work is available under the following terms by component.
+Third-party materials retain their own notices and terms.
+
+Apache License, Version 2.0 (SPDX Apache-2.0)
+------------------------------------------------
+
+* contracts/settlement, contracts/verifier and tools/host
+* packages/accounts, packages/auth-service, packages/chain, packages/db,
+  packages/paid-service, packages/payment-agent, packages/relay,
+  packages/schema, packages/sdk and packages/telemetry
+
+The complete license is in LICENSES/Apache-2.0.txt.
+
+GNU General Public License, version 3 only (SPDX GPL-3.0-only)
+--------------------------------------------------------------
+
+This is the default for Steed's other original work, including apps/,
+the web exhibits and their source, circuits/, packages/bay-scene,
+packages/engine, packages/mission, packages/observer, packages/prover,
+packages/prover-worker, packages/provision, packages/testnet, examples/
+and application build tooling.
+
+You may redistribute and modify this work under version 3 of the GNU
+General Public License as published by the Free Software Foundation.
+It is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY, including the implied warranties of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See LICENSES/GPL-3.0-only.txt for the full terms.
+
+Third-party materials
+---------------------
+
+See THIRD_PARTY_NOTICES.md and LICENSES/Dependencies.txt for the provenance
+and terms of external software, fonts, geographic data and proof inputs.
+A license assigned to Steed's contributions does not replace any applicable
+upstream license. Copyright in third-party contributions remains with the
+respective rights holders.

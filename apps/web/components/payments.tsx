@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { activityLabel, toolStatus, visibleTransfers } from "../lib/progress";
 import { CaseFooter, CaseRecords, Deadline, LoadingCase } from "./cases";
 import { Details, Drawer, feedback, Spinner, Transaction } from "./parts";
 import { PaymentGraph } from "./payment-graph";
@@ -43,7 +44,9 @@ export function Payments({ id }: { id?: string }) {
     );
   const p = s?.payment;
   const current = s?.receipts.at(-1);
-  const total = p?.transfers.length ?? 3;
+  const progress = run.data?.progress;
+  const total = s ? visibleTransfers(p, progress).size : 3;
+  const outstanding = s ? xlm((BigInt(total) * 10_000_000n - BigInt(s.fees.paid)).toString()) : "3";
   const served = p?.report;
   const dropped = total === 3;
   const terminal = !!run.data?.terminal;
@@ -52,7 +55,7 @@ export function Payments({ id }: { id?: string }) {
   const workExpired = !!s && now >= s.agreement.workEnd;
   const ready = s?.stage === "provable";
   const launchable = !w.offline && !w.network?.paused && w.network?.rails.includes(rail);
-  const blocked = !!actions.busy;
+  const blocked = !!actions.busy || !!progress;
   const local = w.network?.network === "local";
   const openRail = p?.rail ?? rail;
   const finish = () => {
@@ -76,6 +79,12 @@ export function Payments({ id }: { id?: string }) {
           Review mandate
           <ArrowRight />
         </button>
+      );
+    if (progress)
+      return (
+        <div className="agent-running" role="status">
+          <Spinner /> {activityLabel(progress, total)}…
+        </div>
       );
     if (expired)
       return (
@@ -143,12 +152,7 @@ export function Payments({ id }: { id?: string }) {
               New run
             </Link>
           )}
-          {current ? (
-            <Link href={"/r/" + current.publicId} className="btn ghost small">
-              <Eye />
-              Public receipt
-            </Link>
-          ) : s ? (
+          {current ? null : s ? (
             <button type="button" className="btn ghost small" onClick={() => setPanel("preview")}>
               <Eye />
               Preview receipt
@@ -162,12 +166,12 @@ export function Payments({ id }: { id?: string }) {
         </div>
       </section>
       <div className="payment-work">
-        <PaymentGraph key={s?.reference ?? "new"} payment={p ?? null} preview={!s} />
+        <PaymentGraph key={s?.reference ?? "new"} payment={p ?? null} preview={!s} progress={progress} />
         <section className="fee-side" aria-label="Operator fee and next step">
           <div className="fee-budget">
             <h2>{!s ? "Example agent fee" : ready ? "Eligible agent fee" : "Agent fee"}</h2>
             <div className="fee-amount">
-              {s && !ready ? xlm(s.fees.paid) : total} XLM{" "}
+              {s && !ready ? xlm(s.fees.paid) : outstanding} XLM{" "}
               <span>{!s ? "earned" : ready ? "eligible" : "paid"}</span>
             </div>
             {s?.stage === "returned" ? (
@@ -177,7 +181,7 @@ export function Payments({ id }: { id?: string }) {
                 {ready ? 4 - total : s ? xlm(s.fees.held) : 1} XLM {ready ? "would remain" : "held"}
               </div>
             ) : ready && current ? (
-              <div className="fee-hold">1 XLM left to pay</div>
+              <p className="muted">{xlm(s.fees.paid)} XLM already paid</p>
             ) : terminal ? (
               <div className="fee-settled">
                 <ShieldCheck size={22} />
@@ -193,7 +197,12 @@ export function Payments({ id }: { id?: string }) {
               ["Mandate", "4 transfers"],
               [s ? "Recorded" : "Example result", total + " of 4"],
               ["Fee per transfer", "1 XLM"],
-              s ? ["Principal paid", xlm(s.principal?.paid ?? "0") + " of 40 XLM"] : null,
+              s
+                ? [
+                    "Principal paid",
+                    (progress ? String(total * 10) : xlm(s.principal?.paid ?? "0")) + " of 40 XLM",
+                  ]
+                : null,
               s && s.principal?.refunded !== "0"
                 ? ["Principal returned", xlm(s.principal?.refunded ?? "0") + " XLM"]
                 : null,
@@ -204,7 +213,9 @@ export function Payments({ id }: { id?: string }) {
                       ? served.status === "rehearsal"
                         ? "Rehearsal · unpaid"
                         : xlm(served.chargedStroops) + " XLM"
-                      : "Awaiting payment",
+                      : p
+                        ? toolStatus(p, progress)
+                        : "Awaiting payment",
                   ]
                 : null,
             ]}
@@ -257,12 +268,20 @@ export function Payments({ id }: { id?: string }) {
               </p>
             )}
             {w.network?.paused && !s && <p className="warn">Sponsorship is paused.</p>}
+            {p?.reportStatus === "unresolved" && (
+              <p role="alert" className="warn">
+                Report charge unresolved. No new charge will be requested.
+              </p>
+            )}
             {paymentAction()}
-            {feedback(actions)}
+            {!progress && feedback(actions)}
           </div>
         </section>
       </div>
-      <CaseFooter state={s} />
+      <CaseFooter
+        state={s}
+        primaryReceipt={!!current && !ready && !(partial && !s?.revoked && !workExpired)}
+      />
       {s && !terminal && (
         <div className="mandate-controls">
           <button
@@ -408,12 +427,18 @@ export function Payments({ id }: { id?: string }) {
               <Details
                 rows={[
                   ["Protocol", openRail === "x402" ? "x402" : "MPP Charge"],
-                  [
-                    "Status",
-                    served?.status === "confirmed" ? "Paid" : served ? "Unpaid rehearsal" : "Pending",
-                  ],
+                  ["Status", toolStatus(p, progress)],
                   ["Price cap", "0.01 XLM"],
-                  ["Charged", served ? xlm(served.chargedStroops) + " XLM" : "Pending"],
+                  [
+                    "Charged",
+                    served
+                      ? xlm(served.chargedStroops) + " XLM"
+                      : p.reportStatus === "unresolved"
+                        ? "Unknown"
+                        : progress?.report === "confirmed"
+                          ? "Awaiting amount"
+                          : "Pending",
+                  ],
                   served?.hash ? ["Charge", <Transaction key="charge" hash={served.hash} />] : null,
                 ]}
               />

@@ -1,0 +1,33 @@
+import type { PaymentProgress } from "@steed/api/client";
+import type { PaymentView } from "@steed/engine/desk";
+
+export function visibleTransfers(
+  payment?: Pick<PaymentView, "transfers"> | null,
+  progress?: PaymentProgress,
+) {
+  const tickets = new Set(payment?.transfers.map((transfer) => transfer.index));
+  for (const ticket of progress?.transfers ?? []) {
+    if (Number.isInteger(ticket) && ticket >= 0 && ticket < 4) tickets.add(ticket);
+  }
+  return tickets;
+}
+
+export function activityLabel(progress: PaymentProgress, count: number) {
+  if (progress.status === "pending") return "Checking the last transaction";
+  if (progress.status === "queued") return "Waiting for the agent";
+  if (progress.action === "repair") return count === 4 ? "Updating the invoice" : "Sending stipend 04";
+  if (progress.report === "confirming") return "Confirming the report charge";
+  if (progress.report === "confirmed") return "Reconciling the invoice";
+  if (count >= 3) return "Requesting the report";
+  return count ? "Transferring stipends" : "Checking the mandate";
+}
+export function toolStatus(
+  payment: Pick<PaymentView, "reportStatus" | "report">,
+  progress?: PaymentProgress,
+) {
+  if (payment.reportStatus === "unresolved") return "Unresolved";
+  if (payment.report) return payment.report.status === "rehearsal" ? "Unpaid rehearsal" : "Paid";
+  if (progress?.report === "confirmed") return "Confirmed";
+  if (progress?.report === "confirming") return "Confirming";
+  return "Pending";
+}
