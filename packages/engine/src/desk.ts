@@ -41,6 +41,8 @@ export type PaymentView = {
   assessment: Assessment | null;
   steps: Step[];
   report: Report | null;
+  /** Charge outcome unknown after filing. No receipt or debit can be inferred. */
+  reportStatus?: "unresolved";
   denied: string | null;
 };
 export type MissionView = {

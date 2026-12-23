@@ -102,6 +102,21 @@ export interface RunEvent extends PrivateEvent {
   network: "local" | "testnet";
 }
 
+/** A trusted read of the exact signed report credential and the latest closed Testnet ledger.
+ * validUntil and observedAt are Unix seconds. Both ledger fields are sequence numbers. */
+export interface ReportExpiry {
+  reference: string;
+  validUntil: number;
+  signatureExpirationLedger: number;
+  observedLedger: number;
+  observedAt: number;
+}
+
+export interface QuarantinedReport extends ReportExpiry {
+  operationId: string;
+  quarantinedAt: number;
+}
+
 export interface ExecutionResult<State = unknown, Bundle = unknown> {
   /** Session-private. Never reused as a receipt or public response. */
   state: State;
@@ -115,6 +130,8 @@ export interface ExecutionResult<State = unknown, Bundle = unknown> {
   terminal?: boolean;
   /** Internal recovery only. Retire never-transmitted preparations in the same commit as their run. */
   abandonUnsent?: readonly string[];
+  /** Preserve an uncertain machine charge after both authorization windows and filing expire. */
+  quarantineReport?: ReportExpiry;
 }
 
 export interface Effect {

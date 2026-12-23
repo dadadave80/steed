@@ -5,6 +5,7 @@ import type {
   Execute,
   ExecutionContext,
   ExecutionResult,
+  ReportExpiry,
   StartInput,
 } from "@steed/db";
 import { ServiceError } from "@steed/db";
@@ -29,6 +30,8 @@ import { priorWork, reportEffect, restorePayments, ticketEffect } from "./recove
 import { derive } from "./releases";
 import { checkClaim, settle } from "./settle";
 
+export type { ReportExpiry } from "@steed/db";
+
 export type AgentRun = {
   phase: "finish" | "repair";
   mandate: Mandate;
@@ -43,6 +46,12 @@ export type Disbursements = {
   rails: Rail[];
   run: (input: AgentRun) => Promise<{ steps: Step[]; confirmed: number[]; assessment: Assessment }>;
   deny: (mandate: Mandate) => { allowed: false; code: string; detail: string };
+  /** Re-read the original authorization's expiry without transmitting a credential. */
+  reportExpiry?: (options: {
+    caseId: string;
+    rail: Rail;
+    effects: Pick<EffectJournal, "reserve">;
+  }) => Promise<ReportExpiry>;
   buy: (options: {
     caseId: string;
     rail: Rail;
