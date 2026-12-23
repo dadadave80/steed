@@ -77,6 +77,7 @@ export function planFor(pin: Deployment, id: string, job: ChainJob): JobSpec {
       job.work_end === job.opened + BigInt(p.work_secs) &&
       job.claim_end === job.work_end + BigInt(p.file_secs) &&
       job.claim_end <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      [job.revision, job.count, job.mask].every((n) => Number.isSafeInteger(n) && n >= 0) &&
       job.revision <= (source === "simulator" ? 2 : 5) &&
       job.count <= (source === "simulator" ? 1 : source === "contract" ? 4 : 8),
   );

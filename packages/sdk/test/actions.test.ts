@@ -75,7 +75,10 @@ test("work cutoff and revocation block new debits, while already authenticated w
   rejected(() => active.payOnce(3, pin.worker, salt), "UNTRUSTED_EVIDENCE");
   rejected(() => active.payOnce(3.5, to, salt), "INVALID_INPUT");
   rejected(() => job.at(f.head, 700).payOnce(3, to, salt), "EXPIRED");
-  const revoked = job.at({ ...f.before, revoked: true, revoked_at: 301n }, 302);
+  const revokedJob = { ...f.before, revoked: true, revoked_at: 301n };
+  rejected(() => job.at(revokedJob, 300), "NOT_READY");
+  rejected(() => job.at({ ...f.before, mask: -3 }, 302), "UNTRUSTED_EVIDENCE");
+  const revoked = job.at(revokedJob, 302);
   rejected(() => revoked.payOnce(3, to, salt), "REVOKED");
   expect(revoked.claim(f.bundle.proof!).method).toBe("claim");
   expect(job.at(f.head, 1000).close().method).toBe("close");
@@ -93,6 +96,10 @@ test("late filing preserves an authentic timestamp and each source is locked", (
   };
   const job = agreementActions(pin, f.plan);
   const state = job.at(empty, 900);
+  const revoked = job.at({ ...empty, revoked: true, revoked_at: 500n }, 900);
+  const sealed = { at: 499, root: "1", sensor: sig, dock: sig };
+  expect(revoked.seal(sealed).method).toBe("seal");
+  rejected(() => revoked.seal({ ...sealed, at: 500 }), "REVOKED");
   expect(state.seal({ at: 699, root: "1", sensor: sig, dock: sig }).method).toBe("seal");
   rejected(() => state.seal({ at: 700, root: "1", sensor: sig, dock: sig }), "EXPIRED");
   rejected(() => state.claim(f.bundle.proof!), "EVIDENCE_INCOMPLETE");

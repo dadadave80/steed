@@ -174,7 +174,13 @@ export function agreementActions(deployment: Deployment, input: JobSpec) {
       throw new ActionError("UNTRUSTED_EVIDENCE");
     }
     expect(asHex(job.terms) === terms, "SOURCE_MISMATCH");
-    expect(timestamp(now) && now >= Number(job.opened) && now >= Number(job.observed), "NOT_READY");
+    expect(
+      timestamp(now) &&
+        now >= Number(job.opened) &&
+        now >= Number(job.observed) &&
+        now >= Number(job.revoked_at),
+      "NOT_READY",
+    );
     const a = agreement.parse({
       version: 1,
       id,
@@ -223,7 +229,8 @@ export function agreementActions(deployment: Deployment, input: JobSpec) {
         "UNTRUSTED_EVIDENCE",
       );
       expect(now < a.claimEnd && observed < a.workEnd, "EXPIRED");
-      expect(!job.revoked || observed < Number(job.revoked_at), "REVOKED");
+      // Revocation stops every new debit, but timely signed evidence may still arrive late.
+      expect(!job.revoked || (required !== "contract" && observed < Number(job.revoked_at)), "REVOKED");
     };
     function claimContextNow() {
       open();
