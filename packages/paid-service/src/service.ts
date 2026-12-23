@@ -61,6 +61,8 @@ export interface PaidServiceOptions {
   horizonUrl?: string;
   facilitator?: FacilitatorClient;
   transport?: (request: Request) => Promise<Response>;
+  /** Check deployment health only after authenticating the complete report request. */
+  beforeReport?: () => Promise<void>;
 }
 export interface Purchase {
   caseId: string;
@@ -120,6 +122,10 @@ export function createPaidService(options: PaidServiceOptions) {
     return mac("case-v1", caseId);
   };
   const url = (opaque: string) => `${origin}${prefix}/v1/reports/${opaque}`;
+  // The private transport rewrites the network host. The buyer and seller must
+  // agree on the original HTTPS identity before either side accepts a challenge.
+  const requestMac = (opaque: string, rail: Rail, count: number, expires: number, credential: string) =>
+    mac("request-v2", url(opaque), rail, count, expires, digest(credential));
   // The buyer can retain the authorization without winning the seller's submission slot.
   const buyers = store.cas<Authorization>("report.buyer.v1");
   const cases = store.cas<ChargeRecord>("report.case.v1");
@@ -266,8 +272,9 @@ export function createPaidService(options: PaidServiceOptions) {
       credential.length <= 49152 &&
         !request.headers.has("x-payment") &&
         !request.headers.has(credentialKey(rail === "x402" ? "mpp" : "x402")) &&
-        equalToken(signature, mac("request-v1", opaque, rail, count, expires, digest(credential))),
+        equalToken(signature, requestMac(opaque, rail, count, expires, credential)),
     );
+    await options.beforeReport?.();
     const prior = await cases.get(opaque);
     if (prior) {
       if (prior.receipt) return report(opaque, count, prior.receipt);
@@ -318,7 +325,7 @@ export function createPaidService(options: PaidServiceOptions) {
 
   async function request(opaque: string, rail: Rail, count: number, credential = "") {
     const expires = now() + TTL;
-    const signature = mac("request-v1", opaque, rail, count, expires, digest(credential));
+    const signature = requestMac(opaque, rail, count, expires, credential);
     const req = new Request(url(opaque), {
       method: "GET",
       cache: "no-store",

@@ -26,7 +26,7 @@ async function serve() {
   const address = new URL(config.postgresUrl);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(address.hostname);
   const accountSql =
-    config.role === "worker"
+    config.role === "worker" || config.role === "paid"
       ? undefined
       : new SQL(config.postgresUrl, {
           max: 3,
@@ -55,7 +55,7 @@ async function serve() {
     );
     const shutdown = () => stop.abort();
     for (const event of ["SIGINT", "SIGTERM"] as const) process.once(event, shutdown);
-    if (config.role !== "api") {
+    if (worker && config.role !== "api") {
       if (config.writing)
         await worker.poll(stop.signal, config.hosted ? 3000 : 650, () =>
           console.warn("Retrying worker maintenance or delivery after a transient error"),

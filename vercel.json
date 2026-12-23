@@ -17,7 +17,13 @@
     "worker": {
       "root": ".",
       "runtime": "container",
-      "entrypoint": "infra/Dockerfile#worker"
+      "entrypoint": "infra/Dockerfile#worker",
+      "bindings": [{ "type": "service", "service": "paid", "format": "url", "env": "STEED_PAID_URL" }]
+    },
+    "paid": {
+      "root": ".",
+      "runtime": "container",
+      "entrypoint": "infra/Dockerfile#paid"
     }
   },
   "rewrites": [

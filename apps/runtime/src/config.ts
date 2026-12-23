@@ -4,12 +4,13 @@ import type { FundingGateway } from "@steed/testnet";
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type RuntimeConfig = {
-  role: "worker" | "api" | "combined";
+  role: "worker" | "api" | "combined" | "paid";
   port: number;
   hosted: boolean;
   writing: boolean;
   origin: string;
   workerUrl?: URL;
+  paidUrl?: URL;
   postgresUrl: string;
   databaseKey: Uint8Array;
   deliveryKey: Uint8Array;
@@ -62,14 +63,36 @@ function secret(input: string | undefined, field: string) {
   if (!input || !/^[a-f0-9]{64}$/.test(input) || /^0+$/.test(input)) missing(field);
   return Buffer.from(input, "hex");
 }
+const local = new Set(["localhost", "127.0.0.1", "[::1]"]);
+function binding(input: string | undefined, service: "worker" | "paid", base: URL) {
+  const field = service === "worker" ? "STEED_WORKER_URL" : "STEED_PAID_URL";
+  const address = url(input, field);
+  if (
+    address.username ||
+    address.password ||
+    /[?#]/.test(address.href) ||
+    address.origin === base.origin ||
+    !(
+      address.protocol === "https:" ||
+      (address.protocol === "http:" &&
+        (local.has(address.hostname) ||
+          address.hostname === service ||
+          address.hostname.endsWith(".internal")))
+    )
+  )
+    missing(field);
+  // A service binding may include an opaque base path. Only append relative paths.
+  if (!address.pathname.endsWith("/")) address.pathname += "/";
+  return address;
+}
 export function runtimeConfig(env: Env): RuntimeConfig {
   if (env.STEED_NETWORK !== "testnet") missing("STEED_NETWORK");
   const hosted = env.STEED_HOSTED === "1";
   const role = env.STEED_SERVICE ?? (hosted ? undefined : "combined");
-  if (role !== "api" && role !== "worker" && !(role === "combined" && !hosted)) missing("STEED_SERVICE");
+  if (role !== "api" && role !== "worker" && role !== "paid" && !(role === "combined" && !hosted))
+    missing("STEED_SERVICE");
   const port = integer(env.PORT ?? (hosted ? "8080" : "4311"), 65535, "PORT");
   const base = url(env.STEED_ORIGIN, "STEED_ORIGIN");
-  const local = new Set(["localhost", "127.0.0.1", "[::1]"]);
   if (
     base.origin !== env.STEED_ORIGIN ||
     !(
@@ -92,26 +115,9 @@ export function runtimeConfig(env: Env): RuntimeConfig {
   const databaseKey = secret(env.STEED_DATABASE_KEY, "STEED_DATABASE_KEY");
   const deliveryKey = secret(env.STEED_WORKER_SECRET, "STEED_WORKER_SECRET");
   if (databaseKey.equals(deliveryKey)) missing("STEED_WORKER_SECRET must be independent");
-  let workerUrl: URL | undefined;
-  if (role === "api") {
-    const address = url(env.STEED_WORKER_URL, "STEED_WORKER_URL");
-    if (
-      address.username ||
-      address.password ||
-      address.hash ||
-      address.search ||
-      !(
-        address.protocol === "https:" ||
-        (address.protocol === "http:" &&
-          (local.has(address.hostname) ||
-            address.hostname === "worker" ||
-            address.hostname.endsWith(".internal")))
-      )
-    )
-      missing("STEED_WORKER_URL");
-    if (!address.pathname.endsWith("/")) address.pathname += "/";
-    workerUrl = new URL("jobs", address);
-  }
+  const workerUrl =
+    role === "api" ? new URL("jobs", binding(env.STEED_WORKER_URL, "worker", base)) : undefined;
+  const paidUrl = role === "worker" ? binding(env.STEED_PAID_URL, "paid", base) : undefined;
   const {
     STEED_GATEWAY_MODEL: model,
     STEED_GATEWAY_KEY: key,
@@ -137,6 +143,7 @@ export function runtimeConfig(env: Env): RuntimeConfig {
     writing: env.STEED_TESTNET_WRITES === "enabled",
     origin: base.origin,
     workerUrl,
+    paidUrl,
     postgresUrl: database.href,
     databaseKey,
     deliveryKey,

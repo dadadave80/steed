@@ -43,7 +43,7 @@ export function inventory(root: string, name: string) {
 export async function runtimeSmoke(path: string) {
   const root = realpathSync(path);
   const file = (name: string) => join(root, name);
-  inventory(root, "Shared API and worker");
+  inventory(root, "Shared API, worker and paid service");
   assert.deepEqual(readdirSync(root).sort(), [
     "LICENSE",
     "LICENSES",
@@ -132,14 +132,17 @@ export async function runtimeSmoke(path: string) {
       STEED_TESTNET_WRITES: "disabled",
     };
     assert.throws(() => runtimeConfig({ ...env, STEED_SERVICE: "api" }));
-    for (const role of ["api", "worker"] as const) {
+    assert.throws(() => runtimeConfig({ ...env, STEED_SERVICE: "worker" }));
+    for (const role of ["api", "worker", "paid"] as const) {
       const config = runtimeConfig({
         ...env,
         STEED_SERVICE: role,
         ...(role === "api" ? { STEED_WORKER_URL: "http://worker.internal" } : {}),
+        ...(role === "worker" ? { STEED_PAID_URL: "http://paid.internal/base/" } : {}),
       });
       assert(config.hosted && !config.writing && config.role === role && config.port === 8080);
       assert.equal(config.workerUrl?.href, role === "api" ? "http://worker.internal/jobs" : undefined);
+      assert.equal(config.paidUrl?.href, role === "worker" ? "http://paid.internal/base/" : undefined);
       const store = await openStore({
         sqlitePath: ":memory:",
         encryptionKey: config.databaseKey,
@@ -148,7 +151,8 @@ export async function runtimeSmoke(path: string) {
       });
       const accountSql = role === "api" ? new SQL("sqlite://:memory:") : undefined;
       try {
-        const { app } = testnetRuntime(config, release, store, accountSql);
+        const { app, worker } = testnetRuntime(config, release, store, accountSql);
+        assert.equal(worker === undefined, role === "paid");
         const get = async (path: string, status: number, method = "GET") => {
           const response = await app.request(path, { method, headers: { origin: config.origin } });
           assert.equal(response.status, status, `${role} ${method} ${path}`);
@@ -171,14 +175,23 @@ export async function runtimeSmoke(path: string) {
         await get("/jobs", 404);
         for (const path of ["/api/v1/guest-sessions", "/api/v1/runs", "/jobs"])
           assert.equal(JSON.parse(await get(path, 503, "POST")).error.code, "SPONSOR_PAUSED");
-        await get("/api/v1/paid/report", 503);
+        const report = `/api/v1/paid/v1/reports/${"a".repeat(64)}`;
+        await get(report, 503);
+        if (role !== "api") {
+          const active = testnetRuntime({ ...config, writing: true }, release, store);
+          assert.equal((await active.app.request(report)).status, role === "paid" ? 403 : 404);
+          if (role === "paid") {
+            assert.equal((await active.app.request("/jobs", { method: "POST" })).status, 404);
+            assert.equal((await active.app.request("/api/v1/network")).status, 404);
+          }
+        }
       } finally {
         await accountSql?.close();
         await store.close();
       }
     }
     assert.equal(attempts, 0);
-    console.info("Read-only hosted API and private worker verified without external requests");
+    console.info("Hosted API, private worker and paid service verified without external requests");
     return publicEnv;
   } finally {
     Object.assign(globalThis, { fetch: original });
