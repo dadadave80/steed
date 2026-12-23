@@ -26,7 +26,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { accessEvents, actionNotice, visibleSession } from "../lib/access";
+import { accessEvents, acknowledgeStart, actionNotice, startKey, visibleSession } from "../lib/access";
 import { archiveOnly } from "../lib/mode";
 
 export type DeskRun = Run<DeskState>;
@@ -508,6 +508,17 @@ export function useRun(id?: string) {
       return s.agreement.claimEnd < clock() + 2 ? 1700 : 10000;
     },
   });
+  const opened = view.data?.state ? view.data.kind : null;
+  useEffect(() => {
+    if (!session || !id || !opened) return;
+    try {
+      void acknowledgeStart(startKey(session, opened), id, sessionStorage, api.findStart).catch(
+        () => {},
+      );
+    } catch {
+      // Keep the retry key if tab storage or the session lookup is unavailable.
+    }
+  }, [id, opened, session, api]);
   const active = view.data && !view.data.terminal ? view.data : null;
   const offset =
     network && "offset" in network && typeof network.offset === "number" ? network.offset : 0;
@@ -667,7 +678,7 @@ export function useActions(run?: DeskRun) {
       bind(session);
       requireSession(session);
       const funding = w.api.commands(session);
-      const key = `steed.fund.${session.workspaceId}.${input.kind}`;
+      const key = startKey(session, input.kind);
       const previous = sessionStorage.getItem(key);
       const requestKey = previous ?? crypto.randomUUID();
       async function enter(op: Operation) {

@@ -1,4 +1,4 @@
-import type { PublicSession } from "@steed/api/client";
+import type { Operation, PublicSession, Run } from "@steed/api/client";
 
 // This message is a hint to discard a snapshot and ask the server again. It
 // cannot grant access and never carries the identity, CSRF value or a case ID.
@@ -49,4 +49,27 @@ export function visibleSession(
 export function actionNotice(error: { message: string; pendingAt?: number } | null, revision?: number) {
   if (!error || (error.pendingAt !== undefined && revision !== error.pendingAt)) return null;
   return error.message;
+}
+
+export function startKey(session: PublicSession, kind: Run["kind"]) {
+  return `steed.fund.${session.workspaceId}.${kind}`;
+}
+
+// The caller may have left before funding replied and then resumed from the desk.
+// Clear only the exact operation now visible. An older page must never erase a new intent.
+export async function acknowledgeStart(
+  key: string,
+  runId: string,
+  storage: Pick<Storage, "getItem" | "removeItem">,
+  find: (intent: string) => Promise<{ operation: Pick<Operation, "runId" | "status"> | null }>,
+) {
+  const original = storage.getItem(key);
+  if (!original) return;
+  const { operation } = await find(original);
+  if (
+    operation?.runId === runId &&
+    operation.status === "succeeded" &&
+    storage.getItem(key) === original
+  )
+    storage.removeItem(key);
 }

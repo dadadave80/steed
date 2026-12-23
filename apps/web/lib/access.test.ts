@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createServiceClient, type PublicSession } from "@steed/api/client";
-import { accessEvents, actionNotice, visibleSession } from "./access";
+import { accessEvents, acknowledgeStart, actionNotice, startKey, visibleSession } from "./access";
 
 const guest: PublicSession = {
   workspaceId: "first-space",
@@ -142,4 +142,38 @@ test("an interrupted write never migrates to a freshly restored workspace", asyn
   await draft.resume("first-run");
   await api.findStart("owner-op");
   expect(sent).toEqual(["first-csrf", "first-csrf", "second-csrf"]);
+});
+test("resuming from the desk acknowledges only the already opened agreement", async () => {
+  const key = startKey(guest, "payments");
+  expect(key).not.toBe(startKey(guest, "mission"));
+  expect(key).not.toBe(startKey(owner, "payments"));
+  let item: string | null = "original";
+  const storage = {
+    getItem: (k: string) => (k === key ? item : null),
+    removeItem: (k: string) => {
+      expect(k).toBe(key);
+      item = null;
+    },
+  };
+  const lookup = async (wanted: string) => {
+    expect(wanted).toBe("original");
+    return { operation: { runId: "current", status: "succeeded" as const } };
+  };
+  await acknowledgeStart(key, "old", storage, lookup);
+  expect(item).toBe("original");
+  await acknowledgeStart(key, "current", storage, async () => ({
+    operation: { runId: "current", status: "pending" },
+  }));
+  expect(item).toBe("original");
+  await acknowledgeStart(key, "current", storage, async (id) => {
+    item = "newer";
+    return lookup(id);
+  });
+  expect(item).toBe("newer");
+  item = "original";
+  await acknowledgeStart(key, "current", storage, lookup);
+  expect(item).toBeNull();
+  await acknowledgeStart(key, "current", storage, async () => {
+    throw Error("no lookup needed");
+  });
 });
