@@ -19,11 +19,14 @@ test("The short-window CLI accepts only fixed, explicitly authorized scenarios",
     ["missing-dock", confirm, stop],
     ["late-dock", confirm, "--work", "1"],
     ["unfiled", confirm, stop],
+    ["external-close"],
+    ["external-close", confirm, stop],
+    ["external-close", confirm, "--payer", "test"],
     ["unfiled", "--amount", "5", confirm],
     ["unfiled", confirm, "--network", "mainnet"],
   ])
     expect(() => options(args)).toThrow();
-  for (const scenario of ["late-dock", "missing-dock"] as const)
+  for (const scenario of ["late-dock", "missing-dock", "external-close"] as const)
     expect(options([scenario, confirm])).toEqual({ scenario, stopAfterSubmit: false });
   expect(flightWindows).toEqual({ work: 50, filing: 90 });
   expect(options(["partial", confirm, stop])).toEqual({ scenario: "partial", stopAfterSubmit: true });
@@ -31,12 +34,12 @@ test("The short-window CLI accepts only fixed, explicitly authorized scenarios",
 });
 test("Refunding the unearned fee preserves every transfer, including a timely unclaimed fourth", () => {
   expect(windows).toEqual({ work: 120, filing: 60 });
-  for (const scenario of ["partial", "unfiled"] as const) {
+  for (const scenario of ["partial", "external-close", "unfiled"] as const) {
     const e = expected(scenario);
     expect(BigInt(e.paid) + BigInt(e.returned)).toBe(40_000_000n);
     expect(BigInt(e.principal) + BigInt(e.unspent)).toBe(400_000_000n);
     expect(BigInt(e.unspent) + BigInt(e.returned)).toBe(
-      scenario === "partial" ? 110_000_000n : 10_000_000n,
+      scenario === "unfiled" ? 10_000_000n : 110_000_000n,
     );
   }
 });

@@ -8,6 +8,7 @@ This integration check uses the same settlement contract as the app. Only the lo
 | `late-dock`    |                   — |          75 |                  — |            25 |
 | `partial`      |                  30 |           3 |                 10 |             1 |
 | `unfiled`      |                  40 |           3 |                  0 |             1 |
+| `external-close` |                 30 |           3 |                 10 |             1 |
 
 All cases require a provisioned, disposable [Testnet release](../../../README.md#try-fresh-testnet-settlement). A flight reserves 100 Testnet XLM. A payment case reserves 44 and pays for a 0.01 XLM report. Each case incurs network fees. They use an isolated local database per case. Run one at a time with the same private directory and the same sponsor configuration. Leave competing jobs on the same project identities idle. To use an [admission policy](../../../packages/provision/README.md), set the reviewed `STEED_FUNDING_GATEWAY` before starting.
 
@@ -34,6 +35,20 @@ bun --no-env-file scripts/quality/window/index.ts partial --confirm-testnet-writ
 ```
 
 Three transfers earn three fees. The Hono transport drops the first successful x402 response after the seller records payment. The worker recovers the original report. The checker requests the same report again, tests a repeat claim by unsigned simulation, then lets the work and filing windows expire. It checks the return of 10 XLM principal and 1 XLM fees and reads the final job state.
+
+## Recover a refund made by a different fee payer
+
+```sh
+bun --no-env-file scripts/quality/window/index.ts external-close --confirm-testnet-writes
+```
+
+This creates a separate `payment-window-external-close.sqlite` journal. Keep the other project processes idle until the command finishes. It uses the same three stipends and paid x402 report as `partial`. After confirming the 3 XLM claim, the harness pauses the worker until both the local clock and the latest Testnet ledger reach the filing deadline.
+
+The provisioned `mppPayer` account is idle during x402. It signs a direct permissionless `close` on the pinned settlement contract and pays the Stellar network fee. This uses no MPP purchase. The harness checks the signature, transaction hash, fee, account sequences and the sponsor’s 11 XLM credit. The refund consists of 10 XLM in unspent principal and 1 XLM in unearned fees.
+
+The command closes and reopens SQLite, then starts a fresh worker with transaction construction and submission blocked. The worker discovers the refund through the settlement event. The check requires the precise original hash, an unchanged first claim, a single second receipt and a single refund event. A further worker pass must find no work. Project balances, sequence numbers and report requests must remain unchanged across adoption and retry. The summary’s `adoption` field contains the external confirmation and the fee in stroops. The account checks are local observations. The archive and ledger effects can be verified independently.
+
+After interruption, repeat the same command with the original private directory. The external payer records its signed attempt before submission. An uncertain send is reconciled by its original hash only. Missing or ambiguous transaction history prevents a successful result. Keep the journal for reconciliation. A restart after the deadline may leave `repeat` null if the unsigned claim simulation was interrupted.
 
 ## Deliver the fourth payment without claiming its fee
 
