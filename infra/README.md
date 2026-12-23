@@ -40,6 +40,34 @@ The check runs standalone Next.js on a loopback port, confirms the public deploy
 
 The API and worker share one runtime image. The check imports the Testnet entry point outside the build tree, creates synthetic Testnet settings and exercises both services using in-memory SQLite with outbound HTTP blocked. It verifies the read-only guard, public release and private worker routes. It does not exercise PostgreSQL, Linux binaries, Docker's ignore parser, Vercel ingress or the live Stellar ledger. Native contract builds belong to provisioning. The runtime loads the public proof manifest and both verifier keys.
 
+## Package the saved Testnet examples separately
+
+The archive preview runs just the web container. It serves three saved Testnet examples, their earlier revisions and a browser verifier. It cannot fund an agreement, enroll a passkey or sign in to a workspace. The manifest retains the original proving-key hashes. Verification uses the two public verifier keys and a locally bundled browser worker. No proving key or circuit Wasm ships in this preview.
+
+With the pinned Bun version and a warm package cache, run the local rehearsal from a committed revision.
+
+```sh
+bun --no-env-file --no-install infra/archive-preview.ts --offline
+```
+
+To keep the verified build inputs, specify a new directory outside every Git working tree. Its parent must already exist. The command writes the directory only after the checks succeed.
+
+```sh
+preview=$(mktemp -d)
+bun --no-env-file --no-install infra/archive-preview.ts --offline --output "$preview/web"
+```
+
+The tool selects tracked, regular files from the [archive allowlist](archive/inputs.ts) and checks all four public JSON files against their reviewed hashes. It trims workspace manifests to the web graph, compares each dependency resolution with the original lockfile and installs with lifecycle scripts disabled. The browser client, desk types and wire types remain for Next.js type checking. API handlers, database connections, worker services, private settings and repository metadata stay outside the directory.
+
+The rehearsal compiles standalone Next.js with `STEED_HOSTED=1` and `STEED_ARCHIVE_ONLY=1`, then serves it on loopback. It follows the saved receipt links, verifies the bundled worker against each saved proof and checks that unknown receipts, live runs and API requests return 404. This tests the host's Bun runtime. To check the actual Linux image with a Docker daemon, build from the exported directory.
+
+```sh
+docker build --platform linux/amd64 --target web -t steed-archive "$preview/web"
+docker run --rm -e PORT=8080 -p 127.0.0.1:8080:8080 steed-archive
+```
+
+For an authorized preview, upload **only the contents of the exported web directory** to a separate Vercel Services project without secrets, service bindings, integrations or custom build commands. Keep the build inputs private. The generated `vercel.json` routes every request to `Dockerfile#web`. The Linux build and launcher both pin archive mode. The server defaults to port 80 and honors `PORT=8080` when configured. Check for the **Testnet archive** label at `/examples`, open a receipt and verify it. Confirm `/api/v1/health` and `/jobs` return 404. The repository's root configuration still targets all three services.
+
 ## Configure an authorized release
 
 Select one stable HTTPS origin. Use a separate database, keys and passkey origin for any independent environment. Set production credentials only on the intended production environment. Disable automatic deployments for untrusted changes. Never pass credentials as build arguments or commit local secrets.
