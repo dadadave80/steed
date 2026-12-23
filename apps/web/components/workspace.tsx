@@ -49,6 +49,8 @@ type Context = {
   guest: (explicit?: boolean) => Promise<PublicSession>;
   savedSession: PublicSession | null | undefined;
   isCurrent: (expected: PublicSession) => boolean;
+  forgetEnrollment: (pendingId: string) => boolean;
+  notifyAccessChange: () => void;
   accessNotice: string | null;
   walletIssue: boolean;
   checkWallet: () => Promise<void>;
@@ -151,6 +153,11 @@ export async function fundingSession(
 function Scope({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const page = useMemo(() => ({ pathname }), [pathname]);
+  const currentPage = useRef(page);
+  useLayoutEffect(() => {
+    currentPage.current = page;
+  }, [page]);
   const query = useQueryClient();
   const [api] = useState(() => createServiceClient<DeskState, Receipt>());
   const [accessOpen, setAccessOpen] = useState(false);
@@ -239,8 +246,10 @@ function Scope({ children }: { children: ReactNode }) {
       if (controller.current === owner) setWalletIssue(false);
     } catch (error) {
       if (controller.current !== owner) return;
-      if (!owner.account) lostAccess(errorMessage(error));
-      else setWalletIssue(true);
+      if (!owner.account) {
+        lostAccess(errorMessage(error));
+        peer.current?.send();
+      } else setWalletIssue(true);
     }
   }, [lostAccess]);
 
@@ -273,7 +282,12 @@ function Scope({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (archiveOnly) return;
     const events = accessEvents(() => {
-      if (serverSession.current) lostAccess();
+      // Hide the old snapshot first. Only a fresh server reply can restore it.
+      // An unchanged cookie may survive an interrupted sign-in in another tab.
+      if (serverSession.current) {
+        if (controller.current?.isBusy) lostAccess();
+        else suspend();
+      }
       if (watchSession) void refresh();
     }, window);
     peer.current = events;
@@ -281,7 +295,7 @@ function Scope({ children }: { children: ReactNode }) {
       peer.current = null;
       events.close();
     };
-  }, [watchSession, lostAccess, refresh]);
+  }, [watchSession, lostAccess, refresh, suspend]);
   useEffect(() => {
     if (!watchSession) return;
     const hide = (event: PageTransitionEvent) => {
@@ -347,7 +361,8 @@ function Scope({ children }: { children: ReactNode }) {
     if (authenticated && principal) controller.current = authenticated;
     const changed = !serverSession.current || sessionChanged(serverSession.current, state);
     update(state, principal && authenticated ? "accept" : "restore", reason);
-    if (authenticated && principal && changed && !reason) peer.current?.send();
+    if (authenticated?.confirmedChange || (authenticated && principal && changed && !reason))
+      peer.current?.send();
     query.removeQueries({ queryKey: ["private"] });
     setWalletIssue(false);
   };
@@ -361,6 +376,7 @@ function Scope({ children }: { children: ReactNode }) {
       explicit,
       review: decision.current ?? (!before && needsReview(null) ? accessChanged : null),
     });
+    if (page !== currentPage.current) throw new AccessReview(accessChanged);
     if (token !== revision.current) {
       setAccessOpen(true);
       throw new UserNotice("Your session changed. Review access before starting again.");
@@ -392,13 +408,26 @@ function Scope({ children }: { children: ReactNode }) {
         await previous.disconnect();
       else if (current) await api.logout(current);
     } catch (error) {
+      if (
+        error instanceof ClientError &&
+        error.status === 403 &&
+        error.detail.code === "NOT_AUTHORIZED"
+      ) {
+        // A replacement cookie can no longer be logged out with the old token.
+        // Refresh for review, without retrying under the replacement identity.
+        lostAccess();
+        await refresh();
+        throw new AccessReview(accessChanged);
+      }
       if (!sessionGone(error)) {
         lostAccess("We couldn’t confirm sign-out. Reconnect and try disconnecting again.");
         await refresh();
         throw error;
       }
     }
-    if (!previous?.pendingOperationId) controller.current = null;
+    // The original guest is required to check a first enrollment. An owner
+    // change can still be checked after a fresh login to the same account.
+    if (!previous?.pendingOwnerAddress) controller.current = null;
     peer.current?.send();
     update(null, "end", "Signed out. Sign in or choose guest access to start a new agreement.");
     setAccessOpen(false);
@@ -412,7 +441,19 @@ function Scope({ children }: { children: ReactNode }) {
         offline: net.isError,
         session: visibleSession(session, visible, notice, clock()),
         savedSession: visible ? session : undefined,
+        forgetEnrollment: (pendingId) => {
+          const owner = controller.current;
+          if (!owner) return true;
+          if (owner.isBusy || owner.pendingOwnerAddress || owner.pendingOperationId !== pendingId)
+            return false;
+          controller.current = null;
+          setStep(null);
+          return true;
+        },
+        notifyAccessChange: () => peer.current?.send(),
         isCurrent: (expected) =>
+          page === currentPage.current &&
+          !waiting.current &&
           !decision.current &&
           expected.expiresAt > clock() &&
           !sessionChanged(expected, serverSession.current ?? null),
@@ -526,16 +567,26 @@ export function useActions(run?: DeskRun) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; pendingAt?: number } | null>(null);
   const [proving, setProving] = useState(false);
-  useEffect(() => () => abort.current?.abort(), []);
-  const guard = async (label: string, fn: () => Promise<void>) => {
+  const present = useRef(false);
+  useLayoutEffect(() => {
+    present.current = true;
+    return () => {
+      present.current = false;
+      abort.current?.abort();
+    };
+  }, []);
+  const guard = async (label: string, fn: (bind: (session: PublicSession) => void) => Promise<void>) => {
     if (active.current) return;
     active.current = true;
     setBusy(label);
     setError(null);
+    let expected = w.session;
     try {
-      await fn();
+      await fn((next) => {
+        expected = next;
+      });
     } catch (e) {
-      if (e instanceof AccessReview) return;
+      if (e instanceof AccessReview || !present.current || (expected && !w.isCurrent(expected))) return;
       if (sessionGone(e)) {
         w.lostAccess();
         w.manage();
@@ -544,6 +595,7 @@ export function useActions(run?: DeskRun) {
       if (e instanceof Error && e.name === "AccountError" && "code" in e) {
         if (["ACCOUNT_CHANGED", "WRONG_NETWORK", "REVOKED", "SIGN_IN"].includes(String(e.code))) {
           w.lostAccess(errorMessage(e));
+          w.notifyAccessChange();
           w.manage();
           return;
         } else if (e.code === "WALLET_UNAVAILABLE") {
@@ -566,7 +618,7 @@ export function useActions(run?: DeskRun) {
     }
   };
   function requireSession(expected = w.session) {
-    if (!expected || !w.isCurrent(expected)) throw new AccessReview(accessChanged);
+    if (!present.current || !expected || !w.isCurrent(expected)) throw new AccessReview(accessChanged);
     return expected;
   }
   async function resolve(job: Operation, expected = w.session) {
@@ -608,10 +660,12 @@ export function useActions(run?: DeskRun) {
     return updated;
   }
   function start(input: StartInput) {
-    return guard("Funding agreement…", async () => {
+    return guard("Funding agreement…", async (bind) => {
       if (!w.network || w.offline || w.network.paused)
         throw new UserNotice("Sponsorship is unavailable. Refresh to check service status.");
       const session = await w.guest();
+      bind(session);
+      requireSession(session);
       const funding = w.api.commands(session);
       const key = `steed.fund.${session.workspaceId}.${input.kind}`;
       const previous = sessionStorage.getItem(key);
@@ -619,20 +673,24 @@ export function useActions(run?: DeskRun) {
       async function enter(op: Operation) {
         if (op.status === "failed") sessionStorage.removeItem(key);
         const activeRun = await resolve(op, session);
+        requireSession(session);
         sessionStorage.removeItem(key);
         router.push(runLink(activeRun));
       }
       if (previous) {
         const { operation } = await funding.findStart(previous);
+        requireSession(session);
         if (operation) return enter(operation);
       }
       if (session.principalId) {
         const owner = await w.owner();
+        requireSession(session);
         if (owner.account?.address !== session.principalId) {
           w.manage();
           throw new UserNotice("Sign in again to authorize this agreement.");
         }
         const draft = await funding.draft<Draft>(input);
+        requireSession(session);
         setBusy("Approve with your account…");
         const signed = await owner.signIntent(draft.intent);
         input = {
@@ -652,7 +710,14 @@ export function useActions(run?: DeskRun) {
       try {
         op = await funding.start(input, requestKey);
       } catch (e) {
-        if (e instanceof ClientError && e.status > 0 && e.status < 500) sessionStorage.removeItem(key);
+        if (
+          present.current &&
+          w.isCurrent(session) &&
+          e instanceof ClientError &&
+          e.status > 0 &&
+          e.status < 500
+        )
+          sessionStorage.removeItem(key);
         throw e;
       }
       await enter(op);

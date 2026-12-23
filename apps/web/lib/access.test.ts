@@ -97,29 +97,35 @@ test("fallback storage signal is removed at once and denied storage does not int
   expect(changes).toBe(1);
 });
 
-test("a stale logout binds the original token without acquiring or clearing a replacement token", async () => {
-  const sent: string[] = [];
-  const client = createServiceClient({
-    fetch: async (path, init) => {
-      sent.push(`${init?.method} ${path} ${new Headers(init?.headers).get("x-csrf-token") ?? "-"}`);
-      if (path.endsWith("/session")) return Response.json(owner);
-      if (path.endsWith("/logout"))
-        return Response.json(
-          { error: { code: "NO_SESSION", message: "Check session" } },
-          { status: 401 },
-        );
-      return Response.json({ operation: null });
-    },
+for (const status of [401, 403])
+  test(`a stale logout binds only the original token and keeps its replacement on ${status}`, async () => {
+    const sent: string[] = [];
+    const client = createServiceClient({
+      fetch: async (path, init) => {
+        sent.push(`${init?.method} ${path} ${new Headers(init?.headers).get("x-csrf-token") ?? "-"}`);
+        if (path.endsWith("/session")) return Response.json(owner);
+        if (path.endsWith("/logout"))
+          return Response.json(
+            {
+              error: {
+                code: status === 401 ? "NO_SESSION" : "NOT_AUTHORIZED",
+                message: "Check session",
+              },
+            },
+            { status },
+          );
+        return Response.json({ operation: null });
+      },
+    });
+    await client.restore();
+    await expect(client.logout(guest)).rejects.toMatchObject({ status });
+    await client.findStart("existing-op");
+    expect(sent).toEqual([
+      "GET /api/v1/session -",
+      "POST /api/v1/guest-sessions/logout first-csrf",
+      "POST /api/v1/runs/lookup second-csrf",
+    ]);
   });
-  await client.restore();
-  await expect(client.logout(guest)).rejects.toMatchObject({ status: 401 });
-  await client.findStart("existing-op");
-  expect(sent).toEqual([
-    "GET /api/v1/session -",
-    "POST /api/v1/guest-sessions/logout first-csrf",
-    "POST /api/v1/runs/lookup second-csrf",
-  ]);
-});
 
 test("an interrupted write never migrates to a freshly restored workspace", async () => {
   const sent: (string | null)[] = [];

@@ -160,4 +160,10 @@ test("pending owner changes offer scoped reauthentication or a status check, nev
   const initial = page({ owner: null, passkeys: false });
   expect(initial).toContain("Check pending change");
   expect(initial).not.toMatch(/Sign in|disabled=/);
+  const leave = () => {};
+  const lost = page({ owner: null, available: false, leave });
+  expect(lost).toContain("Return to sign-in");
+  expect(lost).toContain("original guest");
+  expect(lost).toContain("won’t cancel");
+  expect(page({ leave })).not.toContain("Return to sign-in");
 });

@@ -245,6 +245,7 @@ export function PendingAccess({
   available,
   passkeys,
   check,
+  leave,
 }: {
   owner: string | null;
   principal: string | null | undefined;
@@ -253,6 +254,7 @@ export function PendingAccess({
   available: boolean;
   passkeys: boolean;
   check: (signIn: boolean) => void;
+  leave?: () => void;
 }) {
   const different = !!principal && owner !== principal;
   const signIn = !!owner && (principal !== owner || active !== owner);
@@ -276,6 +278,17 @@ export function PendingAccess({
           {signIn ? <KeyRound /> : <RotateCcw />}
           {signIn ? "Sign in and check change" : "Check pending change"}
         </button>
+      )}
+      {!owner && leave && (
+        <>
+          <p className="muted">
+            Only the original guest can check this setup. If that session ended, try the new passkey at
+            sign-in. Leaving this check won’t cancel the Testnet transaction.
+          </p>
+          <button type="button" className="btn ghost" disabled={busy} onClick={leave}>
+            Return to sign-in
+          </button>
+        </>
       )}
     </section>
   );
@@ -356,6 +369,9 @@ function Access() {
         pending?.replacement ?? request?.type === "replace",
         !!owner?.pendingOperationId,
       );
+      // The service may have revoked older owner sessions before this tab
+      // received the reply. Other tabs must recheck, even after cancellation.
+      if (committed || owner?.pendingOwnerAddress || (a && !owner?.account)) w.notifyAccessChange();
       if (committed) {
         reset();
         w.lostAccess(committed);
@@ -505,6 +521,12 @@ function Access() {
                 busy={running}
                 available={available}
                 passkeys={!!enabled}
+                leave={() => {
+                  if (!w.forgetEnrollment(pending.id)) return;
+                  setPending(null);
+                  reset();
+                  setNote("Try the new passkey before creating another account.");
+                }}
                 check={(signIn) =>
                   act(
                     async (c) => {
