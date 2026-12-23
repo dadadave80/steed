@@ -120,6 +120,7 @@ async function lifecycle({ send, log }: Options, core: string, journal: Journal)
   const address = () => changes[0]!.address;
   const profile = (index?: number, cookie = "") => {
     let token = cookie;
+    let ownerSession = false;
     const request: Request = async (url, init) => {
       const path = url.slice(ORIGIN.length + "/api/v1".length);
       check(
@@ -171,6 +172,7 @@ async function lifecycle({ send, log }: Options, core: string, journal: Journal)
       fetch: request,
       passkeys: authenticator(journal, index),
       onSession: (session) => {
+        ownerSession = false;
         if (!session?.principalId) return;
         check(
           session.principalId === address() &&
@@ -181,10 +183,12 @@ async function lifecycle({ send, log }: Options, core: string, journal: Journal)
           state.workspace = session.workspaceId;
           save();
         }
+        ownerSession = true;
       },
     });
     return {
       controller,
+      hasOwnerSession: () => ownerSession,
       valid: async () =>
         (
           await request(`${ORIGIN}/api/v1/guest-sessions`, {
@@ -206,7 +210,25 @@ async function lifecycle({ send, log }: Options, core: string, journal: Journal)
       pending = profile(survivor);
       await pending.controller.signIn({ address: address(), ruleId: survivor });
     }
-    confirm(journal, await pending.controller.reconcile(operationId));
+    try {
+      confirm(journal, await pending.controller.reconcile(operationId));
+    } catch (error) {
+      // Only the original owner's check of an expired, unused challenge can
+      // retire this intent. A timeout or missing record must keep the journal.
+      if (
+        !(error instanceof AccountError && error.code === "UNSUBMITTED") ||
+        !pending.hasOwnerSession() ||
+        !changes.length ||
+        changes.length >= expected.length ||
+        state.pending?.operationId !== operationId
+      )
+        throw error;
+      delete state.pending;
+      save();
+      await pending.controller.disconnect().catch(() => log("Could not confirm sign-out."));
+      // Stop before enrolling a fresh credential or authorizing another action.
+      throw new CheckFailure("OWNER_REQUEST_RETIRED");
+    }
     await pending.controller.disconnect();
   }
   const login = async (index: number) => {
@@ -309,7 +331,9 @@ if (import.meta.main) {
     process.stderr.write(
       code === "CONFIRM"
         ? "Requires --confirm-testnet-writes for up to four sponsored synthetic owner changes.\n"
-        : `Synthetic account check stopped (${code}).\n`,
+        : code === "OWNER_REQUEST_RETIRED"
+          ? "The owner request expired before submission. Run the command again to start a fresh change.\n"
+          : `Synthetic account check stopped (${code}).\n`,
     );
     process.exitCode = 1;
   }

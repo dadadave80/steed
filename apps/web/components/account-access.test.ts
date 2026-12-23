@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
-import { type Account, AccountError } from "@steed/accounts";
+import { type Account, AccountError, type AccountStep } from "@steed/accounts";
 import { createServiceClient, type PublicSession } from "@steed/api/client";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  AccessProgress,
   accessDescription,
   accessOptions,
   changeNotice,
+  OwnerInstructions,
   OwnerList,
   PendingAccess,
   retiredOwnerRequest,
@@ -150,6 +152,32 @@ test("each owner control names its target, with no removal action for the curren
   expect(html).toContain("In use");
   expect(html).toContain("Unverified");
   expect(html.match(/<button[^>]+disabled/g)).toHaveLength(5);
+});
+
+test("owners know which passkey to use before consenting and at each handoff", () => {
+  const preview = (type: "add" | "replace" | "revoke") =>
+    renderToStaticMarkup(createElement(OwnerInstructions, { request: { type, id: 7 } }));
+  expect(preview("add")).toMatch(/verify the new passkey.*current passkey.*sign in with the new/);
+  expect(preview("add")).not.toContain("remove");
+  expect(preview("replace")).toContain("replacement to remove owner 7");
+  expect(preview("revoke")).toContain("current passkey");
+  expect(preview("revoke")).not.toContain("new");
+  const progress = (step: AccountStep, active = true) =>
+    renderToStaticMarkup(createElement(AccessProgress, { active, step }));
+  for (const [step, phrase] of [
+    ["verify-new", "passkey you just created"],
+    ["approve-add", "current passkey"],
+    ["sign-in-new", "new passkey"],
+    ["revoke", "current passkey"],
+    ["revoke-replaced", "replacement passkey"],
+    ["sign-in-remaining", "passkey that approved removal"],
+    ["reconcile", "original request"],
+    ["confirm", "Testnet confirmation"],
+  ] as const) {
+    expect(progress(step)).toContain('role="status" aria-atomic="true"');
+    expect(progress(step)).toContain(phrase);
+    expect(progress(step, false)).not.toContain(phrase);
+  }
 });
 
 test("a cancelled final sign-in describes the change already confirmed and the next step", () => {

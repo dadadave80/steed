@@ -1,5 +1,5 @@
 "use client";
-import type { Account, SteedAccounts } from "@steed/accounts";
+import type { Account, AccountStep, SteedAccounts } from "@steed/accounts";
 import type { NetworkStatus } from "@steed/engine/desk";
 import { shorten } from "@steed/schema";
 import {
@@ -133,6 +133,57 @@ export function Navigation() {
   );
 }
 type Task = { type: "add" | "revoke" | "replace"; id: number };
+
+const prompts: Record<AccountStep, string> = {
+  enroll: "Create your new passkey.",
+  "verify-new": "Verify the passkey you just created.",
+  "approve-add": "Switch back to your current passkey to approve the new owner.",
+  "sign-in": "Sign in with an owner passkey for this account.",
+  "sign-in-new": "Sign in with your new passkey.",
+  "sign-in-remaining": "Sign in again with the passkey that approved removal.",
+  revoke: "Use your current passkey to approve removal.",
+  "revoke-replaced": "Use your replacement passkey to remove the old owner.",
+  wallet: "Check the request in your wallet.",
+  authorize: "Waiting for authorization…",
+  confirm: "Waiting for Testnet confirmation…",
+  reconcile: "Checking the original request…",
+  ready: "Checking account access…",
+};
+
+export function AccessProgress({ active, step }: { active: boolean; step: AccountStep | null }) {
+  const status = useRef<HTMLParagraphElement>(null);
+  const message = active ? prompts[step ?? "ready"] : null;
+  useEffect(() => {
+    if (message) status.current?.scrollIntoView({ block: "nearest" });
+  }, [message]);
+  return (
+    <p ref={status} className={active ? "feedback" : "sr-only"} role="status" aria-atomic="true">
+      {active && (
+        <>
+          <Spinner />
+          <span className="flex-1">{message}</span>
+        </>
+      )}
+    </p>
+  );
+}
+
+export function OwnerInstructions({ request }: { request: Task }) {
+  if (request.type === "revoke")
+    return (
+      <p className="muted">Approve removal with your current passkey, then use it to sign in again.</p>
+    );
+  return (
+    <p className="muted">
+      Create and verify the new passkey. Use your current passkey to approve it, then sign in with the
+      new one.
+      {request.type === "replace" && (
+        <> Use the replacement to remove owner {request.id}, then sign in with it again.</>
+      )}
+    </p>
+  );
+}
+
 export function accessOptions(principal?: string | null) {
   const external = principal?.startsWith("G");
   return {
@@ -345,11 +396,11 @@ function Access() {
     }
   }, [request]);
   useEffect(() => {
-    if (!a) {
+    if (!a && !running) {
       setRequest(null);
       setConsent(false);
     }
-  }, [a]);
+  }, [a, running]);
   const testnet = w.network?.network === "testnet";
   const available = testnet && !w.offline && w.savedSession !== undefined;
   const enabled = available && supported && w.network?.passkeys;
@@ -498,18 +549,14 @@ function Access() {
           </button>
         </div>
       )}
-      {request && a?.mode === "passkey" ? (
+      {request && (a?.mode === "passkey" || running) ? (
         <section className="stack">
           <p>
             {request.type === "revoke"
               ? "This removes owner " + request.id + " from this account. It cannot sign again."
               : "Either verified passkey can control this entire Testnet account. Use a different authenticator or security key. A synced copy cannot serve as an independent backup."}
           </p>
-          {request.type === "replace" && (
-            <p>
-              Steed will test your replacement on the same account before revoking owner {request.id}.
-            </p>
-          )}
+          <OwnerInstructions request={request} />
           <label className="choice">
             <input
               ref={checkbox}
@@ -710,12 +757,7 @@ function Access() {
           )}
         </>
       )}
-      {running && (
-        <p className="feedback" role="status">
-          <Spinner />
-          {w.step === "confirm" ? "Waiting for Testnet confirmation…" : "Waiting for authorization…"}
-        </p>
-      )}
+      <AccessProgress active={running} step={w.step} />
       {error && error !== w.accessNotice && (
         <p className="feedback alert" role="alert">
           {error}

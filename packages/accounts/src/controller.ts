@@ -1,6 +1,6 @@
 import { rpc } from "@stellar/stellar-sdk";
 import { type AccountTransport, SessionApi, type SessionScope } from "./http";
-import { type BrowserPasskeys, browserPasskeys, Passkeys } from "./passkey";
+import { type BrowserPasskeys, browserPasskeys, type EnrollmentStep, Passkeys } from "./passkey";
 import {
   type Account,
   AccountError,
@@ -27,7 +27,19 @@ import {
 } from "./wallet";
 import type { ConfirmedChange, RelayRequest } from "./wire";
 
-export type AccountStep = "enroll" | "sign-in" | "wallet" | "authorize" | "confirm" | "revoke" | "ready";
+export type AccountStep =
+  | EnrollmentStep
+  | "enroll"
+  | "sign-in"
+  | "sign-in-new"
+  | "sign-in-remaining"
+  | "wallet"
+  | "authorize"
+  | "confirm"
+  | "reconcile"
+  | "revoke"
+  | "revoke-replaced"
+  | "ready";
 export type SignInOptions = { address?: string; ruleId?: number };
 export type ConfirmOwnership = { acceptFullOwnership: true };
 
@@ -194,6 +206,8 @@ export class SteedAccounts {
   ) {
     requireAccount(this.passkeys.browser.supported(), "UNSUPPORTED");
     this.options.onStep?.("sign-in");
+    if (credentialId)
+      this.options.onStep?.(this.completed?.type === "remove" ? "sign-in-remaining" : "sign-in-new");
     const challenge = await this.api.challenge({ purpose: "login", address, ruleId }, recovery);
     requireAccount(challenge.purpose === "login", "SCOPE");
     const assertion = await this.passkeys.authenticate(challenge.authentication, credentialId);
@@ -230,7 +244,7 @@ export class SteedAccounts {
       const challenge = await this.api.challenge({ purpose: "create" });
       requireAccount(challenge.purpose === "create", "SCOPE");
       this.options.onStep?.("enroll");
-      const request = await this.passkeys.register(challenge);
+      const request = await this.passkeys.register(challenge, this.options.onStep);
       const result = await this.relay(request, { type: "create" });
       return this.login({ address: result.address, ruleId: 0 }, request.registration?.id);
     });
@@ -265,6 +279,7 @@ export class SteedAccounts {
       if (this.pendingOwnerAddress) {
         requireAccount(this.current?.address === this.pendingOwnerAddress, "SIGN_IN");
       }
+      this.options.onStep?.("reconcile");
       let result: ConfirmedChange;
       try {
         result = await this.api.reconcile(operationId, pending?.scope);
@@ -309,7 +324,7 @@ export class SteedAccounts {
     const challenge = await this.api.challenge({ purpose, address, ruleId });
     requireAccount(challenge.purpose === purpose, "SCOPE");
     this.options.onStep?.("enroll");
-    const request = await this.passkeys.register(challenge);
+    const request = await this.passkeys.register(challenge, this.options.onStep);
     const result = await this.relay(request, { type: "add", address, ruleId });
     await this.clearLocal();
     this.api.forget();
@@ -356,7 +371,7 @@ export class SteedAccounts {
     const { address, ruleId, credentialId } = this.passkeys.active.owner;
     const challenge = await this.api.challenge({ purpose: "remove", address, ruleId, targetRuleId });
     requireAccount(challenge.purpose === "remove", "SCOPE");
-    this.options.onStep?.("revoke");
+    this.options.onStep?.(this.completed?.type === "add" ? "revoke-replaced" : "revoke");
     const payload = await this.passkeys.remove(targetRuleId);
     await this.relay(
       { challengeId: challenge.challengeId, payload },
