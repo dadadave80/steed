@@ -1,0 +1,33 @@
+{
+  "name": "@steed/paid-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "postinstall": "bun scripts/build-mpp.ts",
+    "typecheck": "bun run --bun tsc --noEmit --project tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3",
+    "@types/bun": "1.5.0"
+  },
+  "dependencies": {
+    "@steed/chain": "workspace:*",
+    "@steed/db": "workspace:*",
+    "@steed/payment-agent": "workspace:*",
+    "@steed/schema": "workspace:*",
+    "@stellar/mpp": "github:stellar/stellar-mpp-sdk#59a6c8d9d0e46db58bc2e3cdbbd2332fbf3756b1",
+    "@stellar/stellar-sdk": "17.5.0",
+    "@x402/core": "2.35.0",
+    "@x402/hono": "2.35.0",
+    "@x402/stellar": "2.35.0",
+    "hono": "4.13.28",
+    "mppx": "0.13.4",
+    "viem": "2.57.3",
+    "zod": "4.6.7"
+  }
+}
