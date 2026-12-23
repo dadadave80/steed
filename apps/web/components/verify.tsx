@@ -1,10 +1,10 @@
 "use client";
 import type { Deployment } from "@steed/schema";
-import { parseArchive, type ReceiptArchive } from "@steed/sdk/check";
+import { parseArchive, type ReceiptArchive, trusted } from "@steed/sdk/check";
 import { ArrowLeft, ArrowRight, ArrowUpRight, FileJson, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type Ref, useEffect, useId, useRef, useState } from "react";
 import { receiptId, saveFile } from "../lib/receipts";
 import { CopyValue, Details, Spinner } from "./parts";
 import { Statement } from "./receipt";
@@ -13,7 +13,97 @@ import "./receipt-index.css";
 
 type Input = "link" | "file" | "paste";
 
-export function VerifyReceipt({ pin }: { pin: Deployment | null }) {
+type Source = "active" | "examples";
+type Pins = { pin: Deployment | null; examplePin?: Deployment };
+const labels = { active: "Active deployment", examples: "Saved Testnet examples" };
+
+// Both manifests come from the server, parsed in canonical schema order. Neither
+// receipt contents nor a URL can choose a release or supply a missing pin.
+export function importRelease({ pin, examplePin }: Pins, source: Source = "active") {
+  if (!pin || !examplePin || JSON.stringify(pin) === JSON.stringify(examplePin))
+    return { pin, selected: "active", distinct: false } as const;
+  return { pin: source === "examples" ? examplePin : pin, selected: source, distinct: true } as const;
+}
+type Selection = {
+  release: ReturnType<typeof importRelease>;
+  select: (source: Source) => void;
+};
+
+function ReleaseChoice({
+  release,
+  select,
+  imported = false,
+  disabled = false,
+}: Selection & { imported?: boolean; disabled?: boolean }) {
+  const name = useId();
+  const hint = useId();
+  if (!release.distinct) return null;
+  return (
+    <fieldset className="verify-release" aria-describedby={hint} disabled={disabled}>
+      <legend>{imported ? "Release for this receipt" : "Release for JSON imports"}</legend>
+      <div>
+        {(["active", "examples"] as const).map((source) => (
+          <label key={source}>
+            <input
+              type="radio"
+              name={name}
+              value={source}
+              checked={release.selected === source}
+              onChange={() => select(source)}
+            />
+            {labels[source]}
+          </label>
+        ))}
+      </div>
+      <p id={hint}>
+        {imported
+          ? "Switching releases clears previous checks and turns off Testnet lookup."
+          : "This choice applies to files and pasted JSON. Links and IDs open the public receipt directly."}
+      </p>
+    </fieldset>
+  );
+}
+
+export function ImportedReceipt({
+  archive,
+  release,
+  select,
+  onReset,
+  headingRef,
+}: Selection & { archive: ReceiptArchive; onReset: () => void; headingRef?: Ref<HTMLHeadingElement> }) {
+  const { pin, selected, distinct } = release;
+  return (
+    <>
+      <div className="another">
+        <button type="button" className="text-btn" onClick={onReset}>
+          <ArrowLeft size={17} />
+          Check another receipt
+        </button>
+        <ReleaseChoice release={release} select={select} imported />
+        {pin && (
+          <p className="verify-pin" role="status" aria-atomic="true">
+            {distinct ? labels[selected] : "Trusted release"} · <code>{pin.epoch}</code>
+            {!trusted(archive.receipt, pin) && (
+              <strong>This receipt does not match the selected release.</strong>
+            )}
+          </p>
+        )}
+      </div>
+      <Statement
+        key={archive.receipt.publicId + ":" + selected}
+        archive={archive}
+        pin={pin}
+        imported
+        headingRef={headingRef}
+      />
+    </>
+  );
+}
+
+export function VerifyReceipt(pins: Pins) {
+  const [source, select] = useState<Source>("active");
+  const release = importRelease(pins, source);
+  const { pin } = release;
   const [loaded, set] = useState<ReceiptArchive | null>(null);
   const [error, fail] = useState<{ field: Input; message: string } | null>(null);
   const errorId = useId();
@@ -45,6 +135,7 @@ export function VerifyReceipt({ pin }: { pin: Deployment | null }) {
     target.current?.focus();
   }, [error]);
   const read = async (file: Blob, field: "paste" | "file") => {
+    if (!pin || opening) return;
     fail(null);
     if (file.size > 256 * 1024)
       return fail({ field, message: "Use a Steed JSON receipt of 256 KB or less." });
@@ -77,21 +168,16 @@ export function VerifyReceipt({ pin }: { pin: Deployment | null }) {
   };
   if (loaded)
     return (
-      <>
-        <div className="another">
-          <button type="button" className="text-btn" onClick={() => set(null)}>
-            <ArrowLeft size={17} />
-            Check another receipt
-          </button>
-        </div>
-        <Statement
-          key={loaded.receipt.publicId}
-          archive={loaded}
-          pin={pin}
-          imported
-          headingRef={receiptHeading}
-        />
-      </>
+      <ImportedReceipt
+        archive={loaded}
+        release={release}
+        select={select}
+        onReset={() => {
+          select("active");
+          set(null);
+        }}
+        headingRef={receiptHeading}
+      />
     );
   return (
     <div className="paper verification">
@@ -126,76 +212,86 @@ export function VerifyReceipt({ pin }: { pin: Deployment | null }) {
               <ArrowRight />
             </button>
           </form>
-          <div className="alternative">
-            <span>or</span>
-          </div>
-          <input
-            ref={choose}
-            type="file"
-            hidden
-            aria-label="Receipt JSON"
-            accept=".json,application/json"
-            onChange={(e) => {
-              const file = e.currentTarget.files?.[0];
-              e.currentTarget.value = "";
-              if (file) void read(file, "file");
-            }}
-          />
-          <button
-            type="button"
-            className="btn ghost"
-            disabled={opening}
-            ref={fileButton}
-            aria-describedby={error?.field === "file" ? errorId : undefined}
-            onClick={() => choose.current?.click()}
-          >
-            {opening ? <Spinner /> : <Upload />}Open JSON file
-          </button>
-          <details className="verify-paste" ref={pastePanel}>
-            <summary>Paste receipt JSON</summary>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void read(new Blob([pasted]), "paste");
-              }}
-            >
-              <label className="form-label">
-                Public receipt or complete archive
-                <textarea
-                  ref={editor}
-                  aria-invalid={error?.field === "paste" || undefined}
-                  aria-describedby={error?.field === "paste" ? errorId : undefined}
-                  value={pasted}
-                  rows={6}
-                  spellCheck={false}
-                  autoComplete="off"
-                  autoCapitalize="off"
-                  placeholder='{"format":"steed-receipt-v1", …}'
-                  onChange={(e) => {
-                    paste(e.currentTarget.value);
-                    fail(null);
-                  }}
-                />
-              </label>
-              <button type="submit" disabled={opening || !pasted.trim()} className="btn ink">
-                Check pasted receipt <ArrowRight />
+          {pin && (
+            <>
+              <div className="alternative">
+                <span>or</span>
+              </div>
+              <ReleaseChoice release={release} select={select} disabled={opening} />
+              <input
+                ref={choose}
+                type="file"
+                hidden
+                aria-label="Receipt JSON"
+                accept=".json,application/json"
+                onChange={(e) => {
+                  const file = e.currentTarget.files?.[0];
+                  e.currentTarget.value = "";
+                  if (file) void read(file, "file");
+                }}
+              />
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={opening}
+                ref={fileButton}
+                aria-describedby={error?.field === "file" ? errorId : undefined}
+                onClick={() => choose.current?.click()}
+              >
+                {opening ? <Spinner /> : <Upload />}Open JSON file
               </button>
-            </form>
-          </details>
+              <details className="verify-paste" ref={pastePanel}>
+                <summary>Paste receipt JSON</summary>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void read(new Blob([pasted]), "paste");
+                  }}
+                >
+                  <label className="form-label">
+                    Public receipt or complete archive
+                    <textarea
+                      ref={editor}
+                      aria-invalid={error?.field === "paste" || undefined}
+                      aria-describedby={error?.field === "paste" ? errorId : undefined}
+                      value={pasted}
+                      rows={6}
+                      spellCheck={false}
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      placeholder='{"format":"steed-receipt-v1", …}'
+                      onChange={(e) => {
+                        paste(e.currentTarget.value);
+                        fail(null);
+                      }}
+                    />
+                  </label>
+                  <button type="submit" disabled={opening || !pasted.trim()} className="btn ink">
+                    Check pasted receipt <ArrowRight />
+                  </button>
+                </form>
+              </details>
+              <p className="muted fine">
+                Your JSON stays on this device. A saved receipt can be checked without contacting the
+                receipt service. Its proof alone cannot confirm a transfer.
+              </p>
+            </>
+          )}
           {error && (
             <p role="alert" id={errorId} className="alert">
               {error.message}
             </p>
           )}
-          <p className="muted fine">
-            Your JSON stays on this device. A saved receipt can be checked without contacting the receipt
-            service. Its proof alone cannot confirm a transfer.
-          </p>
         </div>
         <section>
           <h2>Trusted release</h2>
           {pin ? (
             <>
+              {release.distinct && (
+                <p className="verify-selected" role="status" aria-atomic="true">
+                  {labels[release.selected]}
+                </p>
+              )}
               <Details
                 rows={[
                   ["Network", pin.network === "testnet" ? "Stellar Testnet" : "Local rehearsal"],
@@ -219,16 +315,22 @@ export function VerifyReceipt({ pin }: { pin: Deployment | null }) {
                 <FileJson size={18} />
                 Download release manifest
               </button>
+              <p className="muted fine">
+                The settlement contract and proof keys come from the pinned release. The receipt cannot
+                change them.
+              </p>
             </>
           ) : (
-            <p className="warn">
-              This host has no pinned deployment. Use the SDK and an independently sourced manifest.
-            </p>
+            <>
+              <p className="warn">
+                This host has no pinned deployment. To check a JSON file, use the SDK with an
+                independently sourced manifest.
+              </p>
+              <Link href="/examples" className="inline-link">
+                Open saved Testnet examples <ArrowUpRight size={17} />
+              </Link>
+            </>
           )}
-          <p className="muted fine">
-            The app selects the settlement contract and proof keys independently of the receipt. A
-            different release needs its own manifest.
-          </p>
           <Link href="/docs#verification" className="inline-link">
             Verify with the SDK
             <ArrowUpRight size={17} />
