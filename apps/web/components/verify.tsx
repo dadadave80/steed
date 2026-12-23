@@ -1,12 +1,13 @@
 "use client";
 import type { Deployment } from "@steed/schema";
 import { parseArchive, type ReceiptArchive, trusted } from "@steed/sdk/check";
-import { ArrowLeft, ArrowRight, ArrowUpRight, FileJson, Upload } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, FileJson, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type Ref, useEffect, useId, useRef, useState } from "react";
 import { archiveOnly } from "../lib/mode";
 import { receiptLink, type SavedLink, saveFile } from "../lib/receipts";
+import { FeeExample, type FeeExamples } from "./fee-example";
 import { CopyValue, Details, Spinner } from "./parts";
 import { Statement } from "./receipt";
 import "./paper.css";
@@ -101,7 +102,11 @@ export function ImportedReceipt({
   );
 }
 
-export function VerifyReceipt({ saved = [], ...pins }: Pins & { saved?: SavedLink[] }) {
+export function VerifyReceipt({
+  saved = [],
+  examples,
+  ...pins
+}: Pins & { saved?: SavedLink[]; examples?: FeeExamples }) {
   const [source, select] = useState<Source>("active");
   const release = importRelease(pins, source);
   const { pin } = release;
@@ -215,9 +220,16 @@ export function VerifyReceipt({ saved = [], ...pins }: Pins & { saved?: SavedLin
               <ArrowRight />
             </button>
           </form>
-          <Link className="inline-link" prefetch={false} href="/receipts/compare">
-            Compare two receipts <ArrowUpRight size={17} />
-          </Link>
+          <div className="verify-actions">
+            <Link className="inline-link" prefetch={false} href="/receipts/compare">
+              Compare two receipts <ArrowUpRight size={17} />
+            </Link>
+            {examples && (
+              <a className="inline-link" href="#fee-check">
+                Try changing a fee <ArrowDown size={17} />
+              </a>
+            )}
+          </div>
           {pin && (
             <>
               <div className="alternative">
@@ -343,6 +355,7 @@ export function VerifyReceipt({ saved = [], ...pins }: Pins & { saved?: SavedLin
           </Link>
         </section>
       </div>
+      {examples && <FeeExample examples={examples} />}
     </div>
   );
 }
