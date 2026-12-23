@@ -12,7 +12,7 @@ import { prove } from "@steed/prover/engine";
 import { proofBundle, type Receipt, TERMS, TESTNET, XLM } from "@steed/schema";
 import { authorizeEntry, Keypair } from "@stellar/stellar-sdk";
 import { unsignedApproval } from "../../accounts/src/protocol";
-import { type Fixture, scenario } from "../../testnet/test/fixture";
+import { externalRefund, type Fixture, scenario } from "../../testnet/test/fixture";
 import {
   checkClaimReplay,
   createEngine,
@@ -245,6 +245,173 @@ recovery(
     const saved = await h.current();
     expect(saved.history.map((item) => item.method)).toEqual(["approve", "fund"]);
     expect(f.signed).toHaveLength(2);
+  },
+);
+
+recovery(
+  "A verified external refund after three paid stipends survives a restart and finalizes once",
+  async (h, f) => {
+    const { runId } = await h.execute(start);
+    await h.execute(finish);
+    await h.claim();
+    const saved = await h.current();
+    const { id, claimEnd } = saved.agreement;
+    const claim = saved.receipts[0]!;
+    expect(claim.action).toBe("claim");
+    h.at(claimEnd);
+    const { hash, indexed, tx, requests } = await externalRefund(f, id);
+    expect(tx.source).not.toBe(f.options.relayer.publicKey());
+    const sends = f.signed.length;
+    const simulations = f.controls.simulated;
+    h.stops.after = "close";
+    const interrupted = await h.process();
+    expect(interrupted).toMatchObject({ status: "pending", runId });
+    expect((await h.current()).receipts).toEqual([claim]);
+    h.at(claimEnd + 10);
+    expect((await h.resume(interrupted)).status).toBe("succeeded");
+    const closed = await h.current();
+    expect(closed.stage).toBe("returned");
+    expect(closed.receipts).toHaveLength(2);
+    expect(closed.receipts[0]).toEqual(claim);
+    const refund = await h.receipt(closed.receipts[1]!.publicId);
+    expect(refund).toMatchObject({
+      revision: 2,
+      previous: claim.publicId,
+      action: "close",
+      proof: null,
+      delta: "0",
+      agreement: saved.agreement,
+      settledAt: claimEnd,
+      confirmed: { hash, ledger: indexed.ledger, closedAt: claimEnd, eventIndex: 1 },
+      fees: { paid: String(3n * XLM), held: "0", refunded: String(XLM) },
+      principal: { paid: String(30n * XLM), held: "0", refunded: String(10n * XLM) },
+    });
+    expect(closed.history.at(-1)).toEqual({ method: "close", confirmed: refund.confirmed });
+    expect((await h.database.getRun(h.actor(), runId)).terminal).toBeTrue();
+    const events = await h.database.getEvents(h.actor(), runId);
+    expect(events.filter((e) => e.type === "reserve.returned")).toHaveLength(1);
+    expect(await h.database.take()).toBeNull();
+    expect(requests).toHaveLength(2);
+    expect(f.signed).toHaveLength(sends);
+    expect(f.controls.simulated).toBe(simulations);
+  },
+);
+
+recovery(
+  "A missing external close stays unavailable until the real mission refund can be read",
+  async (h, f) => {
+    const { runId } = await h.execute({ kind: "start", input: { kind: "mission" } });
+    const { agreement } = await h.current();
+    h.at(agreement.claimEnd);
+    const { page, indexed, hash } = await externalRefund(f, agreement.id);
+    page.events = [];
+    const missing = await h.process();
+    expect(missing).toMatchObject({ status: "failed", error: { code: "HISTORY_UNAVAILABLE" } });
+    expect((await h.current()).receipts).toHaveLength(0);
+    expect((await h.database.getRun(h.actor(), runId)).terminal).toBeFalse();
+    page.events = [indexed];
+    h.at(agreement.claimEnd + 31);
+    expect((await h.process()).status).toBe("succeeded");
+    const state = await h.current();
+    expect(state.receipts).toHaveLength(1);
+    expect(await h.receipt(state.receipts[0]!.publicId)).toMatchObject({
+      previous: null,
+      revision: 1,
+      action: "close",
+      fees: { paid: "0", refunded: String(100n * XLM) },
+      confirmed: { hash },
+    });
+    expect(f.signed).toHaveLength(2);
+  },
+);
+
+recovery(
+  "A prepared close never broadcasts over an external refund and a fresh lease can recover",
+  async (h, f) => {
+    await h.execute({ kind: "start", input: { kind: "mission" } });
+    const { agreement } = await h.current();
+    h.at(agreement.claimEnd);
+    const work = (await h.database.take<SavedState>())!;
+    const { context } = work;
+    const effects = {
+      ...context.effects,
+      async beginBroadcast() {
+        throw new ServiceError("SERVICE_UNAVAILABLE");
+      },
+    };
+    const engine = createEngine(f.ledger, { clock: f.options.clock });
+    await expect(engine.execute({ ...context, effects })).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+    });
+    expect(await effects.progress!()).toMatchObject([{ phase: "prepared" }]);
+    const pending = await h.database.fail(work.lease, "SERVICE_UNAVAILABLE");
+    expect(f.signed).toHaveLength(1);
+    const { hash, requests } = await externalRefund(f, agreement.id);
+    h.at(agreement.claimEnd + 5);
+    expect(await h.resume(pending)).toMatchObject({
+      status: "failed",
+      error: { code: "ALREADY_APPLIED" },
+    });
+    expect(requests).toHaveLength(0);
+    expect((await h.current()).receipts).toHaveLength(0);
+    h.at(agreement.claimEnd + 36);
+    expect((await h.process()).status).toBe("succeeded");
+    expect((await h.current()).receipts[0]?.confirmed?.hash).toBe(hash);
+    expect(requests).toHaveLength(1);
+    expect(f.signed).toHaveLength(2);
+  },
+);
+
+recovery(
+  "A permissionless refund cannot bridge missing or different local settlement history",
+  async (h, f) => {
+    await h.execute(start);
+    await h.execute(finish);
+    await h.claim();
+    const state = await h.current();
+    h.at(state.agreement.claimEnd);
+    await externalRefund(f, state.agreement.id);
+    const { context } = (await h.database.take<SavedState>())!;
+    const engine = createEngine(f.ledger, { clock: f.options.clock });
+    const check = (current: SavedState) => engine.execute({ ...context, current });
+    const { agreement, receipts, history, principal } = state;
+    const first = receipts[0]!;
+    for (const current of [
+      { ...state, history: history.filter((e) => e.method !== "fund") },
+      { ...state, receipts: [] },
+      { ...state, receipts: [{ ...first, confirmed: { ...first.confirmed!, hash: "0".repeat(64) } }] },
+      { ...state, agreement: { ...agreement, sponsor: agreement.payee } },
+      { ...state, agreement: { ...agreement, openedAt: agreement.openedAt - 1 } },
+      { ...state, principal: { ...principal!, paid: "0" } },
+    ])
+      await expect(check(current)).rejects.toMatchObject({ code: "SOURCE_MISMATCH" });
+    await expect(check({ ...state, revision: 0 })).rejects.toMatchObject({ code: "STALE_REVISION" });
+    expect(await context.effects.progress!()).toEqual([]);
+    expect(f.signed).toHaveLength(6);
+  },
+);
+
+recovery(
+  "An unresolved local close reconciles its own hash even after the job has closed",
+  async (h, f) => {
+    await h.execute({ kind: "start", input: { kind: "mission" } });
+    const { agreement } = await h.current();
+    h.at(agreement.claimEnd);
+    f.controls.hidden = true;
+    let reads = 0;
+    f.options.server.getEvents = async () => {
+      reads++;
+      throw Error("unexpected discovery");
+    };
+    const pending = await h.process();
+    expect(pending).toMatchObject({ status: "pending", error: { code: "PENDING_CHAIN" } });
+    const hash = Buffer.from(f.signed.at(-1)!.hash()).toString("hex");
+    f.controls.hidden = false;
+    h.at(agreement.claimEnd + 10);
+    expect((await h.resume(pending)).status).toBe("succeeded");
+    expect((await h.current()).receipts[0]!.confirmed?.hash).toBe(hash);
+    expect(f.signed).toHaveLength(2);
+    expect(reads).toBe(0);
   },
 );
 

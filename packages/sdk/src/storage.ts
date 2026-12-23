@@ -203,5 +203,12 @@ export function checkedSnapshot(
     const vk = slot(pin[kind].verifier, pin.verifierHash, symbol("vk"));
     requireMatch(sha(vk.toXdr()) === release[kind].xdrHash, "ARTIFACT_MISMATCH");
   }
-  return { latestLedger, read: (key: xdr.ScVal) => read(dataKey(pin.core, key)) };
+  return {
+    latestLedger,
+    read: (key: xdr.ScVal) => read(dataKey(pin.core, key)),
+    modified(key: xdr.ScVal) {
+      const expected = dataKey(pin.core, key);
+      return entries.find((entry) => entry.key.equals(expected))?.lastModifiedLedgerSeq;
+    },
+  };
 }

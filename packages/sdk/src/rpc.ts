@@ -1,4 +1,4 @@
-import { asField, asHex, type ChainJob, type ChainRow } from "@steed/chain";
+import { asField, asHex, type ChainJob, type ChainRow, coreABI } from "@steed/chain";
 import {
   type Confirmation,
   type Deployment,
@@ -8,11 +8,22 @@ import {
   sourceTag,
   TESTNET,
 } from "@steed/schema";
-import { rpc, type xdr } from "@stellar/stellar-sdk";
+import { rpc, xdr } from "@stellar/stellar-sdk";
 import { parseReceipt, type SettlementCheck, trusted } from "./check";
 import { invocationEffects, type SettlementAction, verifySettled } from "./effects";
 import { LedgerError, requireMatch, testnetPin } from "./pins";
-import { checkedSnapshot, dataKey, decode, jobKey, planFor, releaseKeys, rowKey } from "./storage";
+import {
+  bytes,
+  checkedSnapshot,
+  dataKey,
+  decode,
+  jobKey,
+  planFor,
+  releaseKeys,
+  rowKey,
+  symbol,
+  typeDef,
+} from "./storage";
 
 export {
   assertGatewayFunding,
@@ -38,7 +49,8 @@ export {
 
 export { planFor } from "./storage";
 
-export type LedgerReader = Pick<rpc.Server, "getNetwork" | "getLedgerEntries" | "getTransaction">;
+export type LedgerReader = Pick<rpc.Server, "getNetwork" | "getLedgerEntries" | "getTransaction"> &
+  Partial<Pick<rpc.Server, "getEvents">>;
 export type ConfirmedSettlement = { confirmed: Confirmation; job: ChainJob; row: ChainRow };
 
 function connection(source: string | LedgerReader): LedgerReader {
@@ -178,7 +190,77 @@ export function testnetRpc(source: string | LedgerReader, deploymentPin: Deploym
     const job = loadJob(action.id, state);
     const { job: settled, confirmed } = verifySettled(effects, pin, action, row);
     checkHead(job, settled);
+    // The final refund leaves no mutable agreement state behind.
+    if (action.method === "close")
+      requireMatch(coreABI.nativeToScVal(settled, typeDef("Job")).equals(state.read(jobKey(action.id))));
     return { job, row, confirmed };
+  };
+  // A permissionless refund may precede our own worker. The immutable receipt's
+  // creation ledger narrows discovery to one ledger. The index supplies a candidate
+  // hash only. Require the full committed operation and exact same stored result.
+  const findClose = async (id: string, revision: number): Promise<ConfirmedSettlement> => {
+    validId(id);
+    validRevision(revision);
+    await network();
+    const key = rowKey(id, revision);
+    const state = await snapshot(jobKey(id), key);
+    const job = loadJob(id, state);
+    const stored = state.read(key);
+    const row = decode<ChainRow>(stored, "ResultRow");
+    requireMatch(
+      job.closed &&
+        job.returned > 0n &&
+        job.revision === revision &&
+        row.closed &&
+        row.revision === revision &&
+        row.refunded === job.returned &&
+        row.delta === 0n,
+    );
+    const ledger = state.modified(key);
+    requireMatch(
+      server.getEvents &&
+        ledger !== undefined &&
+        Number.isSafeInteger(ledger) &&
+        ledger > 0 &&
+        ledger < 0xffff_ffff,
+      "HISTORY_UNAVAILABLE",
+    );
+    const topics = [symbol("settled"), bytes(id), xdr.ScVal.scvU32(revision)];
+    const page = await read(() =>
+      server.getEvents!({
+        startLedger: ledger,
+        endLedger: ledger + 1,
+        filters: [
+          { type: "contract", contractIds: [pin.core], topics: [topics.map((t) => t.toXdr("base64"))] },
+        ],
+        limit: 2,
+      }),
+    );
+    const [event] = page.events;
+    requireMatch(
+      page.latestLedger >= ledger && page.oldestLedger <= ledger && event,
+      "HISTORY_UNAVAILABLE",
+    );
+    const expected = xdr.ScVal.scvMap([new xdr.ScMapEntry({ key: symbol("row"), val: stored })]);
+    requireMatch(
+      page.events.length === 1 &&
+        event.ledger === ledger &&
+        event.type === "contract" &&
+        event.contractId?.contractId() === pin.core &&
+        event.inSuccessfulContractCall !== false &&
+        event.topic.length === topics.length &&
+        topics.every((t, i) => event.topic[i]?.equals(t)) &&
+        event.value.equals(expected) &&
+        digest.safeParse(event.txHash).success,
+    );
+    const result = await confirmSettlement(event.txHash, { method: "close", id });
+    requireMatch(
+      result.confirmed.ledger === ledger &&
+        result.confirmed.closedAt === Number(row.at) &&
+        coreABI.nativeToScVal(result.row, typeDef("ResultRow")).equals(stored) &&
+        coreABI.nativeToScVal(result.job, typeDef("Job")).equals(state.read(jobKey(id))),
+    );
+    return result;
   };
   const settlement: SettlementCheck = async (input, expected) => {
     try {
@@ -205,5 +287,5 @@ export function testnetRpc(source: string | LedgerReader, deploymentPin: Deploym
       return { result: "mismatch" };
     }
   };
-  return { verifyDeployment, readJob, readReceipt, confirmSettlement, settlement };
+  return { verifyDeployment, readJob, readReceipt, confirmSettlement, findClose, settlement };
 }

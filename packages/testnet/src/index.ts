@@ -112,6 +112,25 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
     const { action } = call;
     const job =
       action.method === "approve" || action.method === "fund" ? undefined : await client.readJob(id);
+    // Never supersede a prepared, sent or confirmed local operation. Its original
+    // journal must resolve first. A fresh lease can adopt another caller's refund
+    // without opening a signer lane, simulating, signing or submitting anything.
+    if (
+      action.method === "close" &&
+      job?.closed &&
+      job.returned > 0n &&
+      context.effects.progress &&
+      (await context.effects.progress()).length === 0
+    ) {
+      requireScope(BigInt(context.now) >= job.claim_end, "BAD_REQUEST");
+      const recovered = await client.findClose(id, job.revision);
+      return {
+        job: recovered.job,
+        row: recovered.row,
+        effect: { method: action.method, confirmed: recovered.confirmed },
+        at: recovered.confirmed.closedAt,
+      };
+    }
     const {
       request: direct,
       signer,

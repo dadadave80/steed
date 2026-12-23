@@ -31,9 +31,10 @@ import {
   Networks,
   scValToNative,
   Transaction,
+  xdr,
 } from "@stellar/stellar-sdk";
 import { createTestnetLedger } from "../src/index.ts";
-import { contextFor, type Fixture, scenario } from "./fixture.ts";
+import { contextFor, externalRefund, type Fixture, scenario } from "./fixture.ts";
 import { admission, gateway, upgraded } from "./gateway.ts";
 
 function proposal(f: Fixture, source: Source, owner = f.options.deployment.sponsor) {
@@ -132,6 +133,84 @@ function proposal(f: Fixture, source: Source, owner = f.options.deployment.spons
   }
   return { id, plan, fund, payment, seal, observe, claim, terms };
 }
+
+test("Find a permissionless close by immutable row ledger and exact settlement topics only", () =>
+  scenario(async (f) => {
+    const { id, fund } = proposal(f, "simulator");
+    const original = await f.perform(id, fund);
+    const { server, deployment } = f.options;
+    const rpc = testnetRpc(server, deployment);
+    f.controls.now = Number(original.job.claim_end);
+    const { indexed, page, requests, hash } = await externalRefund(f, id);
+    const result = await rpc.findClose(id, 1);
+    expect(result.confirmed).toEqual({
+      hash,
+      ledger: indexed.ledger,
+      closedAt: f.controls.now,
+      eventIndex: 1,
+    });
+    expect(result.row.refunded).toBe(100n * XLM);
+    expect(requests).toEqual([
+      {
+        startLedger: indexed.ledger,
+        endLedger: indexed.ledger + 1,
+        limit: 2,
+        filters: [
+          {
+            type: "contract",
+            contractIds: [deployment.core],
+            topics: [
+              [
+                xdr.ScVal.scvSymbol("settled"),
+                xdr.ScVal.scvBytes(Buffer.from(id, "hex")),
+                xdr.ScVal.scvU32(1),
+              ].map((v) => v.toXdr("base64")),
+            ],
+          },
+        ],
+      },
+    ]);
+    const absent = { code: "HISTORY_UNAVAILABLE" };
+    const mismatch = { code: "SETTLEMENT_MISMATCH" };
+    page.events = [];
+    await expect(rpc.findClose(id, 1)).rejects.toMatchObject(absent);
+    for (const events of [
+      [indexed, indexed],
+      [{ ...indexed, ledger: indexed.ledger - 1 }],
+      [{ ...indexed, contractId: undefined }],
+      [{ ...indexed, topic: indexed.topic.slice(0, 2) }],
+      [{ ...indexed, value: xdr.ScVal.scvVoid() }],
+      [{ ...indexed, inSuccessfulContractCall: false }],
+      [{ ...indexed, txHash: original.effects[0]!.confirmed!.hash }],
+    ]) {
+      page.events = events;
+      await expect(rpc.findClose(id, 1)).rejects.toMatchObject(mismatch);
+    }
+    page.events = [indexed];
+    f.controls.hidden = true;
+    await expect(rpc.findClose(id, 1)).rejects.toMatchObject(absent);
+    f.controls.hidden = false;
+    f.controls.code = true;
+    await expect(rpc.findClose(id, 1)).rejects.toMatchObject({ code: "ARTIFACT_MISMATCH" });
+    f.controls.code = false;
+    delete server.getEvents;
+    await expect(rpc.findClose(id, 1)).rejects.toMatchObject(absent);
+    expect(f.signed).toHaveLength(2);
+  }));
+
+test("An indexed refund with the wrong recipient balance delta cannot complete a fresh close", () =>
+  scenario(async (f) => {
+    const { id, fund } = proposal(f, "contract");
+    const original = await f.perform(id, fund);
+    f.advance(Number(original.job.claim_end));
+    f.controls.credit = true;
+    await externalRefund(f, id);
+    f.swap(await f.start());
+    const close = { action: { method: "close", id } } as const;
+    await expect(f.perform(id, close)).rejects.toMatchObject({ code: "UNTRUSTED_EVIDENCE" });
+    expect(await f.context().effects.progress!()).toEqual([]);
+    expect(f.signed).toHaveLength(2);
+  }));
 
 test("gateway · an explicit policy wraps only funding and preserves direct core action history", async () => {
   await scenario(async (f) => {

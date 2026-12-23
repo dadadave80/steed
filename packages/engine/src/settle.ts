@@ -34,6 +34,64 @@ export async function checkClaim(ledger: Ledger, s: SavedState, input: ClaimInpu
   return proofBundle.parse(raw);
 }
 
+function receiptId(ledger: Ledger, a: Receipt["agreement"], revision: number) {
+  return derive(ledger.authorities.secret, "receipt", a.epoch, a.id, String(revision)).slice(0, 38);
+}
+
+// A permissionless refund must extend the same funded Testnet agreement and
+// its locally committed claims. Never skip a missing proof or attach a refund
+// to a different run just because the final amounts happen to match.
+function assertRefundHistory(ledger: Ledger, s: SavedState, result: LedgerResult) {
+  const { agreement: a, history, receipts } = s;
+  const { job, row } = result;
+  const pin = ledger.deployment;
+  const funded = history.find((e) => e.method === "fund")?.confirmed;
+  const closed = result.effects.at(-1)?.confirmed;
+  const claims = history.filter((e) => e.method === "claim");
+  if (
+    !row ||
+    !funded ||
+    !closed ||
+    funded.closedAt !== a.openedAt ||
+    funded.ledger >= closed.ledger ||
+    closed.closedAt !== Number(row.at) ||
+    closed.closedAt < a.claimEnd ||
+    a.termsHash !== asHex(job.terms) ||
+    a.policyRoot !== s.internal.plan.policyRoot ||
+    a.source !== s.internal.plan.source ||
+    s.owner !== job.plan.owner ||
+    a.sponsor !== pin.sponsor ||
+    a.payee !== pin.payee ||
+    a.asset !== pin.asset ||
+    a.verifier !== pin[a.kind].verifier ||
+    BigInt(a.openedAt) !== job.opened ||
+    BigInt(a.workEnd) !== job.work_end ||
+    BigInt(a.claimEnd) !== job.claim_end ||
+    s.fees.held !== String(row.refunded) ||
+    (s.principal?.paid ?? "0") !== String(row.principal) ||
+    (s.principal?.held ?? "0") !== String(row.principal_back) ||
+    claims.length !== s.revision ||
+    receipts.length !== s.revision ||
+    (receipts.at(-1)?.fees.paid ?? "0") !== s.fees.paid ||
+    receipts.some((r, i) => {
+      const tx = claims[i]?.confirmed;
+      return (
+        !tx ||
+        tx.ledger >= closed.ledger ||
+        tx.closedAt !== r.settledAt ||
+        r.revision !== i + 1 ||
+        r.action !== "claim" ||
+        r.confirmed?.hash !== tx.hash ||
+        r.confirmed.ledger !== tx.ledger ||
+        r.confirmed.closedAt !== tx.closedAt ||
+        r.confirmed.eventIndex !== tx.eventIndex ||
+        r.publicId !== receiptId(ledger, a, i + 1)
+      );
+    })
+  )
+    throw new ServiceError("SOURCE_MISMATCH");
+}
+
 export function settle(
   ledger: Ledger,
   s: SavedState,
@@ -59,6 +117,7 @@ export function settle(
     (method === "close" && !j.closed)
   )
     throw new ServiceError("STALE_REVISION");
+  if (method === "close" && a.network === "testnet") assertRefundHistory(ledger, s, result);
   const fees = allocation(feeCap(a.kind), j.paid, j.closed);
   const principal =
     a.source === "contract" ? allocation(4n * TERMS.beneficiary, row.principal, j.closed) : null;
@@ -68,13 +127,7 @@ export function settle(
     (principal && row.principal !== BigInt(j.count) * TERMS.beneficiary)
   )
     throw new ServiceError("SOURCE_MISMATCH");
-  const publicId = derive(
-    ledger.authorities.secret,
-    "receipt",
-    a.epoch,
-    a.id,
-    String(row.revision),
-  ).slice(0, 38);
+  const publicId = receiptId(ledger, a, row.revision);
   const parsed = receipt.parse({
     version: 1,
     publicId,

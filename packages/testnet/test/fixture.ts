@@ -26,12 +26,14 @@ import {
 import {
   Account,
   Address,
+  Contract,
   Keypair,
   nativeToScVal,
   rpc,
   SorobanDataBuilder,
   scValToNative,
   Transaction,
+  TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
 import {
@@ -472,6 +474,49 @@ export async function setup() {
 }
 
 export type Fixture = Awaited<ReturnType<typeof setup>>;
+/** A separate disposable fee payer closes through the in-memory transport, outside the worker. */
+export async function externalRefund(f: Fixture, id: string) {
+  const { server, deployment } = f.options;
+  const payer = Keypair.random();
+  const core = new Contract(deployment.core);
+  const tx = new TransactionBuilder(new Account(payer.publicKey(), "1"), {
+    fee: "100",
+    networkPassphrase: TESTNET,
+    timebounds: { minTime: 0, maxTime: f.controls.now + 60 },
+  })
+    .addOperation(core.call("close", bytes(id)))
+    .build();
+  tx.sign(payer);
+  const { hash } = await server.sendTransaction(tx);
+  const committed = f.transactions.get(hash)!;
+  const { topics, data } = committed.events.contractEventsXdr[0]![1]!.body.value;
+  const indexed: rpc.Api.EventResponse = {
+    id: "1",
+    type: "contract",
+    ledger: committed.ledger,
+    ledgerClosedAt: new Date(Number(committed.createdAt) * 1000).toISOString(),
+    transactionIndex: 0,
+    operationIndex: 0,
+    txHash: hash,
+    contractId: core,
+    topic: topics,
+    value: data,
+  };
+  const page: rpc.Api.GetEventsResponse = {
+    events: [indexed],
+    cursor: "1",
+    latestLedger: committed.ledger,
+    oldestLedger: 1,
+    latestLedgerCloseTime: String(committed.createdAt),
+    oldestLedgerCloseTime: "1",
+  };
+  const requests: rpc.Api.GetEventsRequest[] = [];
+  server.getEvents = async (request) => {
+    requests.push(request);
+    return page;
+  };
+  return { indexed, page, requests, hash, tx };
+}
 export async function scenario(task: (fixture: Fixture) => Promise<void>) {
   const f = await setup();
   try {
