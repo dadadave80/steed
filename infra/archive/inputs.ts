@@ -122,7 +122,11 @@ export function preparePacket(root: string) {
     }
     if (dir === "packages/engine") {
       pkg.exports = { "./desk": "./src/desk.ts" };
-      pkg.dependencies = { "@steed/schema": "workspace:*", "@steed/prover": "workspace:*" };
+      pkg.dependencies = {
+        "@steed/schema": "workspace:*",
+        "@steed/prover": "workspace:*",
+        "@steed/db": "workspace:*",
+      };
     }
     if (dir === "packages/prover") {
       delete pkg.devDependencies.circomlib;

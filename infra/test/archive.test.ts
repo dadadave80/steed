@@ -79,6 +79,12 @@ test("archive packet allows reviewed files and dynamic page directories only", a
     }
     for (const path of list.filter((file) => file.endsWith("package.json"))) {
       const pkg = JSON.parse(readFileSync(join(dir, path), "utf8"));
+      if (path === "packages/engine/package.json")
+        expect(pkg.dependencies["@steed/db"]).toBe("workspace:*");
+      if (path === "packages/db/package.json") {
+        expect(pkg.exports).toEqual({ ".": "./src/types.ts" });
+        expect(pkg.dependencies).toBeUndefined();
+      }
       expect(pkg.scripts).toEqual(
         path === "apps/web/package.json"
           ? { build: "bun --bun next build && bun --no-install ../../infra/archive/assemble.ts" }
