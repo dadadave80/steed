@@ -34,7 +34,7 @@ const build = await Bun.build({
   format: "esm",
 });
 assert(build.success && build.outputs.length === 1, "Standalone proof worker build failed");
-const sourceBytes = await build.outputs[0]!.bytes();
+const sourceBytes = new Uint8Array(await build.outputs[0]!.arrayBuffer());
 const worker = { file: "worker.js", sha256: await sha256(sourceBytes), bytes: sourceBytes.length };
 await Bun.write(resolve(output, worker.file), sourceBytes);
 await Bun.write(
