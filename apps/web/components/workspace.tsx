@@ -9,6 +9,7 @@ import {
   type StartInput,
 } from "@steed/api/client";
 import type { DeskState, Draft, NetworkStatus } from "@steed/engine/desk";
+import type { ProofTiming } from "@steed/prover-worker";
 import type { Receipt } from "@steed/schema";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
@@ -16,6 +17,15 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 
 export type DeskRun = Run<DeskState>;
+export type ClaimTiming = ProofTiming & { confirmationMs: number };
+export function useClaimTiming(s: DeskState) {
+  const { session } = useWorkspace();
+  return useQuery<ClaimTiming | null>({
+    queryKey: ["private", session?.workspaceId, "timing", s.agreement.id, s.revision],
+    enabled: false,
+    queryFn: () => null,
+  }).data;
+}
 type API = ReturnType<typeof createServiceClient<DeskState, Receipt>>;
 type Context = {
   api: API;
@@ -168,8 +178,9 @@ export function useList() {
   });
 }
 export function useRun(id?: string) {
-  const { api, session, clock } = useWorkspace();
-  return useQuery({
+  const { api, session, clock, network, offline } = useWorkspace();
+  const query = useQueryClient();
+  const view = useQuery({
     queryKey: ["private", session?.workspaceId, "run", id],
     queryFn: () => api.run(id!),
     enabled: !!id && !!session,
@@ -182,6 +193,41 @@ export function useRun(id?: string) {
       return s.agreement.claimEnd < clock() + 2 ? 1700 : 10000;
     },
   });
+  const active = view.data && !view.data.terminal ? view.data : null;
+  const offset =
+    network && "offset" in network && typeof network.offset === "number" ? network.offset : 0;
+  const next =
+    active?.state?.stage === "executing"
+      ? (active.state.mission?.endsAt ?? active.state.agreement.openedAt + 1)
+      : (active?.state?.agreement.claimEnd ?? 0);
+  const workspace = session?.workspaceId;
+  const delegated = Boolean(
+    active && workspace && network?.network === "testnet" && !network.paused && !offline,
+  );
+  useEffect(() => {
+    if (!delegated || !id) return;
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = async () => {
+      if (stop) return;
+      try {
+        // Resume the existing operation after an interrupted worker. The server alone decides what is due.
+        const { operation } = await api.resume(id);
+        if (!stop && operation)
+          await query.invalidateQueries({ queryKey: ["private", workspace, "run", id] });
+      } catch {
+        /* A GET will surface session or connectivity failures. */
+      }
+      if (!stop)
+        timer = setTimeout(check, Math.max(7000, Math.min(45000, (next - offset) * 1000 - Date.now())));
+    };
+    timer = setTimeout(check, 700);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [api, id, delegated, workspace, next, offset, query]);
+  return view;
 }
 export function useNow(ms = 1000) {
   const { clock } = useWorkspace();
@@ -194,7 +240,7 @@ export function useNow(ms = 1000) {
   return local === null ? 0 : clock();
 }
 export function runLink(run: DeskRun) {
-  return (run.state?.mission ? "/missions/" : "/payments/") + encodeURIComponent(run.runId);
+  return (run.kind === "mission" ? "/missions/" : "/payments/") + encodeURIComponent(run.runId);
 }
 
 export function useActions(run?: DeskRun) {
@@ -224,9 +270,10 @@ export function useActions(run?: DeskRun) {
       await query.invalidateQueries({ queryKey: ["private"] });
     }
   };
-  async function resolve(job: Operation) {
+  async function resolve(job: Operation, workspace = w.session?.workspaceId) {
     let op = job;
     const started = Date.now();
+    let resumeAt = started + 7000;
     while (!["succeeded", "failed"].includes(op.status)) {
       setBusy(op.status === "pending" ? "Checking confirmation…" : "Processing…");
       if (Date.now() - started > 110_000)
@@ -235,11 +282,19 @@ export function useActions(run?: DeskRun) {
         );
       await new Promise((r) => setTimeout(r, 1050));
       op = await w.api.operation(op.operationId);
+      if (
+        w.network?.network === "testnet" &&
+        Date.now() > resumeAt &&
+        !["succeeded", "failed"].includes(op.status)
+      ) {
+        resumeAt = Date.now() + 8000;
+        await w.api.resume(op.runId).catch(() => {});
+      }
     }
     if (op.status !== "succeeded")
       throw new UserNotice(op.error?.message ?? "This action could not be completed.");
     const updated = await w.api.run(op.runId);
-    query.setQueryData(["private", w.session?.workspaceId, "run", op.runId], updated);
+    query.setQueryData(["private", workspace, "run", op.runId], updated);
     return updated;
   }
   function start(input: StartInput) {
@@ -250,6 +305,16 @@ export function useActions(run?: DeskRun) {
       const key = "steed.fund." + session.workspaceId + "." + input.kind;
       const previous = sessionStorage.getItem(key);
       const requestKey = previous ?? crypto.randomUUID();
+      async function enter(op: Operation) {
+        if (op.status === "failed") sessionStorage.removeItem(key);
+        const activeRun = await resolve(op, session.workspaceId);
+        sessionStorage.removeItem(key);
+        router.push(runLink(activeRun));
+      }
+      if (previous) {
+        const { operation } = await w.api.findStart(previous);
+        if (operation) return enter(operation);
+      }
       if (session.principalId) {
         const owner = await w.owner();
         if (!owner.account) {
@@ -278,9 +343,7 @@ export function useActions(run?: DeskRun) {
         if (e instanceof ClientError && e.status > 0 && e.status < 500) sessionStorage.removeItem(key);
         throw e;
       }
-      sessionStorage.removeItem(key);
-      const activeRun = await resolve(op);
-      router.push(runLink(activeRun));
+      await enter(op);
     });
   }
   function command(kind: "deviation" | "finish" | "repair" | "check-scope" | "revoke" | "close") {
@@ -313,7 +376,11 @@ export function useActions(run?: DeskRun) {
       abort.current = controller;
       setProving(true);
       const { proveInWorker } = await import("@steed/prover-worker");
+      const measurement: { proof?: ProofTiming } = {};
       const result = await proveInWorker(state.request, {
+        onTiming: (sample) => {
+          measurement.proof = sample;
+        },
         manifestSha256: process.env.NEXT_PUBLIC_PROOFS_HASH!,
         splitLargeAssets: process.env.NEXT_PUBLIC_SPLIT_PROOFS === "1",
         signal: controller.signal,
@@ -330,13 +397,21 @@ export function useActions(run?: DeskRun) {
       setProving(false);
       setBusy("Settling fee…");
       const proof = { ...result.proof, protocol: "groth16" as const, curve: "bn128" as const };
-      await resolve(
+      const sentAt = performance.now();
+      const settled = await resolve(
         await w.api.claim(run.runId, {
           revision: state.revision,
           proof,
           publicSignals: result.publicSignals,
         }),
       );
+      if (measurement.proof && settled.state) {
+        const timing: ClaimTiming = { ...measurement.proof, confirmationMs: performance.now() - sentAt };
+        query.setQueryData(
+          ["private", w.session?.workspaceId, "timing", state.agreement.id, settled.state.revision],
+          timing,
+        );
+      }
     });
   }
   return { busy, error, proving, cancel: () => abort.current?.abort(), start, command, claim };

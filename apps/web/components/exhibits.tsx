@@ -13,6 +13,7 @@ import {
 import { motion } from "motion/react";
 import Image from "next/image";
 import Link from "next/link";
+import { ExhibitViewer } from "./exhibit-viewer";
 import { type DeskRun, runLink, useList, useWorkspace } from "./workspace";
 import "./exhibits.css";
 
@@ -33,9 +34,10 @@ const stories = {
     asset: "disbursement",
     alt: "A thermal printer routing two invoice lines to the same payment terminal",
   },
-};
+} as const;
 function details(run: DeskRun) {
-  const s = run.state!;
+  const s = run.state;
+  if (!s) return "Checking funding on Stellar…";
   if (s.stage === "returned") return xlm(s.fees.refunded) + " XLM returned";
   if (s.stage === "revoked") return "Authority revoked";
   if (s.stage === "executing") return s.mission ? "Simulated flight underway" : "Processing payments";
@@ -68,6 +70,7 @@ function Story({ kind, run, desk }: { kind: Kind; run?: DeskRun; desk: boolean }
             alt={entry.alt}
           />
         </Link>
+        <ExhibitViewer asset={entry.asset} />
       </motion.div>
       <div className="exhibit-copy">
         <div>
@@ -86,7 +89,7 @@ function Story({ kind, run, desk }: { kind: Kind; run?: DeskRun; desk: boolean }
         </div>
         <div className="exhibit-actions">
           <Link className={"btn " + (flying ? "primary" : "ghost")} href={link}>
-            {s ? (run?.terminal ? "View case" : "Resume") : entry.action}
+            {run ? (run.terminal ? "View case" : "Resume") : entry.action}
             <ArrowRight />
           </Link>
           {run && (
@@ -102,9 +105,9 @@ function Story({ kind, run, desk }: { kind: Kind; run?: DeskRun; desk: boolean }
 export function Exhibits({ desk = false }: { desk?: boolean }) {
   const { network, offline, retry, session } = useWorkspace();
   const data = useList();
-  const runs = desk ? (data.data ?? []).filter((r) => !!r.state) : [];
-  const mission = runs.find((r) => r.state?.mission);
-  const payment = runs.find((r) => r.state?.payment);
+  const runs = desk ? (data.data ?? []).filter((r) => r.state || !r.terminal) : [];
+  const mission = runs.find((r) => r.kind === "mission");
+  const payment = runs.find((r) => r.kind === "payments");
   const receiptIds = runs.flatMap((r) => r.state?.receipts.at(-1)?.publicId ?? []).slice(0, 2);
   const recent = [...runs].filter((r) => r.runId !== mission?.runId && r.runId !== payment?.runId);
   return (
@@ -190,7 +193,7 @@ export function Exhibits({ desk = false }: { desk?: boolean }) {
           <h2>Earlier runs</h2>
           {recent.map((r) => (
             <Link key={r.runId} href={runLink(r)}>
-              <span>{r.state?.reference}</span>
+              <span>{r.state?.reference ?? stories[r.kind].title}</span>
               <span>{details(r)}</span>
               <ArrowUpRight size={19} />
             </Link>

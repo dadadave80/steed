@@ -13,7 +13,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { CopyValue, Details, Drawer, mediumDate, mmss, Spinner, Transaction } from "./parts";
-import { type Actions, type DeskRun, errorMessage, useWorkspace } from "./workspace";
+import { type Actions, type DeskRun, errorMessage, useClaimTiming, useWorkspace } from "./workspace";
 
 export function LoadingCase({ run, error }: { run?: DeskRun; error?: unknown }) {
   const { session, manage } = useWorkspace();
@@ -102,6 +102,8 @@ export function CaseFooter({ state }: { state: DeskState | undefined }) {
 }
 export function CaseRecords({ s }: { s: DeskState }) {
   const a = s.agreement;
+  const timing = useClaimTiming(s);
+  const duration = (ms: number) => (ms >= 1000 ? (ms / 1000).toFixed(2) + " s" : Math.round(ms) + " ms");
   return (
     <>
       <h3>Agreement</h3>
@@ -119,6 +121,28 @@ export function CaseRecords({ s }: { s: DeskState }) {
           ["Returned", xlm(s.fees.refunded) + " XLM"],
         ]}
       />
+      {timing && (
+        <>
+          <h3>Settlement timing</h3>
+          <p className="muted">
+            Measured on this device for this claim. Browser time includes file loading and worker
+            startup.
+          </p>
+          <Details
+            rows={[
+              ["Proof files", duration(timing.loadMs)],
+              ["Witness", duration(timing.witnessMs)],
+              ["Proof generation", duration(timing.proveMs)],
+              ["Local verification", duration(timing.verifyMs)],
+              ["Browser total", duration(timing.totalMs)],
+              [
+                a.network === "testnet" ? "Submit to confirmation" : "Local settlement",
+                duration(timing.confirmationMs),
+              ],
+            ]}
+          />
+        </>
+      )}
       <h3>Contract activity</h3>
       <p className="muted">
         {a.network === "local"
