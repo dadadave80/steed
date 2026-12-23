@@ -83,7 +83,7 @@ export function jobMethods(scope: Scope) {
         };
         await q(sql`UPDATE steed_outbox SET due_at = ${lease.expiresAt}, lease_token = ${lease.token},
           attempts = ${lease.attempt} WHERE epoch = ${epoch} AND operation_id = ${job.id}`);
-        await q(sql`UPDATE steed_operation SET status = 'running', updated_at = ${time}
+        await q(sql`UPDATE steed_operation SET status = 'running', error_code = NULL, updated_at = ${time}
           WHERE epoch = ${epoch} AND id = ${job.id}`);
         const input = vault.open<ExecutionInput["input"]>("input", job.id, job.input_box);
         const context: ExecutionContext<State> = {

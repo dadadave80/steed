@@ -74,7 +74,7 @@ async function main() {
     );
     const stop = new AbortController();
     for (const event of ["SIGINT", "SIGTERM"] as const) process.once(event, () => stop.abort());
-    await health();
+    if (writing) await health();
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port,
@@ -90,10 +90,7 @@ async function main() {
     );
     if (writing)
       await worker.poll(stop.signal, 650, () => console.warn("Checking the durable queue again."));
-    else
-      await new Promise<void>((resolve) =>
-        stop.signal.addEventListener("abort", () => resolve(), { once: true }),
-      );
+    else await worker.maintain(stop.signal, () => console.warn("Retrying private record cleanup"));
     await server.stop();
   } finally {
     await db.close();

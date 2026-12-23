@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { Query } from "./connection.ts";
 import { canonicalInput, digest } from "./private.ts";
+import { visibleRun } from "./retention.ts";
 import type { Scope } from "./scope.ts";
 import {
   type Actor,
@@ -22,6 +23,16 @@ type OperationRow = {
   error_code: ErrorCode | null;
   request_digest: string;
 };
+
+function operationFields(time: number) {
+  return sql`o.id, o.run_id, o.revision, o.error_code, o.request_digest,
+    CASE WHEN o.status = 'running' AND (b.lease_token IS NULL OR b.due_at <= ${time})
+      THEN 'pending' ELSE o.status END AS status`;
+}
+
+const operationSource = sql`steed_operation o
+  JOIN steed_run r ON r.epoch = o.epoch AND r.id = o.run_id AND r.workspace_id = o.workspace_id
+  LEFT JOIN steed_outbox b ON b.epoch = o.epoch AND b.operation_id = o.id`;
 
 function view(row: OperationRow): Operation {
   return {
@@ -121,18 +132,24 @@ export function commandMethods(scope: Scope) {
       );
       return scope.write(async (q, paused) => {
         await scope.authorize(q, actor);
-        const [existing] =
-          await q<OperationRow>(sql`SELECT id, run_id, status, revision, error_code, request_digest
-          FROM steed_operation WHERE epoch = ${epoch} AND workspace_id = ${workspaceId} AND command_key = ${key}`);
+        const time = now();
+        const [existing] = await q<OperationRow & { visible: number }>(sql`
+          SELECT ${operationFields(time)}, CASE WHEN ${visibleRun(actor, time)} THEN 1 ELSE 0 END AS visible
+          FROM ${operationSource}
+          WHERE o.epoch = ${epoch} AND o.workspace_id = ${workspaceId} AND o.command_key = ${key}`);
         if (existing) {
+          // An expired key still prevents a replacement but discloses no private identifiers.
+          if (!existing.visible) throw new ServiceError("NOT_FOUND");
           if (existing.request_digest !== requestDigest) throw new ServiceError("IDEMPOTENCY_CONFLICT");
           return view(existing);
         }
-        const time = now();
+        // Only the scheduler writes a literal system/ key. Client keys are always hashed.
+        // A due finish or refund must not consume its owner's remaining claim allowance.
         const [volume] = await q<{
           total: string | number;
         }>(sql`SELECT COUNT(*) AS total FROM steed_operation
-          WHERE epoch = ${epoch} AND workspace_id = ${workspaceId} AND created_at > ${time - 60}`);
+          WHERE epoch = ${epoch} AND workspace_id = ${workspaceId} AND created_at > ${time - 60}
+            AND command_key NOT LIKE 'system/%'`);
         if (Number(volume?.total) >= limits.commandsPerMinute) throw new ServiceError("LIMIT_EXCEEDED");
         let runId = command.runId;
         let revision = 0;
@@ -159,8 +176,8 @@ export function commandMethods(scope: Scope) {
             throw new ServiceError("NOT_AUTHORIZED");
           }
           const [run] = await q<{ revision: number; terminal: number; kind: RunKind }>(
-            sql`SELECT revision, terminal, kind FROM steed_run
-              WHERE epoch = ${epoch} AND id = ${runId} AND workspace_id = ${workspaceId}`,
+            sql`SELECT revision, terminal, kind FROM steed_run r
+              WHERE epoch = ${epoch} AND id = ${runId} AND ${visibleRun(actor, time)}`,
           );
           if (!run) throw new ServiceError("NOT_FOUND");
           if (run.terminal) throw new ServiceError("ALREADY_APPLIED");
@@ -195,10 +212,10 @@ export function commandMethods(scope: Scope) {
       if (!isRequestKey(requestKey)) throw new ServiceError("BAD_REQUEST");
       return db.read(async (q) => {
         await scope.authorize(q, actor);
-        const [row] =
-          await q<OperationRow>(sql`SELECT o.id, o.run_id, o.status, o.revision, o.error_code, o.request_digest FROM steed_operation o
-       JOIN steed_run r ON o.epoch=r.epoch AND o.run_id=r.id
-       WHERE o.epoch=${epoch} AND o.workspace_id=${actor.workspaceId} AND o.command_key=${digest(requestKey)} AND o.kind='start' AND r.purged_at IS NULL`);
+        const time = now();
+        const [row] = await q<OperationRow>(sql`SELECT ${operationFields(time)} FROM ${operationSource}
+          WHERE o.epoch = ${epoch} AND o.workspace_id = ${actor.workspaceId}
+          AND o.command_key = ${digest(requestKey)} AND o.kind = 'start' AND ${visibleRun(actor, time)}`);
         return row ? view(row) : null;
       });
     },
@@ -208,11 +225,11 @@ export function commandMethods(scope: Scope) {
       if (!runId) throw new ServiceError("NOT_FOUND");
       return scope.write(async (q) => {
         await scope.authorize(q, actor);
+        const time = now();
         const [run] = await q(
-          sql`SELECT id FROM steed_run WHERE epoch=${epoch} AND id=${runId} AND workspace_id=${actor.workspaceId} AND purged_at IS NULL`,
+          sql`SELECT id FROM steed_run r WHERE epoch=${epoch} AND id=${runId} AND ${visibleRun(actor, time)}`,
         );
         if (!run) throw new ServiceError("NOT_FOUND");
-        const time = now();
         await scheduleDue(scope, q, time, runId);
         const [due] = await q<{ id: string }>(sql`SELECT o.id FROM steed_operation o JOIN steed_outbox b
           ON o.epoch=b.epoch AND o.id=b.operation_id
@@ -224,9 +241,10 @@ export function commandMethods(scope: Scope) {
     async getOperation(actor: Actor, id: string): Promise<Operation> {
       return db.read(async (q) => {
         await scope.authorize(q, actor);
+        const time = now();
         const [operation] =
-          await q<OperationRow>(sql`SELECT id, run_id, status, revision, error_code, request_digest
-          FROM steed_operation WHERE epoch = ${epoch} AND workspace_id = ${actor.workspaceId} AND id = ${id}`);
+          await q<OperationRow>(sql`SELECT ${operationFields(time)} FROM ${operationSource}
+          WHERE o.epoch = ${epoch} AND o.id = ${id} AND ${visibleRun(actor, time)}`);
         if (!operation) throw new ServiceError("NOT_FOUND");
         return view(operation);
       });

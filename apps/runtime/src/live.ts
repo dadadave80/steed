@@ -60,14 +60,16 @@ export function testnetRuntime(
         }
       : {}),
   });
-  const sponsor =
+  const submit =
     accountSql && config.writing
-      ? serializedSponsor(
-          store,
-          accounts.passkeyPayer.publicKey(),
-          createTestnetSponsor({ feePayer: accounts.passkeyPayer, maxFeeStroops: 1_000_000 }),
-        )
+      ? createTestnetSponsor({ feePayer: accounts.passkeyPayer, maxFeeStroops: 1_000_000 })
       : undefined;
+  const sponsor = submit
+    ? serializedSponsor(store, accounts.passkeyPayer.publicKey(), async (intent) => {
+        await health();
+        return submit(intent);
+      })
+    : undefined;
   const auth = accountSql
     ? createAuthRouter({ origin: config.origin, db: accountSql, epoch: deployment.epoch, sponsor })
     : undefined;
@@ -89,24 +91,39 @@ export function testnetRuntime(
     },
     paid: paid.router,
   });
+  const server = guardedServer(config, health, reportOrigin === config.origin);
+  if (config.role === "worker")
+    server.route("/", createDeliveryApp({ store, worker, secret: config.deliveryKey }));
+  else server.route("/", app);
+  return { app: server, health, worker, reconcileCharge: paid.reconcileCharge };
+}
+
+export function guardedServer(
+  config: Pick<RuntimeConfig, "role" | "writing">,
+  health: () => Promise<void>,
+  allowsPaid: boolean,
+) {
   const server = new Hono();
   server.onError((_err, c) =>
     c.json({ error: new ServiceError("SERVICE_UNAVAILABLE").asFailure() }, 503),
   );
   server.use("*", async (c, next) => {
+    c.header("Cache-Control", "private, no-store");
     const path = c.req.path;
     const paidRoute = path.startsWith("/api/v1/paid/");
-    const write = c.req.method === "POST" || paidRoute;
-    if (write && !config.writing)
+    const localOnly = path === "/api/v1/guest-sessions/logout" || path === "/api/v1/runs/lookup";
+    if (!config.writing && ((c.req.method === "POST" && !localOnly) || paidRoute))
       return c.json({ error: new ServiceError("SPONSOR_PAUSED").asFailure() }, 503);
-    // Historical receipts remain available if the ledger is unreachable.
-    if (write || path === "/api/v1/health" || path === "/api/v1/network") await health();
-    if (paidRoute && reportOrigin !== config.origin)
+    if (paidRoute && !allowsPaid)
       return c.json({ error: new ServiceError("NOT_FOUND").asFailure() }, 404);
+    // The worker checks deployment after verifying delivery and leasing actual work.
+    // Starting or resuming a session, replaying an intent and logging out are local.
+    if (
+      config.role !== "worker" &&
+      (paidRoute || path === "/api/v1/health" || path === "/api/v1/network")
+    )
+      await health();
     await next();
   });
-  if (config.role === "worker")
-    server.route("/", createDeliveryApp({ store, worker, secret: config.deliveryKey }));
-  else server.route("/", app);
-  return { app: server, health, worker, reconcileCharge: paid.reconcileCharge };
+  return server;
 }

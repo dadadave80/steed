@@ -2,6 +2,7 @@ import { createApi } from "@steed/api";
 import { ServiceError, type Store } from "@steed/db";
 import { createEngine, type Disbursements, type Ledger, type SavedState } from "@steed/engine";
 import type { NetworkStatus } from "@steed/engine/desk";
+import { runAgent } from "@steed/payment-agent";
 import { type Receipt, receipt } from "@steed/schema";
 import { createWorker } from "@steed/worker";
 import type { Env, Hono } from "hono";
@@ -31,10 +32,18 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
   if (store.network !== d.network || store.epoch !== d.epoch)
     throw new Error("Ledger and database must use the same epoch");
   const { execute: run, draft, projectState } = createEngine(ledger, { clock: store.now, payments });
+  // Reclaimed work reuses journaled transfers and any previously committed steps.
+  // Planning a second time would spend another model allowance on the same command.
+  const recover = payments
+    ? createEngine(ledger, {
+        clock: store.now,
+        payments: { ...payments, run: (input) => runAgent(input) },
+      }).execute
+    : run;
   const execute: typeof run = async (context) => {
     if (!enabled) throw new ServiceError("SPONSOR_PAUSED");
     await beforeExecute?.();
-    return run(context);
+    return context.resuming ? recover(context) : run(context);
   };
   const worker = createWorker({ store, execute });
   const app = createApi<SavedState, Receipt, A, P>({

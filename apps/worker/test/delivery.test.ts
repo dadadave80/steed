@@ -91,3 +91,82 @@ test("A domain failure exposes only an allowlisted error code", async () => {
     await store.close();
   }
 });
+
+test("T20 / T21 · failed retention maintenance cannot starve a leased command", async () => {
+  const store = await openStore({ sqlitePath: ":memory:" });
+  const stop = new AbortController();
+  const timeout = setTimeout(() => stop.abort(), 1000);
+  try {
+    const { actor } = await store.createSession();
+    const intent = await store.enqueue(actor, command);
+    let failures = 0;
+    let processed = 0;
+    const worker = createWorker({
+      store: {
+        ...store,
+        purge: async () => {
+          throw new Error("transient database error");
+        },
+      },
+      execute: () => {
+        processed++;
+        stop.abort();
+        return { state: { done: true }, terminal: true };
+      },
+    });
+    await worker.poll(stop.signal, 10, () => failures++);
+    expect(failures).toBe(1);
+    expect(processed).toBe(1);
+    expect((await store.getOperation(actor, intent.operationId)).status).toBe("succeeded");
+  } finally {
+    clearTimeout(timeout);
+    await store.close();
+  }
+});
+
+test("T12 · retention-only mode purges expired state without acquiring a live job", async () => {
+  let now = 1_800_000_000;
+  const store = await openStore({ sqlitePath: ":memory:", clock: () => now });
+  const stop = new AbortController();
+  const timeout = setTimeout(() => stop.abort(), 1000);
+  try {
+    const { actor } = await store.createSession();
+    const done = await store.enqueue(actor, command);
+    const lease = await store.take(done.operationId);
+    if (!lease) throw Error("missing lease");
+    await store.complete(lease.lease, {
+      state: { private: "restricted" },
+      terminal: true,
+      receipt: { publicId: "public-result", bundle: { total: 5 } },
+    });
+    const next = await store.enqueue(actor, { ...command, key: "queued-command" });
+    now += 86_400;
+    let acquired = 0;
+    let removed = 0;
+    const worker = createWorker({
+      store: {
+        ...store,
+        purge: async () => {
+          removed += await store.purge();
+          stop.abort();
+          return removed;
+        },
+        take: async () => {
+          acquired++;
+          return null;
+        },
+      },
+      execute: () => {
+        throw Error("unexpected live work");
+      },
+    });
+    await worker.maintain(stop.signal);
+    expect(acquired).toBe(0);
+    expect(removed).toBe(1);
+    expect(await store.getReceipt("public-result")).toEqual({ total: 5 });
+    expect((await store.take(next.operationId))?.context.resuming).toBeFalse();
+  } finally {
+    clearTimeout(timeout);
+    await store.close();
+  }
+});
