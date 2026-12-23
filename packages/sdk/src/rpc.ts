@@ -15,7 +15,11 @@ import { LedgerError, requireMatch, testnetPin } from "./pins";
 import { checkedSnapshot, dataKey, decode, jobKey, planFor, releaseKeys, rowKey } from "./storage";
 
 export {
+  assertGatewayFunding,
   confirmedInvocation,
+  type FundingGateway,
+  gatewayFundingEffects,
+  gatewayFundingKeys,
   type InvocationEffects,
   invocationEffects,
   ledgerTimestamp,

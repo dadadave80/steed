@@ -2,9 +2,18 @@ import { type ChainJob, type ChainRow, toInvocation } from "@steed/chain";
 import { ServiceError } from "@steed/db";
 import type { Call, Ledger, LedgerResult, Request } from "@steed/engine";
 import { createTestnetRelay, type RelayRpc } from "@steed/relay";
-import { LedgerError, type LedgerReader, ledgerTimestamp, testnetPin, testnetRpc } from "@steed/sdk/rpc";
+import {
+  type FundingGateway,
+  gatewayFundingKeys,
+  LedgerError,
+  type LedgerReader,
+  ledgerTimestamp,
+  testnetPin,
+  testnetRpc,
+} from "@steed/sdk/rpc";
 import { BASE_FEE, rpc } from "@stellar/stellar-sdk";
 import { checkpoint, verifyOperation } from "./confirmation.ts";
+import { checkGateway, gatewayFunding } from "./gateway.ts";
 import {
   authorizeFresh,
   checkBatch,
@@ -16,11 +25,14 @@ import {
 } from "./policy.ts";
 import { simulateRepeat as simulatePaymentRepeat } from "./replay.ts";
 
+export type { FundingGateway } from "@steed/sdk/rpc";
 export type TestnetServer = LedgerReader &
   Pick<rpc.Server, "getLatestLedger" | "getAccount" | "simulateTransaction" | "sendTransaction"> &
   Partial<Pick<rpc.Server, "pollTransaction">>;
 export type TestnetOptions = Release &
   Signers & {
+    /** Optional admission policy only for new funding. Existing jobs remain on the core. */
+    gateway?: FundingGateway;
     maxFeeStroops?: bigint;
     clock?: () => number;
     onSimulation?: (method: string, resourceFee: bigint | null) => void;
@@ -57,6 +69,7 @@ function failure(error: unknown) {
 /** Testnet only. The application supplies private identities and a leased job's encrypted journal. */
 export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
   const { sponsor, worker, relayer, keys } = options;
+  const gateway = options.gateway === undefined ? undefined : Object.freeze({ ...options.gateway });
   const maxFeeStroops = options.maxFeeStroops ?? 1_000_000n;
   const clock = options.clock ?? (() => Math.floor(Date.now() / 1000));
   const signers: Signers = { sponsor, worker, relayer };
@@ -92,21 +105,27 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
     const { action } = call;
     const job =
       action.method === "approve" || action.method === "fund" ? undefined : await client.readJob(id);
-    const { request, signer, ownerCheck, entries } = requestFor(
-      release,
-      signers,
-      id,
-      call,
-      job,
-      approvedUntil,
-    );
-    const state = checkpoint(context.effects, action);
+    const {
+      request: direct,
+      signer,
+      ownerCheck,
+    } = requestFor(release, signers, id, call, job, approvedUntil);
+    const wrapped =
+      gateway && action.method === "fund"
+        ? gatewayFunding(context.effects, direct, pin, action, gateway)
+        : undefined;
+    const request = wrapped?.request ?? direct;
+    const entries = request.auth ?? [];
+    const state = checkpoint(wrapped?.journal ?? context.effects, action);
     let checked = false;
     const guard = async () => {
       // Only signed owner calls need a ledger-limited Soroban authorization entry.
       if (call.auth) ownerCheck((await server.getLatestLedger()).sequence);
       if (!checked) {
         await authorizeFresh(release, action, job, clock());
+        if (gateway && (action.method === "approve" || action.method === "fund")) {
+          await checkGateway(server, pin, gateway);
+        }
         // Simulations use the latest closed ledger, which can lag the worker clock.
         const minimum =
           action.method === "close"
@@ -142,7 +161,9 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
             (recorded.length === entries.length &&
               recorded.every((entry, index) => entry.equals(entries[index]!))),
         );
-        return rpc.assembleTransaction(tx, result).build();
+        const prepared = rpc.assembleTransaction(tx, result).build();
+        wrapped?.validate(prepared);
+        return prepared;
       },
       sendTransaction: (tx) => server.sendTransaction(tx),
       getTransaction: (hash) =>
@@ -153,7 +174,7 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
     const relay = createTestnetRelay({
       payer: signer,
       server: transport,
-      allowed: { [pin.core]: [action.method] },
+      allowed: { [gateway && action.method === "fund" ? gateway.address : pin.core]: [action.method] },
       maxFeeStroops,
       now: clock,
       async authorize(_request, prepared) {
@@ -165,7 +186,7 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
       },
       async verify(_request, tx) {
         try {
-          state.record(await verifyOperation(tx, pin, id, action, client));
+          state.record(await verifyOperation(tx, pin, id, action, client, wrapped?.confirmedGateway()));
           return true;
         } catch {
           // A transaction may already have spent the principal. Preserve the same hash for recovery.
@@ -196,7 +217,14 @@ export function createTestnetLedger(options: TestnetOptions): TestnetLedger {
           first?.method === "receipt" ? await client.readReceipt(id, first.revision) : undefined;
         return { job, row, history, effects };
       }
-      if (first.method === "fund" || first.method === "approve") await verifyDeployment();
+      if (first.method === "fund" || first.method === "approve") {
+        if (gateway) {
+          gatewayFundingKeys(pin, gateway);
+          const funding = calls.at(-1)?.action;
+          requireScope(funding?.method === "fund" && funding.plan.owner !== gateway.address);
+        }
+        await verifyDeployment();
+      }
       const approvedUntil = first.method === "approve" ? first.expires - 1 : undefined;
       let job: ChainJob | undefined;
       let row: ChainRow | undefined;

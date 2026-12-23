@@ -14,6 +14,8 @@ import type { ChainEffect } from "@steed/engine";
 import { paymentEvidenceRoot } from "@steed/prover";
 import { confirmation, type Deployment, rawDigest, statement, TERMS } from "@steed/schema";
 import {
+  type FundingGateway,
+  gatewayFundingEffects,
   type InvocationEffects,
   invocationEffects,
   settlementEvent,
@@ -257,8 +259,12 @@ export async function verifyOperation(
   id: string,
   action: Action,
   client: Client,
+  gateway?: FundingGateway,
 ): Promise<Snapshot> {
-  const record = invocationEffects(tx, pin, action);
+  const record =
+    action.method === "fund" && gateway
+      ? gatewayFundingEffects(tx, pin, action, gateway)
+      : invocationEffects(tx, pin, action);
   const { hash, ledger, closedAt } = record;
   const { method } = action;
   if (method === "approve") return approved(record, pin, action);

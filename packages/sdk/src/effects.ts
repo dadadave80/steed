@@ -5,23 +5,31 @@ import {
   type ChainJob,
   type ChainRow,
   coreABI,
+  jobId,
+  termsHash,
   toInvocation,
 } from "@steed/chain";
 import {
   type Confirmation,
   claimContext,
   type Deployment,
+  digest,
   entitlement,
   feeCap,
+  rawDigest,
   TERMS,
   TESTNET,
 } from "@steed/schema";
 import {
   Address,
+  Contract,
   FeeBumpTransaction,
+  Keypair,
   nativeToScVal,
   rpc,
+  StrKey,
   scValToNative,
+  type Transaction,
   TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
@@ -29,6 +37,7 @@ import { requireMatch, testnetPin } from "./pins";
 import {
   address,
   bytes,
+  dataKey,
   decode,
   jobKey,
   persistent,
@@ -105,6 +114,13 @@ export function invocationEffects(
   action: Action,
 ): InvocationEffects {
   const release = testnetPin(pin);
+  successful(tx);
+  return committedEffects(tx, successfulResult(tx, action, release.core));
+}
+
+function successful(
+  tx: rpc.Api.GetTransactionResponse,
+): asserts tx is rpc.Api.GetSuccessfulTransactionResponse {
   requireMatch(tx.status !== rpc.Api.GetTransactionStatus.NOT_FOUND, "HISTORY_UNAVAILABLE");
   requireMatch(
     tx.status === rpc.Api.GetTransactionStatus.SUCCESS &&
@@ -112,7 +128,12 @@ export function invocationEffects(
       tx.ledger > 0 &&
       tx.ledger <= tx.latestLedger,
   );
-  const success = successfulResult(tx, action, release.core);
+}
+
+function committedEffects(
+  tx: rpc.Api.GetSuccessfulTransactionResponse,
+  success: ReturnType<typeof confirmedInvocation>["success"],
+): InvocationEffects {
   const meta = tx.resultMetaXdr;
   requireMatch((meta.type === "v4" || meta.type === "v3") && meta.value.operations.length === 1);
   requireMatch(meta.value.sorobanMeta !== null);
@@ -137,6 +158,167 @@ export function invocationEffects(
     returnValue,
     changes: meta.value.operations[0]!.changes,
   };
+}
+
+/** A separate server-side pin, never part of a receipt or a settlement deployment. */
+export type FundingGateway = { address: string; wasmHash: string; policyHash: string };
+type Fund = Extract<Action, { method: "fund" }>;
+
+export function gatewayFundingKeys(pin: Deployment, gateway: FundingGateway) {
+  const { core, asset, mission, payments, sponsor, payee, worker } = testnetPin(pin);
+  const distinct = [core, asset, mission.verifier, payments.verifier, sponsor, payee, worker];
+  requireMatch(
+    gateway &&
+      typeof gateway.address === "string" &&
+      StrKey.isValidContract(gateway.address) &&
+      !distinct.includes(gateway.address) &&
+      [gateway.wasmHash, gateway.policyHash].every(
+        (v) => digest.safeParse(v).success && v !== "0".repeat(64),
+      ) &&
+      new Set([pin.coreHash, pin.verifierHash, gateway.wasmHash, gateway.policyHash]).size === 4,
+    "ARTIFACT_MISMATCH",
+  );
+  return [
+    new Contract(gateway.address).getFootprint(),
+    xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: rawDigest(gateway.wasmHash) })),
+    dataKey(gateway.address, xdr.ScVal.scvExecutableTag("admission")),
+    xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: rawDigest(gateway.policyHash) })),
+  ] as const;
+}
+
+/** Validate the single sponsored operation and every approved descendant before signing. */
+export function assertGatewayFunding(
+  tx: Transaction,
+  pin: Deployment,
+  action: Fund,
+  gateway: FundingGateway,
+) {
+  const keys = gatewayFundingKeys(pin, gateway);
+  requireMatch(
+    action.method === "fund" &&
+      action.plan.sponsor === pin.sponsor &&
+      action.plan.owner !== gateway.address &&
+      action.plan.worker === pin.worker &&
+      action.plan.operator === pin.payee &&
+      tx.networkPassphrase === TESTNET &&
+      tx.source === pin.sponsor,
+  );
+  const envelope = tx.toEnvelope();
+  requireMatch(envelope.type === "envelopeTypeTx" && envelope.value.tx.ext.type === "sorobanData");
+  const { readOnly, readWrite } = envelope.value.tx.ext.sorobanData.resources.footprint;
+  const footprint = [...readOnly, ...readWrite];
+  requireMatch(
+    keys.every((key) => footprint.filter((k) => k.equals(key)).length === 1),
+    "ARTIFACT_MISMATCH",
+  );
+  const op = tx.operations[0];
+  requireMatch(
+    tx.operations.length === 1 &&
+      op?.type === "invokeHostFunction" &&
+      !op.source &&
+      op.func.type === "hostFunctionTypeInvokeContract" &&
+      op.auth?.length === 1,
+  );
+  const call = op.func.invokeContract;
+  const auth = op.auth[0]!;
+  const root = auth.rootInvocation;
+  requireMatch(
+    call.contractAddress.equals(address(gateway.address)) &&
+      call.functionName.equals(symbol("fund").sym) &&
+      call.args.length === 2 &&
+      call.args[0]?.toXdr("hex") === toInvocation(action).args[0] &&
+      call.args[1]?.equals(bytes(gateway.policyHash)) &&
+      auth.credentials.type === "sorobanCredentialsSourceAccount" &&
+      root.function.type === "sorobanAuthorizedFunctionTypeContractFn" &&
+      root.function.contractFn.equals(call) &&
+      root.subInvocations.length === 1,
+  );
+  const nested = root.subInvocations[0]!;
+  requireMatch(nested.function.type === "sorobanAuthorizedFunctionTypeContractFn");
+  const core = nested.function.contractFn;
+  requireMatch(
+    core.contractAddress.equals(address(pin.core)) &&
+      core.functionName.equals(call.functionName) &&
+      core.args.length === 1 &&
+      core.args[0]?.equals(call.args[0]!) &&
+      nested.subInvocations.length === 1,
+  );
+  const leaf = nested.subInvocations[0]!;
+  requireMatch(
+    leaf.function.type === "sorobanAuthorizedFunctionTypeContractFn" && !leaf.subInvocations.length,
+  );
+  const transfer = leaf.function.contractFn;
+  const { source } = action.plan;
+  const total =
+    feeCap(source === "simulator" ? "mission" : "payments") +
+    (source === "contract" ? BigInt(TERMS.count) * TERMS.beneficiary : 0n);
+  requireMatch(
+    transfer.contractAddress.equals(address(pin.asset)) &&
+      transfer.functionName.equals(symbol("transfer").sym) &&
+      transfer.args.length === 3 &&
+      transfer.args[0]?.equals(new Address(pin.sponsor).toScVal()) &&
+      transfer.args[1]?.equals(new Address(pin.core).toScVal()) &&
+      transfer.args[2]?.equals(nativeToScVal(total, { type: "i128" })),
+  );
+  return total;
+}
+
+/** Only funding may have this wrapper. Direct invocation and settlement checks never unwrap. */
+export function gatewayFundingEffects(
+  tx: rpc.Api.GetTransactionResponse,
+  pin: Deployment,
+  action: Fund,
+  gateway: FundingGateway,
+): InvocationEffects {
+  successful(tx);
+  const { inner, success } = confirmedInvocation(tx);
+  const total = assertGatewayFunding(inner, pin, action, gateway);
+  const signature = inner.signatures[0];
+  requireMatch(
+    !tx.feeBump &&
+      inner.signatures.length === 1 &&
+      signature &&
+      Keypair.fromPublicKey(pin.sponsor).verify(inner.hash(), signature.signature),
+  );
+  const record = committedEffects(tx, success);
+  const id = jobId(pin.core, pin.sponsor, action.plan.nonce);
+  requireMatch(record.returnValue.equals(bytes(id)));
+  const index = transferEffect(record, pin, pin.sponsor, pin.core, total);
+  const event = (contract: string, topic: "funded" | "admitted", after: number) => {
+    const matches = record.events.filter((e) => fromContract(e, contract));
+    const entry = matches[0];
+    requireMatch(matches.length === 1 && entry && record.events.indexOf(entry) > after);
+    const { topics, data } = entry.body.value;
+    requireMatch(
+      topics.length === 2 && topics[0]?.equals(symbol(topic)) && topics[1]?.equals(bytes(id)),
+    );
+    return { index: record.events.indexOf(entry), data };
+  };
+  const funded = event(pin.core, "funded", index);
+  const fees = feeCap(action.plan.source === "simulator" ? "mission" : "payments");
+  requireMatch(
+    funded.data.equals(
+      xdr.ScVal.scvMap([
+        new xdr.ScMapEntry({ key: symbol("fees"), val: nativeToScVal(fees, { type: "i128" }) }),
+        new xdr.ScMapEntry({
+          key: symbol("principal"),
+          val: nativeToScVal(total - fees, { type: "i128" }),
+        }),
+        new xdr.ScMapEntry({ key: symbol("terms"), val: bytes(termsHash(id, action.plan)) }),
+      ]),
+    ),
+  );
+  const admitted = event(gateway.address, "admitted", funded.index).data;
+  requireMatch(admitted.type === "scvMap" && admitted.map?.length === 2);
+  const [expected, version] = admitted.map;
+  requireMatch(
+    expected?.key.equals(symbol("expected")) &&
+      expected.val.equals(bytes(gateway.policyHash)) &&
+      version?.key.equals(symbol("version")) &&
+      version.val.type === "scvU32" &&
+      version.val.u32 > 0,
+  );
+  return record;
 }
 
 function fromContract(event: xdr.ContractEvent, id: string) {
