@@ -1,5 +1,6 @@
 "use client";
-import type { SteedAccounts } from "@steed/accounts";
+import type { Account, SteedAccounts } from "@steed/accounts";
+import type { NetworkStatus } from "@steed/engine/desk";
 import { shorten } from "@steed/schema";
 import {
   ArrowRight,
@@ -14,7 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { archiveOnly } from "../lib/mode";
 import { CopyValue, Drawer, Mark, Spinner } from "./parts";
 import { errorMessage, useWorkspace } from "./workspace";
@@ -33,6 +34,16 @@ export function Navigation() {
   const sample = archiveOnly || example;
   const w = useWorkspace();
   const who = w.account?.address ?? w.session?.principalId;
+  const identity = w.accessNotice
+    ? "Review"
+    : w.walletIssue
+      ? "Check"
+      : who
+        ? shorten(who, 4)
+        : w.savedSession === undefined
+          ? "Account"
+          : "Guest";
+  const accessLabel = w.accessNotice ? "Review access" : w.walletIssue ? "Check wallet" : identity;
   const links = destinations.map(([to, label]) => {
     const current =
       path === to ||
@@ -88,12 +99,12 @@ export function Navigation() {
             <button
               className="account-toggle"
               type="button"
-              aria-label="Account and access"
+              aria-label={`Account and access, ${accessLabel}`}
               aria-haspopup="dialog"
               aria-expanded={w.accessOpen}
               onClick={w.manage}
             >
-              {who ? shorten(who, 4) : "Guest"}
+              {identity}
               <ChevronDown size={16} />
             </button>
           )}
@@ -122,9 +133,112 @@ export function Navigation() {
   );
 }
 type Task = { type: "add" | "revoke" | "replace"; id: number };
+export function accessOptions(principal?: string | null) {
+  const external = principal?.startsWith("G");
+  return {
+    title: external ? "Wallet session" : "Smart account",
+    passkey: !external,
+    wallet: !principal || !!external,
+  };
+}
+
+export function accessDescription(
+  network: Pick<NetworkStatus, "network" | "wallet" | "passkeys"> | undefined,
+  offline: boolean,
+  supported: boolean | null,
+  principal?: string | null,
+) {
+  if (offline) return "Account services are offline. Check your connection and try again.";
+  if (!network) return "Checking account availability…";
+  if (network.network === "local")
+    return "You’re using the local rehearsal. Passkeys and wallet signing require a Testnet deployment.";
+  if (!network.passkeys && !network.wallet)
+    return "Account access is unavailable on this Testnet deployment.";
+  if (!accessOptions(principal).passkey)
+    return network.wallet
+      ? "Reconnect the same wallet on Stellar Testnet. To use a different account, disconnect first."
+      : "Wallet signing is unavailable on this deployment. Disconnect to change accounts.";
+  if (!network.passkeys) return "Passkeys are unavailable on this deployment.";
+  if (supported === false)
+    return "Passkeys are unavailable in this browser. Use a supported browser on the original Steed address.";
+  return principal
+    ? "Sign in again with a verified owner passkey to authorize a new action."
+    : "Use a passkey to return to your sponsored Testnet work.";
+}
+
+export function changeNotice(
+  change: SteedAccounts["confirmedChange"],
+  replacement = false,
+  pending = false,
+) {
+  if (!change) return;
+  if (change.type === "create")
+    return "Your account was created. Sign in with the new passkey to finish setup.";
+  if (change.type === "remove")
+    return `Owner ${change.ruleId} was removed. Sign in with a remaining passkey to continue.`;
+  if (replacement)
+    return pending
+      ? "The replacement was added. Check the pending removal before making another change."
+      : "The replacement was added. Sign in again and check the owner list before removing the old passkey.";
+  return "The backup was added. Sign in with that passkey to verify it before relying on it.";
+}
+
+export function OwnerList({
+  account,
+  disabled,
+  choose,
+}: {
+  account: Account;
+  disabled: boolean;
+  choose: (task: Task) => void;
+}) {
+  return (
+    <>
+      {account.owners.map((o) => (
+        <div className="owner-row" key={o.ruleId}>
+          <strong>
+            {o.role} · {o.ruleId}
+          </strong>
+          <span>{o.ruleId === account.ruleId ? "In use" : o.verified ? "Verified" : "Unverified"}</span>
+          {o.ruleId !== account.ruleId && (
+            <div className="row">
+              {(["replace", "revoke"] as const).map((type) => {
+                const action = type === "replace" ? "Replace" : "Revoke";
+                return (
+                  <button
+                    key={type}
+                    id={`owner-${type}-${o.ruleId}`}
+                    className="text-btn min-h-11"
+                    type="button"
+                    disabled={disabled}
+                    aria-label={`${action} ${o.role} passkey ${o.ruleId}`}
+                    onClick={() => choose({ type, id: o.ruleId })}
+                  >
+                    {action}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ))}
+      <button
+        type="button"
+        id="owner-add-0"
+        className="btn primary"
+        disabled={disabled}
+        onClick={() => choose({ type: "add", id: 0 })}
+      >
+        <KeyRound />
+        Add backup passkey
+      </button>
+    </>
+  );
+}
 function Access() {
   const w = useWorkspace();
   const router = useRouter();
+  const path = usePathname();
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [request, setRequest] = useState<Task | null>(null);
@@ -133,11 +247,42 @@ function Access() {
   const [consent, setConsent] = useState(false);
   const [address, setAddress] = useState("");
   const a = w.account;
-  const enabled = !!(w.network?.passkeys && !w.offline && !w.network.paused);
+  const name = a?.address ?? w.savedSession?.principalId;
+  const options = accessOptions(name);
+  const [supported, setSupported] = useState<boolean | null>(null);
+  const checkbox = useRef<HTMLInputElement>(null);
+  const trigger = useRef<string | null>(null);
+  useEffect(() => {
+    if (w.accessOpen)
+      setSupported(window.isSecureContext && typeof window.PublicKeyCredential !== "undefined");
+  }, [w.accessOpen]);
+  useEffect(() => {
+    if (request) {
+      trigger.current = `owner-${request.type}-${request.id}`;
+      checkbox.current?.focus();
+    } else if (trigger.current) {
+      document.getElementById(trigger.current)?.focus();
+      trigger.current = null;
+    }
+  }, [request]);
+  useEffect(() => {
+    if (!a) {
+      setRequest(null);
+      setConsent(false);
+    }
+  }, [a]);
+  const testnet = w.network?.network === "testnet";
+  const available = testnet && !w.offline && w.savedSession !== undefined;
+  const enabled = available && supported && w.network?.passkeys;
+  const enroll = enabled && !w.network?.paused;
+  const wallet = available && w.network?.wallet;
+  const disabled = running || pending;
+  const context = accessDescription(w.network, w.offline, supported, name);
   const reset = () => {
     setRequest(null);
     setError("");
     setConsent(false);
+    setAddress("");
     setNote("");
   };
   const close = () => {
@@ -153,14 +298,39 @@ function Access() {
     try {
       owner = await w.owner();
       await fn(owner);
-      await w.syncAccount();
+      await w.syncAccount(owner);
       reset();
       setNote(success);
+    } catch (e) {
+      const committed = changeNotice(
+        owner?.confirmedChange,
+        request?.type === "replace",
+        !!owner?.pendingOperationId,
+      );
+      if (committed) {
+        reset();
+        w.lostAccess(committed);
+      } else {
+        setError(errorMessage(e));
+      }
+      await w.syncAccount(undefined, committed).catch(() => {});
+    } finally {
+      setRunning(false);
+      setPending(!!owner?.pendingOperationId);
+    }
+  }
+  async function chooseGuest() {
+    if (running) return;
+    setRunning(true);
+    setError("");
+    try {
+      await w.guest(true);
+      close();
+      if (path !== "/missions" && path !== "/payments" && path !== "/app") router.push("/app");
     } catch (e) {
       setError(errorMessage(e));
     } finally {
       setRunning(false);
-      setPending(!!owner?.pendingOperationId);
     }
   }
   async function logout() {
@@ -168,6 +338,7 @@ function Access() {
     try {
       await w.signOut();
       reset();
+      setPending(false);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -189,7 +360,6 @@ function Access() {
       );
     return act((c) => c.revokePasskey(id), "Passkey revoked. Your other verified owners remain active.");
   }
-  const name = a?.address ?? w.session?.principalId;
   return (
     <Drawer
       title={
@@ -205,7 +375,27 @@ function Access() {
       onClose={close}
       lock={running}
     >
-      {request ? (
+      {w.accessNotice && !running && (
+        <p className="feedback warn mb-5" role="status">
+          {w.accessNotice}
+        </p>
+      )}
+      {w.walletIssue && (
+        <div className="stack mb-5">
+          <p role="alert">
+            Steed couldn’t check your wallet. Unlock the extension and check again before signing.
+          </p>
+          <button
+            type="button"
+            className="btn ghost"
+            disabled={running}
+            onClick={() => void w.checkWallet()}
+          >
+            Check wallet
+          </button>
+        </div>
+      )}
+      {request && a?.mode === "passkey" ? (
         <section className="stack">
           <p>
             {request.type === "revoke"
@@ -218,12 +408,23 @@ function Access() {
             </p>
           )}
           <label className="choice">
-            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+            <input
+              ref={checkbox}
+              type="checkbox"
+              disabled={disabled}
+              checked={consent}
+              onChange={(e) => setConsent(e.target.checked)}
+            />
             {request.type === "revoke"
               ? "I have another verified passkey for this account."
               : "I understand the new key has full owner access."}
           </label>
-          <button type="button" className="btn primary" disabled={running || !consent} onClick={confirm}>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={!enroll || disabled || !consent}
+            onClick={confirm}
+          >
             {request.type === "revoke" ? "Revoke this passkey" : "Enroll and test passkey"}
           </button>
           <button type="button" className="btn ghost" disabled={running} onClick={reset}>
@@ -234,50 +435,17 @@ function Access() {
         <>
           {name && (
             <div className="account-details">
-              <h3>{a?.mode === "external" ? "Connected wallet" : "Smart account"}</h3>
+              <h3>{a?.mode === "external" ? "Connected wallet" : options.title}</h3>
               <CopyValue value={name} label="Stellar address" full />
             </div>
           )}
           {a?.mode === "passkey" ? (
             <section className="stack">
               <h3>Owner passkeys</h3>
-              {a.owners.map((o) => (
-                <div className="owner-row" key={o.ruleId}>
-                  <strong>
-                    {o.role} · {o.ruleId}
-                  </strong>
-                  <span>
-                    {o.ruleId === a.ruleId ? "In use" : o.verified ? "Verified" : "Unverified"}
-                  </span>
-                  {o.ruleId !== a.ruleId && (
-                    <div className="row">
-                      <button
-                        className="text-btn"
-                        type="button"
-                        onClick={() => setRequest({ type: "replace", id: o.ruleId })}
-                      >
-                        Replace
-                      </button>
-                      <button
-                        className="text-btn"
-                        type="button"
-                        onClick={() => setRequest({ type: "revoke", id: o.ruleId })}
-                      >
-                        Revoke
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-              <button
-                type="button"
-                className="btn primary"
-                disabled={running}
-                onClick={() => setRequest({ type: "add", id: 0 })}
-              >
-                <KeyRound />
-                Add backup passkey
-              </button>
+              <OwnerList account={a} disabled={!enroll || disabled} choose={setRequest} />
+              {!enroll && supported !== null && (
+                <p className="muted">{w.network?.paused ? "Owner changes are paused." : context}</p>
+              )}
               <p className="muted">
                 If your first key is lost, sign in with the backup and replace the lost owner above.
               </p>
@@ -285,17 +453,21 @@ function Access() {
           ) : (
             !a && (
               <section className="stack">
-                <p>
-                  {enabled
-                    ? "Use a passkey to return to your sponsored Testnet work on this device."
-                    : "You’re using the local rehearsal. Passkey accounts and wallet signing require a connected Testnet deployment."}
-                </p>
-                {name && <p>Sign in again to authorize a new action.</p>}
+                <p>{context}</p>
+                {testnet && w.savedSession && !name && (
+                  <p className="muted">
+                    Signing in to an existing account opens that workspace. Save any guest receipt links
+                    before switching.
+                  </p>
+                )}
+                {testnet && w.network?.paused && (
+                  <p className="muted">New sponsorship and owner changes are paused.</p>
+                )}
                 {!name && (
                   <button
                     className="btn primary"
                     type="button"
-                    disabled={!enabled || running}
+                    disabled={!enroll || disabled}
                     onClick={() =>
                       act(
                         (c) => c.createPasskey(),
@@ -307,48 +479,66 @@ function Access() {
                     Create a passkey
                   </button>
                 )}
-                <button
-                  className="btn secondary"
-                  type="button"
-                  disabled={!enabled || running}
-                  onClick={() =>
-                    act(
-                      (c) => c.signIn(name || address ? { address: name || address.trim() } : {}),
-                      "Signed in to the same account.",
-                    )
-                  }
-                >
-                  <KeyRound />
-                  Sign in with a passkey
-                </button>
-                {enabled && !name && (
-                  <details>
-                    <summary>Recover on another device</summary>
-                    <p className="muted">
-                      Use your independently enrolled backup. You can supply the account address if
-                      discovery needs help.
-                    </p>
-                    <label className="form-label">
-                      Account address
-                      <input
-                        autoCapitalize="off"
-                        autoComplete="off"
-                        value={address}
-                        onChange={(e) => setAddress(e.target.value)}
-                        placeholder="C…"
-                      />
-                    </label>
-                  </details>
+                {options.passkey && (
+                  <form
+                    className="stack"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (!enabled || disabled) return;
+                      const expected = name || address.trim();
+                      void act(
+                        (c) => c.signIn(expected ? { address: expected } : {}),
+                        "Signed in to the same account.",
+                      );
+                    }}
+                  >
+                    <button className="btn secondary" type="submit" disabled={!enabled || disabled}>
+                      <KeyRound />
+                      Sign in with a passkey
+                    </button>
+                    {enabled && !name && (
+                      <details
+                        onToggle={(event) => {
+                          if (!event.currentTarget.open) setAddress("");
+                        }}
+                      >
+                        <summary>Recover on another device</summary>
+                        <p className="muted">
+                          Choose your independently enrolled backup when signing in. Enter the account
+                          address below to check that the selected passkey belongs to it.
+                        </p>
+                        <label className="form-label">
+                          Account address (optional)
+                          <input
+                            autoCapitalize="off"
+                            autoComplete="off"
+                            spellCheck={false}
+                            value={address}
+                            disabled={disabled}
+                            onChange={(e) => setAddress(e.target.value)}
+                            placeholder="C…"
+                          />
+                        </label>
+                      </details>
+                    )}
+                  </form>
                 )}
-                <button
-                  className="btn ghost"
-                  type="button"
-                  disabled={!w.network?.wallet || running}
-                  onClick={() => act((c) => c.connectVarial(), "Wallet connected on Stellar Testnet.")}
-                >
-                  <Wallet />
-                  Connect Varial wallet
-                </button>
+                {options.wallet && (
+                  <button
+                    className="btn ghost"
+                    type="button"
+                    disabled={!wallet || disabled}
+                    onClick={() =>
+                      act(
+                        (c) => c.connectVarial(name || undefined),
+                        "Wallet connected on Stellar Testnet.",
+                      )
+                    }
+                  >
+                    <Wallet />
+                    {name ? "Reconnect Varial wallet" : "Connect Varial wallet"}
+                  </button>
+                )}
                 {!name && (
                   <>
                     <div className="hairline" />
@@ -359,11 +549,9 @@ function Access() {
                     </p>
                     <button
                       type="button"
-                      className={"btn " + (enabled ? "secondary" : "primary")}
-                      onClick={() => {
-                        close();
-                        router.push("/app");
-                      }}
+                      className={`btn ${enabled ? "secondary" : "primary"}`}
+                      disabled={disabled || w.savedSession === undefined || w.offline}
+                      onClick={chooseGuest}
                     >
                       <UserRound />
                       Continue as guest
@@ -374,7 +562,7 @@ function Access() {
               </section>
             )
           )}
-          {w.session && (
+          {w.savedSession && (
             <button type="button" disabled={running} className="btn ghost w-full mt-5" onClick={logout}>
               <LogOut />
               {name ? "Disconnect" : "End guest session"}
@@ -388,7 +576,7 @@ function Access() {
           {w.step === "confirm" ? "Waiting for Testnet confirmation…" : "Waiting for authorization…"}
         </p>
       )}
-      {error && (
+      {error && error !== w.accessNotice && (
         <p className="feedback alert" role="alert">
           {error}
         </p>
