@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { localDiagnostics } from "../apps/web/lib/diagnostics";
 
 const base = resolve(import.meta.dir, "..");
 const required = readFileSync(resolve(base, ".bun-version"), "utf8").trim();
@@ -80,6 +81,9 @@ for (const name of [
   "BUN_INSTALL_CACHE_DIR",
 ])
   if (env[name]) webEnv[name] = env[name];
+// Only this local launcher can opt the build into browser measurements.
+if (localDiagnostics(env)) webEnv.STEED_LOCAL_DIAGNOSTICS = "1";
+webEnv.NEXT_PUBLIC_STEED_LOCAL_DIAGNOSTICS = webEnv.STEED_LOCAL_DIAGNOSTICS ?? "0";
 const next = (...args: string[]) =>
   launch([bun, "--no-env-file", "--bun", "next", ...args], web, webEnv);
 try {
