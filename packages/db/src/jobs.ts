@@ -275,7 +275,7 @@ export function jobMethods(scope: Scope) {
         }
         await q(sql`DELETE FROM steed_effect WHERE epoch = ${epoch} AND operation_id = ${operationId}
           AND phase IN ('reserved','prepared')`);
-        // Failed starts own no budget. Do not occupy an active-run slot indefinitely.
+        // Release the gross reserve and active slot. The start still counts toward the fee allowance.
         if (revision === 0) {
           await q(
             sql`UPDATE steed_run SET terminal = 1, updated_at = ${time} WHERE epoch = ${epoch} AND id = ${runId}`,

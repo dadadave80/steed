@@ -201,6 +201,10 @@ const migrations = [
       )`,
     ],
   },
+  {
+    version: 7,
+    statements: ["ALTER TABLE steed_epoch ADD COLUMN sponsorship TEXT"],
+  },
 ];
 
 export async function migrate(connection: Connection) {

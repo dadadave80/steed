@@ -110,10 +110,10 @@ export function sqliteConnection(path: string): Connection {
 }
 
 /** Lock just one deployment while reserving or committing. External work stays outside the transaction. */
-export async function lockEpoch(q: Query, epoch: string): Promise<boolean> {
-  const rows = await q<{ paused: number }>(
-    sql`UPDATE steed_epoch SET paused = paused WHERE epoch = ${epoch} RETURNING paused`,
+export async function lockEpoch(q: Query, epoch: string) {
+  const rows = await q<{ paused: number; sponsorship: string | null }>(
+    sql`UPDATE steed_epoch SET paused = paused WHERE epoch = ${epoch} RETURNING paused, sponsorship`,
   );
   if (!rows[0]) throw new Error("Unknown deployment epoch");
-  return rows[0].paused === 1;
+  return { paused: rows[0].paused === 1, sponsorship: rows[0].sponsorship };
 }

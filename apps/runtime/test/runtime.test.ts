@@ -6,9 +6,10 @@ import { openStore, ServiceError } from "@steed/db";
 import { type Ledger, releaseDir, type SavedState } from "@steed/engine";
 import { createGatewayPlanner, type PlannerView } from "@steed/payment-agent";
 import { prove } from "@steed/prover/engine";
-import { proofBundle } from "@steed/schema";
+import { feeCap, proofBundle, TERMS, XLM } from "@steed/schema";
 import { createDeliveryApp, createWorker, signDelivery } from "@steed/worker";
 import { SQL } from "bun";
+import { reserveXlm } from "../../../packages/db/src/sponsorship";
 import { provision } from "../../../packages/provision/src/provision";
 import { fixture } from "../../../packages/provision/test/fixture";
 import { scenario } from "../../../packages/testnet/test/fixture";
@@ -32,6 +33,62 @@ const config = {
   STEED_DATABASE_KEY: "01".repeat(32),
   STEED_WORKER_SECRET: "02".repeat(32),
 };
+
+test("public sponsorship · opt-in caps match the funded protocol amounts across hosted roles", () => {
+  expect(BigInt(reserveXlm.mission) * XLM).toBe(feeCap("mission"));
+  expect(BigInt(reserveXlm.payments) * XLM).toBe(
+    feeCap("payments") + BigInt(TERMS.count) * TERMS.beneficiary,
+  );
+  const hosted = {
+    ...config,
+    STEED_HOSTED: "1",
+    STEED_ORIGIN: "https://steed.example",
+    STEED_TESTNET_CONFIG: "test",
+    STEED_TESTNET_PIN: "a".repeat(64),
+    STEED_DATABASE_URL: "postgres://db.example/test?sslmode=require",
+    STEED_SERVICE: "api",
+    STEED_WORKER_URL: "http://worker.internal",
+    STEED_PAID_URL: "http://paid.internal",
+  };
+  expect(runtimeConfig(config).sponsorship).toBeUndefined();
+  expect(runtimeConfig(hosted).sponsorship).toBeUndefined();
+  const settings = { ...hosted, STEED_SPONSORSHIP: "public" };
+  for (const role of ["api", "worker", "paid"]) {
+    const selected = runtimeConfig({ ...settings, STEED_SERVICE: role });
+    expect(selected.writing).toBeFalse();
+    expect(selected.sponsorship).toEqual({
+      epochXlm: 2000,
+      hourXlm: 500,
+      workspaceEpochXlm: 288,
+      workspaceHourXlm: 144,
+      feesXlm: 100,
+    });
+  }
+  const custom = runtimeConfig({
+    ...settings,
+    STEED_SPONSOR_EPOCH_XLM: "1000",
+    STEED_SPONSOR_HOUR_XLM: "300",
+    STEED_SPONSOR_WORKSPACE_EPOCH_XLM: "200",
+    STEED_SPONSOR_WORKSPACE_HOUR_XLM: "100",
+    STEED_SPONSOR_FEES_XLM: "30",
+  });
+  expect(custom.sponsorship).toEqual({
+    epochXlm: 1000,
+    hourXlm: 300,
+    workspaceEpochXlm: 200,
+    workspaceHourXlm: 100,
+    feesXlm: 30,
+  });
+  expect(() => runtimeConfig({ ...hosted, STEED_SPONSOR_EPOCH_XLM: "100" })).toThrow(
+    "STEED_SPONSORSHIP",
+  );
+  expect(() => runtimeConfig({ ...settings, STEED_SPONSORSHIP: "off" })).toThrow("STEED_SPONSORSHIP");
+  expect(() => runtimeConfig({ ...settings, STEED_SPONSOR_HOURS_XLM: "100" })).toThrow("STEED_SPONSOR");
+  for (const value of ["", "0", "-1", "44.0", "1e3", "1000000"])
+    expect(() => runtimeConfig({ ...settings, STEED_SPONSOR_FEES_XLM: value })).toThrow(
+      "STEED_SPONSOR_FEES_XLM",
+    );
+});
 
 test("a disposable preview accepts only its own provider-generated HTTPS origin", () => {
   const domain = "site-test-4k6j9hae3-demo-team.vercel.app";

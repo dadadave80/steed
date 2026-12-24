@@ -1,5 +1,5 @@
 import { inspect } from "node:util";
-import type { FundingRoute } from "@steed/db";
+import { type FundingRoute, publicSponsorship, type Sponsorship } from "@steed/db";
 import type { FundingGateway } from "@steed/testnet";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -17,6 +17,7 @@ export type RuntimeConfig = {
   databaseKey: Uint8Array;
   deliveryKey: Uint8Array;
   gateway?: { model: string; key: string; limit: number };
+  sponsorship?: Sponsorship;
   fundingGateway?: FundingGateway;
   localModel?: string;
   apple?: boolean;
@@ -60,6 +61,31 @@ function url(input: string | undefined, field: string) {
 function integer(input: string | undefined, max: number, field: string) {
   if (!input || !/^[1-9]\d{0,5}$/.test(input) || Number(input) > max) missing(field);
   return Number(input);
+}
+
+// An environment may opt into lower limits. The durable store preserves the strictest
+// values across restarts and replicas. Use a new epoch for a larger allowance.
+const sponsorFields = {
+  STEED_SPONSOR_EPOCH_XLM: "epochXlm",
+  STEED_SPONSOR_HOUR_XLM: "hourXlm",
+  STEED_SPONSOR_WORKSPACE_EPOCH_XLM: "workspaceEpochXlm",
+  STEED_SPONSOR_WORKSPACE_HOUR_XLM: "workspaceHourXlm",
+  STEED_SPONSOR_FEES_XLM: "feesXlm",
+} as const satisfies Record<string, keyof Sponsorship>;
+
+function sponsorship(env: Env): Sponsorship | undefined {
+  const mode = env.STEED_SPONSORSHIP;
+  const limits = { ...publicSponsorship };
+  for (const [field, value] of Object.entries(env)) {
+    if (!field.startsWith("STEED_SPONSOR_") || value === undefined) continue;
+    if (!Object.hasOwn(sponsorFields, field)) missing("STEED_SPONSOR_*");
+    if (mode !== "public") missing("STEED_SPONSORSHIP");
+    const key = sponsorFields[field as keyof typeof sponsorFields];
+    limits[key] = integer(value, 999_999, field);
+  }
+  if (mode === undefined) return;
+  if (mode !== "public") missing("STEED_SPONSORSHIP");
+  return limits;
 }
 function secret(input: string | undefined, field: string) {
   if (!input || !/^[a-f0-9]{64}$/.test(input) || /^0+$/.test(input)) missing(field);
@@ -177,6 +203,7 @@ export function runtimeConfig(env: Env): RuntimeConfig {
     postgresUrl: database.href,
     databaseKey,
     deliveryKey,
+    sponsorship: sponsorship(env),
     fundingGateway: fundingGateway(env.STEED_FUNDING_GATEWAY),
     gateway,
     localModel,

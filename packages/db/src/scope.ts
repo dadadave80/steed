@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { type Connection, lockEpoch, pgConnection, type Query, sqliteConnection } from "./connection.ts";
 import { migrate } from "./migrations.ts";
 import { equalToken, localKey, vault } from "./private.ts";
+import { checkedSponsorship, type Sponsorship, tightenSponsorship } from "./sponsorship.ts";
 import { type Actor, type Limits, ServiceError } from "./types.ts";
 
 export interface StoreOptions {
@@ -14,6 +15,7 @@ export interface StoreOptions {
   sessionSeconds?: number;
   leaseSeconds?: number;
   limits?: Partial<Limits>;
+  sponsorship?: Sponsorship;
 }
 
 export const defaults: Limits = {
@@ -31,6 +33,7 @@ export class Scope {
   readonly db: Connection;
   readonly vault: ReturnType<typeof vault>;
   readonly limits: Limits;
+  readonly sponsorship?: Sponsorship;
   readonly sessionSeconds: number;
   readonly leaseSeconds: number;
   readonly now: () => number;
@@ -47,6 +50,10 @@ export class Scope {
       throw new Error("PostgreSQL requires an external data key");
     }
     this.limits = { ...defaults, ...options.limits };
+    if (options.sponsorship !== undefined) {
+      if (this.network !== "testnet") throw Error("Public sponsorship requires Testnet");
+      this.sponsorship = checkedSponsorship(options.sponsorship);
+    }
     this.sessionSeconds = options.sessionSeconds ?? 3600;
     this.leaseSeconds = options.leaseSeconds ?? 45;
     for (const limit of [this.sessionSeconds, this.leaseSeconds, ...Object.values(this.limits)]) {
@@ -75,6 +82,12 @@ export class Scope {
         ) {
           throw new Error("Network or data key does not match this deployment");
         }
+        if (this.sponsorship) {
+          const { sponsorship } = await lockEpoch(q, this.epoch);
+          const policy = JSON.stringify(tightenSponsorship(sponsorship, this.sponsorship));
+          if (policy !== sponsorship)
+            await q(sql`UPDATE steed_epoch SET sponsorship = ${policy} WHERE epoch = ${this.epoch}`);
+        }
       });
     } catch (error) {
       await this.db.close();
@@ -82,8 +95,11 @@ export class Scope {
     }
   }
 
-  write<T>(work: (query: Query, paused: boolean) => Promise<T>): Promise<T> {
-    return this.db.write(async (query) => work(query, await lockEpoch(query, this.epoch)));
+  write<T>(work: (query: Query, paused: boolean, sponsorship: string | null) => Promise<T>): Promise<T> {
+    return this.db.write(async (query) => {
+      const { paused, sponsorship } = await lockEpoch(query, this.epoch);
+      return work(query, paused, sponsorship);
+    });
   }
 
   async actor(q: Query, sessionId: string): Promise<Actor | null> {

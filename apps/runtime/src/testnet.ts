@@ -14,6 +14,7 @@ async function serve() {
     postgresUrl: config.postgresUrl,
     network: "testnet",
     epoch: release.deployment.epoch,
+    sponsorship: config.sponsorship,
     limits: {
       activeGlobal: 12,
       globalStartsPerHour: 36,

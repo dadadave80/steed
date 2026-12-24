@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import { createServiceClient } from "@steed/api/client";
-import { type FundingRoute, type Operation, openStore, ServiceError, type Store } from "@steed/db";
+import {
+  type FundingRoute,
+  type Operation,
+  openStore,
+  publicSponsorship,
+  ServiceError,
+  type Sponsorship,
+  type Store,
+} from "@steed/db";
 import type { Ledger, SavedState } from "@steed/engine";
 import type { DeskState, NetworkStatus } from "@steed/engine/desk";
 import { createDeliveryApp, signDelivery } from "@steed/worker";
@@ -10,13 +18,14 @@ import { beginJourney, verifyJourneyFunding } from "../../../scripts/testnet-jou
 import { assemble } from "../src/index";
 import { guardedServer } from "../src/live";
 
-function service(task: (f: Fixture, store: Store) => Promise<void>) {
+function service(task: (f: Fixture, store: Store) => Promise<void>, sponsorship?: Sponsorship) {
   return scenario(async (f) => {
     const store = await openStore({
       sqlitePath: ":memory:",
       network: "testnet",
       epoch: f.options.deployment.epoch,
       clock: f.options.clock,
+      sponsorship,
       encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
     });
     try {
@@ -65,6 +74,35 @@ function loopback(app: ReturnType<typeof assemble>["app"], state: Progress, drop
   });
   return { api, calls };
 }
+
+test("public sponsorship · a capped session can restore its run, reconcile and refund without a second start", () =>
+  service(
+    async (f, store) => {
+      const state: Progress = { keys: {} };
+      const { app } = assemble({ store, ledger: f.ledger });
+      const client = loopback(app, state).api;
+      const guest = await client.guest();
+      const key = crypto.randomUUID();
+      const first = await client.start({ kind: "mission" }, key);
+      const { agreement } = (await client.run(first.runId)).state!;
+      const reopened = loopback(app, state).api;
+      expect(await reopened.restore()).toEqual(guest);
+      expect(await reopened.network()).toMatchObject({ paused: true, admissionPausedOnly: true });
+      expect(await reopened.start({ kind: "mission" }, key)).toEqual(first);
+      const other = loopback(app, { keys: {} }).api;
+      await other.guest();
+      await expect(other.start({ kind: "payments" })).rejects.toMatchObject({
+        detail: { code: "LIMIT_EXCEEDED" },
+      });
+      expect(f.signed).toHaveLength(1);
+      f.controls.now = agreement.claimEnd + 1;
+      expect((await reopened.resume(first.runId)).operation?.status).toBe("succeeded");
+      expect((await reopened.run(first.runId)).terminal).toBeTrue();
+      expect(await reopened.network()).toMatchObject({ paused: true, admissionPausedOnly: true });
+      expect(f.signed).toHaveLength(2);
+    },
+    { ...publicSponsorship, epochXlm: 100 },
+  ));
 
 test("T21 · only the public configured route reaches Testnet status, without reading mutable admission", () =>
   service(async (f, store) => {

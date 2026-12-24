@@ -3,6 +3,7 @@ import type { Query } from "./connection.ts";
 import { canonicalInput, digest } from "./private.ts";
 import { visibleRun } from "./retention.ts";
 import type { Scope } from "./scope.ts";
+import { reserveXlm, sponsorshipBalance } from "./sponsorship.ts";
 import {
   type Actor,
   type Command,
@@ -160,7 +161,10 @@ export async function scheduleDue(scope: Scope, q: Query, time: number, runId?: 
 export function commandMethods(scope: Scope) {
   const { epoch, db, now, limits } = scope;
   return {
-    enqueue(actor: Actor, command: Enqueue, fundingRoute?: FundingRoute): Promise<Operation> {
+    enqueue(actor: Actor, request: Enqueue, fundingRoute?: FundingRoute): Promise<Operation> {
+      // The request digest, reservation and encrypted worker input must refer to the same
+      // immutable snapshot even while another replica holds the epoch lock.
+      const command = structuredClone(request);
       if (!isRequestKey(command.key)) throw new ServiceError("BAD_REQUEST");
       if (fundingRoute && (scope.network !== "testnet" || command.kind !== "start")) {
         throw new ServiceError("BAD_REQUEST");
@@ -173,7 +177,7 @@ export function commandMethods(scope: Scope) {
       const requestDigest = digest(
         canonicalInput([command.kind, command.runId, command.input, command.expectedRevision]),
       );
-      return scope.write(async (q, paused) => {
+      return scope.write(async (q, paused, sponsorship) => {
         await scope.authorize(q, actor);
         const time = now();
         const [existing] = await q<OperationRow & { visible: number }>(sql`
@@ -212,6 +216,12 @@ export function commandMethods(scope: Scope) {
             if (used) throw new ServiceError("ALREADY_APPLIED");
           }
           await checkCapacity(scope, q, workspaceId);
+          if (sponsorship !== null) {
+            const remaining = await sponsorshipBalance(q, sponsorship, epoch, time, workspaceId);
+            const cost = reserveXlm[command.input.kind];
+            if (cost > remaining.global || cost > remaining.workspace)
+              throw new ServiceError("LIMIT_EXCEEDED");
+          }
           runId = crypto.randomUUID();
           await q(sql`INSERT INTO steed_run(epoch, id, workspace_id, kind, created_at, updated_at, approval_nonce)
             VALUES (${epoch}, ${runId}, ${workspaceId}, ${command.input.kind}, ${time}, ${time}, ${nonce})`);
