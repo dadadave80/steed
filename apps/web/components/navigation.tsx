@@ -18,7 +18,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { passkeyRecovery } from "../lib/access";
 import { archiveOnly, protectedPreview } from "../lib/mode";
-import { CopyValue, Drawer, Mark, Spinner } from "./parts";
+import { CopyValue, Drawer, Mark, Spinner, useInteractive } from "./parts";
 import { errorMessage, UserNotice, useWorkspace } from "./workspace";
 
 const destinations = [
@@ -32,6 +32,7 @@ const destinations = [
 ] as const;
 export function Navigation() {
   const path = usePathname();
+  const interactive = useInteractive();
   const [show, setShow] = useState(false);
   const example = path === "/examples" || path.startsWith("/examples/");
   const sample = archiveOnly || example;
@@ -103,6 +104,7 @@ export function Navigation() {
             <button
               className="account-toggle"
               type="button"
+              disabled={!interactive}
               aria-label={`Account and access, ${accessLabel}`}
               aria-haspopup="dialog"
               aria-expanded={w.accessOpen}
@@ -114,6 +116,7 @@ export function Navigation() {
           )}
           <button
             className="icon-btn compact-menu"
+            disabled={!interactive}
             aria-label="Open navigation"
             aria-haspopup="dialog"
             aria-expanded={show}

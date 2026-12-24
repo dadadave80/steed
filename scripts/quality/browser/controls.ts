@@ -72,8 +72,13 @@ async function widths(page: Page, ...controls: Locator[]) {
 }
 
 export async function layout(page: Page, desk: Desk) {
-  await page.goto("/");
+  await page.setViewportSize({ width: 390, height: 844 });
   const account = accountMenu(page);
+  const menu = button(page, "Open navigation");
+  await openWithDelayedScripts(page, "/", account, menu);
+  await menu.tap();
+  await expect(panel(page, "Navigate")).toBeVisible();
+  await dismiss(page);
   await expect(page.getByText("Local rehearsal", { exact: true })).toBeVisible();
   const dispatch = link(page, "Dispatch a drone");
   const pay = link(page, "Run payment agent");

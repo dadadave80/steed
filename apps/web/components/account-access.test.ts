@@ -17,7 +17,7 @@ import {
   PendingAccess,
   retiredOwnerRequest,
 } from "./navigation";
-import { fundingSession, sessionChanged } from "./workspace";
+import { fundingSession, restoreOnOpen, sessionChanged } from "./workspace";
 
 const guest: PublicSession = {
   workspaceId: "workspace-a",
@@ -95,6 +95,46 @@ function fixture(session: PublicSession | null) {
   });
   return { api, requests };
 }
+
+test("a cold start retries one session read without creating a guest", async () => {
+  const requests: string[] = [];
+  const api = createServiceClient({
+    fetch: async (url, init) => {
+      requests.push(`${init?.method} ${url}`);
+      if (requests.length === 1) throw new TypeError("Connection interrupted");
+      return Response.json(guest);
+    },
+  });
+  expect(await restoreOnOpen(api, () => true)).toEqual(guest);
+  expect(requests).toEqual(["GET /api/v1/session", "GET /api/v1/session"]);
+});
+
+test("session recovery stops after a second outage or an intervening access change", async () => {
+  const unavailable = { code: "SERVICE_UNAVAILABLE", retryable: true };
+  await Promise.all(
+    [
+      { status: 503, error: unavailable, attempts: 2 },
+      { status: 503, error: unavailable, attempts: 1, changed: true },
+      { status: 403, error: { code: "NOT_AUTHORIZED", retryable: false }, attempts: 1 },
+      { status: 503, error: { code: "SPONSOR_PAUSED", retryable: true }, attempts: 1 },
+    ].map(async ({ status, error, attempts, changed }) => {
+      let reads = 0;
+      let current = true;
+      const api = createServiceClient({
+        fetch: async () => {
+          reads++;
+          return Response.json({ error }, { status });
+        },
+      });
+      const restore = restoreOnOpen(api, () => {
+        if (changed) queueMicrotask(() => (current = false));
+        return current;
+      });
+      await expect(restore).rejects.toMatchObject({ status, detail: error });
+      expect(reads).toBe(attempts);
+    }),
+  );
+});
 
 test("expiry of a known session never silently creates or funds a new guest", async () => {
   for (const before of [guest, owner]) {

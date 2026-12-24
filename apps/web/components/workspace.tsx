@@ -158,6 +158,25 @@ export function sessionChanged(before: PublicSession | null | undefined, fresh: 
     before.csrfToken !== fresh.csrfToken
   );
 }
+// A cold service can time out on the first read. Never retry an action or
+// let an older request restore access after a sign-out or account change.
+export async function restoreOnOpen(api: Pick<API, "restore">, stillOpening: () => boolean) {
+  try {
+    return await api.restore();
+  } catch (error) {
+    if (
+      !(error instanceof ClientError) ||
+      error.detail.code !== "SERVICE_UNAVAILABLE" ||
+      !error.detail.retryable ||
+      ![0, 502, 503, 504].includes(error.status) ||
+      !stillOpening()
+    )
+      throw error;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    if (!stillOpening()) throw error;
+    return api.restore();
+  }
+}
 export async function fundingSession(
   api: Pick<API, "guest" | "restore">,
   before: PublicSession | null | undefined,
@@ -290,13 +309,20 @@ function Scope({ children }: { children: ReactNode }) {
     if (archiveOnly || controller.current?.isBusy) return;
     const token = ++revision.current;
     try {
-      const fresh = await api.restore();
+      const fresh = await restoreOnOpen(
+        api,
+        () =>
+          waiting.current &&
+          revision.current === token &&
+          !controller.current?.isBusy &&
+          onlineManager.isOnline(),
+      );
       if (revision.current !== token || controller.current?.isBusy) return;
       update(fresh, "restore");
       await checkWallet();
     } catch {
       // An interrupted read cannot prove the user signed out. A known session still expires on time.
-      if (revision.current !== token) return;
+      if (revision.current !== token || controller.current?.isBusy) return;
       if (waiting.current || serverSession.current === undefined)
         lostAccess("We couldn’t restore your session. Check your connection and try again.");
       else await checkWallet();
