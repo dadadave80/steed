@@ -21,6 +21,8 @@ export async function dismiss(page: Page) {
 export async function fits(control: Locator) {
   await expect(control).toBeVisible();
   await control.scrollIntoViewIfNeeded();
+  // The drawer can be visible one frame before it slides into the viewport.
+  await expect(control).toBeInViewport({ ratio: 0.99 });
   const accessible = await control.evaluate((node) => {
     const rect = node.getBoundingClientRect();
     const width = document.documentElement.clientWidth;

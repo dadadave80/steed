@@ -223,7 +223,8 @@ export async function receipts(page: Page, batch: Batch) {
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(archive)),
   });
-  await expect(page.getByRole("alert")).toContainText("Invalid Steed receipt");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Invalid Steed receipt");
+  await expect(button(page, "Open JSON file")).toHaveAccessibleDescription(/Invalid Steed receipt/);
   await expect(button(page, "Open JSON file")).toBeFocused();
   await expect(checks).toHaveCount(0);
   await file.delete();
