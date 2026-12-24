@@ -22,6 +22,18 @@ const examples = [
   ["clean", "In-corridor delivery", "100 XLM paid", "All 16 samples passed"],
   ["payments", "Corrected disbursement", "3 + 1 XLM paid", "One new transfer earned the last fee"],
 ] as const;
+const verifyDownload = `PIN=/path/to/deployment.json
+RECEIPT=/path/to/receipt.json
+EXPECTED=replace_with_independently_obtained_digest
+bun --no-env-file --no-install -e '
+  import { deployment } from "./packages/schema/src/index.ts"
+  const pin = deployment.parse(await Bun.file(Bun.argv[1]).json())
+  const digest = Bun.SHA256.hash(JSON.stringify(pin), "hex")
+  if (digest !== Bun.argv[2]) throw Error("Deployment digest mismatch")
+  console.log("Deployment digest matches", digest)
+' "$PIN" "$EXPECTED" &&
+bun --no-env-file --no-install examples/verify-receipt/index.ts check \\
+  --pin "$PIN" --file "$RECEIPT"`;
 const verify =
   'SAMPLES=apps/web/lib/samples\nbun run verify check --pin "$SAMPLES/deployment.json" --file "$SAMPLES/payments.json"';
 const check = `import { reader } from "@steed/sdk";
@@ -287,15 +299,28 @@ export default function Guide() {
           <section id="verification">
             <h2>Verify a receipt</h2>
             <p>
-              Download an archive from a receipt. Obtain the release manifest independently and compare
-              its digest with the deployment you trust. A receipt cannot choose its own verification
-              keys.
+              Download the JSON archive and release manifest from the public receipt. Get the expected
+              SHA-256 digest for that deployment through a separate trusted channel. The digest on this
+              site identifies the file it offers. It cannot independently establish trust.
+            </p>
+            <p>
+              From the root of the full checkout, set the two file paths and the expected lowercase
+              digest. The command checks the manifest first, then verifies the receipt offline only if it
+              matches.
+            </p>
+            <Snippet label="Full checkout · verify your download">{verifyDownload}</Snippet>
+            <p>
+              Steed hashes UTF-8 JSON in schema order with no extra spaces or final newline. The browser
+              exports the manifest in that form. The command also accepts a reformatted manifest. To
+              check your receipt against Stellar Testnet, append{" "}
+              <code>--rpc https://soroban-testnet.stellar.org</code> to the final command.
+            </p>
+            <h3>Try the saved payment</h3>
+            <p>
+              These commands use the <a href="#release">saved example deployment</a>. A fresh guest run
+              may use a different deployment.
             </p>
             <Snippet label="Full checkout · verify the saved payment">{verify}</Snippet>
-            <p>
-              This checks the proof, agreement and fee history locally. To request a ledger check, add
-              the RPC argument to the same command.
-            </p>
             <Snippet label="Read Stellar Testnet">
               {verify + " --rpc https://soroban-testnet.stellar.org"}
             </Snippet>
@@ -360,9 +385,14 @@ export default function Guide() {
               recipient and salt. The observer example puts a ticket digest in the payment memo. Payments
               can be linked to tickets on the public ledger. Use synthetic data only.
             </p>
+            <h3>Saved Testnet deployment</h3>
+            <p>
+              This manifest belongs to the gallery examples. For a new receipt, match the deployment
+              shown on that receipt.
+            </p>
             <dl className="guide-defs releases">
               {[
-                ["Release digest", sampleDigest],
+                ["Manifest SHA-256", sampleDigest],
                 ["Core", samplePin.core],
                 ["Mission verifier", samplePin.mission.verifier],
                 ["Payment verifier", samplePin.payments.verifier],
@@ -376,15 +406,14 @@ export default function Guide() {
               ))}
             </dl>
             <div className="guide-links">
-              <DownloadPin pin={samplePin} />
+              <DownloadPin pin={samplePin} example />
               <a className="inline-link" href="/proofs/manifest.json">
                 Proof manifest <ArrowUpRight size={16} />
               </a>
             </div>
             <p className="fine">
-              The saved release may differ from your active deployment. A Testnet reset requires fresh
-              contracts and a new pin. Never include the private provisioning journal or signing
-              credentials in a browser build.
+              A Testnet reset requires fresh contracts and a new pin. Never include the private
+              provisioning journal or signing credentials in a browser build.
             </p>
           </section>
           <div className="guide-links fine">

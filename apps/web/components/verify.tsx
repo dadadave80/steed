@@ -1,13 +1,14 @@
 "use client";
 import type { Deployment } from "@steed/schema";
 import { parseArchive, type ReceiptArchive, trusted } from "@steed/sdk/check";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, FileJson, Upload } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type Ref, useEffect, useId, useRef, useState } from "react";
 import { archiveOnly } from "../lib/mode";
-import { receiptLink, type SavedLink, saveFile } from "../lib/receipts";
+import { receiptLink, type SavedLink } from "../lib/receipts";
 import { FeeExample, type FeeExamples } from "./fee-example";
+import { DownloadPin, ManifestDigest } from "./guide-tools";
 import { CopyValue, Details, Spinner } from "./parts";
 import { Statement } from "./receipt";
 import "./paper.css";
@@ -318,6 +319,7 @@ export function VerifyReceipt({
                 rows={[
                   ["Network", pin.network === "testnet" ? "Stellar Testnet" : "Local rehearsal"],
                   ["Deployment", <CopyValue key="epoch" value={pin.epoch} label="deployment" />],
+                  ["Manifest SHA-256", <ManifestDigest key="digest" pin={pin} />],
                   ["Core", <CopyValue key="core" value={pin.core} label="core contract" />],
                   [
                     "Flight key",
@@ -329,17 +331,10 @@ export function VerifyReceipt({
                   ],
                 ]}
               />
-              <button
-                className="inline-link"
-                type="button"
-                onClick={() => saveFile(pin, "deployment-" + pin.epoch)}
-              >
-                <FileJson size={18} />
-                Download release manifest
-              </button>
+              <DownloadPin pin={pin} />
               <p className="muted fine">
-                The settlement contract and proof keys come from the pinned release. The receipt cannot
-                change them.
+                The release fixes the settlement contract and proof keys. Compare the manifest SHA-256
+                with the digest you obtained independently for this deployment.
               </p>
             </>
           ) : (

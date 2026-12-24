@@ -8,7 +8,6 @@ import {
   ArrowUpRight,
   Check,
   Download,
-  FileJson,
   Link2,
   LockKeyhole,
   Pause,
@@ -19,6 +18,7 @@ import {
 import Link from "next/link";
 import { type Ref, useEffect, useId, useRef, useState } from "react";
 import { describe, returnBreakdown, returnedAmount, sameReceipt, saveFile } from "../lib/receipts";
+import { DownloadPin, ManifestDigest } from "./guide-tools";
 import { CopyValue, Details, Drawer, mediumDate, Spinner, Transaction } from "./parts";
 import { Checks } from "./receipt-checks";
 import { useWorkspace } from "./workspace";
@@ -356,7 +356,8 @@ export function Statement({
   const latest = head && head.revision > r.revision ? head : null;
   const completeness = r.revision === history.length + 1;
   const fromFile = imported && !samplePath;
-  const mismatch = fromFile && (!pin || !trusted(r, pin));
+  const matchingPin = pin && trusted(r, pin) ? pin : null;
+  const mismatch = fromFile && !matchingPin;
   const fileTransactions = fromFile && !mismatch && !local && completeness;
   const Icon = held ? Pause : closed ? RotateCcw : Check;
   const historyRows = [r, ...history];
@@ -570,6 +571,9 @@ export function Statement({
               ["Work deadline", mediumDate(a.workEnd)],
               ["Claim deadline", mediumDate(a.claimEnd)],
               ["Deployment", <CopyValue key="epoch" value={a.epoch} label="epoch" />],
+              matchingPin
+                ? ["Manifest SHA-256", <ManifestDigest key="digest" pin={matchingPin} />]
+                : null,
             ]}
           />
         </section>
@@ -635,16 +639,7 @@ export function Statement({
           {mismatch ? "How to verify with the CLI" : "How to verify with the SDK"}
           <ArrowUpRight size={16} />
         </Link>
-        {pin && !mismatch && (
-          <button
-            className="inline-link"
-            type="button"
-            onClick={() => saveFile(pin, "deployment-" + pin.epoch)}
-          >
-            <FileJson size={17} />
-            Download release manifest
-          </button>
-        )}
+        {matchingPin && <DownloadPin pin={matchingPin} />}
       </div>
       {share && <Share r={r} close={() => setShare(false)} />}
     </article>
