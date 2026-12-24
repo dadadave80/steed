@@ -1,7 +1,29 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
+
+import { RELEASE_SHA256 } from "../../packages/prover/scripts/paths";
+import type { ProofRelease } from "../../packages/prover/src/artifacts";
+
+const digest = (buf: Buffer) => createHash("sha256").update(buf).digest("hex");
+function approvedCircuits(root: string) {
+  const path = join(root, "circuits/release/manifest.json");
+  assert(lstatSync(path).isFile() && realpathSync(path) === path);
+  const bytes = readFileSync(path);
+  assert.equal(digest(bytes), RELEASE_SHA256, "Unrecognized proving release");
+  const { policies } = JSON.parse(bytes.toString("utf8")) as ProofRelease;
+  const pins = new Map<string, string>();
+  for (const kind of ["mission", "payments"] as const) {
+    for (const format of ["zkey", "wasm"] as const) {
+      const asset = policies[kind][format];
+      assert.equal(asset.file, kind + "." + format);
+      pins.set("circuits/release/" + asset.file, asset.sha256);
+    }
+  }
+  return pins;
+}
 
 const indexPath = "infra/archive/source-index.json";
 const controls = [".dockerignore", ".vercelignore", "Dockerfile", "vercel.json"];
@@ -43,6 +65,7 @@ export function archiveSource(directory: string) {
   const { files, controls: embedded } = JSON.parse(readFileSync(index, "utf8")) as Index;
   assert.deepEqual(files, [...new Set(files)].sort());
   assert(files.includes(indexPath) && files.includes("bun.lock"));
+  const circuits = approvedCircuits(root);
   const chunks: Buffer[] = [];
   for (const name of files) {
     assert(name.length < 100 && /^[A-Za-z0-9./_[\]-]+$/.test(name), name);
@@ -52,14 +75,20 @@ export function archiveSource(directory: string) {
         name.split("/").every((piece) => piece && !piece.startsWith(".") && piece !== "node_modules"),
       name,
     );
-    assert(!/\.(?:tar|gz|sqlite|secret|pem|key|env|wtns|zkey|wasm)$/.test(name), name);
+    assert(
+      circuits.has(name) ||
+        !/\.(?:tar|gz|sqlite|secret|pem|key|env|wtns|zkey|wasm)(?:\.part\d+)?$/i.test(name),
+      name,
+    );
     const file = join(root, name);
     if (!existsSync(file) && controls.includes(name)) {
       chunks.push(...record(name, Buffer.from(embedded[name]!)));
       continue;
     }
     assert(lstatSync(file).isFile() && realpathSync(file) === file, name);
-    chunks.push(...record(name, readFileSync(file)));
+    const bytes = readFileSync(file);
+    if (circuits.has(name)) assert.equal(digest(bytes), circuits.get(name), name);
+    chunks.push(...record(name, bytes));
   }
   chunks.push(Buffer.alloc(1024));
   const compressed = gzipSync(Buffer.concat(chunks), { level: 9 });

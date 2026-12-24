@@ -52,7 +52,12 @@ export async function archiveSmoke(
   assert.deepEqual(readdirSync(proofs).sort(), [
     "manifest.json",
     "mission.vk.json",
+    "mission.wasm",
+    "mission.zkey",
     "payments.vk.json",
+    "payments.wasm",
+    "payments.zkey.part1",
+    "payments.zkey.part2",
     "worker.js",
   ]);
   for (const dir of [join(web, "public"), join(web, ".next/static")]) {
@@ -63,7 +68,14 @@ export async function archiveSmoke(
       dot: true,
     })) {
       const asset = Bun.file(file);
-      assert(!/\.(map|ts|tsx|wasm|zkey|wtns)$/.test(file) && asset.size <= 4_194_304, file);
+      const reviewed =
+        file.startsWith(proofs + "/") &&
+        /\/(mission\.(wasm|zkey)|payments\.wasm|payments\.zkey\.part[12])$/.test(file);
+      assert(
+        (reviewed || !/\.(map|ts|tsx|wasm|zkey|wtns)(?:\.part\d+)?$/i.test(file)) &&
+          asset.size <= 4_194_304,
+        file,
+      );
       if (/\.(js|json|css)$/.test(file))
         assert(
           !/test-sentinel|STEED_(TESTNET_CONFIG|DATABASE_URL|WORKER_SECRET|GATEWAY_KEY)/.test(
@@ -73,7 +85,14 @@ export async function archiveSmoke(
         );
     }
   }
-  for (const item of [manifest.worker, manifest.policies.mission.vk, manifest.policies.payments.vk]) {
+  for (const item of [
+    manifest.worker,
+    manifest.policies.mission.vk,
+    manifest.policies.mission.wasm,
+    manifest.policies.mission.zkey,
+    manifest.policies.payments.vk,
+    manifest.policies.payments.wasm,
+  ]) {
     const response = await request(`/proofs/${item.file}`);
     assert.equal(response.status, 200, item.file);
     const bytes = await response.bytes();

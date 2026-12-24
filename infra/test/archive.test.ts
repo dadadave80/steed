@@ -68,8 +68,8 @@ test("archive packet allows reviewed files and dynamic page directories only", a
       "packages/db/src/connection.ts",
       "packages/engine/src/jobs.ts",
       "packages/provision/package.json",
-      "circuits/release/payments.wasm",
-      "circuits/release/mission.zkey",
+      "circuits/release/private.wasm",
+      "circuits/release/draft.zkey",
       "circuits/release/mission.vector.json",
       "apps/web/public/proofs/private.wtns",
       "journal.json",
@@ -98,6 +98,9 @@ test("archive packet allows reviewed files and dynamic page directories only", a
       const bytes = Buffer.from(await member.arrayBuffer());
       expect(bytes.equals(readFileSync(join(dir, name))), name).toBe(true);
     }
+    for (const p of ["mission", "payments"])
+      for (const ext of ["wasm", "zkey"])
+        expect(members.has("circuits/release/" + p + "." + ext)).toBe(true);
     expect(members.has("README.md")).toBe(true);
     expect(members.has("apps/web/public/licenses/LICENSE")).toBe(true);
     expect(members.has("apps/web/public/licenses/LICENSES/GPL-3.0-only.txt")).toBe(true);
@@ -121,6 +124,10 @@ test("archive packet allows reviewed files and dynamic page directories only", a
       expect(() => archiveSource(dir)).toThrow();
     }
     writeFileSync(entry, JSON.stringify(index));
+    const key = "circuits/release/payments.zkey";
+    writeFileSync(join(dir, key), "unexpected");
+    expect(() => archiveSource(dir)).toThrow(key);
+    copyFileSync(join(root, key), join(dir, key));
     rmSync(join(dir, "README.md"));
     symlinkSync(".env", join(dir, "README.md"));
     expect(() => archiveSource(dir)).toThrow();
@@ -129,7 +136,7 @@ test("archive packet allows reviewed files and dynamic page directories only", a
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 30000);
 
 test("diagnostics stay disabled on hosted and archive pages even when requested", () => {
   expect(previewFiles).toContain("apps/web/components/diagnostics.tsx");

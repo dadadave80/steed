@@ -8,6 +8,7 @@ import { type FormEvent, type Ref, useEffect, useId, useRef, useState } from "re
 import { archiveOnly } from "../lib/mode";
 import { receiptLink, type SavedLink } from "../lib/receipts";
 import { FeeExample, type FeeExamples } from "./fee-example";
+import { FreshImport } from "./fresh-import";
 import { DownloadPin, ManifestDigest } from "./guide-tools";
 import { CopyValue, Details, Spinner } from "./parts";
 import { Statement } from "./receipt";
@@ -20,8 +21,8 @@ type Source = "active" | "examples";
 type Pins = { pin: Deployment | null; examplePin?: Deployment };
 const labels = { active: "Active deployment", examples: "Saved Testnet examples" };
 
-// Both manifests come from the server, parsed in canonical schema order. Neither
-// receipt contents nor a URL can choose a release or supply a missing pin.
+// The ordinary paste and file flow offers only server-provided releases. A separately
+// checked CLI deployment stays with the pair of files submitted in the fresh run form.
 export function importRelease({ pin, examplePin }: Pins, source: Source = "active") {
   if (!pin || !examplePin || JSON.stringify(pin) === JSON.stringify(examplePin))
     return { pin, selected: "active", distinct: false } as const;
@@ -73,7 +74,13 @@ export function ImportedReceipt({
   select,
   onReset,
   headingRef,
-}: Selection & { archive: ReceiptArchive; onReset: () => void; headingRef?: Ref<HTMLHeadingElement> }) {
+  fresh = false,
+}: Selection & {
+  archive: ReceiptArchive;
+  onReset: () => void;
+  headingRef?: Ref<HTMLHeadingElement>;
+  fresh?: boolean;
+}) {
   const { pin, selected, distinct } = release;
   return (
     <>
@@ -85,7 +92,8 @@ export function ImportedReceipt({
         <ReleaseChoice release={release} select={select} imported />
         {pin && (
           <p className="verify-pin" role="status" aria-atomic="true">
-            {distinct ? labels[selected] : "Trusted release"} · <code>{pin.epoch}</code>
+            {fresh ? "Your CLI deployment" : distinct ? labels[selected] : "Trusted release"} ·{" "}
+            <code>{pin.epoch}</code>
             {!trusted(archive.receipt, pin) && (
               <strong>
                 {distinct
@@ -97,7 +105,7 @@ export function ImportedReceipt({
         )}
       </div>
       <Statement
-        key={archive.receipt.publicId + ":" + selected}
+        key={`${archive.receipt.publicId}:${fresh ? pin?.epoch : selected}`}
         archive={archive}
         pin={pin}
         imported
@@ -115,7 +123,7 @@ export function VerifyReceipt({
   const [source, select] = useState<Source>("active");
   const release = importRelease(pins, source);
   const { pin } = release;
-  const [loaded, set] = useState<ReceiptArchive | null>(null);
+  const [loaded, set] = useState<{ archive: ReceiptArchive; pin?: Deployment } | null>(null);
   const [error, fail] = useState<{ field: Input; message: string } | null>(null);
   const errorId = useId();
   const receiptHeading = useRef<HTMLHeadingElement>(null);
@@ -123,7 +131,7 @@ export function VerifyReceipt({
   const fileButton = useRef<HTMLButtonElement>(null);
   const pastePanel = useRef<HTMLDetailsElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const returnTo = useRef<"file" | "paste" | null>(null);
+  const returnTo = useRef<"file" | "paste" | "fresh" | null>(null);
   const [opening, setOpening] = useState(false);
   const [raw, change] = useState("");
   const [pasted, paste] = useState("");
@@ -138,6 +146,7 @@ export function VerifyReceipt({
       pastePanel.current.open = true;
       editor.current?.focus();
     } else if (returnTo.current === "file") fileButton.current?.focus();
+    else if (returnTo.current === "fresh") document.getElementById("fresh-deployment")?.focus();
     returnTo.current = null;
   }, [loaded]);
   useEffect(() => {
@@ -154,7 +163,7 @@ export function VerifyReceipt({
     try {
       const parts = parseArchive(JSON.parse(await file.text()));
       returnTo.current = field;
-      set({ format: "steed-receipt-v1", ...parts });
+      set({ archive: { format: "steed-receipt-v1", ...parts } });
       paste("");
       window.scrollTo(0, 0);
     } catch {
@@ -182,8 +191,9 @@ export function VerifyReceipt({
   if (loaded)
     return (
       <ImportedReceipt
-        archive={loaded}
-        release={release}
+        archive={loaded.archive}
+        release={loaded.pin ? importRelease({ pin: loaded.pin }) : release}
+        fresh={!!loaded.pin}
         select={select}
         onReset={() => {
           select("active");
@@ -232,6 +242,11 @@ export function VerifyReceipt({
             {examples && (
               <a className="inline-link" href="#fee-check">
                 Try changing a fee <ArrowDown size={17} />
+              </a>
+            )}
+            {examples && (
+              <a className="inline-link" href="#fresh">
+                Check a fresh run <ArrowDown size={17} />
               </a>
             )}
           </div>
@@ -355,6 +370,19 @@ export function VerifyReceipt({
         </section>
       </div>
       {examples && <FeeExample examples={examples} />}
+      {examples && (
+        <FreshImport
+          release={examples.pin}
+          opening={opening}
+          setOpening={setOpening}
+          onOpen={(result) => {
+            returnTo.current = "fresh";
+            set(result);
+            paste("");
+            window.scrollTo(0, 0);
+          }}
+        />
+      )}
     </div>
   );
 }

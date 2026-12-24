@@ -1,0 +1,51 @@
+.fresh-import {
+  scroll-margin-top: calc(var(--nav) + 8px);
+  border-top: 1px solid var(--text);
+}
+.fresh-import p {
+  max-width: 58ch;
+  overflow-wrap: anywhere;
+}
+.fresh-import p + p {
+  margin-top: 1em;
+}
+.fresh-import .form-label input[type="file"] {
+  min-width: 0;
+  padding: 0 12px 0 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.fresh-import input::file-selector-button {
+  cursor: pointer;
+  border: 0;
+  border-right: 1px solid var(--line);
+  padding: 12px 15px;
+  margin-right: 14px;
+  background: var(--paper);
+  color: var(--accent);
+  font-weight: 660;
+  min-height: 48px;
+}
+.fresh-import input:enabled:hover::file-selector-button {
+  background: color-mix(in srgb, var(--lime) 9%, var(--paper));
+}
+.fresh-import input[type="text"] {
+  font-family: var(--mono);
+}
+.fresh-import input::placeholder {
+  color: var(--muted);
+  font-family: var(--font-sans);
+}
+.verification .fresh-import input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.verification .fresh-import .alert {
+  margin: 0 0 16px;
+}
+@media print {
+  .fresh-import {
+    display: none;
+  }
+}

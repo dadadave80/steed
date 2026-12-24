@@ -96,6 +96,8 @@ try {
     "/missions",
     "/payments",
     "/verify",
+    "/lab",
+    "/lab?case=payments",
     "/receipts",
     "/examples",
     "/receipts/compare",
@@ -176,8 +178,8 @@ try {
           "/payments/not-a-run",
           "/api/v1/guest-sessions",
           "/api/v1/public/deployments/current",
-          "/proofs/payments.wasm",
-          "/proofs/payments.zkey.part1",
+          "/proofs/unknown.wasm",
+          "/proofs/payments.zkey.part3",
           "/package.json",
           "/bun.lock",
           "/apps/web/lib/samples/clean.json",
@@ -205,7 +207,7 @@ try {
     "exhibits/disbursement.glb",
     "exhibits/disbursement.webp",
     "proofs/worker.js",
-    ...(archive ? [] : ["proofs/payments.wasm"]),
+    "proofs/payments.wasm",
   ]) {
     const response = await request(`/${path}`);
     assert.equal(response.status, 200, path);
@@ -222,7 +224,8 @@ try {
   if (archive) {
     const { archiveSmoke } = await import("./archive-smoke");
     await archiveSmoke(app, join(output, "apps/web"), request, examples, manifest);
-  } else {
+  }
+  {
     const key = manifest.policies.payments.zkey;
     const bytes = Buffer.concat(
       await Promise.all(

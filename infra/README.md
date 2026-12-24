@@ -59,7 +59,7 @@ The export contains the selected tracked files, `vercel.json` and a generated `.
 
 ## Package the saved Testnet examples separately
 
-The archive preview runs just the web container. It serves six saved Testnet examples, their earlier revisions and a browser verifier. It cannot fund an agreement, enroll a passkey or sign in to a workspace. The manifest retains the original proving-key hashes. Verification uses the two public verifier keys and a locally bundled browser worker. No proving key or circuit Wasm ships in this preview.
+The archive preview runs just the web container. It serves six saved Testnet examples, their earlier revisions and a browser verifier. It cannot fund an agreement, enroll a passkey or sign in to a workspace. The proof lab creates synthetic proofs in a local browser worker. Only the public circuit Wasm and proving keys pinned by the release manifest ship alongside the two verifier keys. Payment key chunks are reassembled and checked against the full digest. The preview holds no contract signing authority.
 
 With the pinned Bun version and a warm package cache, run the local rehearsal from a committed revision.
 

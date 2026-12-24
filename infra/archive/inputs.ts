@@ -46,19 +46,19 @@ export const previewFiles = [
   ...names("apps/web/app/", "icon.svg layout.tsx styles.css not-found.tsx page.tsx docs/guide.css"),
   ...names(
     "apps/web/app/",
-    "app docs examples examples/[name] missions missions/[id] payments payments/[id] r/[id] receipts receipts/compare verify",
+    "app docs examples examples/[name] lab missions missions/[id] payments payments/[id] r/[id] receipts receipts/compare verify",
   ).map((page) => `${page}/page.tsx`),
   ...names(
     "apps/web/components/",
-    "cases diagnostics exhibit-viewer exhibits fee-example flight-replay guide-tools ledger-evidence mission navigation pair-picker parts payment-graph payments receipt-checks receipt-index receipt verify workspace",
+    "cases diagnostics exhibit-viewer exhibits fee-example flight-replay fresh-import guide-tools proof-lab ledger-evidence mission navigation pair-picker parts payment-graph payments receipt-checks receipt-index receipt verify workspace",
   ).map((name) => `${name}.tsx`),
   ...names(
     "apps/web/components/",
-    "exhibit-viewer exhibits fee-example ledger-evidence mission paper payments receipt-index",
+    "exhibit-viewer exhibits fee-example fresh-import proof-lab ledger-evidence mission paper payments receipt-index",
   ).map((name) => `${name}.css`),
   ...names(
     "apps/web/lib/",
-    "access.ts copied-fee.ts diagnostics.ts mode.ts progress.ts receipts.ts release.ts sample-transfers.ts samples.ts",
+    "access.ts copied-fee.ts diagnostics.ts fresh-import.ts mode.ts progress.ts proof-lab.ts receipts.ts release.ts sample-transfers.ts samples.ts",
   ),
   ...Object.keys(sampleHashes).map((name) => `apps/web/lib/samples/${name}.json`),
   ...names("apps/web/public/exhibits/", "dispatch.glb dispatch.webp disbursement.glb disbursement.webp"),
@@ -82,7 +82,11 @@ export const previewFiles = [
   "packages/prover/scripts/paths.ts",
   ...names("packages/schema/src/", "context.ts index.ts"),
   ...names("packages/sdk/src/", "check.ts effects.ts pins.ts rpc.ts storage.ts"),
-  ...names("circuits/release/", "manifest.json mission.vk.json payments.vk.json"),
+  ...names("circuits/", "mission.circom payments.circom lib/context.circom"),
+  ...names(
+    "circuits/release/",
+    "manifest.json mission.vk.json payments.vk.json mission.wasm mission.zkey payments.wasm payments.zkey",
+  ),
 ];
 
 export function preparePacket(root: string) {

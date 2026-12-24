@@ -8,6 +8,7 @@ import {
   type ProofRelease,
   sha256,
 } from "../../packages/prover/src/artifacts";
+import { assetParts } from "../../packages/prover-worker/src/parts";
 import { archiveSource } from "./source";
 
 assert.equal(process.env.STEED_ARCHIVE_ONLY, "1");
@@ -21,13 +22,16 @@ assert.equal(await sha256(raw), RELEASE_SHA256);
 const release: ProofRelease = JSON.parse(new TextDecoder().decode(raw));
 checkRelease(release);
 for (const kind of ["mission", "payments"] as const) {
-  const key = release.policies[kind].vk;
-  const bytes = await Bun.file(resolve(source, key.file)).bytes();
-  await checkAsset(key, bytes);
-  await Bun.write(resolve(output, key.file), bytes);
+  const { vk, wasm, zkey } = release.policies[kind];
+  for (const asset of [vk, wasm, zkey]) {
+    const bytes = await Bun.file(resolve(source, asset.file)).bytes();
+    await checkAsset(asset, bytes);
+    for (const part of assetParts(asset.file, asset.bytes, true)) {
+      await Bun.write(resolve(output, part.file), bytes.subarray(part.start, part.start + part.length));
+    }
+  }
 }
-// Verification requires the disposable browser worker and the keys only.
-// The original manifest still commits to every circuit and proving-key hash.
+// Local proofs use the same reviewed release as the funded runs.
 const build = await Bun.build({
   entrypoints: [resolve("packages/prover-worker/src/worker.ts")],
   target: "browser",
