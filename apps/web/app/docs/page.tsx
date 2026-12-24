@@ -1,6 +1,6 @@
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
-import { DownloadPin, Snippet } from "../../components/guide-tools";
+import { DownloadPin, GuideContents, Snippet } from "../../components/guide-tools";
 import { CopyValue, Transaction } from "../../components/parts";
 import { archiveOnly } from "../../lib/mode";
 import { example, sampleDigest, samplePin } from "../../lib/samples";
@@ -10,10 +10,12 @@ import "./guide.css";
 export const metadata = { title: "Developer guide" };
 const chapters = [
   ["fresh-delivery", "Fresh delivery"],
+  ["lab", "Try a proof"],
   ["examples", "Testnet examples"],
   ["local", "Run locally"],
   ["agreement", "How settlement works"],
   ["payments", "Payment evidence"],
+  ["budgets", "Dispatch budgets"],
   ["verification", "Verify a receipt"],
   ["sdk", "Use the SDK"],
   ["release", "Release and limits"],
@@ -64,31 +66,30 @@ export default function Guide() {
       <header>
         <h1>From agreement to receipt</h1>
         <p>
-          A dispatcher can pay for a reported handoff and withhold a route bonus. A program sponsor can
-          pay a provider for three transfers even when the invoice lists four. Both use one settlement
-          contract.
+          A dispatch company pays for delivery. A program sponsor pays for completed transfers. The same
+          contract releases what each operator earns and returns the rest after a deadline.
         </p>
+        <div className="guide-paths">
+          <a className="inline-link" href="#fresh-delivery">
+            Run a delivery <ArrowRight aria-hidden size={16} />
+          </a>
+          <Link className="inline-link" href="/lab">
+            Try a proof in your browser <ArrowUpRight aria-hidden size={16} />
+          </Link>
+          <a className="inline-link" href="https://github.com/dadadave80/steed">
+            Source on GitHub <ArrowUpRight aria-hidden size={16} />
+          </a>
+        </div>
       </header>
       <div className="guide-columns">
-        <nav aria-label="Guide sections">
-          <p>On this page</p>
-          {chapters.map(([id, title], i) => (
-            <a key={id} href={"#" + id}>
-              <span>0{i + 1}</span>
-              {title}
-            </a>
-          ))}
-          <Link className="inline-link" href="/verify">
-            Open verifier <ArrowUpRight size={16} />
-          </Link>
-        </nav>
+        <GuideContents chapters={chapters} />
         <div className="chapters">
           <section id="fresh-delivery">
             <h2>Run a fresh delivery</h2>
             <p>
               Create a new agreement, record a simulated handoff and earn 100 Testnet XLM with a fresh
-              proof. The command signs real Testnet transactions on your computer. This website stays
-              read-only.
+              proof. The command signs real Testnet transactions on your computer.
+              {archiveOnly && " This site stays read-only."}
             </p>
             <p>
               Start with Git and Bun 1.5.0 on macOS or Linux. Use the{" "}
@@ -106,14 +107,17 @@ export default function Guide() {
             <p>
               The first run uses Friendbot for disposable accounts, checks the published Wasm and deploys
               separate contract instances. The output includes a new transaction link, the ledger number
-              and a checked receipt. Our first run took 82 seconds after installation. Timing depends on
-              Friendbot, Stellar RPC and continued access to the test deployment.
+              and a checked receipt. A clean checkout took 51 seconds to install dependencies and another
+              74 seconds to settle on 24 December 2026. Timing depends on Friendbot, Stellar RPC and
+              access to the published code.
             </p>
             <p>
               Run the same command to resume or recheck. Add <code>--name second</code> to create a
               separate delivery. Only share the files in the printed <code>public/</code> directory. Its
-              parent contains private keys. This fresh receipt has its own deployment, so verify it with
-              that deployment and the SDK, outside the saved gallery.
+              parent contains private keys. Use the{" "}
+              <Link href="/verify#fresh">fresh receipt verifier</Link> with <code>receipt.json</code>,{" "}
+              <code>deployment.json</code> and the digest from your terminal. If someone else ran the
+              command, get the digest through a separate trusted channel.
             </p>
             <h3>Check the examples without spending</h3>
             <Snippet label="Offline receipt and tamper checks">{"bun run judge"}</Snippet>
@@ -126,6 +130,34 @@ export default function Guide() {
                 build and test results
               </a>
               .
+            </p>
+          </section>
+          <section id="lab">
+            <h2>Try a proof in the browser</h2>
+            <p>
+              No account or installation is needed. Each experiment uses a new synthetic witness. It runs
+              locally and does not move funds.
+            </p>
+            <ol>
+              <li>
+                In the <Link href="/lab">flight lab</Link>, set the distance to 50 m, generate the proof
+                and check it. At 51 m the handoff still qualifies for 75 XLM, but the 25 XLM bonus drops
+                out. Only the 16 scheduled points count.
+              </li>
+              <li>
+                In the <Link href="/lab?case=payments">payment lab</Link>, compare three recorded
+                transfers with four. A repeated invoice row cannot raise the fee.
+              </li>
+              <li>
+                Try changing the public result while keeping the proof. The verifier rejects the
+                mismatch. To see how a real receipt is checked, try{" "}
+                <Link href="/verify#fee-check">changing the saved payout</Link>.
+              </li>
+            </ol>
+            <p>
+              These are new calculations against synthetic data. A confirmed{" "}
+              <Link href="/examples">Testnet receipt</Link> requires a separate signed transaction and
+              ledger check.
             </p>
           </section>
           <section id="examples">
@@ -252,17 +284,18 @@ export default function Guide() {
               <div>
                 <dt>Correction</dt>
                 <dd>
-                  The provider can complete an unpaid stipend within the ten-minute work window. A sealed
-                  flight cannot be rewritten. Replaying it only changes the view.
+                  The provider can complete an unpaid stipend before the work deadline. A sealed flight
+                  cannot be rewritten. Replaying it only changes the view.
                 </dd>
               </div>
               <div>
                 <dt>Expiry</dt>
                 <dd>
-                  The standard rehearsal allows five more minutes to file after work ends. At or after
-                  the agreement’s claim deadline in ledger time, anyone can submit <code>close(id)</code>{" "}
-                  directly to the contract. The sponsor gets the unspent principal and unearned fee.
-                  Closing requires a transaction. Completed transfers stay paid.
+                  The standard rehearsal allows ten minutes to work and five more to file. The expiry
+                  examples use shorter deadlines, shown on each receipt. At or after the agreement’s
+                  claim deadline in ledger time, anyone can submit <code>close(id)</code> directly to the
+                  contract. The sponsor gets the unspent principal and unearned fee. Closing requires a
+                  transaction. Completed transfers stay paid.
                 </dd>
               </div>
             </dl>
@@ -297,8 +330,8 @@ export default function Guide() {
               </li>
             </ol>
             <p className="fine">
-              The optional gateway controls a sponsor’s funding decisions. The settlement contract holds
-              the funds. Neither settlement nor the proof verifiers has an upgrade function. Other
+              The optional gateway controls admission for future sponsored jobs. The settlement contract
+              holds the funds. Neither settlement nor the proof verifiers has an upgrade function. Other
               sponsors can still fund the contract directly.
             </p>
             <Snippet label="Check nine Testnet transactions from the full checkout">
@@ -326,7 +359,8 @@ export default function Guide() {
               <code>pay_once</code> call. The contract checks the ticket index, the committed recipient
               and salt, the work deadline and revocation. A spent ticket cannot be reused or redirected.
               This authorization moves principal before a fee claim. The planner cannot choose a new
-              recipient or change the amount.
+              recipient or change the amount. A ticket prevents a second payment for that ticket. It
+              cannot tell whether two different tickets belong to the same person.
             </p>
             <p>
               At close, three transfers with three fees earned leave{" "}
@@ -360,6 +394,89 @@ export default function Guide() {
                   label="correction"
                 />{" "}
                 from a completed run.
+              </p>
+            </details>
+          </section>
+          <section id="budgets">
+            <h2>Delegate a fixed budget</h2>
+            <p>
+              One owner can authorize a dispatcher to launch up to four exact jobs. In the{" "}
+              <Link href="/budgets">saved budget</Link>, a dispatcher used 44 XLM of a 100 XLM allowance.
+              Closing that job returned 33 XLM to the budget. The dispatcher still had only 56 XLM of
+              authority, so a 100 XLM flight was out of reach.
+            </p>
+            <dl className="guide-defs">
+              <div>
+                <dt>Owner</dt>
+                <dd>
+                  Deposit Testnet XLM by transferring the asset to the budget. Call <code>grant</code> to
+                  bind the dispatcher, jobs, gross cap and deadline. Use <code>cancel</code> to prevent
+                  new launches, <code>stop</code> to halt spending on a specific job and{" "}
+                  <code>withdraw</code> to return available funds to the owner when the grant ends.
+                </dd>
+              </div>
+              <div>
+                <dt>Dispatcher</dt>
+                <dd>
+                  Read <code>config</code>, <code>status</code> and <code>plan</code>. Use{" "}
+                  <code>launch</code> with the current grant generation and an unused slot. The budget
+                  supplies the approved terms to settlement. A new generation invalidates older reviews.
+                </dd>
+              </div>
+              <div>
+                <dt>Worker</dt>
+                <dd>
+                  For a stipend job, open the private plan and compare it with the on-chain commitments.
+                  Sign each <code>pay_once</code> payment separately. The proof covers the confirmed
+                  sequence. Each accepted claim pays only the increase.
+                </dd>
+              </div>
+              <div>
+                <dt>Anyone</dt>
+                <dd>
+                  After filing closes, use <Link href="/recover">refund recovery</Link> or call{" "}
+                  <code>close</code> on the settlement contract. A budget-funded job returns funds to its
+                  budget. Only its owner can withdraw.
+                </dd>
+              </div>
+            </dl>
+            <Snippet label="Check the ten budget transactions">
+              {"bun --no-env-file --no-install examples/dispatch-budget/index.ts --check"}
+            </Snippet>
+            <p>
+              {archiveOnly ? (
+                "The read-only site can inspect the saved budget. A writable Testnet build adds wallet controls at /budgets/manage."
+              ) : (
+                <>
+                  On a Testnet build, <Link href="/budgets/manage">manage a budget</Link> with a funded
+                  Varial wallet.
+                </>
+              )}{" "}
+              These actions use the wallet’s own test funds. Review the contract, operation, signer,
+              maximum fee and expiry before every signature.
+            </p>
+            <details>
+              <summary>Prepare a transaction with the SDK</summary>
+              <p>
+                Start with a verified Testnet <code>deployment</code> and an owner’s public{" "}
+                <code>G</code> address. This example prepares an unsigned deposit to an existing budget.
+              </p>
+              <Snippet label="TypeScript · review 44 XLM in stroops">{`import { dispatchAddress, dispatchBudget } from "@steed/sdk/dispatch";
+const pin = dispatchAddress(deployment, owner);
+const client = dispatchBudget(deployment, pin);
+const before = await client.read();
+const request = await client.prepare(owner, {
+  method: "topUp", amount: "440000000"
+});
+console.log(before.balance, request.summary, request.hash);`}</Snippet>
+              <p>
+                Request a signature on the reviewed transaction only. Call <code>checkSigned</code> to
+                match the signed envelope, then <code>submit</code>. If the result is unknown, check the
+                original hash with <code>transactionState</code> before another attempt. See the{" "}
+                <a href="https://github.com/dadadave80/steed/tree/main/examples/dispatch-budget">
+                  complete dispatch example
+                </a>
+                .
               </p>
             </details>
           </section>
@@ -398,8 +515,10 @@ export default function Guide() {
             </p>
             <p>
               For a visual check, <Link href="/verify">open a JSON archive</Link> or paste its contents.
-              Check that the trusted release matches the one that issued the receipt. A local rehearsal
-              and a saved Testnet example use different deployments. For a saved example, select{" "}
+              For a separate deployment,{" "}
+              <Link href="/verify#fresh">load your manifest and expected digest</Link> first. Check that
+              the trusted release matches the one that issued the receipt. A local rehearsal and a saved
+              Testnet example use different deployments. For a saved example, select{" "}
               <strong>Saved Testnet examples</strong> when the importer offers a choice. Switching
               releases clears previous checks. You can also verify an example on its own page.
             </p>
