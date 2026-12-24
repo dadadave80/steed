@@ -13,18 +13,51 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { returnedAmount } from "../lib/receipts";
+import { type AccessMode, accessMode } from "./navigation";
 import { CopyValue, Details, Drawer, mediumDate, mmss, Spinner, Transaction } from "./parts";
 import { type Actions, type DeskRun, errorMessage, useClaimTiming, useWorkspace } from "./workspace";
 
+export function caseAccess(mode: AccessMode, hasSession: boolean) {
+  if (mode === "checking") return null;
+  if (mode === "offline")
+    return {
+      message: "We couldn’t check your access. Reconnect and try again.",
+      action: "Retry",
+      retry: true,
+    };
+  if (hasSession)
+    return {
+      message: "Review your current workspace before opening this private case.",
+      action: "Review access",
+    };
+  if (mode === "accounts")
+    return {
+      message:
+        "Sign in with the account linked to this workspace. Guest runs require the original session.",
+      action: "Sign in",
+    };
+  if (mode === "unavailable")
+    return {
+      message: "This case needs its original session. Sign-in is currently unavailable.",
+      action: "Retry",
+      retry: true,
+    };
+  return {
+    message:
+      "Only the original guest session can open this private run. If it ended, start a new run from the desk.",
+  };
+}
+
 export function LoadingCase({ run, error }: { run?: DeskRun; error?: unknown }) {
-  const { session, manage } = useWorkspace();
-  const message = error
-    ? errorMessage(error)
-    : session === null
-      ? "This run belongs to a private workspace. Return to the original session or sign in with the account that started it."
+  const { session, savedSession, manage, network, offline, retry } = useWorkspace();
+  const access = session === null ? caseAccess(accessMode(network, offline), !!savedSession) : null;
+  const message =
+    access?.message ??
+    (error
+      ? errorMessage(error)
       : run && !run.state && run.terminal
         ? "The agreement did not start. No receipt was issued."
-        : null;
+        : null);
   return (
     <div className="empty-page">
       <h1>{message ? "Case unavailable" : "Opening case"}</h1>
@@ -36,9 +69,9 @@ export function LoadingCase({ run, error }: { run?: DeskRun; error?: unknown }) 
               <ArrowLeft />
               Execution desk
             </Link>
-            {!session && (
-              <button className="btn ghost" type="button" onClick={manage}>
-                Sign in
+            {access?.action && (
+              <button className="btn ghost" type="button" onClick={access.retry ? retry : manage}>
+                {access.action}
               </button>
             )}
           </div>

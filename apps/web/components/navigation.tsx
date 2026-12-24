@@ -16,7 +16,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { archiveOnly } from "../lib/mode";
+import { archiveOnly, protectedPreview } from "../lib/mode";
 import { CopyValue, Drawer, Mark, Spinner } from "./parts";
 import { errorMessage, UserNotice, useWorkspace } from "./workspace";
 
@@ -193,18 +193,48 @@ export function accessOptions(principal?: string | null) {
   };
 }
 
+type AccessStatus = Pick<NetworkStatus, "network" | "wallet" | "passkeys" | "paused">;
+
+export function accessMode(
+  network: AccessStatus | undefined,
+  offline: boolean,
+  preview = protectedPreview(),
+) {
+  if (offline) return "offline";
+  if (!network) return "checking";
+  if (network.network === "local") return "local";
+  if (network.passkeys || network.wallet) return "accounts";
+  // A read-only service can also return two false flags. It might allow sign-in again later.
+  if (preview && network.paused === false && network.passkeys === false && network.wallet === false)
+    return "preview";
+  return "unavailable";
+}
+export type AccessMode = ReturnType<typeof accessMode>;
+
+export function accessNotice(notice: string, mode: AccessMode) {
+  if (mode === "accounts") return notice;
+  // Keep the session warning, but offer only actions that are available here.
+  const next =
+    mode === "preview" || mode === "local"
+      ? " Select “Continue as guest” before starting a new run."
+      : "";
+  return notice.replace(/ Sign in(?: again)? or choose guest access.*$/, next);
+}
+
 export function accessDescription(
-  network: Pick<NetworkStatus, "network" | "wallet" | "passkeys"> | undefined,
+  network: AccessStatus | undefined,
   offline: boolean,
   supported: boolean | null,
   principal?: string | null,
+  mode = accessMode(network, offline),
 ) {
   if (offline) return "Account services are offline. Check your connection and try again.";
   if (!network) return "Checking account availability…";
   if (network.network === "local")
     return "You’re using the local rehearsal. Passkeys and wallet signing require a Testnet deployment.";
-  if (!network.passkeys && !network.wallet)
-    return "Account access is unavailable on this Testnet deployment.";
+  if (mode === "preview")
+    return "This protected preview uses sponsored guest access. Passkeys and wallets are disabled.";
+  if (mode === "unavailable") return "Sign-in is unavailable right now. Try again later.";
   if (!accessOptions(principal).passkey)
     return network.wallet
       ? "Reconnect the same wallet on Stellar Testnet. To use a different account, disconnect first."
@@ -407,7 +437,8 @@ function Access() {
   const enroll = enabled && !w.network?.paused;
   const wallet = available && w.network?.wallet;
   const disabled = running || !!pending;
-  const context = accessDescription(w.network, w.offline, supported, name);
+  const mode = accessMode(w.network, w.offline);
+  const context = accessDescription(w.network, w.offline, supported, name, mode);
   const reset = () => {
     setRequest(null);
     setError("");
@@ -531,7 +562,7 @@ function Access() {
     >
       {w.accessNotice && !running && (
         <p className="feedback warn mb-5" role="status">
-          {w.accessNotice}
+          {accessNotice(w.accessNotice, mode)}
         </p>
       )}
       {w.walletIssue && (
@@ -641,14 +672,15 @@ function Access() {
             !a && (
               <section className="stack">
                 <p>{context}</p>
-                {testnet && w.savedSession && !name && (
-                  <p className="muted">
-                    Signing in to an existing account opens that workspace. Save any guest receipt links
-                    before switching.
-                  </p>
+                {mode === "accounts" && w.savedSession && !name && (
+                  <p className="muted">Signing in to an existing account opens that workspace.</p>
                 )}
                 {testnet && w.network?.paused && (
-                  <p className="muted">New sponsorship and owner changes are paused.</p>
+                  <p className="muted">
+                    {w.network.passkeys
+                      ? "New sponsorship and owner changes are paused."
+                      : "New sponsorship is paused."}
+                  </p>
                 )}
                 {!name && (
                   <button
@@ -731,13 +763,18 @@ function Access() {
                     <div className="hairline" />
                     <h3>Guest workspace</h3>
                     <p className="muted">
-                      Try both cases without a wallet. Private details stay in this session. Public
-                      receipt links remain readable after you leave.
+                      A new guest session can’t reopen private runs. Download your receipts before you
+                      leave.
                     </p>
                     <button
                       type="button"
                       className={`btn ${enabled ? "secondary" : "primary"}`}
-                      disabled={disabled || w.savedSession === undefined || w.offline}
+                      disabled={
+                        disabled ||
+                        w.savedSession === undefined ||
+                        w.offline ||
+                        (!w.savedSession && w.network?.paused)
+                      }
                       onClick={chooseGuest}
                     >
                       <UserRound />
