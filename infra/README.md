@@ -2,12 +2,12 @@
 
 Use the repository root as the Vercel project directory. The shared [service configuration](../vercel.json) selects four targets in [one Dockerfile](Dockerfile).
 
-| Service | Public traffic                                          | Process                                              |
-| ------- | ------------------------------------------------------- | ---------------------------------------------------- |
-| web     | All paths after the API rules                           | Standalone Next.js under Bun                         |
-| api     | `/api/v1` and `/api/v1/*`                                | Hono under Bun                                       |
-| worker  | None                                                    | Signed, bounded `POST /jobs` deliveries from the API |
-| paid    | None                                                    | Signed x402 and MPP report requests from the worker |
+| Service | Public traffic                | Process                                              |
+| ------- | ----------------------------- | ---------------------------------------------------- |
+| web     | All paths after the API rules | Standalone Next.js under Bun                         |
+| api     | `/api/v1` and `/api/v1/*`     | Hono under Bun                                       |
+| worker  | None                          | Signed, bounded `POST /jobs` deliveries from the API |
+| paid    | None                          | Signed x402 and MPP report requests from the worker  |
 
 [Service bindings](https://vercel.com/docs/services/bindings) supply `STEED_WORKER_URL` to the API and `STEED_PAID_URL` to the worker. Leave both unset in project settings. Each service requires its binding at startup. The worker sends report requests only through the paid binding. It never follows redirects or retries against the public site.
 
@@ -104,6 +104,16 @@ For a gateway rollout, drain existing starts and update every worker before enab
 The Dockerfile sets `STEED_HOSTED` and the API, worker and paid roles. Do not override `STEED_SERVICE` at project level. Vercel Services share project environment variables. The web launcher passes only public release data and runtime settings into Next.js. A shared project still places the containers within one trust boundary.
 
 Read `bun packages/provision/src/cli.ts --help` for release configuration and reset handling. Confirm the public pin, API health at `/api/v1/health`, rejection of a public `POST /jobs` and the correct passkey origin before permitting test activity. A failed or stale deployment pin requires investigation before enabling new funding.
+
+### Protected guest rehearsals
+
+Use a separate project with Vercel Authentication enabled on Preview. Connect a new database only to Preview and keep the Testnet signing packet, database key and worker secret in that environment as Secrets. Do not attach a production alias or create a share link. Validate the protection settings on the provider before enabling any Testnet writes.
+
+For an immutable rehearsal URL, omit `STEED_ORIGIN` and set `STEED_PREVIEW_SCOPE` to `<project-name>:<team-slug>` in Preview. Enable [system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables). Services require a Preview deployment and its generated `VERCEL_URL`. The app uses that single HTTPS origin to validate writes and authorize paid reports. Branch aliases, forwarded host headers and production targets cannot supply this value.
+
+The rehearsal permits sponsored guests only. It does not register passkeys, connect wallets or sponsor account operations. The browser includes same-origin access cookies for protected proof files and receipt reads. Downloads remain hash-checked and the standalone SDK still fetches public records anonymously. Export the receipt and its release manifest from the signed-in browser for independent verification.
+
+Finish or reconcile outstanding purchases on their original deployment. Changing a hostname changes the signed report URL. Use a new release and a separate database for a concurrent rehearsal.
 
 ## Eligibility and limits
 

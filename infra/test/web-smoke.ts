@@ -43,6 +43,7 @@ try {
       PATH: process.env.PATH,
       PORT: port,
       ...publicEnv,
+      ...(archive ? {} : { STEED_PREVIEW_SCOPE: "test:team", VERCEL_ENV: "preview" }),
       STEED_DATABASE_KEY: "test-sentinel",
       STEED_WORKER_SECRET: "test-sentinel",
       STEED_TESTNET_CONFIG: "test-sentinel",
@@ -106,6 +107,7 @@ try {
     assert.equal(response.status, 200, path);
     const page = await response.text();
     assert(!page.includes("test-sentinel"));
+    assert.equal(page.includes('data-steed-preview="1"'), !archive, path);
     assert(page.includes("Steed"));
     if (archive) {
       assert(page.includes("Testnet archive"), path);

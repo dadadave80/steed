@@ -6,7 +6,7 @@ import { EXAMPLE_CONTEXT as context, exampleMission, examplePayments } from "@st
 import manifest from "../../../circuits/release/manifest.json";
 import { type ProofTiming, proveInWorker, verifyInWorker } from "../src";
 
-async function mockPage() {
+async function mockPage(mode: () => "same-origin" | "omit") {
   const output = await Bun.build({
     entrypoints: [resolve(import.meta.dir, "../src/worker.ts")],
     target: "browser",
@@ -34,7 +34,7 @@ async function mockPage() {
   Object.defineProperty(globalThis, "fetch", {
     value: async (url: URL, init: RequestInit) => {
       assert(url.origin === location.origin && url.pathname.startsWith("/proofs/") && !init.body);
-      assert(init.credentials === "omit" && init.redirect === "error");
+      assert(init.credentials === mode() && init.redirect === "error");
       init.signal?.throwIfAborted();
       const data = files.get(url.pathname.slice("/proofs/".length));
       assert(data);
@@ -59,7 +59,8 @@ function inspect(sample: ProofTiming, proving: boolean) {
 }
 
 async function exercise() {
-  const manifestSha256 = await mockPage();
+  let gated = false;
+  const manifestSha256 = await mockPage(() => (gated ? "same-origin" : "omit"));
   const samples: ProofTiming[] = [];
   const options = {
     manifestSha256,
@@ -115,5 +116,13 @@ async function exercise() {
   await proveInWorker(request, options);
   assert.equal(samples.length, 1);
   inspect(samples[0]!, true);
+  gated = true;
+  const protectedOptions = { manifestSha256, protectedPreview: true };
+  const bundle = await proveInWorker(request, protectedOptions);
+  assert(await verifyInWorker(bundle, protectedOptions));
+  await assert.rejects(
+    proveInWorker(request, { ...protectedOptions, baseUrl: "https://elsewhere.invalid/proofs/" }),
+    { message: "ARTIFACT_MISMATCH" },
+  );
 }
 await exercise();

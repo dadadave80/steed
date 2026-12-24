@@ -8,6 +8,7 @@ import {
   type ReceiptArchive,
   type SettlementCheck,
 } from "@steed/sdk/check";
+import { protectedPreview } from "./mode";
 
 export function sameReceipt(value: unknown, id: string) {
   const r = parseReceipt(value);
@@ -279,7 +280,11 @@ export async function review(
     proof: async (kind, bundle, keyHash) =>
       pin[kind].keyHash === keyHash &&
       validBundle(bundle) &&
-      verifyInWorker(bundle, { manifestSha256: process.env.NEXT_PUBLIC_PROOFS_HASH!, signal }),
+      verifyInWorker(bundle, {
+        manifestSha256: process.env.NEXT_PUBLIC_PROOFS_HASH!,
+        protectedPreview: protectedPreview(),
+        signal,
+      }),
     earlier: async (id) => history.find((previous) => previous.publicId === id),
     settlement,
   });

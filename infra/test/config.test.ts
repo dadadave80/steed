@@ -186,6 +186,11 @@ test("the web launcher strips runtime credentials before Next runs", () => {
         STEED_PAID_URL: "private",
         STEED_WORKER_SECRET: "private",
         STEED_GATEWAY_KEY: "private",
+        STEED_PGPASSWORD: "private",
+        STEED_NEON_AI_GATEWAY_TOKEN: "private",
+        STEED_AWS_SECRET_ACCESS_KEY: "private",
+        STEED_PREVIEW_SCOPE: "private",
+        VERCEL_ENV: "preview",
         STEED_PUBLIC_DEPLOYMENT: "public-test",
         STEED_TESTNET_PIN: "public-pin",
       },
@@ -196,6 +201,18 @@ test("the web launcher strips runtime credentials before Next runs", () => {
     expect(output).toContain("STEED_PUBLIC_DEPLOYMENT=public-test");
     expect(output).toContain("STEED_TESTNET_PIN=public-pin");
     expect(output).toContain("STEED_HOSTED=1");
+    expect(output).toContain("STEED_PROTECTED_PREVIEW=1");
+    expect(output).not.toContain("STEED_PREVIEW_SCOPE=");
+    const blocked = Bun.spawnSync(["/bin/sh", "infra/web.sh"], {
+      cwd: root,
+      env: {
+        PATH: `${dir}:/usr/bin:/bin`,
+        STEED_PREVIEW_SCOPE: "site:team",
+        VERCEL_ENV: "production",
+      },
+    });
+    expect(blocked.exitCode).toBe(1);
+    expect(blocked.stdout.length).toBe(0);
     expect(output).toContain("HOSTNAME=0.0.0.0");
     expect(output).toContain("PORT=8080");
   } finally {

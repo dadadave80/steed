@@ -34,7 +34,7 @@ import {
   visibleSession,
   watchPrivateCases,
 } from "../lib/access";
-import { archiveOnly } from "../lib/mode";
+import { archiveOnly, protectedPreview } from "../lib/mode";
 
 export type DeskRun = Run<DeskState>;
 export type ClaimTiming = ProofTiming & { confirmationMs: number };
@@ -166,7 +166,9 @@ function Scope({ children }: { children: ReactNode }) {
     currentPage.current = page;
   }, [page]);
   const query = useQueryClient();
-  const [api] = useState(() => createServiceClient<DeskState, Receipt>());
+  const [api] = useState(() =>
+    createServiceClient<DeskState, Receipt>({ protectedPreview: protectedPreview() }),
+  );
   const [accessOpen, setAccessOpen] = useState(false);
   const [account, setAccount] = useState<Account | null>(null);
   const [step, setStep] = useState<AccountStep | null>(null);
@@ -809,6 +811,7 @@ export function useActions(run?: DeskRun) {
       const { proveInWorker } = await import("@steed/prover-worker");
       const measurement: { proof?: ProofTiming } = {};
       const result = await proveInWorker(state.request, {
+        protectedPreview: protectedPreview(),
         onTiming: (sample) => {
           measurement.proof = sample;
         },

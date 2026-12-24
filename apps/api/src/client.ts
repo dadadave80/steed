@@ -37,6 +37,8 @@ export type ClaimReplay = {
 export interface ClientOptions {
   baseUrl?: string;
   fetch?: Transport;
+  /** Include the hosting provider's same-origin access cookie on read-only paths. */
+  protectedPreview?: boolean;
 }
 
 type Action = Exclude<Command, "start" | "claims">;
@@ -79,7 +81,7 @@ export function createServiceClient<State = unknown, Bundle = unknown>(options: 
       response = await send(base + path, {
         method: input ? "POST" : "GET",
         ...(input ? { body: JSON.stringify(input) } : {}),
-        credentials: path.startsWith("/public/") ? "omit" : "same-origin",
+        credentials: path.startsWith("/public/") && !options.protectedPreview ? "omit" : "same-origin",
         headers,
         signal: active,
         cache: "no-store",

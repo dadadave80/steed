@@ -32,6 +32,8 @@ export interface ProofTiming extends CoreTiming {
 export interface WorkerOptions {
   /** Same-origin deployment directory, by default /proofs/. */
   baseUrl?: string;
+  /** The hosting provider also gates the immutable artifact directory. */
+  protectedPreview?: boolean;
   splitLargeAssets?: boolean;
   /** Trusted build pin. Never obtain this digest from the submitted proof. */
   manifestSha256: string;
@@ -49,12 +51,13 @@ async function readAsset(
   url: URL,
   signal: AbortSignal,
   max: number,
+  credentials: "same-origin" | "omit",
   notify?: (bytes: number) => void,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const result = await fetch(url, {
     signal,
     redirect: "error",
-    credentials: "omit",
+    credentials,
     referrerPolicy: "no-referrer",
   });
   if (!result.ok || !result.body) return mismatch();
@@ -85,7 +88,8 @@ async function load(policy: Policy, proving: boolean, options: WorkerOptions, si
     !/^[0-9a-f]{64}$/.test(options.manifestSha256)
   )
     return mismatch();
-  const raw = await readAsset(new URL("manifest.json", base), signal, 32_768);
+  const credentials = options.protectedPreview ? "same-origin" : "omit";
+  const raw = await readAsset(new URL("manifest.json", base), signal, 32_768, credentials);
   if ((await sha256(raw)) !== options.manifestSha256) return mismatch();
   const site: SiteManifest = JSON.parse(new TextDecoder().decode(raw));
   checkRelease(site);
@@ -102,7 +106,7 @@ async function load(policy: Policy, proving: boolean, options: WorkerOptions, si
     if (!Number.isSafeInteger(asset.bytes) || asset.bytes < 1 || asset.bytes > 16_777_216)
       return mismatch();
     const bytes = await fetchParts(asset.file, asset.bytes, !!options.splitLargeAssets, (file, max) =>
-      readAsset(new URL(file, base), signal, max, (size) => {
+      readAsset(new URL(file, base), signal, max, credentials, (size) => {
         loaded += size;
         progress("loading");
       }),
