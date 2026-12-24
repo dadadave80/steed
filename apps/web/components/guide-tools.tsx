@@ -1,8 +1,8 @@
 "use client";
-import type { Deployment } from "@steed/schema";
+import { type Deployment, deployment, hashParts } from "@steed/schema";
 import { Check, Copy, Download } from "lucide-react";
 import { useRef, useState } from "react";
-import { saveFile } from "../lib/receipts";
+import { CopyValue } from "./parts";
 
 export function Snippet({ label, children }: { label: string; children: string }) {
   const [state, set] = useState<"copy" | "copied" | "selected">("copy");
@@ -41,11 +41,24 @@ export function Snippet({ label, children }: { label: string; children: string }
   );
 }
 
-export function DownloadPin({ pin }: { pin: Deployment }) {
+// The provisioner's SHA-256 covers UTF-8 JSON in schema order, with no trailing newline.
+function manifestText(pin: Deployment) {
+  return JSON.stringify(deployment.parse(pin));
+}
+
+export function ManifestDigest({ pin }: { pin: Deployment }) {
+  return <CopyValue value={hashParts(manifestText(pin))} label="manifest SHA-256" />;
+}
+
+export function DownloadPin({ pin, example = false }: { pin: Deployment; example?: boolean }) {
   return (
-    <button type="button" className="inline-link" onClick={() => saveFile(pin, "testnet-manifest")}>
+    <a
+      className="inline-link"
+      download={`steed-deployment-${pin.epoch}.json`}
+      href={`data:application/json;charset=utf-8,${encodeURIComponent(manifestText(pin))}`}
+    >
       <Download size={16} />
-      Download deployment manifest
-    </button>
+      {example ? "Download example manifest" : "Download release manifest"}
+    </a>
   );
 }

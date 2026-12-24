@@ -9,7 +9,7 @@ import {
 } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
-import { example, sampleLink, samplePin } from "../lib/samples";
+import { example, sampleDigest, sampleLink, samplePin } from "../lib/samples";
 import { revisionStatus } from "./receipt-checks";
 import { ImportedReceipt, importRelease, VerifyReceipt } from "./verify";
 
@@ -59,6 +59,10 @@ test("a distinct example release is opt-in for JSON only, with one keyboard radi
   expect(html.indexOf("</fieldset>")).toBeLessThan(html.indexOf("Open JSON file"));
   expect(html).toContain(active.epoch);
   expect(html).not.toContain(samplePin.epoch);
+  const digest = Bun.SHA256.hash(JSON.stringify(active), "hex");
+  expect(html).toContain(`title="${digest}"`);
+  expect(html).not.toContain(sampleDigest);
+  expect(html).toContain(`download="steed-deployment-${active.epoch}.json"`);
 });
 
 test("a saved file never chooses its own release, and switching back blocks checks again", () => {
@@ -70,6 +74,8 @@ test("a saved file never chooses its own release, and switching back blocks chec
   const selected = result(importRelease(pins, "examples"));
   expect(selected).toContain("Saved Testnet examples · <code>" + samplePin.epoch);
   expect(selected).toContain("Matches release");
+  expect(selected).toContain(`title="${sampleDigest}"`);
+  expect(selected).toContain(`download="steed-deployment-${samplePin.epoch}.json"`);
   expect(selected).toContain('aria-disabled="false"');
   expect(selected).toContain("Check another receipt");
   expect(selected).toContain('checked="" value="examples"');
