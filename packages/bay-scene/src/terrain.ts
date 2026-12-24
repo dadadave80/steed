@@ -43,60 +43,86 @@ float heightAt(vec2 uv){
   return h*h;
 }
 float noiseAt(vec2 p){ return texture2D(noiseField,p/256.).r; }
+
+// The alpha mip levels are successive footprints of the measured coastline.
+// They keep the wash on the water side and fixed to the land as the camera moves.
 vec3 bay(vec2 p){
-  vec2 a=mat2(.96,-.24,.24,.96)*p;
-  float swell=.20+noiseAt(p*.0011)*.36+noiseAt(p*.0038)*.14+noiseAt(p*.013)*.10;
-  vec2 q=a*vec2(.06,.21)+vec2(swell*3.);
-  float waves=.37*noiseAt(q)+.29*noiseAt(q*1.63)+.34*noiseAt(q*3.8);
-  float glints=pow(max(0.,(waves-.52)*2.8),3.);
-  float glare=smoothstep(.41,.95,localUv.x*.6+localUv.y*.85);
-  float rim=clamp((heightAt(localUv+px*6.)+heightAt(localUv-px*6.)
-   +heightAt(localUv+vec2(-6.,6.)*px)+heightAt(localUv+vec2(6.,-6.)*px))*.035,0.,1.);
-  vec3 water=mix(vec3(.003,.064,.068),vec3(.055,.231,.247),swell*.65+glare*.48);
-  float crest=noiseAt(a*vec2(.17,.34))-.5;
-  water+=vec3(.028,.065,.086)*(glare+swell-.58);
-  water+=vec3(.04,.086,.077)*rim;
-  water+=vec3(.58,.82,.85)*((waves-.5)*(.15+glare*.21)+glints*(.36+.55*glare)+crest*.12);
-  water+=vec3(.074,.103,.128)*smoothstep(.51,1.03,swell+.45*glare)*glare;
+  vec2 a=mat2(.986,-.167,.167,.986)*p;
+  float wind=noiseAt(a*vec2(.0014,.0021));
+  float swell=.55*wind+.3*noiseAt(a*.0046)+.15*noiseAt(a*.012);
+  vec2 q=a*vec2(.047,.125)+vec2(1.,4.)*swell;
+  float wave=.49*noiseAt(q)+.32*noiseAt(q*1.73)+.19*noiseAt(q*3.8);
+  float ripple=noiseAt(mat2(.985,.17,-.17,.985)*a*vec2(.10,.22)+swell);
+  vec3 eye=normalize(cameraPosition-ground);
+  float reflected=pow(max(0.,dot(eye,normalize(vec3(-.14,-1.,.34)))),22.);
+  float sky=clamp(.27+.42*reflected+.32*(swell-.5)+.42*(.42-eye.z),0.,1.);
+  vec3 water=mix(vec3(.008,.077,.088),vec3(.25,.396,.47),sky*sky);
+  water+=vec3(.01,.105,.098)*(swell-.36);
+  // Small grazing reflections sit on larger, darker bands of wind.
+  float crest=smoothstep(.62,.85,.79*wave+.21*ripple);
+  water+=vec3(.49,.71,.76)*((wave-.5)*.17+(ripple-.5)*.12+crest*crest*(.18+.46*reflected));
+  float shoal=textureLod(relief,localUv,4.15).a;
+  float shore=textureLod(relief,localUv,2.05).a;
+  float wash=smoothstep(.02,.42,shore);
+  water+=vec3(.025,.102,.066)*smoothstep(.01,.4,shoal)*(.28+swell);
+  water+=vec3(.76,.82,.74)*wash*smoothstep(.48,.86,wave+.1*ripple)*(.25+.86*ripple);
   return water;
 }
+
 vec3 land(vec2 uv,float h){
-  float east=heightAt(uv+vec2(px.x,0.))-heightAt(uv-vec2(px.x,0.));
-  float north=heightAt(uv+vec2(0.,px.y))-heightAt(uv-vec2(0.,px.y));
-  vec3 normal=normalize(vec3(-east/14.669,-north/18.499,1./${GEOGRAPHY.heightFactor.toFixed(3)}));
-  vec3 sun=normalize(vec3(.82,-.36,.50));
+  vec2 dx=vec2(px.x,0.),dy=vec2(0.,px.y);
+  float east=heightAt(uv+dx),west=heightAt(uv-dx);
+  float north=heightAt(uv+dy),south=heightAt(uv-dy);
+  vec2 slope=vec2(west-east,south-north)/(2.*px*sizeM);
+  vec3 normal=normalize(vec3(slope,1./${GEOGRAPHY.heightFactor.toFixed(3)}));
+  vec3 sun=normalize(vec3(.85,-.18,.42));
   float direct=max(0.,dot(normal,sun));
   float shade=0.;
   for(int i=1;i<=5;i++){
-    float dist=float(i*i)*14.;
+    float dist=float(i*i)*17.;
     float nearby=heightAt(uv+(sun.xy*dist)/sizeM);
-    shade=max(shade,smoothstep(.20,.38,(nearby-h)/dist));
+    shade=max(shade,smoothstep(.12,.26,(nearby-h)/dist));
   }
-  direct*=1.-shade*.68;
-  vec3 rgb=texture2D(aerial,uv).rgb;
+  direct*=1.-shade*.89;
+  float ridge=clamp((4.*h-east-west-north-south)*.18,-.36,.36);
+  vec3 rgb=texture2D(aerial,uv,-.68).rgb;
+  // Retain fine features from the photograph on oblique faces.
+  rgb=max(vec3(0.),rgb+.56*(rgb-texture2D(aerial,uv,1.4).rgb));
   float gray=dot(rgb,vec3(.27,.62,.11));
-  float vegetation=smoothstep(-.015,.10,rgb.g-rgb.b);
-  vec3 albedo=mix(vec3(gray)*vec3(.88,.94,1.),rgb,clamp(.45+vegetation*.55,0.,1.));
-  albedo=max(vec3(.0),(albedo-.34)*1.35+.30);
-  albedo+=vegetation*vec3(.046,.038,-.038);
-  vec3 shadows=vec3(.017,.038,.063)+albedo*vec3(.23,.27,.33);
-  vec3 sunlight=albedo*vec3(1.35,1.17,.79)+vec3(.13,.09,.033);
-  vec3 shaded=mix(shadows,sunlight,pow(direct,1.23));
-  shaded += .027*(noiseAt(ground.xy*.29)-.5);
-  return shaded;
+  float foliage=smoothstep(.013,.138,rgb.g-rgb.b);
+  float rock=1.-smoothstep(.18,.68,normal.z);
+  vec3 base=mix(rgb,vec3(gray),.32);
+  base=mix(base,base*vec3(1.12,1.14,.51),foliage);
+  base=mix(base,gray*vec3(.87,.87,.84),rock*.66);
+  float grain=noiseAt(ground.xy*.246)-.5;
+  vec3 shadow=vec3(.017,.043,.065)+base*vec3(.225,.273,.35);
+  vec3 daylight=base*vec3(1.43,1.21,.74)+vec3(.109,.073,.031);
+  vec3 shaded=mix(shadow,daylight,clamp(direct*1.04,0.,1.));
+  return shaded*(1.+ridge+.23*grain);
 }
+
 void main(){
-  vec2 uv=localUv;
-  vec3 color;
-  vec4 sampleHeight=texture2D(relief,uv);
-  if(sampleHeight.a>.5){
-    float h=heightAt(uv);
-    color=land(uv,h);
-  } else color=bay(ground.xy);
-  float distanceFade=smoothstep(.54,.98,uv.y+.04*uv.x);
-  float haze=(noiseAt(ground.xy*vec2(.002,.005))+.55*noiseAt(ground.xy*.009)+.30*noiseAt(ground.xy*.02))/1.85;
-  color=mix(color,vec3(.61,.69,.73),distanceFade*(.16+.57*smoothstep(.53,.93,haze)));
-  gl_FragColor=vec4(color,1.);
+  vec4 dem=texture2D(relief,localUv);
+  float root=dem.r*21.25;
+  vec3 color=dem.a>.5 ? land(localUv,root*root) : bay(ground.xy);
+  vec2 p=ground.xy;
+  // A stationary layer of low marine mist. Higher ridges stand above it.
+  float distanceFade=smoothstep(.5,.87,localUv.y+.042*localUv.x);
+  float foreground=1.-smoothstep(.18,.36,localUv.y);
+  vec2 drift=p*vec2(.004,.0038);
+  float cloud=.43*noiseAt(drift)+.26*noiseAt(drift*2.19)+.16*noiseAt(drift*5.14);
+  #ifdef COMPACT_TERRAIN
+    cloud+=.075;
+  #else
+    cloud+=.1*noiseAt(drift*12.1)+.05*noiseAt(drift*26.);
+  #endif
+  float mist=smoothstep(.48,.84,cloud)*(1.-smoothstep(100.,530.,ground.z));
+  color=mix(color,vec3(.52,.64,.70),.13*distanceFade);
+  color=mix(color,vec3(.82,.802,.748),mist*(.58*distanceFade+.32*foreground));
+  // Fade the finite extract into the canvas at the edge of wide views.
+  vec2 border=min(localUv,1.-localUv);
+  float opacity=smoothstep(0.,.044,min(border.x,border.y));
+  gl_FragColor=vec4(color*opacity,opacity);
 }`;
 
 export async function terrain(renderer: WebGLRenderer, base: string) {
@@ -119,7 +145,9 @@ export async function terrain(renderer: WebGLRenderer, base: string) {
   noiseField.minFilter = LinearMipmapLinearFilter;
   noiseField.generateMipmaps = true;
   noiseField.needsUpdate = true;
+  const mobile = window.innerWidth < 760;
   const material = new ShaderMaterial({
+    defines: mobile ? { COMPACT_TERRAIN: 1 } : {},
     vertexShader,
     fragmentShader,
     uniforms: {
@@ -129,7 +157,7 @@ export async function terrain(renderer: WebGLRenderer, base: string) {
     },
     side: DoubleSide,
   });
-  const subdivisions = window.innerWidth < 760 ? 30 : 60;
+  const subdivisions = mobile ? 30 : 60;
   const grid = new PlaneGeometry(GEOGRAPHY.spanX, GEOGRAPHY.spanY, 10 * subdivisions, 9 * subdivisions);
   const mesh = new Mesh(grid, material);
   mesh.frustumCulled = false;

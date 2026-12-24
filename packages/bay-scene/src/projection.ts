@@ -34,15 +34,15 @@ export function framing(view: Viewport, progress: number, deviation: boolean) {
     ? width * 0.115
     : mobile
       ? Math.min(width * 0.15, 72)
-      : Math.max(122, width * 0.145);
-  const marginY = compact ? usable * 0.2 : usable * (mobile ? 0.212 : 0.254);
+      : Math.max(122, width * 0.12);
+  const marginY = compact ? usable * 0.2 : usable * (mobile ? 0.212 : 0.218);
   const spanX = width - 2 * marginX;
   const spanY = usable - 2 * marginY;
   const from = REFERENCE[0]!,
     to = REFERENCE[REFERENCE.length - 1]!;
   const dx = to.x - from.x,
     dy = to.y - from.y;
-  const pitch = camera === "exception" ? 0.62 : mobile && !compact ? 1.008 : 1.195;
+  const pitch = camera === "exception" ? 0.62 : mobile && !compact ? 1.008 : 1.3;
   const angle = clamp(Math.atan2(spanY / Math.cos(pitch), spanX) - Math.atan2(dy, dx), -0.69, 0.09);
   const c = Math.cos(angle),
     s = Math.sin(angle),
@@ -54,7 +54,7 @@ export function framing(view: Viewport, progress: number, deviation: boolean) {
     5,
   );
   const fit = Math.min(spanX / (dx * c - dy * s), spanY / ((dx * s + dy * c) * k));
-  const distance = mobile || height > width * 0.7 ? 17500 : 8750;
+  const distance = mobile || height > width * 0.7 ? 17500 : 7350;
   const depth = Math.sin(pitch) / distance;
   // Keep the endpoints framed symmetrically under perspective. Follow and
   // exception modes instead center the selected sample on the anchor.
@@ -66,9 +66,16 @@ export function framing(view: Viewport, progress: number, deviation: boolean) {
       : camera === "exception"
         ? missionTrace(deviation)[EXCEPTION_INDEX - 1]!
         : { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+  const halfHeight = ((dx * s + dy * c) / 2) * k * fit;
+  let centerY = usable * (mobile ? 0.51 : 0.596);
+  // Leave space for the elevated drone under the phone toolbar at arrival
+  // and for the start caption above the sheet on short screens.
+  if (mobile && !compact && camera === "overview") {
+    centerY = Math.min(usable - halfHeight - 38, Math.max(centerY, halfHeight + 136));
+  }
   const anchor = {
     x: width * (camera === "exception" && mobile ? 0.585 : 0.5) + ((dx * c - dy * s) / 2) * fit * shift,
-    y: usable * (mobile ? 0.51 : 0.573) - ((dx * s + dy * c) / 2) * k * fit * shift,
+    y: centerY - halfHeight * shift,
   };
   const homogeneous = (point: Horizontal) => {
     const x = point.x - focus.x,
@@ -110,6 +117,7 @@ export function framing(view: Viewport, progress: number, deviation: boolean) {
     height,
     compact,
     mobile,
+    dockBelow: mobile && camera === "overview" && zoom === 1,
     usable,
     reserved,
     focus,
@@ -149,7 +157,7 @@ export function exceptionLabel(frame: Frame, points: readonly ScreenPoint[]) {
   const short = width < 1110;
   const w = short ? 150 : 216,
     h = mobile ? 31 : 34;
-  const left = mobile ? -w - 46 : 78;
+  const left = mobile ? -w - 64 : 78;
   const options = [
     [left, mobile ? -94 : -145],
     [left, mobile ? -118 : -184],
@@ -173,9 +181,12 @@ export function exceptionLabel(frame: Frame, points: readonly ScreenPoint[]) {
       if (hits(p.x - m, p.y - (mobile ? 85 : 120), p.x + m, p.y - (mobile ? 24 : 37))) score += 10;
     }
     const end = points.at(-1)!;
-    if (hits(end.x - (mobile ? 100 : 16), end.y - 40, end.x + (mobile ? 16 : 115), end.y + 15))
-      score += 30;
-    const leaderX = clamp(sample.x, x + 4, x + w - 4);
+    const dockCollision = frame.dockBelow
+      ? hits(end.x - 40, end.y - 28, end.x + 44, end.y + 60)
+      : hits(end.x - (mobile ? 100 : 16), end.y - 40, end.x + (mobile ? 16 : 115), end.y + 15);
+    if (dockCollision) score += 30;
+    const clearance = mobile && y + h < sample.y ? 64 * Math.sign(x + w / 2 - sample.x) : 0;
+    const leaderX = clamp(sample.x + clearance, x + 4, x + w - 4);
     const leaderY = clamp(sample.y, y + 5, y + h - 5);
     return { x, y, leaderX, leaderY, short, width: w, height: h, score };
   });

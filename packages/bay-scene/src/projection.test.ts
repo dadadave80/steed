@@ -7,7 +7,9 @@ import { type Camera, edge, exceptionLabel, framing } from "./projection";
 const sizes = [
   [1280, 720],
   [1440, 784],
+  [1440, 832],
   [1920, 920],
+  [1920, 1012],
   [1600, 927],
   [1536, 690],
   [1120, 630],
@@ -15,10 +17,13 @@ const sizes = [
   [920, 510],
   [930, 640],
   [390, 762],
+  [390, 787],
   [412, 915],
   [375, 680],
+  [375, 688],
   [360, 630],
   [320, 510],
+  [320, 688],
   [760, 590],
   [2560, 1260],
   [1560, 1080],
@@ -36,6 +41,15 @@ test("the overview keeps every position visible and leaves room for the exceptio
     expect(label.score).toBe(0);
     expect(label.x + label.width).toBeLessThan(width);
     expect(label.y + label.height).toBeLessThan(frame.usable);
+    if (frame.mobile) {
+      // On narrow screens the dock caption must clear the aircraft's path
+      // and fit in the map below the pin, above the mission sheet.
+      const dock = points.at(-1)!;
+      expect(frame.dockBelow).toBeTrue();
+      expect(dock.x + 40).toBeLessThan(width);
+      expect(dock.y + 55).toBeLessThan(frame.usable);
+      if (height >= 688) expect(dock.y - 56 - 24).toBeGreaterThan(48);
+    }
   }
 });
 

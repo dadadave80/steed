@@ -79,7 +79,7 @@ export function SourcePanel({
         <section>
           <h3>Simulated delivery</h3>
           <p>
-            West hub and East dock are fictional sites.{" "}
+            West hub and East dock are fictional sites. Light, mist and waves are simulated.{" "}
             {planOnly
               ? "The dashed line marks the planned route."
               : "The aircraft marker is enlarged. The line between observations shows playback only."}
@@ -194,7 +194,7 @@ export function SourcePanel({
                         <td>
                           {Math.floor(p.t / 60)}:{(p.t % 60).toString().padStart(2, "0")}
                         </td>
-                        <td>{pending ? "—" : +distance.toFixed(1) + " m"}</td>
+                        <td>{pending ? "—" : `${+distance.toFixed(1)} m`}</td>
                         <td>
                           {pending ? "Pending" : distance > ALLOWANCE_METRES ? "Outside" : "Inside"}
                         </td>

@@ -219,6 +219,7 @@ export function BayScene({
       data-mode={relief ? "relief" : "flat"}
       data-compact={compact}
       data-mobile={mobile}
+      data-dock-below={frame.dockBelow}
     >
       {!relief && ready && (
         <div
@@ -258,7 +259,7 @@ export function BayScene({
             <polygon
               points={polyline([...left, ...right.toReversed()])}
               fill="#b3f7ff"
-              fillOpacity=".145"
+              fillOpacity=".22"
             />
             <polyline points={polyline(left)} className="sb-edge" />
             <polyline points={polyline(right)} className="sb-edge" />
@@ -323,7 +324,7 @@ export function BayScene({
                   cx={p.x}
                   cy={p.y}
                   r={outside ? (mobile ? 5 : 6.5) : mobile || compact ? 2.8 : 4.3}
-                  fill={planOnly ? "#253644" : outside ? "#ff821f" : "#f9fff4"}
+                  fill={planOnly ? "#253644" : outside ? "#ff821f" : "#caff28"}
                   stroke={planOnly ? "#f1f8fb" : outside ? "#371500" : "#baff28"}
                   strokeWidth={outside ? 1.1 : 1.5}
                 />
@@ -374,7 +375,11 @@ export function BayScene({
                 p.x < callout.x + callout.width + 65 &&
                 p.y > callout.y - 18 &&
                 p.y < callout.y + callout.height + 18;
-              return visible(p, 34) && p.x >= 66 && p.x <= width - 66 && !obscured ? (
+              return visible(p, 34) &&
+                p.x >= 66 &&
+                p.x <= width - 66 &&
+                (!mobile || p.y > 66) &&
+                !obscured ? (
                 <span key={name} className="sb-sector" style={position(p)}>
                   B · {name} · {floor.toLocaleString("en-US")} ft
                 </span>
