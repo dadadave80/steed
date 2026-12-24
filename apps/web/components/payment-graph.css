@@ -1,0 +1,277 @@
+.payment-graph {
+  container-type: inline-size;
+}
+.payment-graph .graph-actions,
+.payment-graph .replay-matches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.payment-graph .graph-toggle {
+  gap: 8px;
+}
+.payment-graph .replay-matches {
+  justify-content: center;
+  min-width: 105px;
+  min-height: 44px;
+  font-size: 0.93rem;
+  font-weight: 610;
+  border-radius: 7px;
+  color: var(--text);
+}
+.payment-graph .replay-matches:is(:focus-visible, :hover) {
+  background: var(--panel);
+  color: var(--lime);
+}
+.payment-graph .switch button {
+  min-height: 44px;
+}
+.payment-graph .wires {
+  --col-w: clamp(160px, 22cqi, 236px);
+  --bill-w: clamp(64px, 8.7cqi, 88px);
+  --node-w: clamp(28px, 3.5cqi, 36px);
+  background-image: radial-gradient(#505657 0.85px, transparent 0.96px);
+}
+.payment-graph .graph-head h2 {
+  font-size: clamp(1.1rem, 3.2cqi, 2.15rem);
+  font-weight: 720;
+}
+.payment-graph .graph-head h2:last-child {
+  text-align: right;
+}
+.payment-graph .graph-data {
+  container-type: inline-size;
+}
+.payment-graph .bill-col button {
+  min-height: 44px;
+  width: var(--bill-w);
+  font-size: clamp(1.15rem, 2.65cqi, 1.9rem);
+  border-color: #a6acab;
+  position: relative;
+  /* Keep the number legible when its foreground and background swap. */
+  transition-property: border-color, transform;
+  transition-duration: 180ms, 240ms;
+}
+.payment-graph .bill-col button:enabled::after {
+  content: "";
+  position: absolute;
+  height: 100%;
+  left: 100%;
+  top: 0;
+  width: calc(100cqi - var(--bill-w) - var(--col-w) - var(--node-w));
+}
+.payment-graph .bill-col button.repeat {
+  --focus: var(--amber);
+}
+.payment-graph .bill-col button[aria-pressed="true"] {
+  background: var(--lime);
+  border-color: var(--lime);
+  color: var(--night);
+}
+.payment-graph .bill-col .repeat[aria-pressed="true"] {
+  background: #382610;
+}
+.payment-graph .bill-col button:focus-visible,
+.payment-graph .rows-mode button:focus-visible,
+.payment-graph .transfer-col button:focus-visible {
+  z-index: 2;
+  outline-offset: 3px;
+}
+.payment-graph .wiring > svg path {
+  opacity: 0.83;
+}
+.payment-graph .wiring > svg path.linked {
+  opacity: 1;
+  stroke-width: 3.2;
+}
+.payment-graph .wiring > svg path.highlight {
+  stroke-width: 4;
+}
+.payment-graph .wiring > svg path.waiting {
+  opacity: 0.74;
+  stroke-width: 1.5;
+}
+.payment-graph .wiring > svg path.payment-trace {
+  display: none;
+}
+.payment-graph .repeat-label,
+.payment-graph .match-fee {
+  position: absolute;
+  font-weight: 710;
+  white-space: nowrap;
+  pointer-events: none;
+  font-size: clamp(0.86rem, 1.95cqi, 1.18rem);
+}
+.payment-graph .repeat-label {
+  top: calc(87.5% + 4px);
+  left: 18%;
+}
+.payment-graph .match-fee {
+  top: 0;
+  left: 45%;
+  transform: translate(-50%, -50%);
+  background: var(--night);
+  padding: 1px 9px;
+  color: var(--lime);
+}
+.payment-graph .transfer-col > * {
+  min-height: 46px;
+  margin-left: calc(-0.5 * var(--node-w));
+  gap: clamp(13px, 1.8cqi, 20px);
+  font-size: clamp(1.1rem, 2.75cqi, 1.9rem);
+  border-radius: 6px;
+}
+.payment-graph .transfer-col .absent {
+  font-size: clamp(1rem, 2.15cqi, 1.36rem);
+}
+.payment-graph .transfer-col :is(button, .absent) i {
+  display: grid;
+  place-items: center;
+  width: var(--node-w);
+  height: var(--node-w);
+  margin-left: 0;
+  color: var(--night);
+  font-weight: 780;
+  font-size: clamp(0.8rem, 1.65cqi, 1rem);
+  font-style: normal;
+}
+.payment-graph .transfer-col .absent i {
+  color: var(--muted);
+  font-weight: 620;
+}
+.payment-graph .transfer-col button.linked i {
+  outline: 2px solid var(--lime);
+}
+.payment-graph .transfer-col button.linked strong {
+  color: var(--lime);
+}
+.payment-graph .transfer-col button:focus-visible {
+  outline-offset: 6px;
+  outline-color: var(--text);
+}
+.payment-graph .rows-mode button:enabled:hover {
+  background: #191d1d;
+}
+.payment-graph .rows-mode button[aria-pressed="true"] {
+  color: var(--lime);
+  font-weight: 690;
+  background: #1e2614;
+}
+.payment-graph .rows-mode button.repeat[aria-pressed="true"] {
+  color: var(--amber);
+  background: #301f0d;
+}
+.payment-graph .inspect-copy:not(.exception) h3 {
+  color: var(--text);
+}
+.payment-graph .unfiled-fee {
+  display: flex;
+  justify-content: center;
+  width: 0;
+  margin: 0 auto;
+  color: var(--amber);
+  font-weight: 610;
+  letter-spacing: 0;
+  font-size: clamp(0.72rem, 1.6cqi, 1rem);
+}
+.payment-graph .rows-mode .unfiled-line {
+  display: block;
+  color: var(--amber);
+  font-size: 0.91rem;
+  padding-block: 12px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .payment-graph .wiring > svg path.payment-trace {
+    display: block;
+    stroke: var(--text);
+    opacity: 1;
+    stroke-width: 5;
+    stroke-linecap: round;
+    stroke-dasharray: 0.045 1.045;
+    animation: follow-invoice-line 970ms var(--ease) both;
+  }
+  @keyframes follow-invoice-line {
+    from {
+      stroke-dashoffset: 0.045;
+    }
+    to {
+      stroke-dashoffset: -1;
+    }
+  }
+}
+
+@container (max-width: 525px) {
+  .payment-graph .wires {
+    --node-w: 24px;
+    --bill-w: 50px;
+    --col-w: 114px;
+  }
+  .payment-graph .graph-head h2 {
+    font-size: 1rem;
+  }
+  .payment-graph .graph-actions,
+  .payment-graph .replay-matches {
+    gap: 5px;
+  }
+  .payment-graph .replay-matches {
+    min-width: 78px;
+    font-size: 0.85rem;
+  }
+  .payment-graph .switch button {
+    font-size: 0.84rem;
+    min-width: 50px;
+    padding-inline: 8px;
+  }
+  .payment-graph .switch button svg {
+    display: none;
+  }
+  .payment-graph .transfer-col > * {
+    font-size: 1rem;
+    gap: 12px;
+  }
+  .payment-graph .transfer-col .absent {
+    font-size: 0.94rem;
+  }
+  .payment-graph .transfer-col :is(button, .absent) i {
+    font-size: 0.72rem;
+  }
+  .payment-graph .bill-col button {
+    font-size: 1.05rem;
+  }
+  .payment-graph .repeat-label {
+    left: 8%;
+    font-size: 0.8rem;
+    gap: 3px;
+  }
+  .payment-graph .match-fee {
+    font-size: 0.78rem;
+    padding-inline: 6px;
+  }
+}
+@container (max-width: 330px) {
+  .payment-graph .inspect-copy {
+    min-height: 92px;
+  }
+  .payment-graph .graph-toggle {
+    font-size: 0.8rem;
+  }
+  .payment-graph .replay-matches {
+    min-width: 44px;
+  }
+  .payment-graph .replay-matches span,
+  .payment-graph .repeat-label span {
+    display: none;
+  }
+}
+@container (max-width: 306px) {
+  .payment-graph .graph-head h2 {
+    font-size: 0.93rem;
+  }
+  .payment-graph .graph-toggle {
+    gap: 4px;
+  }
+  .payment-graph .graph-actions {
+    gap: 2px;
+  }
+}

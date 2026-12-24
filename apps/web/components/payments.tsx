@@ -1,7 +1,7 @@
 "use client";
 import { type ClaimReplay, ClientError } from "@steed/api/client";
 import type { DeskState, Rail, ReceiptSummary } from "@steed/engine/desk";
-import { TERMS, xlm } from "@steed/schema";
+import { type Receipt, TERMS, xlm } from "@steed/schema";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { archiveOnly } from "../lib/mode";
 import {
   activityLabel,
   paymentWindow,
@@ -32,10 +31,6 @@ import { type DeskRun, useActions, useNow, useRun, useWorkspace } from "./worksp
 import "./payments.css";
 
 type Panel = "terms" | "repair" | "agent" | "revoke" | "history" | "preview" | "scope" | null;
-export function Payments({ id }: { id?: string }) {
-  if (archiveOnly) return <PaymentArchive />;
-  return <LivePayments id={id} />;
-}
 
 export function PaymentFees({
   state: s,
@@ -86,7 +81,7 @@ export function PaymentFees({
   );
 }
 
-function LivePayments({ id }: { id?: string }) {
+export function Payments({ id }: { id?: string }) {
   const w = useWorkspace();
   const run = useRun(id);
   const actions = useActions(run.data);
@@ -722,72 +717,134 @@ function RepeatClaim({
   );
 }
 
-function PaymentArchive() {
-  const [corrected, change] = useState(false);
+const outcomes = [
+  ["first", "First claim"],
+  ["corrected", "Corrected"],
+  ["partial-refund", "Missing stipend"],
+  ["unfiled-correction", "Missing proof"],
+] as const;
+
+type Outcome = (typeof outcomes)[number][0];
+type Snapshot = Pick<Receipt, "fees" | "revision" | "delta"> & {
+  principal: NonNullable<Receipt["principal"]>;
+  href: string;
+  recorded: number;
+  proven: number;
+};
+
+export function PaymentArchive({ snapshots }: { snapshots: Record<Outcome, Snapshot> }) {
+  const [selected, change] = useState<Outcome>("first");
+  const row = snapshots[selected];
+  const { principal, fees, recorded, proven } = row;
+  const corrected = selected === "corrected";
+  const closed = selected === "partial-refund" || selected === "unfiled-correction";
+  const returned = xlm(returnedAmount(row));
+  const held = xlm(BigInt(principal.held) + BigInt(fees.held));
+  const summary = {
+    first: `Escrow held ${xlm(principal.held)} XLM for recipient 04 and a ${xlm(fees.held)} XLM fee for proving that payment.`,
+    corrected: "The agent proved payment 04 in time. Only the final fee was released.",
+    "partial-refund": `The sponsor got back the unsent ${xlm(principal.refunded)} XLM stipend and its ${xlm(fees.refunded)} XLM fee at close.`,
+    "unfiled-correction":
+      "Recipient 04 kept the stipend. The agent missed the proof deadline, so only the fee went back.",
+  }[selected];
   return (
-    <div className="payment-page">
+    <div className="payment-page payment-archive">
       <section className="payment-title">
         <div>
           <h1>Stipend payments</h1>
-          <p>Saved Testnet case · Four 10 XLM stipends</p>
+          <p>Saved Testnet runs · 4 × 10 XLM stipends</p>
         </div>
-        <div className="row">
-          <a href="#payment-terms" className="text-btn fee-jump">
-            Agent fee
-          </a>
-          <Link href="/docs#payments" className="btn ghost small">
-            <FileSearch />
-            How it works
-          </Link>
-        </div>
+        <fieldset className="payment-outcomes">
+          <legend className="sr-only">Compare outcomes for payment 04</legend>
+          {outcomes.map(([key, label]) => (
+            <label key={key}>
+              <input
+                type="radio"
+                name="payment-outcome"
+                value={key}
+                checked={selected === key}
+                onChange={() => change(key)}
+                className="sr-only"
+              />
+              <span>{label}</span>
+            </label>
+          ))}
+        </fieldset>
+        <a href="#payment-terms" className="text-btn fee-jump">
+          Agent fee <ArrowRight size={16} aria-hidden />
+        </a>
       </section>
       <div className="payment-work">
-        <PaymentGraph payment={null} preview corrected={corrected} />
+        <PaymentGraph
+          payment={null}
+          preview
+          corrected={corrected}
+          recorded={recorded}
+          workClosed={closed}
+          feesAtClose={closed ? fees.paid : undefined}
+        />
         <section className="fee-side" id="payment-terms" aria-label="Archived agent fee">
-          <div className="fee-budget" aria-live="polite">
+          <div className="fee-budget" aria-live="polite" aria-atomic="true">
             <h2>Agent fee</h2>
-            <div className="fee-amount">{corrected ? 4 : 3} XLM paid</div>
+            <div className="fee-amount">{xlm(fees.paid)} XLM paid</div>
             {corrected ? (
               <div className="fee-settled">
-                <ShieldCheck size={21} />1 XLM released on repair
+                <ShieldCheck size={21} aria-hidden />+{xlm(row.delta)} XLM on correction
               </div>
             ) : (
-              <div className="fee-hold">1 XLM held</div>
+              <div className="fee-hold">
+                {closed ? xlm(fees.refunded) + " XLM fee returned" : xlm(fees.held) + " XLM held"}
+              </div>
             )}
+            <span className="sr-only">
+              {recorded} transfers sent. {proven} proven.{" "}
+              {closed ? returned + " XLM returned." : held + " XLM in escrow."}
+            </span>
           </div>
           <Details
             rows={[
-              ["Recorded", corrected ? "4 of 4" : "3 of 4"],
-              ["Principal paid", corrected ? "40 XLM" : "30 XLM"],
-              ["Fee per transfer", "1 XLM"],
-              ["Revision", corrected ? "2 · After repair" : "1 · Original"],
+              ["Stipends sent", recorded + " of " + TERMS.count],
+              ["Transfers proven", proven + " of " + TERMS.count],
+              ["Principal paid", xlm(principal.paid) + " XLM"],
+              closed ? ["Returned to sponsor", returned + " XLM"] : ["Still in escrow", held + " XLM"],
             ]}
           />
           <div className="fee-actions">
-            <p className="muted">
-              {corrected
-                ? "Payment 04 completed the original mandate. Only the final 1 XLM was released."
-                : "Two invoice rows share one payment. Compare with the corrected run to see the missing stipend."}
-            </p>
-            <button className="btn primary" type="button" onClick={() => change(!corrected)}>
-              {corrected ? "See original invoice" : "Show the correction"}
-              <ArrowRight />
-            </button>
-            <Link
-              className="btn ghost"
-              href={corrected ? "/examples/payments" : "/examples/payments?revision=1"}
-            >
-              Verify revision {corrected ? 2 : 1}
-              <ArrowUpRight />
+            <p className="muted">{summary}</p>
+            {closed ? (
+              <Link className="btn primary" href={"/recover?example=" + selected}>
+                Check {returned} XLM refund <ArrowRight aria-hidden />
+              </Link>
+            ) : (
+              <button
+                className="btn primary"
+                type="button"
+                onClick={() => change(corrected ? "first" : "corrected")}
+              >
+                {corrected ? "See original invoice" : "Show the correction"}
+                <ArrowRight aria-hidden />
+              </button>
+            )}
+            <Link className="btn ghost" href={row.href}>
+              Verify revision {row.revision}
+              <ArrowUpRight aria-hidden />
             </Link>
           </div>
         </section>
       </div>
       <div className="case-steps">
-        <span className="muted">Illustration of a saved run. No new transactions are sent.</span>
-        <Link href="/examples" className="inline-link">
-          All Testnet examples <ArrowUpRight size={17} />
-        </Link>
+        <span className="muted">Replay only. No payments are sent.</span>
+        <div className="payment-resources">
+          <Link href="/docs#payments" className="inline-link">
+            How it works <ArrowUpRight size={17} aria-hidden />
+          </Link>
+          <Link href="/lab?case=payments" className="inline-link">
+            Try the proof lab <ArrowUpRight size={17} aria-hidden />
+          </Link>
+          <Link href="/examples" className="inline-link">
+            All Testnet examples <ArrowUpRight size={17} aria-hidden />
+          </Link>
+        </div>
       </div>
     </div>
   );

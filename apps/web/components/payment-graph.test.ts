@@ -50,12 +50,12 @@ test("Testnet progress reveals confirmed tickets only, regardless of gaps", () =
   expect(html).not.toContain("Duplicate");
 });
 for (const count of [1, 2]) {
-  test("a recovered prefix of " + count + " payments earns no fee for a missing reference", () => {
+  test(`a recovered prefix of ${count} payments earns no fee for a missing reference`, () => {
     const payment = {
       transfers: Array.from({ length: count }, (_, index) => ({
         index,
-        ticket: "t" + index,
-        recipient: "r" + index,
+        ticket: `t${index}`,
+        recipient: `r${index}`,
         confirmed: null,
       })),
       assessment: { billed: [0, 1, 2, 2] },
@@ -79,8 +79,8 @@ for (const count of [1, 2]) {
 test("repair never presents the old duplicate as a current match after payment 04", () => {
   const transfers = [0, 1, 2].map((index) => ({
     index,
-    ticket: "t" + index,
-    recipient: "r" + index,
+    ticket: `t${index}`,
+    recipient: `r${index}`,
     confirmed: null,
   }));
   const payment = { transfers, assessment: { billed: [0, 1, 2, 2] } } as PaymentView;
@@ -113,4 +113,44 @@ test("read-only comparison replaces the duplicate with the matching transfer", (
   expect(graph(true)).toContain("Invoice row 04, payment 04");
   expect(graph(true)).not.toContain("Duplicate");
   expect(graph(true)).not.toContain("Unpaid");
+});
+
+test("replay starts on demand, highlights the duplicate and never starts a transaction", () => {
+  const graph = (corrected: boolean) =>
+    renderToStaticMarkup(createElement(PaymentGraph, { payment: null, preview: true, corrected }));
+  const original = graph(false);
+  expect(original).toContain('aria-label="Replay invoice matches"');
+  expect(original).toContain("No payments are sent.");
+  expect(original).not.toContain('class="payment-trace"');
+  expect(original).toContain('d="M0 350 C320 350 342 250 500 250"');
+  expect(original).toContain("· 0 XLM fee");
+  expect(original).not.toContain('class="match-fee"');
+  const corrected = graph(true);
+  expect(corrected).toContain('d="M0 350H500"');
+  expect(corrected).toContain("Row 04 matches payment 04");
+  expect(corrected).toContain('class="match-fee"');
+  expect(corrected).not.toContain("· 0 XLM fee");
+  expect(render(snapshot)).not.toContain("Replay invoice matches");
+});
+
+test("a late invoice never hides a fourth payment or attributes an unclaimed fee to it", () => {
+  const payment = {
+    transfers: [0, 1, 2, 3].map((index) => ({
+      index,
+      ticket: `t${index}`,
+      recipient: `r${index}`,
+      confirmed: null,
+    })),
+    assessment: { billed: [0, 1, 2, 2] },
+  } as PaymentView;
+  const html = renderToStaticMarkup(
+    createElement(PaymentGraph, { payment, preview: false, workClosed: true, feesAtClose: "30000000" }),
+  );
+  expect(html).toContain("Payment 04 was recorded separately.");
+  expect(html).toContain("The provider received 3 XLM in total fees.");
+  expect(html).toContain("Confirmed transfer 04, 10 XLM");
+  expect(html).not.toContain("Inspect transfer 04");
+  expect(html).not.toContain("1 XLM fee");
+  expect(html).not.toContain("still owed");
+  expect(html).not.toContain("No transfer to recipient 04");
 });

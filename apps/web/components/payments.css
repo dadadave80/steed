@@ -742,3 +742,184 @@
     scroll-margin-top: 12px;
   }
 }
+
+.payment-outcomes {
+  display: flex;
+  padding: 3px;
+  border-radius: 9px;
+  gap: 3px;
+  background: #1b1e20;
+  min-inline-size: 0;
+}
+.payment-outcomes label {
+  position: relative;
+  cursor: pointer;
+}
+.payment-outcomes label span {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 5px 16px;
+  height: 100%;
+  border-radius: 6px;
+  text-align: center;
+  font-size: 0.945rem;
+  line-height: 1.23;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  color: var(--muted);
+}
+.payment-outcomes label:hover span {
+  color: var(--text);
+}
+.payment-outcomes input:checked + span {
+  color: var(--lime);
+  background: #303730;
+}
+.payment-outcomes input:focus-visible + span {
+  outline: 3px solid var(--lime);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .payment-outcomes label span {
+    transition:
+      background-color 180ms var(--ease),
+      color 180ms var(--ease);
+  }
+}
+.payment-resources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px clamp(18px, 2vw, 38px);
+}
+.payment-resources a {
+  min-height: 44px;
+}
+.payment-archive .fee-settled {
+  min-height: 1.2em;
+}
+.payment-archive .fee-side .details > div:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.payment-archive .fee-actions p {
+  font-size: 0.985rem;
+  line-height: 1.45;
+}
+.payment-archive .fee-actions .btn svg {
+  width: 21px;
+  height: 21px;
+}
+@media (max-width: 1100px) {
+  .payment-outcomes label span {
+    padding-inline: 11px;
+    font-size: 0.9rem;
+  }
+}
+@media (max-width: 900px) {
+  .payment-archive .payment-title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 14px;
+    padding-bottom: 14px;
+  }
+  .payment-archive .fee-jump {
+    align-self: start;
+    grid-area: 1 / 2;
+    min-height: 44px;
+  }
+  .payment-archive .fee-jump svg {
+    transform: rotate(90deg);
+  }
+  .payment-outcomes {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .payment-outcomes label span {
+    padding-inline: 4px;
+  }
+  .payment-archive .payment-work {
+    padding-top: 12px;
+    gap: 18px;
+  }
+  .payment-archive .fee-side {
+    padding-top: 16px;
+  }
+  .payment-archive .fee-budget {
+    margin-bottom: 14px;
+  }
+  .payment-archive .fee-side .details > div {
+    padding-block: 9px;
+  }
+  .payment-archive .fee-actions {
+    gap: 10px;
+    padding-top: 15px;
+  }
+  .payment-archive .fee-actions .btn {
+    min-height: 49px;
+  }
+  .payment-archive .case-steps {
+    gap: 4px;
+  }
+}
+@media (max-width: 600px) {
+  .payment-archive .payment-title {
+    position: relative;
+    display: block;
+    padding: 18px 0 12px;
+  }
+  .payment-archive .fee-jump {
+    position: absolute;
+    top: 11px;
+    right: 0;
+    font-size: 0.865rem;
+  }
+  .payment-archive .payment-title h1 {
+    margin-right: 88px;
+  }
+  .payment-outcomes {
+    margin-top: 14px;
+  }
+  .payment-outcomes label span {
+    font-size: 0.83rem;
+  }
+  .payment-archive .fee-settled,
+  .payment-archive .fee-hold {
+    display: inline-flex;
+    font-size: 1.14rem;
+    margin-right: 0;
+    gap: 6px;
+    align-items: center;
+  }
+  .payment-archive .fee-amount {
+    margin-right: 12px;
+  }
+  .payment-archive .fee-actions p {
+    font-size: 0.93rem;
+  }
+  .payment-resources {
+    display: grid;
+    width: 100%;
+  }
+  .payment-resources a {
+    justify-content: space-between;
+  }
+}
+@media (max-width: 350px) {
+  .payment-outcomes label span {
+    font-size: 0.8rem;
+    padding-inline: 2px;
+  }
+  .payment-archive .payment-title h1 {
+    font-size: 1.45rem;
+  }
+  .payment-archive .payment-title p {
+    font-size: 0.85rem;
+  }
+  .payment-archive .fee-jump {
+    top: 8px;
+  }
+  .payment-archive .fee-jump svg {
+    display: none;
+  }
+}

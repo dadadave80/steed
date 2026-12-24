@@ -54,7 +54,7 @@ export const previewFiles = [
   ).map((name) => `${name}.tsx`),
   ...names(
     "apps/web/components/",
-    "budgets direct-wallet exhibit-viewer exhibits fee-example fresh-import proof-lab ledger-evidence mission paper payments receipt-index settlement-story start-recovery",
+    "budgets direct-wallet exhibit-viewer exhibits fee-example fresh-import proof-lab ledger-evidence mission paper payment-graph payments receipt-index settlement-story start-recovery",
   ).map((name) => `${name}.css`),
   ...names(
     "apps/web/lib/",
