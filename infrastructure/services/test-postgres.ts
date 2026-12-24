@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { postgresSuite } from "./postgres-suite";
 
 // Run only an ephemeral cluster owned by this process. No TCP listener or application DB URL.
 const postgres = Bun.which("postgres");
@@ -57,25 +58,11 @@ async function run(bin: string) {
         { env },
       );
       if (ready.success) {
-        const tests = Bun.spawn(
-          [
-            process.execPath,
-            "test",
-            "packages/db",
-            "packages/auth-service/test/startup.test.ts",
-            "packages/auth-service/test/unsubmitted.test.ts",
-            "apps/api/test/api.test.ts",
-            "apps/worker/test/expired-claim.test.ts",
-            "apps/worker/test/expired-close.test.ts",
-            "apps/worker/test/lease.test.ts",
-            "packages/paid-service/test/quarantine.test.ts",
-          ],
-          {
-            env: { ...env, STEED_DISPOSABLE_PG_SOCKET: dir },
-            stdout: "inherit",
-            stderr: "inherit",
-          },
-        );
+        const tests = Bun.spawn([process.execPath, "test", ...postgresSuite], {
+          env: { ...env, STEED_DISPOSABLE_PG_SOCKET: dir },
+          stdout: "inherit",
+          stderr: "inherit",
+        });
         return await tests.exited;
       }
       await Bun.sleep(100);
