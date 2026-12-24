@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { localDiagnostics } from "../apps/web/lib/diagnostics";
+import { serveLocalTestnet } from "./local-testnet";
 
 const base = resolve(import.meta.dir, "..");
 const required = readFileSync(resolve(base, ".bun-version"), "utf8").trim();
@@ -34,8 +35,9 @@ if (existsSync(resolve(rustDir, "bin/cargo"))) {
       (env.DYLD_FALLBACK_LIBRARY_PATH ? ":" + env.DYLD_FALLBACK_LIBRARY_PATH : "");
 }
 const processes = new Set<Bun.Subprocess>();
+const shutdown = new AbortController();
 async function launch(argv: string[], cwd = base, variables = env) {
-  if (stopping) return;
+  if (shutdown.signal.aborted) return;
   const child = Bun.spawn(argv, {
     cwd,
     env: variables,
@@ -46,11 +48,11 @@ async function launch(argv: string[], cwd = base, variables = env) {
   processes.add(child);
   const result = await child.exited;
   processes.delete(child);
-  if (result !== 0 && !stopping) throw Error(argv.slice(1, 4).join(" ") + " exited " + result);
+  if (result !== 0 && !shutdown.signal.aborted)
+    throw Error(argv.slice(1, 4).join(" ") + " exited " + result);
 }
-let stopping = false;
 function stop() {
-  stopping = true;
+  shutdown.abort();
   for (const child of processes) child.kill("SIGTERM");
 }
 process.once("SIGINT", stop);
@@ -84,8 +86,8 @@ for (const name of [
 // Only this local launcher can opt the build into browser measurements.
 if (localDiagnostics(env)) webEnv.STEED_LOCAL_DIAGNOSTICS = "1";
 webEnv.NEXT_PUBLIC_STEED_LOCAL_DIAGNOSTICS = webEnv.STEED_LOCAL_DIAGNOSTICS ?? "0";
-const next = (...args: string[]) =>
-  launch([bun, "--no-env-file", "--bun", "next", ...args], web, webEnv);
+const next = [bun, "--no-env-file", "--bun", "next"];
+const build = () => launch([...next, "build"], web, webEnv);
 try {
   if (command !== "start") {
     await launch([bun, "run", "doctor"]);
@@ -100,7 +102,7 @@ try {
     }
   }
   if (command === "check") await launch([bun, "scripts/rehearse.ts"]);
-  else if (command === "build") await next("build");
+  else if (command === "build") await build();
   else {
     if (profile) {
       const { deployment } = await import("@steed/schema");
@@ -121,8 +123,8 @@ try {
       const { localRelease, directorySecret } = await import("../packages/engine/src/releases");
       webEnv.STEED_PUBLIC_DEPLOYMENT = JSON.stringify(localRelease(directorySecret()).deployment);
     }
-    if (command === "demo" || live) await next("build");
-    if (stopping) process.exit(0);
+    if (command === "demo" || live) await build();
+    if (shutdown.signal.aborted) process.exit(0);
     if (command !== "dev") {
       const { rewrites } = await Bun.file(resolve(web, ".next/routes-manifest.json")).json();
       if (
@@ -133,15 +135,24 @@ try {
           "This Next.js build targets another API port. Rebuild using the desired demo command.",
         );
     }
-    console.log("Open http://localhost:" + port + " after Next.js is ready.");
-    const services = [next(command === "dev" ? "dev" : "start", "-p", port, "-H", "127.0.0.1")];
-    if (command !== "testnet-web")
-      services.push(
-        launch(
-          profile ? [bun, "apps/runtime/src/loopback.ts", ...flags] : [bun, "apps/runtime/src/start.ts"],
-        ),
-      );
-    await Promise.race(services);
+    const ready = () => console.log(`Open http://localhost:${port} after Next.js is ready.`);
+    const args = [command === "dev" ? "dev" : "start", "-p", port, "-H", "127.0.0.1"];
+    if (profile && command === "testnet") {
+      // Manage the listening process directly so cancellation also works during startup.
+      const cmd = [bun, "--no-env-file", Bun.resolveSync("next/dist/bin/next", web), ...args];
+      await serveLocalTestnet({
+        api: { cmd: [bun, "apps/runtime/src/loopback.ts", ...flags], cwd: base, env },
+        web: { cmd, cwd: web, env: webEnv },
+        profile,
+        ready,
+        signal: shutdown.signal,
+      });
+    } else {
+      ready();
+      const services = [launch([...next, ...args], web, webEnv)];
+      if (command !== "testnet-web") services.push(launch([bun, "apps/runtime/src/start.ts"]));
+      await Promise.race(services);
+    }
   }
 } finally {
   stop();

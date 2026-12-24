@@ -94,10 +94,13 @@ async function main() {
     if (!worker) throw Error("Loopback requires a combined worker");
     const stop = new AbortController();
     for (const event of ["SIGINT", "SIGTERM"] as const) process.once(event, () => stop.abort());
+    if (process.send) process.once("disconnect", () => stop.abort());
     if (writing) await health();
+    if (stop.signal.aborted) return;
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port,
+      reusePort: false,
       idleTimeout: 225,
       fetch: app.fetch,
       error: () => Response.json({ error: "SERVICE_UNAVAILABLE" }, { status: 503 }),
@@ -108,6 +111,15 @@ async function main() {
       "· API",
       server.url.href,
     );
+    // Only the local launcher opens this channel. Never expose startup metadata over HTTP.
+    process.send?.({
+      type: "steed-loopback-ready",
+      pid: process.pid,
+      port: server.port,
+      origin,
+      writing,
+      pin: release.pin,
+    });
     if (writing)
       await worker.poll(stop.signal, 650, () => console.warn("Checking the durable queue again."));
     else await worker.maintain(stop.signal, () => console.warn("Retrying private record cleanup"));
