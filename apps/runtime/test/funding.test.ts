@@ -8,6 +8,7 @@ import { type Fixture, scenario } from "../../../packages/testnet/test/fixture";
 import { admission, gateway, upgraded } from "../../../packages/testnet/test/gateway";
 import { beginJourney, verifyJourneyFunding } from "../../../scripts/testnet-journey";
 import { assemble } from "../src/index";
+import { guardedServer } from "../src/live";
 
 function service(task: (f: Fixture, store: Store) => Promise<void>) {
   return scenario(async (f) => {
@@ -80,6 +81,53 @@ test("T21 · only the public configured route reaches Testnet status, without re
     const plain = loopback(direct.app, { keys: {} });
     expect((await plain.api.network<NetworkStatus>()).fundingRoute).toBeNull();
     expect(a.controls.reads).toBe(0);
+  }));
+
+test("T20 / T21 · a returning guest wakes only an existing due refund during an admission pause", () =>
+  service(async (f, store) => {
+    const state: Progress = { keys: {} };
+    const { app } = assemble({ store, ledger: f.ledger });
+    const first = loopback(app, state).api;
+    const session = await first.guest();
+    const { runId } = await first.start({ kind: "mission", deviation: true });
+    const { agreement } = (await first.run(runId)).state!;
+    expect(f.signed).toHaveLength(1);
+    await store.setPaused(true);
+    await expect(first.start({ kind: "mission" })).rejects.toMatchObject({
+      detail: { code: "SPONSOR_PAUSED" },
+    });
+
+    const reopened = loopback(app, state).api;
+    expect(await reopened.restore()).toEqual(session);
+    expect(await reopened.network()).toMatchObject({ paused: true, admissionPausedOnly: true });
+    expect(await reopened.resume(runId)).toEqual({ operation: null });
+    f.controls.now = agreement.claimEnd + 1;
+    const other = loopback(app, { keys: {} }).api;
+    await other.guest();
+    await expect(other.resume(runId)).rejects.toMatchObject({ status: 404 });
+
+    const stopped = guardedServer({ role: "api", writing: false }, async () => {}, false).route(
+      "/",
+      assemble({ store, ledger: f.ledger, enabled: false }).app,
+    );
+    const denied = await stopped.request(`/api/v1/runs/${runId}/resume`, {
+      method: "POST",
+      headers: {
+        origin: "http://localhost:4310",
+        cookie: state.cookie!,
+        "x-csrf-token": session.csrfToken,
+        "content-type": "application/json",
+        "idempotency-key": crypto.randomUUID(),
+      },
+      body: "{}",
+    });
+    expect(denied.status).toBe(503);
+    expect(f.signed).toHaveLength(1);
+    expect((await reopened.resume(runId)).operation?.status).toBe("succeeded");
+    expect((await reopened.run(runId)).terminal).toBeTrue();
+    expect(await reopened.resume(runId)).toEqual({ operation: null });
+    expect(await reopened.runs()).toHaveLength(1);
+    expect(f.signed).toHaveLength(2);
   }));
 
 test("T21 · a new journey requires the independently configured pin before session creation or funding", () =>

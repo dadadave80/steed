@@ -273,9 +273,18 @@ test("health and network agree on both runtime and database pauses", () =>
             network: "testnet",
             paused: !enabled || paused,
           });
-          expect(await network.json()).toMatchObject({ paused: !enabled || paused });
+          const status = await network.json();
+          expect(status.paused).toBe(!enabled || paused);
+          expect(status.admissionPausedOnly).toBe(enabled && paused ? true : undefined);
         }
       }
+      const unavailable = assemble({
+        ledger,
+        store: { ...store, health: async () => ({ available: false, paused: true }) },
+      });
+      const status = await (await unavailable.app.request("/api/v1/network")).json();
+      expect(status.paused).toBeTrue();
+      expect(status.admissionPausedOnly).toBeUndefined();
     } finally {
       await store.close();
     }

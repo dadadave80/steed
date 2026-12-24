@@ -11,7 +11,13 @@ import {
 import type { DeskState, Draft, NetworkStatus } from "@steed/engine/desk";
 import type { ProofTiming } from "@steed/prover-worker";
 import type { Receipt } from "@steed/schema";
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -112,6 +118,7 @@ export function Workspace({ children }: { children: ReactNode }) {
 const accessChanged =
   "Your session ended or changed. Sign in again or choose guest access before starting another agreement.";
 const accessKey = "steed.access";
+const networkFreshMs = 60_000;
 function rememberAccess(value: "review" | "owner" | null) {
   try {
     if (value) sessionStorage.setItem(accessKey, value);
@@ -187,7 +194,7 @@ function Scope({ children }: { children: ReactNode }) {
       const data = await api.network<NetworkStatus>();
       return { ...data, offset: data.now - Date.now() / 1000 };
     },
-    staleTime: 60000,
+    staleTime: networkFreshMs,
     refetchInterval: 90000,
   });
   const [session, setSession] = useState<PublicSession | null | undefined>(
@@ -517,8 +524,41 @@ export function useList() {
     refetchInterval: (q) => (q.state.data?.some((r) => !r.terminal) ? 8000 : false),
   });
 }
+
+function resumable(status?: NetworkStatus) {
+  return (
+    status?.network === "testnet" &&
+    (status.paused === false || (status.paused === true && status.admissionPausedOnly === true))
+  );
+}
+
+/** Timers and in-flight operations can outlive the render that scheduled them. */
+export async function resumeExisting(
+  query: QueryClient,
+  api: Pick<API, "commands">,
+  isCurrent: Context["isCurrent"],
+  expected: PublicSession,
+  id: string,
+) {
+  const status = query.getQueryState<NetworkStatus>(["network"]);
+  if (
+    !onlineManager.isOnline() ||
+    !isCurrent(expected) ||
+    status?.status !== "success" ||
+    status.fetchStatus !== "idle" ||
+    !resumable(status.data)
+  )
+    return null;
+  const age = Date.now() - status.dataUpdatedAt;
+  if (status.isInvalidated || age < 0 || age >= networkFreshMs) {
+    void query.refetchQueries({ queryKey: ["network"], exact: true, type: "active" });
+    return null;
+  }
+  return (await api.commands(expected).resume(id)).operation;
+}
+
 export function useRun(id?: string) {
-  const { api, session, clock, network, offline } = useWorkspace();
+  const { api, session, isCurrent, clock, network, offline } = useWorkspace();
   const query = useQueryClient();
   const view = useQuery<DeskRun | null>({
     queryKey: ["private", session?.workspaceId, "run", id],
@@ -554,18 +594,16 @@ export function useRun(id?: string) {
       ? (active.state.mission?.endsAt ?? active.state.agreement.openedAt + 1)
       : (active?.state?.agreement.claimEnd ?? 0);
   const workspace = session?.workspaceId;
-  const delegated = Boolean(
-    active && workspace && network?.network === "testnet" && !network.paused && !offline,
-  );
+  const delegated = Boolean(active && workspace && resumable(network) && !offline);
   useEffect(() => {
-    if (!delegated || !id) return;
+    if (!delegated || !id || !session) return;
     let stop = false;
     let timer: ReturnType<typeof setTimeout>;
     const check = async () => {
       if (stop) return;
       try {
         // Resume the existing operation after an interrupted worker. The server alone decides what is due.
-        const { operation } = await api.resume(id);
+        const operation = await resumeExisting(query, api, isCurrent, session, id);
         if (!stop && operation)
           await query.invalidateQueries({ queryKey: ["private", workspace, "run", id] });
       } catch {
@@ -579,7 +617,7 @@ export function useRun(id?: string) {
       stop = true;
       clearTimeout(timer);
     };
-  }, [api, id, delegated, workspace, next, offset, query]);
+  }, [api, id, delegated, workspace, next, offset, query, session, isCurrent]);
   return {
     data: view.data ?? undefined,
     error:
@@ -684,17 +722,10 @@ export function useActions(run?: DeskRun) {
       await new Promise((r) => setTimeout(r, 1050));
       requireSession(expected);
       op = await w.api.operation(op.operationId);
-      requireSession(expected);
-      if (
-        w.network?.network === "testnet" &&
-        Date.now() > resumeAt &&
-        !["succeeded", "failed"].includes(op.status)
-      ) {
+      const session = requireSession(expected);
+      if (Date.now() > resumeAt && !["succeeded", "failed"].includes(op.status)) {
         resumeAt = Date.now() + 8000;
-        await w.api
-          .commands(requireSession(expected))
-          .resume(op.runId)
-          .catch(() => {});
+        await resumeExisting(query, w.api, w.isCurrent, session, job.runId).catch(() => {});
       }
     }
     if (op.status !== "succeeded")
@@ -709,7 +740,7 @@ export function useActions(run?: DeskRun) {
   }
   function start(input: StartInput) {
     return guard("Funding agreement…", async (bind) => {
-      if (!w.network || w.offline || w.network.paused)
+      if (w.offline || w.network?.paused !== false)
         throw new UserNotice("Sponsorship is unavailable. Refresh to check service status.");
       const session = await w.guest();
       bind(session);
