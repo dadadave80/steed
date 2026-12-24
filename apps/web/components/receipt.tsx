@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { type Ref, useEffect, useId, useRef, useState } from "react";
-import { protectedPreview } from "../lib/mode";
+import { archiveOnly, protectedPreview } from "../lib/mode";
 import { describe, returnBreakdown, returnedAmount, sameReceipt, saveFile } from "../lib/receipts";
 import { DownloadPin, ManifestDigest } from "./guide-tools";
 import { LedgerEvidence, LedgerRevision } from "./ledger-evidence";
@@ -394,6 +394,14 @@ export function Statement({
   const matchingPin = pin && trusted(r, pin) ? pin : null;
   const mismatch = fromFile && !matchingPin;
   const publicPin = !fromFile && matchingPin && !local && r.confirmed ? matchingPin : null;
+  const recovery =
+    publicPin && !latest && (closed || held)
+      ? samplePath && closed
+        ? "/recover?example=" + samplePath.split("/").at(-1)
+        : !samplePath && !archiveOnly
+          ? "/recover?id=" + a.id
+          : null
+      : null;
   const fileTransactions = fromFile && !mismatch && !local && completeness;
   const sharing = imported
     ? null
@@ -488,11 +496,44 @@ export function Statement({
           </button>
         </div>
         <p>{explanation}</p>
+        {publicPin && !loadingHistory && (
+          <nav aria-label="Receipt sections" className="receipt-jump">
+            <a className="inline-link" href="#check">
+              Check settlement <ArrowRight aria-hidden size={15} />
+            </a>
+            <a className="inline-link" href="#transactions">
+              Trace funds <ArrowRight aria-hidden size={15} />
+            </a>
+            {r.previous && history[0] && (
+              <Link
+                className="inline-link"
+                href={samplePath ? samplePath + "?revision=" + history[0].revision : "/r/" + r.previous}
+              >
+                See revision {history[0].revision} <ArrowUpRight aria-hidden size={15} />
+              </Link>
+            )}
+          </nav>
+        )}
       </div>
       <div className="receipt-body">
         <div className="receipt-ledger">
           <Allocation r={r} />
           <NextStep r={r} historical={!!latest} fromFile={fromFile} />
+          {(recovery || samplePath) && (
+            <div className="receipt-paths">
+              {recovery && (
+                <Link className="inline-link" href={recovery} prefetch={false}>
+                  {closed ? "Recheck the refund" : "Check the refund deadline"}{" "}
+                  <ArrowUpRight size={16} aria-hidden />
+                </Link>
+              )}
+              {samplePath && (
+                <Link className="inline-link" href={mission ? "/lab" : "/lab?case=payments"}>
+                  Try the {mission ? "corridor" : "payment"} rule <ArrowUpRight size={16} aria-hidden />
+                </Link>
+              )}
+            </div>
+          )}
           {r.principal && (
             <section className="principal-sheet">
               <h3>Beneficiary funds</h3>

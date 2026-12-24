@@ -71,6 +71,9 @@ export function sampleLink(publicId: string) {
 export function sampleReceipts() {
   return [...samples.values()].flatMap(({ receipt, history }) => [receipt, ...history]);
 }
+export function samplePaths() {
+  return Object.fromEntries(sampleReceipts().map(({ publicId }) => [publicId, sampleLink(publicId)!]));
+}
 export function examplePair(ids: string[]) {
   if (!validPairIds(ids)) return;
   const records = sampleReceipts();

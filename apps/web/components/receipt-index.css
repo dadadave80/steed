@@ -13,8 +13,116 @@
   gap: 22px;
   justify-content: space-between;
 }
-.index-heading {
-  margin-bottom: 28px;
+.index-sheet .index-heading {
+  margin-bottom: 21px;
+  padding-block: clamp(9px, 1.35vw, 28px) clamp(19px, 1.8vw, 34px);
+}
+.index-sheet .index-heading h1 {
+  font-size: clamp(3rem, 5.65vw, 5.75rem);
+  letter-spacing: -0.045em;
+}
+.index-tools .register-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 180px;
+  max-width: 415px;
+  border-bottom: 1px solid #8c9286;
+  color: var(--muted);
+}
+.register-search:focus-within {
+  border-color: var(--focus);
+}
+.register-search input {
+  min-width: 0;
+  flex: 1;
+  height: 46px;
+  padding: 4px;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 485;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+.register-search input::placeholder {
+  color: #5c6159;
+}
+.index-sheet .register-help,
+.register-empty {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 14px;
+}
+.register-help p {
+  max-width: 68ch;
+}
+.register-help .inline-link {
+  min-height: 38px;
+  font-size: 0.93rem;
+}
+.register-empty {
+  padding-block: 30px;
+  gap: 20px;
+}
+.index-sheet .register {
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.index-sheet .entry[aria-label] {
+  transition: background-color 0.14s;
+}
+.index-sheet .entry[aria-label]:hover {
+  background: #eeeee6;
+}
+.index-sheet .entry:has(:focus-visible) {
+  background: #edeee4;
+}
+@media (prefers-reduced-motion: reduce) {
+  .index-sheet .entry[aria-label] {
+    transition: none;
+  }
+}
+@media (max-width: 859px) {
+  .index-tools .register-search {
+    order: 3;
+    max-width: 100%;
+    flex: 0 0 100%;
+    width: 100%;
+  }
+}
+@media (max-width: 759px) {
+  .index-sheet .index-heading h1 {
+    font-size: clamp(2.38rem, 11vw, 4.7rem);
+  }
+  .index-sheet .index-heading {
+    gap: 14px;
+    padding-top: 0;
+    margin-bottom: 16px;
+  }
+  .index-sheet .index-heading p {
+    font-size: 1.04rem;
+  }
+  .index-sheet .sample-shortcuts {
+    margin-top: 8px;
+    gap: 0 16px;
+  }
+  .index-sheet .sample-shortcuts .inline-link {
+    min-height: 36px;
+  }
+  .register-help p {
+    font-size: 0.895rem;
+  }
+  .register-help .inline-link {
+    min-height: 40px;
+  }
+  .index-tools .register-search {
+    order: 0;
+    min-height: 44px;
+  }
 }
 .index-heading p,
 .intro-copy p {

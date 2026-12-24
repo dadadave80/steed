@@ -3,9 +3,9 @@ import { allocation, type Receipt, TERMS } from "@steed/schema";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { comparison, initialPair, publicPair, receiptSelection } from "../lib/receipts";
-import { comparisonRequest, example, sampleReceipts } from "../lib/samples";
+import { comparisonRequest, example, samplePaths, sampleReceipts } from "../lib/samples";
 import { mediumDate } from "./parts";
-import { CompareReceipts, ReceiptIndex } from "./receipt-index";
+import { CompareReceipts, matchesSearch, ReceiptIndex } from "./receipt-index";
 
 const clean = example("clean")!.head;
 const off = example("delivery", "1")!.archive.receipt;
@@ -25,12 +25,18 @@ test("ledger timestamps render identically in Bun and browsers regardless of CLD
 
 test("saved examples work without a workspace and preselect mixed, separate flight or linked payment pairs", () => {
   const saved = sampleReceipts();
-  const html = render(createElement(ReceiptIndex, { saved }));
+  const paths = samplePaths();
+  const html = render(createElement(ReceiptIndex, { saved, paths }));
+  for (const r of saved) expect(html).toContain('href="' + paths[r.publicId] + '"');
   expect(html).toContain("/receipts/compare?ids=" + close.publicId + "," + four.publicId);
   const controls = html.match(/<input type="checkbox"[^>]*>/g)!;
   expect(controls).toHaveLength(10);
   expect(controls.filter((c) => c.includes("checked="))).toHaveLength(2);
-  expect(controls.filter((c) => c.includes("disabled="))).toHaveLength(8);
+  // No native selection before hydration can silently diverge from the comparison link.
+  expect(controls.filter((c) => c.includes("disabled="))).toHaveLength(10);
+  const rows = saved.map(entry);
+  const hydrated = receiptSelection(rows, null);
+  expect(rows.filter((r) => hydrated.option(r).blocked)).toHaveLength(8);
   expect(controls.every((c) => c.includes("aria-label=") && c.includes("aria-describedby="))).toBeTrue();
   expect(initialPair([close, clean, off].map(entry))).toEqual([clean.publicId, off.publicId]);
   expect(initialPair([close, off].map(entry))).toEqual([off.publicId, close.publicId]);
@@ -85,6 +91,22 @@ test("equal results on independent agreements have distinct headings without imp
     const heading = html.match(/<thead>.*?<\/thead>/)![0];
     expect(heading.replace(/<[^>]+>/g, "")).toBe("Agreement" + name + " A" + name + " B");
   }
+});
+
+test("search matches a ledger, contract agreement or outcome without matching amounts inside hashes", () => {
+  const receipts = sampleReceipts();
+  const find = (terms: string) =>
+    receipts
+      .filter((r) => matchesSearch({ ...entry(r), ref: r.agreement.kind }, terms.split(" ")))
+      .map((r) => r.publicId);
+  expect(find(String(off.confirmed!.ledger))).toEqual([off.publicId]);
+  expect(find(off.confirmed!.hash)).toEqual([off.publicId]);
+  expect(find(off.agreement.id.slice(0, 6))).toEqual([close.publicId, off.publicId]);
+  expect(find("25 held")).toEqual([off.publicId]);
+  expect(find("100 returned")).toEqual([example("missing-handoff")!.head.publicId]);
+  expect(find("11 refund")).toEqual([example("partial-refund")!.head.publicId]);
+  expect(find("1 refund")).toEqual([example("unfiled-correction")!.head.publicId]);
+  expect(find("no such receipt")).toEqual([]);
 });
 
 test("unchecking either selection keeps its partner, allows a replacement and rejects a third receipt", () => {

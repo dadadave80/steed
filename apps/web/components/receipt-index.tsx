@@ -2,7 +2,15 @@
 import type { ReceiptSummary } from "@steed/engine/desk";
 import { type Deployment, type Kind, type Receipt, TERMS, xlm } from "@steed/schema";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, ArrowUpRight, Check, ChevronsLeftRight, FileCheck2, Printer } from "lucide-react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  ChevronsLeftRight,
+  FileCheck2,
+  Printer,
+  Search,
+} from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useId, useState } from "react";
 import { archiveOnly } from "../lib/mode";
@@ -17,7 +25,7 @@ import {
   validPairIds,
 } from "../lib/receipts";
 import { ContractRecord } from "./ledger-evidence";
-import { CopyValue, mediumDate, Spinner, Transaction } from "./parts";
+import { CopyValue, mediumDate, Spinner, Transaction, useInteractive } from "./parts";
 import { runLink, useList, useWorkspace } from "./workspace";
 import "./paper.css";
 import "./receipt-index.css";
@@ -29,8 +37,9 @@ type Entry = {
   ref: string;
   run?: string;
   historical?: boolean;
+  receiptPath?: string;
 };
-type SavedOptions = { pin?: Deployment; compareExpiry?: string };
+type SavedOptions = { pin?: Deployment; compareExpiry?: string; paths?: Record<string, string> };
 
 function caseLabel({ r, kind }: Entry) {
   if (kind === "mission") {
@@ -43,13 +52,19 @@ function caseLabel({ r, kind }: Entry) {
 const refName = (r: Receipt) =>
   (r.agreement.kind === "mission" ? "Flight " : "Payment ") + r.agreement.id.slice(0, 6).toUpperCase();
 
-export function ReceiptIndex({ saved, pin, compareExpiry }: { saved?: Receipt[] } & SavedOptions) {
+export function ReceiptIndex({
+  saved,
+  pin,
+  compareExpiry,
+  paths,
+}: { saved?: Receipt[] } & SavedOptions) {
   if (!saved) return <WorkspaceReceipts />;
   const entries = saved.map((r) => ({
     r,
     kind: r.agreement.kind,
     agreementId: r.agreement.id,
     ref: refName(r),
+    receiptPath: paths?.[r.publicId],
     historical: saved.some(
       (other) => other.agreement.id === r.agreement.id && other.revision > r.revision,
     ),
@@ -81,6 +96,37 @@ function WorkspaceReceipts() {
   );
 }
 
+export function matchesSearch(x: Entry, words: string[]) {
+  if (!words.length) return true;
+  const { r } = x;
+  const keys = [x.ref, x.agreementId, x.kind, r.publicId, r.confirmed?.hash, r.confirmed?.ledger]
+    .join(" ")
+    .toLowerCase();
+  const label = [
+    caseLabel(x),
+    x.historical ? "superseded" : "",
+    "revision " + r.revision,
+    r.action === "close"
+      ? "refund returned " + xlm(returnedAmount(r)) + " XLM"
+      : r.fees.held !== "0"
+        ? "held " + xlm(r.fees.held) + " XLM"
+        : "",
+    xlm(r.fees.paid) + " XLM paid",
+  ]
+    .join(" ")
+    .toLowerCase();
+  const terms = words.some((w) => w === "refund" || w === "returned")
+    ? [xlm(returnedAmount(r))]
+    : words.includes("paid")
+      ? [xlm(r.fees.paid)]
+      : words.includes("held")
+        ? [xlm(r.fees.held)]
+        : label.split(/\s+/);
+  return words.every((word) =>
+    /^\d{1,4}$/.test(word) ? terms.includes(word) : label.includes(word) || keys.includes(word),
+  );
+}
+
 function Register({
   entries,
   saved = false,
@@ -96,10 +142,20 @@ function Register({
   retry?: () => void;
   manage?: () => void;
 } & SavedOptions) {
+  const interactive = useInteractive();
   const [choice, choose] = useState<string[] | null>(null);
   const [filter, select] = useState<"all" | Kind>("all");
   const hint = useId();
-  const visible = entries.filter((x) => filter === "all" || x.kind === filter);
+  const [query, setQuery] = useState("");
+  const words = query
+    .trim()
+    .toLowerCase()
+    .replace(/(\d)xlm\b/g, "$1 xlm")
+    .split(/\s+/)
+    .filter(Boolean);
+  const visible = entries.filter(
+    (x) => (filter === "all" || x.kind === filter) && matchesSearch(x, words),
+  );
   if (!saved) visible.sort((a, b) => b.r.settledAt - a.r.settledAt || b.r.revision - a.r.revision);
   const { selected, ids, ready, canCompare, option } = receiptSelection(visible, choice);
   function instructions() {
@@ -189,6 +245,7 @@ function Register({
                 <button
                   type="button"
                   key={k}
+                  disabled={!interactive}
                   aria-pressed={filter === k}
                   onClick={() => {
                     if (k !== filter) {
@@ -201,6 +258,23 @@ function Register({
                 </button>
               ))}
             </fieldset>
+            <label className="register-search">
+              <Search aria-hidden size={17} />
+              <input
+                type="search"
+                disabled={!interactive}
+                aria-label="Find a receipt"
+                placeholder="Find by ID, ledger or outcome"
+                value={query}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={100}
+                onChange={(e) => {
+                  setQuery(e.currentTarget.value);
+                  choose(null);
+                }}
+              />
+            </label>
             {ready ? (
               <Link className="btn ink" href={"/receipts/compare?ids=" + ids.join(",")} prefetch={false}>
                 {compare}
@@ -210,7 +284,8 @@ function Register({
                 {compare}
               </button>
             ) : (
-              !saved && (
+              !saved &&
+              !words.length && (
                 <Link className="inline-link" href={addFlight ? "/missions" : "/payments"}>
                   {filter === "payments"
                     ? "Start another payment run"
@@ -224,12 +299,24 @@ function Register({
               )
             )}
           </div>
-          <p id={hint} className="muted fine" role="status">
-            <span className="sr-only">
-              {visible.length} {visible.length === 1 ? "receipt" : "receipts"} shown.{" "}
-            </span>
-            {instructions()}
-          </p>
+          <div className="register-help">
+            <p id={hint} className="muted fine" role="status">
+              <span>
+                {visible.length} {visible.length === 1 ? "receipt" : "receipts"} shown.{" "}
+              </span>
+              {instructions()}
+            </p>
+            {canCompare && selected.length > 0 && (
+              <button
+                type="button"
+                className="inline-link"
+                disabled={!interactive}
+                onClick={() => choose([])}
+              >
+                Clear selection
+              </button>
+            )}
+          </div>
           <div className="register">
             <div className="entry register-labels" aria-hidden="true">
               <span>Agreement</span>
@@ -241,6 +328,7 @@ function Register({
             </div>
             {visible.map((entry) => {
               const { r, run, ref } = entry;
+              const receiptPath = entry.receiptPath ?? "/r/" + r.publicId;
               const { checked, blocked, next } = option(entry);
               return (
                 <article
@@ -256,7 +344,7 @@ function Register({
                           aria-label={"Compare " + ref + " revision " + r.revision}
                           aria-describedby={hint}
                           checked={checked}
-                          disabled={blocked}
+                          disabled={!interactive || blocked}
                           onChange={() => choose(next)}
                         />
                         <span className="pick-mark">
@@ -265,7 +353,7 @@ function Register({
                       </label>
                     )}
                     <div>
-                      <Link className="inline-link" href={run ?? "/r/" + r.publicId}>
+                      <Link className="inline-link" href={run ?? receiptPath}>
                         {ref}
                         <span className="sr-only"> {run ? "agreement" : `revision ${r.revision}`}</span>
                       </Link>
@@ -302,7 +390,7 @@ function Register({
                   </span>
                   <Link
                     className="inline-link"
-                    href={"/r/" + r.publicId}
+                    href={receiptPath}
                     aria-label={"Open " + ref + " revision " + r.revision}
                   >
                     Open
@@ -311,7 +399,24 @@ function Register({
                 </article>
               );
             })}
-            {!visible.length && <p>No receipts in this category yet.</p>}
+            {!visible.length &&
+              (words.length ? (
+                <div className="register-empty">
+                  <p>No receipts match this search.</p>
+                  <button
+                    type="button"
+                    className="inline-link"
+                    onClick={() => {
+                      setQuery("");
+                      choose(null);
+                    }}
+                  >
+                    Clear search
+                  </button>
+                </div>
+              ) : (
+                <p>No receipts in this category yet.</p>
+              ))}
           </div>
           <p className="muted fine">
             {saved

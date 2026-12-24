@@ -164,6 +164,39 @@ body:has(.paper) .net {
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+.statement .receipt-jump {
+  display: none;
+}
+.statement .receipt-paths {
+  display: flex;
+  align-items: center;
+  gap: 6px 28px;
+  flex-wrap: wrap;
+  font-size: 1rem;
+  margin-top: 10px;
+}
+.receipt-paths .inline-link,
+.receipt-jump .inline-link {
+  min-height: 44px;
+}
+.statement #transactions,
+.statement #check {
+  scroll-margin-top: 24px;
+}
+@media screen and (max-width: 980px) {
+  .statement .receipt-jump {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 18px;
+    font-size: 15px;
+    margin-top: 6px;
+  }
+}
+@media print {
+  .statement .receipt-paths {
+    display: none;
+  }
+}
 .receipt-origin {
   display: flex;
   flex-wrap: wrap;
