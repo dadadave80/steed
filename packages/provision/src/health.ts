@@ -59,6 +59,16 @@ export async function requireNetwork(server: Pick<ReadRpc, "getNetwork">) {
   );
 }
 
+export function checkedCode(value: xdr.LedgerEntryData, expected: string) {
+  check(
+    value.type === "contractCode" &&
+      digest(value.contractCode.code) === expected &&
+      Buffer.from(value.contractCode.hash.toBytes()).toString("hex") === expected,
+    "MISMATCH",
+  );
+  return value.contractCode.code;
+}
+
 export async function snapshot(release: TestnetRelease, server: ReadRpc) {
   const { deployment: d, accounts, authorities, keys, checkpoint } = release;
   check(
@@ -127,12 +137,7 @@ export async function snapshot(release: TestnetRelease, server: ReadRpc) {
   const hasCode = (code: string) => {
     const value = get(codeKey(code));
     if (!value) return false;
-    check(
-      value.type === "contractCode" &&
-        digest(value.contractCode.code) === code &&
-        Buffer.from(value.contractCode.hash.toBytes()).toString("hex") === code,
-      "MISMATCH",
-    );
+    checkedCode(value, code);
     return true;
   };
   function instance(address: string) {

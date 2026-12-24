@@ -35,7 +35,7 @@ Only deployment.json and deployment.sha256 can be distributed to clients.
 The pin is lowercase SHA-256 of UTF-8 JSON.stringify(deployment.parse(value))
 using @steed/schema in schema order, without a newline.`;
 
-async function requestFunding(sponsor: string) {
+export async function requestFunding(sponsor: string) {
   const url = new URL(FRIEND_URL);
   url.searchParams.set("addr", sponsor);
   const result = await fetch(url, {
