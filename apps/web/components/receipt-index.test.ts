@@ -32,6 +32,8 @@ test("saved examples work without a workspace and preselect mixed, separate flig
   expect(initialPair([four, three].map(entry))).toEqual([three.publicId, four.publicId]);
   const mixed = page(four, close);
   expect(mixed).toContain("One settlement contract");
+  expect(mixed).toContain("returns unused funds at close");
+  expect(mixed).not.toContain("at expiry");
   expect(mixed.indexOf("Delivery</span>")).toBeLessThan(mixed.indexOf("Disbursement</span>"));
 });
 
@@ -119,7 +121,8 @@ test("a refund is the second revision of one flight, separate from an independen
   for (const html of [page(off, close), page(close, off)]) {
     expect(html).toContain("The route bonus returned");
     expect(html).toContain("operator kept the 75 XLM delivery fee");
-    expect(html).toContain("sponsor recovered 25 XLM");
+    expect(html).toContain("sponsor recovered 25 XLM at close.");
+    expect(html).not.toContain("when the filing window closed");
     expect(html).toContain("25 XLM returned");
     expect(html).toContain("25 XLM held");
     expect(html.indexOf("/r/" + off.publicId)).toBeLessThan(html.indexOf("/r/" + close.publicId));

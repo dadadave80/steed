@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { type Ref, useEffect, useId, useRef, useState } from "react";
+import { protectedPreview } from "../lib/mode";
 import { describe, returnBreakdown, returnedAmount, sameReceipt, saveFile } from "../lib/receipts";
 import { DownloadPin, ManifestDigest } from "./guide-tools";
 import { CopyValue, Details, Drawer, mediumDate, Spinner, Transaction } from "./parts";
@@ -258,7 +259,42 @@ function NextStep({ r, historical, fromFile }: { r: Receipt; historical: boolean
 export function localReceiptLink(hostname: string) {
   return /^(?:localhost|(?:[a-z0-9-]+\.)+localhost|127(?:\.\d{1,3}){3}|\[::1\])\.?$/i.test(hostname);
 }
-function Share({ r, close }: { r: Receipt; close: () => void }) {
+export function receiptSharing({
+  preview,
+  local,
+  complete,
+  hasManifest,
+}: {
+  preview: boolean;
+  local: boolean;
+  complete: boolean;
+  hasManifest: boolean;
+}) {
+  return {
+    title: preview ? "Share preview receipt" : local ? "Share local receipt" : "Share public receipt",
+    label: preview ? "Preview link" : local ? "Local link" : "Public link",
+    access: preview
+      ? "Only people with Vercel access to this protected preview can open the link."
+      : local
+        ? "This link opens on this device. Share the files to review it elsewhere."
+        : "Anyone with this link can open the receipt.",
+    receipt: complete
+      ? "For a portable copy, close this panel and choose Download JSON below Settlement checks."
+      : "Download JSON is disabled until all revisions load. If history stays unavailable, ask the issuer for the complete archive.",
+    manifest: hasManifest
+      ? "Choose Download release manifest at the bottom of the receipt and verify its digest independently."
+      : "This site has no matching release manifest. Obtain one from a trusted source.",
+  };
+}
+function Share({
+  r,
+  sharing,
+  close,
+}: {
+  r: Receipt;
+  sharing: ReturnType<typeof receiptSharing>;
+  close: () => void;
+}) {
   const [copied, set] = useState(false);
   const [manual, reveal] = useState(false);
   const fallback = useRef<HTMLInputElement>(null);
@@ -278,17 +314,15 @@ function Share({ r, close }: { r: Receipt; close: () => void }) {
     }
   };
   const rehearsal = r.agreement.network === "local";
-  const local =
-    rehearsal || (typeof window !== "undefined" && localReceiptLink(window.location.hostname));
   return (
-    <Drawer open title="Share public receipt" onClose={close}>
+    <Drawer open title={sharing.title} onClose={close}>
       <div className="stack">
         <p>
-          {local
-            ? "This link opens on this device. Download the receipt file to share it elsewhere."
-            : "Anyone with this link can open the receipt."}{" "}
-          It includes amounts, agreement terms, revision history and any claim proofs. Private evidence
-          stays in your workspace.
+          {sharing.access} The receipt shows amounts, agreement terms and any claim proofs. Private
+          evidence stays in your workspace.
+        </p>
+        <p>
+          {sharing.receipt} {sharing.manifest}
         </p>
         <p className="muted">
           {rehearsal
@@ -299,7 +333,7 @@ function Share({ r, close }: { r: Receipt; close: () => void }) {
           <input
             ref={fallback}
             className="share-url"
-            aria-label="Public link"
+            aria-label={sharing.label}
             readOnly
             value={url}
             onFocus={(e) => e.target.select()}
@@ -314,12 +348,12 @@ function Share({ r, close }: { r: Receipt; close: () => void }) {
           ) : (
             <>
               <Link2 />
-              Copy public link
+              Copy {sharing.label.toLowerCase()}
             </>
           )}
         </button>
         <span role="status" className="sr-only">
-          {copied ? "Public link copied" : manual ? "Copy the selected link manually." : ""}
+          {copied ? `${sharing.label} copied` : manual ? "Copy the selected link manually." : ""}
         </span>
       </div>
     </Drawer>
@@ -359,6 +393,14 @@ export function Statement({
   const matchingPin = pin && trusted(r, pin) ? pin : null;
   const mismatch = fromFile && !matchingPin;
   const fileTransactions = fromFile && !mismatch && !local && completeness;
+  const sharing = imported
+    ? null
+    : receiptSharing({
+        preview: protectedPreview(),
+        local: local || (typeof window !== "undefined" && localReceiptLink(window.location.hostname)),
+        complete: completeness,
+        hasManifest: !!matchingPin,
+      });
   const Icon = held ? Pause : closed ? RotateCcw : Check;
   const historyRows = [r, ...history];
   const earlier = closed && history[0]?.action === "claim" ? history[0] : undefined;
@@ -409,7 +451,7 @@ export function Statement({
           {heading}
         </h1>
         <div className="row output-tools">
-          {!imported && (
+          {sharing && (
             <button
               type="button"
               className="btn ghost"
@@ -417,7 +459,7 @@ export function Statement({
               onClick={() => setShare(true)}
             >
               <Share2 />
-              Share public receipt
+              {sharing.title}
             </button>
           )}
           <button
@@ -641,7 +683,7 @@ export function Statement({
         </Link>
         {matchingPin && <DownloadPin pin={matchingPin} />}
       </div>
-      {share && <Share r={r} close={() => setShare(false)} />}
+      {share && sharing && <Share r={r} sharing={sharing} close={() => setShare(false)} />}
     </article>
   );
 }
