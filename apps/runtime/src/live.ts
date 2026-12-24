@@ -66,8 +66,11 @@ export function testnetRuntime(
     return { app, health, worker: undefined, reconcileCharge: paid.reconcileCharge };
   }
   const planner = selectPlanner(store, config);
+  // A disposable preview must neither bind a credential to its host nor prompt a wallet.
+  // Without an auth router, assemble advertises both capabilities as disabled.
+  const accountDb = config.preview === true ? undefined : accountSql;
   const submit =
-    accountSql && config.writing
+    accountDb && config.writing
       ? createTestnetSponsor({ feePayer: accounts.passkeyPayer, maxFeeStroops: 1_000_000 })
       : undefined;
   const sponsor = submit
@@ -76,8 +79,8 @@ export function testnetRuntime(
         return submit(intent);
       })
     : undefined;
-  const auth = accountSql
-    ? createAuthRouter({ origin: config.origin, db: accountSql, epoch: deployment.epoch, sponsor })
+  const auth = accountDb
+    ? createAuthRouter({ origin: config.origin, db: accountDb, epoch: deployment.epoch, sponsor })
     : undefined;
   const queue = config.workerUrl ? sendDelivery(config.workerUrl, store, config.deliveryKey) : undefined;
   const direct = config.role === "combined" && reportOrigin === config.origin;
