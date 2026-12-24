@@ -1,8 +1,13 @@
 // bun examples/account-check/index.ts --confirm-testnet-writes
 // Reuse this command with the same project and deployment to reconcile a pending
-// submission or recheck the surviving owners. Never send a settlement transaction.
-import type { NetworkStatus } from "@steed/engine/desk";
-import { deployment } from "@steed/schema";
+// submission or recheck the surviving owners. Only --with-funded-case NAME
+// adds a separate, resumable Testnet mission to the lifecycle.
+import { ClientError, createServiceClient } from "@steed/api/client";
+import { errors } from "@steed/db";
+import type { DeskState, NetworkStatus } from "@steed/engine/desk";
+import { type Deployment, deployment, type Receipt } from "@steed/schema";
+import { ReceiptError } from "@steed/sdk";
+import { LedgerError, ledgerTimestamp, testnetRpc } from "@steed/sdk/rpc";
 import { StrKey, xdr } from "@stellar/stellar-sdk";
 import {
   AccountError,
@@ -15,14 +20,23 @@ import {
   defaultDirectory,
   deploymentPin,
   ProvisionError,
-  type ReadRpc,
   testnetServer,
 } from "../../packages/provision/src";
 import { codeKey, instanceKey, requireNetwork } from "../../packages/provision/src/health";
 import {
+  approvedMission,
+  confirmed,
+  type Mission,
+  refund,
+  type Server,
+  verifyRefund,
+  verifyRevocation,
+} from "./mission";
+import {
   API,
   authenticator,
   CheckFailure,
+  caseName,
   check,
   type Journal,
   ORIGIN,
@@ -31,14 +45,20 @@ import {
 } from "./state";
 
 type Request = NonNullable<AccountOptions["fetch"]>;
-type Options = { directory: string; server: ReadRpc; send: Request; log: (line: string) => void };
+type Options = {
+  directory: string;
+  server: Server;
+  send: Request;
+  log: (line: string) => void;
+  wait?: (ms: number) => Promise<void>;
+};
 const consent = { acceptFullOwnership: true } as const;
 const tokenPattern = /^[\w-]{43}$/;
 const idPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const expected = ["create", "add", "add", "remove"] as const;
 const roles = ["primary", "backup", "replacement"] as const;
 
-async function preflight({ server, send, directory }: Options) {
+async function preflight({ server, send, directory }: Options, funded: boolean) {
   const { pin, dir, deployment: local } = publicRelease(directory);
   const get = async (path: string) => {
     const response = await send(API + path, {
@@ -52,7 +72,9 @@ async function preflight({ server, send, directory }: Options) {
   };
   const status = (await get("/network")) as NetworkStatus;
   check(
-    status?.network === "testnet" && status.paused === false && status.passkeys === true,
+    status?.network === "testnet" &&
+      (status.paused === false || (funded && status.admissionPausedOnly === true)) &&
+      status.passkeys === true,
     "TESTNET_DISABLED",
   );
   check(status.epoch === local.epoch && status.core === local.core, "DEPLOYMENT");
@@ -83,7 +105,8 @@ async function preflight({ server, send, directory }: Options) {
       xdr.encodeBytes(executable.wasmHash.toBytes(), "hex") === TESTNET.verifierWasmHash,
     "SAK_VERIFIER_INSTANCE",
   );
-  return { dir, pin, core: live.core };
+  if (funded) await testnetRpc(server, live).verifyDeployment();
+  return { dir, pin, live, status };
 }
 
 function validate(result: ConfirmedChange, index: number, changes: ConfirmedChange[]) {
@@ -113,19 +136,31 @@ function confirm(journal: Journal, result: ConfirmedChange) {
   journal.save();
 }
 
-async function lifecycle({ send, log }: Options, core: string, journal: Journal) {
+const missionPath = (method: string | undefined, path: string) =>
+  method === "GET"
+    ? /^\/(?:runs|(?:runs|operations)\/[a-f0-9-]{36}|public\/receipts\/[\w-]+\/bundle)$/.test(path)
+    : method === "POST" &&
+      /^\/(?:draft|runs|runs\/lookup|runs\/[a-f0-9-]{36}\/(?:revoke|close|resume))$/.test(path);
+
+async function lifecycle(
+  { send, log, server, wait = (ms) => Bun.sleep(ms) }: Options,
+  live: Deployment,
+  journal: Journal,
+) {
+  const core = live.core;
   const { state, save } = journal;
   const { changes } = state;
   changes.forEach(validate);
   const address = () => changes[0]!.address;
   const profile = (index?: number, cookie = "") => {
     let token = cookie;
-    let ownerSession = false;
+    let ownerExpiry = 0;
+    const baseUrl = `${ORIGIN}/api/v1`;
     const request: Request = async (url, init) => {
-      const path = url.slice(ORIGIN.length + "/api/v1".length);
+      const path = url.slice(baseUrl.length);
       check(
-        url === `${ORIGIN}/api/v1${path}` &&
-          [
+        url === baseUrl + path &&
+          ([
             "/guest-sessions",
             "/guest-sessions/logout",
             "/auth/capabilities",
@@ -133,12 +168,13 @@ async function lifecycle({ send, log }: Options, core: string, journal: Journal)
             "/auth/verify",
             "/auth/relay",
             "/auth/reconcile",
-          ].includes(path),
+          ].includes(path) ||
+            (state.name && missionPath(init.method, path))),
         "URL",
       );
       const headers = new Headers(init.headers);
       headers.set("Origin", ORIGIN);
-      if (token) {
+      if (token && init.credentials !== "omit") {
         check(tokenPattern.test(token), "COOKIE");
         headers.set("Cookie", `steed_testnet=${token}`);
       }
@@ -172,7 +208,7 @@ async function lifecycle({ send, log }: Options, core: string, journal: Journal)
       fetch: request,
       passkeys: authenticator(journal, index),
       onSession: (session) => {
-        ownerSession = false;
+        ownerExpiry = 0;
         if (!session?.principalId) return;
         check(
           session.principalId === address() &&
@@ -183,12 +219,21 @@ async function lifecycle({ send, log }: Options, core: string, journal: Journal)
           state.workspace = session.workspaceId;
           save();
         }
-        ownerSession = true;
+        ownerExpiry = session.expiresAt;
       },
     });
     return {
       controller,
-      hasOwnerSession: () => ownerSession,
+      accounts: controller,
+      api: createServiceClient<DeskState, Receipt>({
+        baseUrl,
+        fetch: (url, init) => request(url, init ?? {}),
+      }),
+      hasOwnerSession: () => !!ownerExpiry,
+      snapshot: () => {
+        check(ownerExpiry > Date.now() / 1000 && tokenPattern.test(token), "SESSION");
+        return { token, expiresAt: ownerExpiry };
+      },
       valid: async () =>
         (
           await request(`${ORIGIN}/api/v1/guest-sessions`, {
@@ -270,9 +315,21 @@ async function lifecycle({ send, log }: Options, core: string, journal: Journal)
     await primary.controller.addBackup(consent);
     await primary.controller.disconnect();
   }
+  if (state.name) state.mission ??= {};
+  const progress = state.mission;
+  const mission: Mission | undefined = progress
+    ? { owner: address(), deployment: live, progress, save }
+    : undefined;
   if (changes.length === 2 || changes.length === 3) {
     log("Checking independent sign-in and replacing the original owner");
     const original = await login(0);
+    if (mission && progress) {
+      // The primary must have read this exact case before its cached session is tested.
+      const funded = await approvedMission(original, mission, { log, wait });
+      await verifyRevocation(mission, funded, server);
+      progress.stale = original.snapshot();
+      save();
+    }
     const backup = await login(1);
     const active = changes.length === 2 ? backup : await login(2);
     if (changes.length === 2) await active.controller.replacePasskey(0, consent);
@@ -289,12 +346,38 @@ async function lifecycle({ send, log }: Options, core: string, journal: Journal)
   } catch (error) {
     if (!(error instanceof AccountError && error.code === "SIGN_IN")) throw error;
   }
-  await stale.controller.disconnect();
-  for (const index of [1, 2]) {
-    const { controller } = await login(index);
-    await controller.disconnect();
+  const runId = progress?.runId;
+  if (progress) {
+    check(runId && idPattern.test(runId) && progress.start && progress.revoke, "MISSION");
+    const denied = async (p: ReturnType<typeof profile>, status: 401 | 404) => {
+      try {
+        await p.api.run(runId);
+      } catch (error) {
+        if (
+          error instanceof ClientError &&
+          error.status === status &&
+          error.detail.code === (status === 401 ? "NO_SESSION" : "NOT_FOUND")
+        )
+          return;
+        throw error;
+      }
+      throw new CheckFailure("PRIVATE_CASE_VISIBLE");
+    };
+    // A failed login leaves only a guest. Test it before logging out, then
+    // replay the original authenticated cookie without refreshing or clearing it.
+    await denied(stale, 404);
+    if (progress.stale) {
+      const { token, expiresAt } = progress.stale;
+      check(tokenPattern.test(token) && Number.isSafeInteger(expiresAt), "STATE");
+      await denied(profile(undefined, token), 401);
+      progress.staleCheck = expiresAt > Date.now() / 1000 ? "denied" : "expired";
+      delete progress.stale;
+      save();
+    }
+    check(progress.staleCheck === "denied" || progress.staleCheck === "expired", "STALE_SESSION");
   }
-  return {
+  await stale.controller.disconnect();
+  const result = {
     network: "testnet",
     synthetic: true,
     account: address(),
@@ -302,23 +385,75 @@ async function lifecycle({ send, log }: Options, core: string, journal: Journal)
     revoked: [0],
     transactions: changes.map(({ type, ruleId, hash }) => ({ type, ruleId, hash })),
   };
+  for (const index of [1, 2]) {
+    const current = await login(index);
+    try {
+      if (!mission || !progress || !runId) continue;
+      const opened = confirmed(await current.api.run(runId), mission);
+      check(opened.revoked, "REVOKE");
+      if (index !== 2) continue;
+      const transactions = await verifyRevocation(mission, opened, server);
+      const deadline = opened.agreement.claimEnd;
+      const access = {
+        recoveredBy: [1, 2],
+        retiredOwnerDenied: true,
+        staleSession: progress.staleCheck,
+      };
+      if (ledgerTimestamp((await server.getLatestLedger()).closeTime) < deadline) {
+        log(
+          `Rerun the same command after ${new Date(deadline * 1000).toISOString()} to verify the refund.`,
+        );
+        return { ...result, mission: { ...access, transactions, status: "awaiting-refund", deadline } };
+      }
+      const id = await refund(current, mission, { log, wait });
+      const closed = await verifyRefund(current.api, mission, opened, id, transactions, server);
+      return { ...result, mission: { ...access, status: "refunded", ...closed } };
+    } finally {
+      await current.controller.disconnect();
+    }
+  }
+  return result;
 }
 
 export async function run(args: string[], options?: Options) {
-  check(args.length === 1 && args[0] === "--confirm-testnet-writes", "CONFIRM");
+  const name = args[2];
+  check(
+    args[0] === "--confirm-testnet-writes" &&
+      (args.length === 1 ||
+        (args.length === 3 && args[1] === "--with-funded-case" && name && caseName.test(name))),
+    "CONFIRM",
+  );
   const config: Options = options ?? {
     directory: defaultDirectory(),
     server: testnetServer(),
     send: (url, init) => fetch(url, { ...init, proxy: false, verbose: false }),
     log: (message) => process.stderr.write(`${message}\n`),
   };
-  const { dir, pin, core } = await preflight(config);
-  return withJournal(dir, pin, (journal) => lifecycle(config, core, journal));
+  const { dir, pin, live, status } = await preflight(config, !!name);
+  return withJournal(
+    dir,
+    pin,
+    (journal) => {
+      if (name && !journal.state.mission?.runId) {
+        check(!status.paused && status.fundingRoute === null, "DIRECT_SPONSOR_REQUIRED");
+        check(journal.state.changes.length <= 2, "MISSION");
+      }
+      return lifecycle(config, live, journal);
+    },
+    name,
+  );
 }
 
 export function reason(error: unknown) {
   if (error instanceof CheckFailure) return error.message;
-  if (error instanceof AccountError || error instanceof ProvisionError) return error.code;
+  if (error instanceof ClientError && Object.hasOwn(errors, error.detail.code)) return error.detail.code;
+  if (
+    error instanceof AccountError ||
+    error instanceof ProvisionError ||
+    error instanceof LedgerError ||
+    error instanceof ReceiptError
+  )
+    return error.code;
   return "UNAVAILABLE";
 }
 
@@ -330,7 +465,7 @@ if (import.meta.main) {
     const code = reason(error);
     process.stderr.write(
       code === "CONFIRM"
-        ? "Requires --confirm-testnet-writes for up to four sponsored synthetic owner changes.\n"
+        ? "Requires --confirm-testnet-writes for up to four synthetic owner changes. Add --with-funded-case NAME for one sponsored 100 XLM Testnet mission.\n"
         : code === "OWNER_REQUEST_RETIRED"
           ? "The owner request expired before submission. Run the command again to start a fresh change.\n"
           : `Synthetic account check stopped (${code}).\n`,
