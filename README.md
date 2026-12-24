@@ -2,11 +2,20 @@
 
 **Pay autonomous operators for the work they can prove.**
 
-A drone gets a parcel across San Francisco Bay. Its flight leaves the agreed corridor. Should the operator get 100 XLM, 75, or nothing?
+[Explore five Testnet receipts](https://usesteed.vercel.app/examples) · [Check a modified receipt](https://usesteed.vercel.app/verify#fee-check) · [Run both demos](#run-both-applications-locally) · [Use the SDK](packages/sdk/README.md)
 
-Steed pays **75 XLM for delivery** and keeps **25 XLM for route compliance** on hold. The same Stellar contract can pay a software agent for three distinct transfers, even when the agent presents four invoice lines. A later proof can earn the missing fee. Neither a second invoice nor a replay earns it.
+A drone delivers a parcel across San Francisco Bay. It leaves the agreed corridor once. How much of the 100 XLM invoice should the dispatcher pay?
 
-Steed runs on **Stellar Testnet** or a local Soroban host. Flights, docks, beneficiaries and mandates are simulated. All Testnet funds are valueless. Use synthetic data only.
+Steed releases **75 XLM for delivery** and holds the **25 XLM route bonus**. The receiving dock signs the simulated handoff. The flight record decides the bonus. The same Stellar contract settles a payment provider’s invoice by counting distinct transfers.
+
+| [Bay delivery](https://usesteed.vercel.app/examples/delivery?revision=1) | [Stipend payments](https://usesteed.vercel.app/examples/payments?revision=1) |
+| --- | --- |
+| [![A delivery drone crossing the bay between two loading docks](apps/web/public/exhibits/dispatch.webp)](https://usesteed.vercel.app/examples/delivery?revision=1) | [![A payment agent matching invoices to transfers](apps/web/public/exhibits/disbursement.webp)](https://usesteed.vercel.app/examples/payments?revision=1) |
+| Sample 11 was 75 m off course. The corridor allowed 50 m. The operator kept 75 XLM and the sponsor [recovered the 25 XLM bonus](https://usesteed.vercel.app/examples/delivery). | Four invoice lines referenced three transfers. A fourth payment and a fresh proof [earned the final 1 XLM](https://usesteed.vercel.app/examples/payments). |
+
+**Try it without a wallet.** Open the [fee check](https://usesteed.vercel.app/verify#fee-check) and select **Bay delivery**. Leave the copy at 100 XLM, then select **Check the copy**. The amounts still add up, but the proof only supports 75. Select **Use original fee** and check again.
+
+The public site is read-only. This repository includes the complete applications, contracts, proof circuits and SDK. Run them locally or on **Stellar Testnet**. Flights, docks, beneficiaries and mandates are simulated. Testnet funds have no monetary value. Use synthetic data only.
 
 ## Verify a result in a minute
 
@@ -57,6 +66,8 @@ Open [localhost:4310](http://localhost:4310). The launcher builds the Wasm contr
 3. **Verify independently.** Download a receipt, open [the verifier](http://localhost:4310/verify) and check it against **Active deployment**. Use **Saved Testnet examples** for JSON from [the gallery](http://localhost:4310/examples). The [CLI guide](examples/verify-receipt/README.md#get-an-archive) explains how to save the matching local manifest for use on another machine.
 
 **Resume a guest run.** Stop with Ctrl-C. Keep the private `.steed` directory, restart `bun run demo` in the same checkout and open the [execution desk](http://localhost:4310/app) in the original tab. Deadlines keep running. Guest sessions expire one hour after creation. Save public receipt links or JSON before signing out. A new guest gets a separate workspace.
+
+**Check a refund.** The filing deadline makes the unused balance eligible for return. A worker must submit the close transaction. If the worker was asleep, reopen the original case from **Desk** and wait for the new receipt. The first receipt remains valid as a record of the earlier claim.
 
 Override both ports with `STEED_WEB_PORT` and `STEED_API_PORT` if needed. Use separate checkouts for simultaneous builds. Each Next.js build binds its own API origin. The optional local timing display requires `STEED_LOCAL_DIAGNOSTICS=1 bun run demo` and a visit to `http://localhost:4310/?measure=1`.
 
@@ -115,6 +126,8 @@ The browser uses a [worker](packages/prover-worker) and [Groth16 circuits](circu
 **Trust boundaries.** A proof checks the supplied evidence. A simulated dock signature only attests to the simulation. The observer introduces a trusted signer. Private views contain operational data such as the sampled route, roster and invoice mapping. The service processes that data. Receipt JSON omits those records. Public examples illustrate the route and invoice error with synthetic data. The proof checks 16 samples or counts matched tickets. It does not certify a continuous flight path or verify invoice rows. Stellar exposes addresses, amounts, timing, commitments and signatures. A `pay_once` call discloses the paid ticket index, recipient and salt. The observer example puts a ticket digest in a public memo. Paid tickets can be linked to recipients. The proof setup had a single local contributor and is for testing only. This code has no production security audit.
 
 ## Reproduce the checks
+
+The [synthetic account exercise](examples/account-check/README.md) tests a backup passkey, replacement of the first owner and recovery of the same funded case. The default fixtures run offline. The optional Testnet exercise uses separate software credentials and a private retry journal.
 
 | Command                                                             | Scope                                                                                                                         |
 | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
