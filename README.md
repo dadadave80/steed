@@ -17,9 +17,17 @@ Steed releases **75 XLM** for the reported handoff. The contract holds the **25 
 
 ## How to run
 
-The [public site](https://usesteed.vercel.app) is read-only. It can generate new synthetic proofs, inspect public receipts and read Stellar. Wallet execution and the sponsored backend run from the full project checkout.
+Open the [live Testnet desk](https://usesteed.vercel.app/app), choose **Account** and select **Continue as guest**. Steed sponsors these simulated jobs. You need no wallet, installation or funds. Funding creates public Stellar Testnet transactions.
 
-**Without a wallet or installation**, change sample 11 from 50 to 51 metres in the [proof lab](https://usesteed.vercel.app/lab). Generate each proof. The bonus changes at the boundary. In the [fee check](https://usesteed.vercel.app/verify#fee-check), select **Bay delivery** and **Check the copy**. The altered 100/0 split adds up but fails the check. **Use original fee** restores the supported 75/25 result.
+1. **[Dispatch a drone](https://usesteed.vercel.app/missions).** Select **Stay inside**, review the 100 XLM reserve and fund the flight. After the handoff, prove the route and open your receipt. Compare it with this [100 XLM receipt](https://usesteed.vercel.app/r/1499d88a0b2dd591f777b48bffebf63de4dbcc). The default **Off route at 11** scenario earns 75 XLM and holds 25 XLM until closing.
+2. **[Run the payment agent](https://usesteed.vercel.app/payments).** Keep x402 selected and review the 44 XLM mandate. The first invoice lists payment 03 twice. Prove the [three earned fees](https://usesteed.vercel.app/r/8621a5e1b6dfb83ebf826a1a62a791069d879a), complete payment 04, then prove the [last 1 XLM](https://usesteed.vercel.app/r/cae8c734c16264221244bf618950693205ccfe). The public app uses the deterministic fallback. The report costs 0.01 Testnet XLM separately.
+3. **Verify a receipt.** Select **Verify independently** on the public receipt. Check its proof, amounts, ledger transaction and revision. Save the public link or download JSON before the guest session ends.
+
+A workspace can reserve **144 Testnet XLM per rolling hour**, enough for one flight and one stipend run. Shared [sponsorship limits](infra/README.md#sponsorship-limits) also apply. Reopen a pending job from the desk before starting another. The worker can sleep between requests. [Saved examples](https://usesteed.vercel.app/examples) remain available when new funding is paused.
+
+The [live manifest](https://usesteed.vercel.app/api/v1/public/deployments/current) uses a separate [settlement contract](https://stellar.expert/explorer/testnet/contract/CBONZBXBQS543B2CJHUJP5BFPPN5AEA77DMYYJEEPI46TGWKK6LXZOR7) from the saved examples. For the three linked guest receipts, the [canonical manifest digest](packages/provision/src/release.ts) is `f343d9d9d66cacac08dda2789e40330359f81b225950b935a2a14c86ed986759`.
+
+**To experiment without submitting a transaction**, change sample 11 from 50 to 51 metres in the [proof lab](https://usesteed.vercel.app/lab). Generate each proof. The bonus changes at the boundary. In the [fee check](https://usesteed.vercel.app/verify#fee-check), select **Bay delivery** and **Check the copy**. The altered 100/0 split adds up but fails the check. **Use original fee** restores the supported 75/25 result.
 
 **With Git and [Bun 1.5.0](https://bun.sh/)** on macOS or Linux, install once and check the evidence offline.
 
@@ -32,7 +40,7 @@ bun run judge
 
 Expect six agreements, ten receipt revisions, six valid claim proofs and rejected alterations. Four closes return unused reserves without a new claim proof. Add `bun run judge --network` for 29 transaction checks and twelve unsigned verifier simulations on Testnet. Neither command signs or submits a transaction. A missing RPC history or Testnet reset can prevent confirmation. Offline verification cannot determine which revision is current.
 
-**To create a new public Testnet settlement**, run the following command from that checkout.
+**To create a separate Testnet settlement from your terminal**, run the following command from that checkout.
 
 ```sh
 bun run judge:fresh --confirm-testnet-writes
@@ -165,7 +173,7 @@ The recorded owner deposited 144 XLM and permitted 100 XLM of launches. One 44 X
 | Reader     | `config`, `status`, `plan`                        | Inspect the fixed release, available balance and authorization before signing.                                                |
 | Any caller | Settlement `close(id)`                            | At or after the on-chain filing deadline, unused funds return to the original sponsor. For delegated jobs that is the budget. |
 
-On a writable local Testnet build, [manage your own budget](http://localhost:4320/budgets/manage) with a funded single-signature Varial wallet. Deposit 44 Testnet XLM, choose four synthetic beneficiaries and save the private plan before authorizing the job. The named worker opens that plan to send and prove the stipends. The browser compares the funded terms, ordered transfers and reviewed transaction before submission. Keep the plan private and available to the worker. It contains the ticket openings needed for this run.
+[Manage your own Testnet budget](https://usesteed.vercel.app/budgets/manage) with a funded single-signature Varial wallet. Deposit 44 Testnet XLM, choose four synthetic beneficiaries and save the private plan before authorizing the job. The named worker opens that plan to send and prove the stipends. The browser compares the funded terms, ordered transfers and reviewed transaction before submission. Keep the plan private and available to the worker. It contains the ticket openings needed for this run.
 
 The [dispatch SDK example](examples/dispatch-budget/README.md) includes the public report, exact transaction review and a separate opt-in deployment. To inspect the ten saved transactions without a wallet, use the read-only command below.
 
@@ -216,7 +224,7 @@ Override both ports with `STEED_WEB_PORT` and `STEED_API_PORT` if needed. Use se
 
 ## Try fresh Testnet settlement
 
-Only run this section if you intend to create **public Testnet transactions**. Use a dedicated development machine and disposable project identities. The provisioner requests a Friendbot grant, creates the synthetic actors and deploys the verifiers and settlement contract. It stores signing material outside the repository under `~/.config/steed/testnet` by default. The following steps assume the dependencies above.
+Run the backend locally against Stellar Testnet only if you intend to create **public Testnet transactions**. Use a dedicated development machine and disposable project identities. The provisioner requests a Friendbot grant, creates the synthetic actors and deploys the verifiers and settlement contract. It stores signing material outside the repository under `~/.config/steed/testnet` by default. The following steps assume the dependencies above.
 
 ```sh
 bun run contracts:build
