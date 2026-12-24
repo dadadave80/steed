@@ -8,10 +8,10 @@ Steed releases **75 XLM** for the reported handoff. The contract holds the **25 
 
 [Open Steed](https://usesteed.vercel.app) · [Generate a proof](https://usesteed.vercel.app/lab) · [Ten receipts](https://usesteed.vercel.app/examples) · [Run a fresh delivery](#how-to-run) · [Contract actions](#delegate-a-dispatch-budget) · [SDK](packages/sdk/README.md)
 
-| [Bay delivery](https://usesteed.vercel.app/missions) | [Stipend payments](https://usesteed.vercel.app/payments) |
-| --- | --- |
+| [Bay delivery](https://usesteed.vercel.app/missions)                                                                                                             | [Stipend payments](https://usesteed.vercel.app/payments)                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [![Delivery drone crossing the bay between two loading docks](apps/web/public/exhibits/dispatch.webp)](https://usesteed.vercel.app/examples/delivery?revision=1) | [![Payment agent matching invoices to transfers](apps/web/public/exhibits/disbursement.webp)](https://usesteed.vercel.app/examples/payments?revision=1) |
-| Sample 11 was 75 m from the agreed point. The limit was 50 m. [Follow the 25 XLM refund](https://usesteed.vercel.app/examples/delivery). | Two invoice lines reference the same transfer. [See the corrected settlement](https://usesteed.vercel.app/examples/payments). |
+| Sample 11 was 75 m from the agreed point. The limit was 50 m. [Follow the 25 XLM refund](https://usesteed.vercel.app/examples/delivery).                         | Two invoice lines reference the same transfer. [See the corrected settlement](https://usesteed.vercel.app/examples/payments).                           |
 
 **Testnet only.** XLM here has no monetary value. Flights and beneficiaries are simulated. The proof checks a rule against committed data. The simulator and the receiving dock remain responsible for the flight record’s accuracy. The code and single-contributor test setup are unaudited.
 
@@ -58,29 +58,29 @@ Expect valid proof and economics, 40,000,000 stroops paid in fees and a final in
 
 The linked receipt names identify the agreement and revision. Amounts are cumulative Testnet XLM. The last column links to the exact **fee or refund transfer in stroops** at that revision. A stipend moves in a separate transaction. 1 XLM equals 10,000,000 stroops.
 
-| Receipt | Outcome | Stipends sent | Fee paid | Fee held | Principal held | Returned | Transfer in stroops |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [D644A1 · 1](https://usesteed.vercel.app/examples/delivery?revision=1) | Off route at 11 | — | 75 | 25 | — | 0 | [750,000,000](https://stellar.expert/explorer/testnet/tx/0de09a91929aa5c89fbcb14aad9c06bbe6ff317cb156ab8c59d0f1329732fab7) |
-| [D644A1 · 2](https://usesteed.vercel.app/examples/delivery) | Bonus returned | — | 75 | 0 | — | 25 | [250,000,000](https://stellar.expert/explorer/testnet/tx/b35a921c4af4eaff774e205b967ba7c1320049d12560e5086caa1c5b62f1369c) |
-| [CF19E3 · 1](https://usesteed.vercel.app/examples/clean) | All 16 samples inside | — | 100 | 0 | — | 0 | [1,000,000,000](https://stellar.expert/explorer/testnet/tx/7b9bafea53c9048a19d6a481ba05817acf4880f321ca864ca4bbf7dd88669f5a) |
-| [549415 · 1](https://usesteed.vercel.app/examples/missing-handoff) | No handoff claim | — | 0 | 0 | — | 100 | [1,000,000,000](https://stellar.expert/explorer/testnet/tx/b085071bc47e8faafe0ffd95d87ddf84b83c6f98818824c986ab5855431dc0df) |
-| [E8AD2A · 1](https://usesteed.vercel.app/examples/payments?revision=1) | Three stipends | 30 | 3 | 1 | 10 | 0 | [30,000,000](https://stellar.expert/explorer/testnet/tx/25d21c5c5e66be378b16859c6e82ed045200408e3b17fa70d69628a79d8a7830) |
-| [E8AD2A · 2](https://usesteed.vercel.app/examples/payments) | Correction paid | 40 | 4 | 0 | 0 | 0 | [10,000,000](https://stellar.expert/explorer/testnet/tx/fb42a70370156f83f20c402a413442fbe71123fe8405a854933de8002df18681) |
-| [2B0D6E · 1](https://usesteed.vercel.app/examples/partial-refund?revision=1) | Three stipends | 30 | 3 | 1 | 10 | 0 | [30,000,000](https://stellar.expert/explorer/testnet/tx/a23925388908e04f0fcff777112ca8cf9261dbe620e2460cdbece6f350912799) |
-| [2B0D6E · 2](https://usesteed.vercel.app/examples/partial-refund) | Missing fourth stipend | 30 | 3 | 0 | 0 | 11 | [110,000,000](https://stellar.expert/explorer/testnet/tx/19cd135c04b8473287e01d4946a8010c99653afc848e9cefcb15d69381bd555d) |
-| [2E7332 · 1](https://usesteed.vercel.app/examples/unfiled-correction?revision=1) | Three stipends | 30 | 3 | 1 | 10 | 0 | [30,000,000](https://stellar.expert/explorer/testnet/tx/bf3edf524a726cf022ecc2206cb09950af2bfd500a04f5642ed6eb852e3781d7) |
-| [2E7332 · 2](https://usesteed.vercel.app/examples/unfiled-correction) | Fourth sent, proof missing | 40 | 3 | 0 | 0 | 1 | [10,000,000](https://stellar.expert/explorer/testnet/tx/1e3b0081ec7cc52114f9184b616ec7c8aaeb8f0d222dd6b4316302da4735053d) |
+| Receipt                                                                          | Outcome                    | Stipends sent | Fee paid | Fee held | Principal held | Returned |                                                                                                          Transfer in stroops |
+| -------------------------------------------------------------------------------- | -------------------------- | ------------: | -------: | -------: | -------------: | -------: | ---------------------------------------------------------------------------------------------------------------------------: |
+| [D644A1 · 1](https://usesteed.vercel.app/examples/delivery?revision=1)           | Off route at 11            |             — |       75 |       25 |              — |        0 |   [750,000,000](https://stellar.expert/explorer/testnet/tx/0de09a91929aa5c89fbcb14aad9c06bbe6ff317cb156ab8c59d0f1329732fab7) |
+| [D644A1 · 2](https://usesteed.vercel.app/examples/delivery)                      | Bonus returned             |             — |       75 |        0 |              — |       25 |   [250,000,000](https://stellar.expert/explorer/testnet/tx/b35a921c4af4eaff774e205b967ba7c1320049d12560e5086caa1c5b62f1369c) |
+| [CF19E3 · 1](https://usesteed.vercel.app/examples/clean)                         | All 16 samples inside      |             — |      100 |        0 |              — |        0 | [1,000,000,000](https://stellar.expert/explorer/testnet/tx/7b9bafea53c9048a19d6a481ba05817acf4880f321ca864ca4bbf7dd88669f5a) |
+| [549415 · 1](https://usesteed.vercel.app/examples/missing-handoff)               | No handoff claim           |             — |        0 |        0 |              — |      100 | [1,000,000,000](https://stellar.expert/explorer/testnet/tx/b085071bc47e8faafe0ffd95d87ddf84b83c6f98818824c986ab5855431dc0df) |
+| [E8AD2A · 1](https://usesteed.vercel.app/examples/payments?revision=1)           | Three stipends             |            30 |        3 |        1 |             10 |        0 |    [30,000,000](https://stellar.expert/explorer/testnet/tx/25d21c5c5e66be378b16859c6e82ed045200408e3b17fa70d69628a79d8a7830) |
+| [E8AD2A · 2](https://usesteed.vercel.app/examples/payments)                      | Correction paid            |            40 |        4 |        0 |              0 |        0 |    [10,000,000](https://stellar.expert/explorer/testnet/tx/fb42a70370156f83f20c402a413442fbe71123fe8405a854933de8002df18681) |
+| [2B0D6E · 1](https://usesteed.vercel.app/examples/partial-refund?revision=1)     | Three stipends             |            30 |        3 |        1 |             10 |        0 |    [30,000,000](https://stellar.expert/explorer/testnet/tx/a23925388908e04f0fcff777112ca8cf9261dbe620e2460cdbece6f350912799) |
+| [2B0D6E · 2](https://usesteed.vercel.app/examples/partial-refund)                | Missing fourth stipend     |            30 |        3 |        0 |              0 |       11 |   [110,000,000](https://stellar.expert/explorer/testnet/tx/19cd135c04b8473287e01d4946a8010c99653afc848e9cefcb15d69381bd555d) |
+| [2E7332 · 1](https://usesteed.vercel.app/examples/unfiled-correction?revision=1) | Three stipends             |            30 |        3 |        1 |             10 |        0 |    [30,000,000](https://stellar.expert/explorer/testnet/tx/bf3edf524a726cf022ecc2206cb09950af2bfd500a04f5642ed6eb852e3781d7) |
+| [2E7332 · 2](https://usesteed.vercel.app/examples/unfiled-correction)            | Fourth sent, proof missing |            40 |        3 |        0 |              0 |        1 |    [10,000,000](https://stellar.expert/explorer/testnet/tx/1e3b0081ec7cc52114f9184b616ec7c8aaeb8f0d222dd6b4316302da4735053d) |
 
 Why [11 XLM](https://usesteed.vercel.app/examples/partial-refund) or [1 XLM](https://usesteed.vercel.app/examples/unfiled-correction)? A missing stipend leaves 10 XLM in escrow plus its unearned 1 XLM fee. If the fourth stipend reached the recipient but its proof never arrived, only the last fee can return. [Check a refund directly on Stellar](https://usesteed.vercel.app/recover?example=partial-refund).
 
-| Identifier | Pinned value |
-| --- | --- |
-| Settlement contract | [`CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2`](https://stellar.expert/explorer/testnet/contract/CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2) |
-| Settlement Wasm SHA-256 | [`9e700c8bbddbb124ce5aa2e46aa093732b7f7b906eeeee27c25b2f4cc042c0cd`](https://stellar.expert/explorer/testnet/contract/CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2) |
-| Flight verifier | [`CA425XQXYOU7X7XUUQZCVIIRWSOIFESPFPZDKMLS2OM7GTLBAWOALBT3`](https://stellar.expert/explorer/testnet/contract/CA425XQXYOU7X7XUUQZCVIIRWSOIFESPFPZDKMLS2OM7GTLBAWOALBT3) |
-| Payment verifier | [`CCCDQZHKHS3EBJTUOIGMPTYMX6B3SKWLAV7RD7HJ42QJXO3FVNO2H63W`](https://stellar.expert/explorer/testnet/contract/CCCDQZHKHS3EBJTUOIGMPTYMX6B3SKWLAV7RD7HJ42QJXO3FVNO2H63W) |
-| Shared verifier Wasm SHA-256 | [`de49a218ab5639787458f194b9aad4d7cfe33293a9dec042d83d5f75b665d2ac`](https://stellar.expert/explorer/testnet/contract/CA425XQXYOU7X7XUUQZCVIIRWSOIFESPFPZDKMLS2OM7GTLBAWOALBT3) |
-| [Manifest](apps/web/lib/samples/deployment.json) SHA-256 | `ba985cffdca020c11162a51371a76f15a2885d479ba7744dcca8e2b200baca7a` |
+| Identifier                                               | Pinned value                                                                                                                                                                    |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Settlement contract                                      | [`CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2`](https://stellar.expert/explorer/testnet/contract/CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2)         |
+| Settlement Wasm SHA-256                                  | [`9e700c8bbddbb124ce5aa2e46aa093732b7f7b906eeeee27c25b2f4cc042c0cd`](https://stellar.expert/explorer/testnet/contract/CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2) |
+| Flight verifier                                          | [`CA425XQXYOU7X7XUUQZCVIIRWSOIFESPFPZDKMLS2OM7GTLBAWOALBT3`](https://stellar.expert/explorer/testnet/contract/CA425XQXYOU7X7XUUQZCVIIRWSOIFESPFPZDKMLS2OM7GTLBAWOALBT3)         |
+| Payment verifier                                         | [`CCCDQZHKHS3EBJTUOIGMPTYMX6B3SKWLAV7RD7HJ42QJXO3FVNO2H63W`](https://stellar.expert/explorer/testnet/contract/CCCDQZHKHS3EBJTUOIGMPTYMX6B3SKWLAV7RD7HJ42QJXO3FVNO2H63W)         |
+| Shared verifier Wasm SHA-256                             | [`de49a218ab5639787458f194b9aad4d7cfe33293a9dec042d83d5f75b665d2ac`](https://stellar.expert/explorer/testnet/contract/CA425XQXYOU7X7XUUQZCVIIRWSOIFESPFPZDKMLS2OM7GTLBAWOALBT3) |
+| [Manifest](apps/web/lib/samples/deployment.json) SHA-256 | `ba985cffdca020c11162a51371a76f15a2885d479ba7744dcca8e2b200baca7a`                                                                                                              |
 
 <details>
 <summary>Inspect all 29 transactions, including funding, handoffs and individual transfers</summary>
@@ -89,62 +89,62 @@ The [public transaction map](apps/web/lib/samples/transfers.json) supplies the f
 
 **[D644A1 · Off route at 11](apps/web/lib/samples/delivery.json)**
 
-| Ledger | Operation | XLM | Stellar Expert transaction |
-| ---: | --- | ---: | --- |
-| 6397017 | Fund escrow | 100 | [`eb1cf4c36aab5ded9c87bfc43fa8f50bbc258c6bcf8601457225bbe2e5086275`](https://stellar.expert/explorer/testnet/tx/eb1cf4c36aab5ded9c87bfc43fa8f50bbc258c6bcf8601457225bbe2e5086275) |
-| 6397023 | Record handoff | 0 | [`264a32175657c9912228c4c3756c34188562e7012dafa12638fd76e6afe91c0b`](https://stellar.expert/explorer/testnet/tx/264a32175657c9912228c4c3756c34188562e7012dafa12638fd76e6afe91c0b) |
-| 6397025 | Pay fee | 75 | [`0de09a91929aa5c89fbcb14aad9c06bbe6ff317cb156ab8c59d0f1329732fab7`](https://stellar.expert/explorer/testnet/tx/0de09a91929aa5c89fbcb14aad9c06bbe6ff317cb156ab8c59d0f1329732fab7) |
-| 6397199 | Return balance | 25 | [`b35a921c4af4eaff774e205b967ba7c1320049d12560e5086caa1c5b62f1369c`](https://stellar.expert/explorer/testnet/tx/b35a921c4af4eaff774e205b967ba7c1320049d12560e5086caa1c5b62f1369c) |
+|  Ledger | Operation      | XLM | Stellar Expert transaction                                                                                                                                                        |
+| ------: | -------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6397017 | Fund escrow    | 100 | [`eb1cf4c36aab5ded9c87bfc43fa8f50bbc258c6bcf8601457225bbe2e5086275`](https://stellar.expert/explorer/testnet/tx/eb1cf4c36aab5ded9c87bfc43fa8f50bbc258c6bcf8601457225bbe2e5086275) |
+| 6397023 | Record handoff |   0 | [`264a32175657c9912228c4c3756c34188562e7012dafa12638fd76e6afe91c0b`](https://stellar.expert/explorer/testnet/tx/264a32175657c9912228c4c3756c34188562e7012dafa12638fd76e6afe91c0b) |
+| 6397025 | Pay fee        |  75 | [`0de09a91929aa5c89fbcb14aad9c06bbe6ff317cb156ab8c59d0f1329732fab7`](https://stellar.expert/explorer/testnet/tx/0de09a91929aa5c89fbcb14aad9c06bbe6ff317cb156ab8c59d0f1329732fab7) |
+| 6397199 | Return balance |  25 | [`b35a921c4af4eaff774e205b967ba7c1320049d12560e5086caa1c5b62f1369c`](https://stellar.expert/explorer/testnet/tx/b35a921c4af4eaff774e205b967ba7c1320049d12560e5086caa1c5b62f1369c) |
 
 **[CF19E3 · All 16 samples inside](apps/web/lib/samples/clean.json)**
 
-| Ledger | Operation | XLM | Stellar Expert transaction |
-| ---: | --- | ---: | --- |
-| 6397140 | Fund escrow | 100 | [`a91df09e9847692b81d141642d85085b50851c0eaf3375efede7c2d8d155effa`](https://stellar.expert/explorer/testnet/tx/a91df09e9847692b81d141642d85085b50851c0eaf3375efede7c2d8d155effa) |
-| 6397145 | Record handoff | 0 | [`5dae3a9426624089fa29b0f708c3069faad15a794354d80fff2e8a30520bdb33`](https://stellar.expert/explorer/testnet/tx/5dae3a9426624089fa29b0f708c3069faad15a794354d80fff2e8a30520bdb33) |
-| 6397147 | Pay fee | 100 | [`7b9bafea53c9048a19d6a481ba05817acf4880f321ca864ca4bbf7dd88669f5a`](https://stellar.expert/explorer/testnet/tx/7b9bafea53c9048a19d6a481ba05817acf4880f321ca864ca4bbf7dd88669f5a) |
+|  Ledger | Operation      | XLM | Stellar Expert transaction                                                                                                                                                        |
+| ------: | -------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6397140 | Fund escrow    | 100 | [`a91df09e9847692b81d141642d85085b50851c0eaf3375efede7c2d8d155effa`](https://stellar.expert/explorer/testnet/tx/a91df09e9847692b81d141642d85085b50851c0eaf3375efede7c2d8d155effa) |
+| 6397145 | Record handoff |   0 | [`5dae3a9426624089fa29b0f708c3069faad15a794354d80fff2e8a30520bdb33`](https://stellar.expert/explorer/testnet/tx/5dae3a9426624089fa29b0f708c3069faad15a794354d80fff2e8a30520bdb33) |
+| 6397147 | Pay fee        | 100 | [`7b9bafea53c9048a19d6a481ba05817acf4880f321ca864ca4bbf7dd88669f5a`](https://stellar.expert/explorer/testnet/tx/7b9bafea53c9048a19d6a481ba05817acf4880f321ca864ca4bbf7dd88669f5a) |
 
 **[549415 · No handoff claim](apps/web/lib/samples/missing-handoff.json)**
 
-| Ledger | Operation | XLM | Stellar Expert transaction |
-| ---: | --- | ---: | --- |
-| 6399455 | Fund escrow | 100 | [`6e1ca49ea197a93890be2a2f26fec419d0d05880072fa6cecebac3f75a1daaff`](https://stellar.expert/explorer/testnet/tx/6e1ca49ea197a93890be2a2f26fec419d0d05880072fa6cecebac3f75a1daaff) |
+|  Ledger | Operation      | XLM | Stellar Expert transaction                                                                                                                                                        |
+| ------: | -------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6399455 | Fund escrow    | 100 | [`6e1ca49ea197a93890be2a2f26fec419d0d05880072fa6cecebac3f75a1daaff`](https://stellar.expert/explorer/testnet/tx/6e1ca49ea197a93890be2a2f26fec419d0d05880072fa6cecebac3f75a1daaff) |
 | 6399485 | Return balance | 100 | [`b085071bc47e8faafe0ffd95d87ddf84b83c6f98818824c986ab5855431dc0df`](https://stellar.expert/explorer/testnet/tx/b085071bc47e8faafe0ffd95d87ddf84b83c6f98818824c986ab5855431dc0df) |
 
 **[E8AD2A · Three stipends](apps/web/lib/samples/payments.json)**
 
-| Ledger | Operation | XLM | Stellar Expert transaction |
-| ---: | --- | ---: | --- |
-| 6397171 | Fund escrow | 44 | [`9c28ac54cd623ab0ecd14008e22fa8e1b2b4c9ebafca0621daca0a0a6f3b65f6`](https://stellar.expert/explorer/testnet/tx/9c28ac54cd623ab0ecd14008e22fa8e1b2b4c9ebafca0621daca0a0a6f3b65f6) |
-| 6397173 | Pay stipend 1 | 10 | [`8877cbad75d6c5d987fd34dbe68186757c680d79587a4c272c5ec7cbf649028d`](https://stellar.expert/explorer/testnet/tx/8877cbad75d6c5d987fd34dbe68186757c680d79587a4c272c5ec7cbf649028d) |
-| 6397174 | Pay stipend 2 | 10 | [`310a8a09884c2eb3839cd40d5c1ab62c2a1276adaa42ab0d7b3ca596c1d06b6e`](https://stellar.expert/explorer/testnet/tx/310a8a09884c2eb3839cd40d5c1ab62c2a1276adaa42ab0d7b3ca596c1d06b6e) |
-| 6397175 | Pay stipend 3 | 10 | [`c2a2d57fc6d52037385bed9bb7e7456aff7779563ebc36459d2890ab7c66f44e`](https://stellar.expert/explorer/testnet/tx/c2a2d57fc6d52037385bed9bb7e7456aff7779563ebc36459d2890ab7c66f44e) |
-| 6397180 | Pay fee | 3 | [`25d21c5c5e66be378b16859c6e82ed045200408e3b17fa70d69628a79d8a7830`](https://stellar.expert/explorer/testnet/tx/25d21c5c5e66be378b16859c6e82ed045200408e3b17fa70d69628a79d8a7830) |
-| 6397182 | Pay stipend 4 | 10 | [`1169eca99b143465d80412694d9a97da6a97cbc3f2efbe0cc5e68ca75ed96b9c`](https://stellar.expert/explorer/testnet/tx/1169eca99b143465d80412694d9a97da6a97cbc3f2efbe0cc5e68ca75ed96b9c) |
-| 6397184 | Pay fee | 1 | [`fb42a70370156f83f20c402a413442fbe71123fe8405a854933de8002df18681`](https://stellar.expert/explorer/testnet/tx/fb42a70370156f83f20c402a413442fbe71123fe8405a854933de8002df18681) |
+|  Ledger | Operation     | XLM | Stellar Expert transaction                                                                                                                                                        |
+| ------: | ------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6397171 | Fund escrow   |  44 | [`9c28ac54cd623ab0ecd14008e22fa8e1b2b4c9ebafca0621daca0a0a6f3b65f6`](https://stellar.expert/explorer/testnet/tx/9c28ac54cd623ab0ecd14008e22fa8e1b2b4c9ebafca0621daca0a0a6f3b65f6) |
+| 6397173 | Pay stipend 1 |  10 | [`8877cbad75d6c5d987fd34dbe68186757c680d79587a4c272c5ec7cbf649028d`](https://stellar.expert/explorer/testnet/tx/8877cbad75d6c5d987fd34dbe68186757c680d79587a4c272c5ec7cbf649028d) |
+| 6397174 | Pay stipend 2 |  10 | [`310a8a09884c2eb3839cd40d5c1ab62c2a1276adaa42ab0d7b3ca596c1d06b6e`](https://stellar.expert/explorer/testnet/tx/310a8a09884c2eb3839cd40d5c1ab62c2a1276adaa42ab0d7b3ca596c1d06b6e) |
+| 6397175 | Pay stipend 3 |  10 | [`c2a2d57fc6d52037385bed9bb7e7456aff7779563ebc36459d2890ab7c66f44e`](https://stellar.expert/explorer/testnet/tx/c2a2d57fc6d52037385bed9bb7e7456aff7779563ebc36459d2890ab7c66f44e) |
+| 6397180 | Pay fee       |   3 | [`25d21c5c5e66be378b16859c6e82ed045200408e3b17fa70d69628a79d8a7830`](https://stellar.expert/explorer/testnet/tx/25d21c5c5e66be378b16859c6e82ed045200408e3b17fa70d69628a79d8a7830) |
+| 6397182 | Pay stipend 4 |  10 | [`1169eca99b143465d80412694d9a97da6a97cbc3f2efbe0cc5e68ca75ed96b9c`](https://stellar.expert/explorer/testnet/tx/1169eca99b143465d80412694d9a97da6a97cbc3f2efbe0cc5e68ca75ed96b9c) |
+| 6397184 | Pay fee       |   1 | [`fb42a70370156f83f20c402a413442fbe71123fe8405a854933de8002df18681`](https://stellar.expert/explorer/testnet/tx/fb42a70370156f83f20c402a413442fbe71123fe8405a854933de8002df18681) |
 
 **[2B0D6E · Three stipends](apps/web/lib/samples/partial-refund.json)**
 
-| Ledger | Operation | XLM | Stellar Expert transaction |
-| ---: | --- | ---: | --- |
-| 6399204 | Fund escrow | 44 | [`165c00f2d135ad3c6f76acce6d4c63b2c7b2353a47048818f4498da91d300821`](https://stellar.expert/explorer/testnet/tx/165c00f2d135ad3c6f76acce6d4c63b2c7b2353a47048818f4498da91d300821) |
-| 6399207 | Pay stipend 1 | 10 | [`e44b625843934126000ae432d95a18540f3473cd2178877e2d54cf7b89e70b90`](https://stellar.expert/explorer/testnet/tx/e44b625843934126000ae432d95a18540f3473cd2178877e2d54cf7b89e70b90) |
-| 6399208 | Pay stipend 2 | 10 | [`eb334fe35ab41df22341dd731d290716567afb4414ecffc02796be25ce136482`](https://stellar.expert/explorer/testnet/tx/eb334fe35ab41df22341dd731d290716567afb4414ecffc02796be25ce136482) |
-| 6399209 | Pay stipend 3 | 10 | [`9af635987e01d7d9947d638bac78f8598f02a31a514a6b282da4e4ea9e5c82fb`](https://stellar.expert/explorer/testnet/tx/9af635987e01d7d9947d638bac78f8598f02a31a514a6b282da4e4ea9e5c82fb) |
-| 6399213 | Pay fee | 3 | [`a23925388908e04f0fcff777112ca8cf9261dbe620e2460cdbece6f350912799`](https://stellar.expert/explorer/testnet/tx/a23925388908e04f0fcff777112ca8cf9261dbe620e2460cdbece6f350912799) |
-| 6399241 | Return balance | 11 | [`19cd135c04b8473287e01d4946a8010c99653afc848e9cefcb15d69381bd555d`](https://stellar.expert/explorer/testnet/tx/19cd135c04b8473287e01d4946a8010c99653afc848e9cefcb15d69381bd555d) |
+|  Ledger | Operation      | XLM | Stellar Expert transaction                                                                                                                                                        |
+| ------: | -------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6399204 | Fund escrow    |  44 | [`165c00f2d135ad3c6f76acce6d4c63b2c7b2353a47048818f4498da91d300821`](https://stellar.expert/explorer/testnet/tx/165c00f2d135ad3c6f76acce6d4c63b2c7b2353a47048818f4498da91d300821) |
+| 6399207 | Pay stipend 1  |  10 | [`e44b625843934126000ae432d95a18540f3473cd2178877e2d54cf7b89e70b90`](https://stellar.expert/explorer/testnet/tx/e44b625843934126000ae432d95a18540f3473cd2178877e2d54cf7b89e70b90) |
+| 6399208 | Pay stipend 2  |  10 | [`eb334fe35ab41df22341dd731d290716567afb4414ecffc02796be25ce136482`](https://stellar.expert/explorer/testnet/tx/eb334fe35ab41df22341dd731d290716567afb4414ecffc02796be25ce136482) |
+| 6399209 | Pay stipend 3  |  10 | [`9af635987e01d7d9947d638bac78f8598f02a31a514a6b282da4e4ea9e5c82fb`](https://stellar.expert/explorer/testnet/tx/9af635987e01d7d9947d638bac78f8598f02a31a514a6b282da4e4ea9e5c82fb) |
+| 6399213 | Pay fee        |   3 | [`a23925388908e04f0fcff777112ca8cf9261dbe620e2460cdbece6f350912799`](https://stellar.expert/explorer/testnet/tx/a23925388908e04f0fcff777112ca8cf9261dbe620e2460cdbece6f350912799) |
+| 6399241 | Return balance |  11 | [`19cd135c04b8473287e01d4946a8010c99653afc848e9cefcb15d69381bd555d`](https://stellar.expert/explorer/testnet/tx/19cd135c04b8473287e01d4946a8010c99653afc848e9cefcb15d69381bd555d) |
 
 **[2E7332 · Three stipends](apps/web/lib/samples/unfiled-correction.json)**
 
-| Ledger | Operation | XLM | Stellar Expert transaction |
-| ---: | --- | ---: | --- |
-| 6399246 | Fund escrow | 44 | [`5306e4338063a0a7fbe10fb08d77d5ba4ab15d3ab669ba54bab505f9587d2eed`](https://stellar.expert/explorer/testnet/tx/5306e4338063a0a7fbe10fb08d77d5ba4ab15d3ab669ba54bab505f9587d2eed) |
-| 6399248 | Pay stipend 1 | 10 | [`08170787dc3cd02472d365392ed818bdb956d76b6e0326702b0866704258cfef`](https://stellar.expert/explorer/testnet/tx/08170787dc3cd02472d365392ed818bdb956d76b6e0326702b0866704258cfef) |
-| 6399249 | Pay stipend 2 | 10 | [`883812f556d93ec818f9ae515bfdfb9700957df62950dd6b890d6e29a6bd6e0a`](https://stellar.expert/explorer/testnet/tx/883812f556d93ec818f9ae515bfdfb9700957df62950dd6b890d6e29a6bd6e0a) |
-| 6399250 | Pay stipend 3 | 10 | [`29b55e58da2ce4a12281c265dca1f7d175957fd04e2b66891b88c4f0c2ef92fd`](https://stellar.expert/explorer/testnet/tx/29b55e58da2ce4a12281c265dca1f7d175957fd04e2b66891b88c4f0c2ef92fd) |
-| 6399254 | Pay fee | 3 | [`bf3edf524a726cf022ecc2206cb09950af2bfd500a04f5642ed6eb852e3781d7`](https://stellar.expert/explorer/testnet/tx/bf3edf524a726cf022ecc2206cb09950af2bfd500a04f5642ed6eb852e3781d7) |
-| 6399257 | Pay stipend 4 | 10 | [`1c021925c0e10723810d035d93d5af1d6be138c1648b5d47f535d3e52005cde8`](https://stellar.expert/explorer/testnet/tx/1c021925c0e10723810d035d93d5af1d6be138c1648b5d47f535d3e52005cde8) |
-| 6399284 | Return balance | 1 | [`1e3b0081ec7cc52114f9184b616ec7c8aaeb8f0d222dd6b4316302da4735053d`](https://stellar.expert/explorer/testnet/tx/1e3b0081ec7cc52114f9184b616ec7c8aaeb8f0d222dd6b4316302da4735053d) |
+|  Ledger | Operation      | XLM | Stellar Expert transaction                                                                                                                                                        |
+| ------: | -------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6399246 | Fund escrow    |  44 | [`5306e4338063a0a7fbe10fb08d77d5ba4ab15d3ab669ba54bab505f9587d2eed`](https://stellar.expert/explorer/testnet/tx/5306e4338063a0a7fbe10fb08d77d5ba4ab15d3ab669ba54bab505f9587d2eed) |
+| 6399248 | Pay stipend 1  |  10 | [`08170787dc3cd02472d365392ed818bdb956d76b6e0326702b0866704258cfef`](https://stellar.expert/explorer/testnet/tx/08170787dc3cd02472d365392ed818bdb956d76b6e0326702b0866704258cfef) |
+| 6399249 | Pay stipend 2  |  10 | [`883812f556d93ec818f9ae515bfdfb9700957df62950dd6b890d6e29a6bd6e0a`](https://stellar.expert/explorer/testnet/tx/883812f556d93ec818f9ae515bfdfb9700957df62950dd6b890d6e29a6bd6e0a) |
+| 6399250 | Pay stipend 3  |  10 | [`29b55e58da2ce4a12281c265dca1f7d175957fd04e2b66891b88c4f0c2ef92fd`](https://stellar.expert/explorer/testnet/tx/29b55e58da2ce4a12281c265dca1f7d175957fd04e2b66891b88c4f0c2ef92fd) |
+| 6399254 | Pay fee        |   3 | [`bf3edf524a726cf022ecc2206cb09950af2bfd500a04f5642ed6eb852e3781d7`](https://stellar.expert/explorer/testnet/tx/bf3edf524a726cf022ecc2206cb09950af2bfd500a04f5642ed6eb852e3781d7) |
+| 6399257 | Pay stipend 4  |  10 | [`1c021925c0e10723810d035d93d5af1d6be138c1648b5d47f535d3e52005cde8`](https://stellar.expert/explorer/testnet/tx/1c021925c0e10723810d035d93d5af1d6be138c1648b5d47f535d3e52005cde8) |
+| 6399284 | Return balance |   1 | [`1e3b0081ec7cc52114f9184b616ec7c8aaeb8f0d222dd6b4316302da4735053d`](https://stellar.expert/explorer/testnet/tx/1e3b0081ec7cc52114f9184b616ec7c8aaeb8f0d222dd6b4316302da4735053d) |
 
 </details>
 
@@ -156,14 +156,14 @@ A sponsor can authorize an independent dispatcher to launch only a fixed list of
 
 The recorded owner deposited 144 XLM and permitted 100 XLM of launches. One 44 XLM job paid a 10 XLM stipend and a 1 XLM fee. Its 33 XLM refund restored the budget to 133 XLM, but only 56 XLM of launch authority remained. A 100 XLM flight was refused in simulation. The owner cancelled the grant and withdrew 133 XLM.
 
-| Caller | Action | Enforced limit |
-| --- | --- | --- |
-| Owner | Deposit via a native asset transfer, then `grant` | Exact operator, worker, policy, funding source, durations and commitments per slot |
-| Dispatcher | `launch` | Current generation, permitted slot, balance, time and unused gross cap |
-| Owner | `cancel` or `stop` | Cancel prevents future launches. Stop revokes spending on one funded job. Earlier eligible work can still earn fees. |
-| Owner | `withdraw` | After the grant ends, only unreserved funds can return to the fixed owner. |
-| Reader | `config`, `status`, `plan` | Inspect the fixed release, available balance and authorization before signing. |
-| Any caller | Settlement `close(id)` | At or after the on-chain filing deadline, unused funds return to the original sponsor. For delegated jobs that is the budget. |
+| Caller     | Action                                            | Enforced limit                                                                                                                |
+| ---------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Owner      | Deposit via a native asset transfer, then `grant` | Exact operator, worker, policy, funding source, durations and commitments per slot                                            |
+| Dispatcher | `launch`                                          | Current generation, permitted slot, balance, time and unused gross cap                                                        |
+| Owner      | `cancel` or `stop`                                | Cancel prevents future launches. Stop revokes spending on one funded job. Earlier eligible work can still earn fees.          |
+| Owner      | `withdraw`                                        | After the grant ends, only unreserved funds can return to the fixed owner.                                                    |
+| Reader     | `config`, `status`, `plan`                        | Inspect the fixed release, available balance and authorization before signing.                                                |
+| Any caller | Settlement `close(id)`                            | At or after the on-chain filing deadline, unused funds return to the original sponsor. For delegated jobs that is the budget. |
 
 On a writable local Testnet build, [manage your own budget](http://localhost:4320/budgets/manage) with a funded single-signature Varial wallet. Deposit 44 Testnet XLM, choose four synthetic beneficiaries and save the private plan before authorizing the job. The named worker opens that plan to send and prove the stipends. The browser compares the funded terms, ordered transfers and reviewed transaction before submission. Keep the plan private and available to the worker. It contains the ticket openings needed for this run.
 
@@ -176,18 +176,18 @@ bun --no-env-file --no-install examples/dispatch-budget/index.ts --check
 <details>
 <summary>Inspect the ten budget transactions on Stellar Expert</summary>
 
-| Ledger | Action | XLM | Transaction |
-| ---: | --- | ---: | --- |
-| 6421071 | Deploy | 0 | [`ef31c076d83291a2b6495b853f0532c1db27851c723c30a8f083e75d7d71ea54`](https://stellar.expert/explorer/testnet/tx/ef31c076d83291a2b6495b853f0532c1db27851c723c30a8f083e75d7d71ea54) |
-| 6421072 | Deposit | 144 | [`2f525545d1b61a3a0dfe892d6c18ceca579169f299e8642d88e14ae39cfb425a`](https://stellar.expert/explorer/testnet/tx/2f525545d1b61a3a0dfe892d6c18ceca579169f299e8642d88e14ae39cfb425a) |
-| 6421073 | Authorize | 0 | [`a6d94666b029f70b3f1413967b0a57c31a24fdeaf3d56a5def031cc45ac7de31`](https://stellar.expert/explorer/testnet/tx/a6d94666b029f70b3f1413967b0a57c31a24fdeaf3d56a5def031cc45ac7de31) |
-| 6421074 | Launch | 44 | [`b2bb98b50ae3a904b7e34c131989f2a6baa2902d8368a72e80e5c7507ca57ced`](https://stellar.expert/explorer/testnet/tx/b2bb98b50ae3a904b7e34c131989f2a6baa2902d8368a72e80e5c7507ca57ced) |
-| 6421076 | Send stipend | 10 | [`fa8d35797a77bd94eab74aee363a62397588d661f337d002abdd0e8b4f9a48c1`](https://stellar.expert/explorer/testnet/tx/fa8d35797a77bd94eab74aee363a62397588d661f337d002abdd0e8b4f9a48c1) |
-| 6421077 | Release fee | 1 | [`7e7213e248e5635f61cb30b7548dc6bd78421b33e58704a711ce1ffaa224a651`](https://stellar.expert/explorer/testnet/tx/7e7213e248e5635f61cb30b7548dc6bd78421b33e58704a711ce1ffaa224a651) |
-| 6421079 | Stop work | 0 | [`1e7cfe86e85ca12e4b76d4439731d64f39c9f649527898755c241ff7d8c77181`](https://stellar.expert/explorer/testnet/tx/1e7cfe86e85ca12e4b76d4439731d64f39c9f649527898755c241ff7d8c77181) |
-| 6421096 | Close | 33 | [`ccd9448e69b899e8f741b8eebcd74fe8bb3d26859c8ac0fd69f3e930d03d3f7a`](https://stellar.expert/explorer/testnet/tx/ccd9448e69b899e8f741b8eebcd74fe8bb3d26859c8ac0fd69f3e930d03d3f7a) |
-| 6421098 | Cancel | 0 | [`5f5d40c0f46a5a07a2ecedb7d223d52923ac8bef101a72d78b435d673bef7ceb`](https://stellar.expert/explorer/testnet/tx/5f5d40c0f46a5a07a2ecedb7d223d52923ac8bef101a72d78b435d673bef7ceb) |
-| 6421099 | Withdraw | 133 | [`5823bf9a1ef82ba0dca977f58dee4968b25273815010e670903f8925a3a01023`](https://stellar.expert/explorer/testnet/tx/5823bf9a1ef82ba0dca977f58dee4968b25273815010e670903f8925a3a01023) |
+|  Ledger | Action       | XLM | Transaction                                                                                                                                                                       |
+| ------: | ------------ | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6421071 | Deploy       |   0 | [`ef31c076d83291a2b6495b853f0532c1db27851c723c30a8f083e75d7d71ea54`](https://stellar.expert/explorer/testnet/tx/ef31c076d83291a2b6495b853f0532c1db27851c723c30a8f083e75d7d71ea54) |
+| 6421072 | Deposit      | 144 | [`2f525545d1b61a3a0dfe892d6c18ceca579169f299e8642d88e14ae39cfb425a`](https://stellar.expert/explorer/testnet/tx/2f525545d1b61a3a0dfe892d6c18ceca579169f299e8642d88e14ae39cfb425a) |
+| 6421073 | Authorize    |   0 | [`a6d94666b029f70b3f1413967b0a57c31a24fdeaf3d56a5def031cc45ac7de31`](https://stellar.expert/explorer/testnet/tx/a6d94666b029f70b3f1413967b0a57c31a24fdeaf3d56a5def031cc45ac7de31) |
+| 6421074 | Launch       |  44 | [`b2bb98b50ae3a904b7e34c131989f2a6baa2902d8368a72e80e5c7507ca57ced`](https://stellar.expert/explorer/testnet/tx/b2bb98b50ae3a904b7e34c131989f2a6baa2902d8368a72e80e5c7507ca57ced) |
+| 6421076 | Send stipend |  10 | [`fa8d35797a77bd94eab74aee363a62397588d661f337d002abdd0e8b4f9a48c1`](https://stellar.expert/explorer/testnet/tx/fa8d35797a77bd94eab74aee363a62397588d661f337d002abdd0e8b4f9a48c1) |
+| 6421077 | Release fee  |   1 | [`7e7213e248e5635f61cb30b7548dc6bd78421b33e58704a711ce1ffaa224a651`](https://stellar.expert/explorer/testnet/tx/7e7213e248e5635f61cb30b7548dc6bd78421b33e58704a711ce1ffaa224a651) |
+| 6421079 | Stop work    |   0 | [`1e7cfe86e85ca12e4b76d4439731d64f39c9f649527898755c241ff7d8c77181`](https://stellar.expert/explorer/testnet/tx/1e7cfe86e85ca12e4b76d4439731d64f39c9f649527898755c241ff7d8c77181) |
+| 6421096 | Close        |  33 | [`ccd9448e69b899e8f741b8eebcd74fe8bb3d26859c8ac0fd69f3e930d03d3f7a`](https://stellar.expert/explorer/testnet/tx/ccd9448e69b899e8f741b8eebcd74fe8bb3d26859c8ac0fd69f3e930d03d3f7a) |
+| 6421098 | Cancel       |   0 | [`5f5d40c0f46a5a07a2ecedb7d223d52923ac8bef101a72d78b435d673bef7ceb`](https://stellar.expert/explorer/testnet/tx/5f5d40c0f46a5a07a2ecedb7d223d52923ac8bef101a72d78b435d673bef7ceb) |
+| 6421099 | Withdraw     | 133 | [`5823bf9a1ef82ba0dca977f58dee4968b25273815010e670903f8925a3a01023`](https://stellar.expert/explorer/testnet/tx/5823bf9a1ef82ba0dca977f58dee4968b25273815010e670903f8925a3a01023) |
 
 </details>
 
@@ -285,11 +285,11 @@ The worker can spend an authorized ticket **before** a proof exists. The proof d
 
 The target buyers are dispatch companies paying independent operators and program sponsors paying disbursement providers. A dispatch company may want to keep movement data off-chain. A sponsor may want to avoid publishing the full roster and assignment rules. Those are design hypotheses, with no pilot or customer claim.
 
-| Approach | What the reviewer trusts | Public data and cost |
-| --- | --- | --- |
-| Signed input with a direct rule check | Signer reports accurate data and the contract applies the rule | Publish the inputs and pay to check each record. A simpler option for public inputs. |
-| Signed verdict | Signer reports accurate data and computes the right result | Transmit a small signed result. No independent check of the hidden calculation. |
-| Steed’s Groth16 proof | Evidence source, committed rule, verifier and proof setup | Compute a proof locally, verify it on-chain and keep raw samples and the full roster out of receipts. Proving time and setup are additional costs. |
+| Approach                              | What the reviewer trusts                                       | Public data and cost                                                                                                                               |
+| ------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Signed input with a direct rule check | Signer reports accurate data and the contract applies the rule | Publish the inputs and pay to check each record. A simpler option for public inputs.                                                               |
+| Signed verdict                        | Signer reports accurate data and computes the right result     | Transmit a small signed result. No independent check of the hidden calculation.                                                                    |
+| Steed’s Groth16 proof                 | Evidence source, committed rule, verifier and proof setup      | Compute a proof locally, verify it on-chain and keep raw samples and the full roster out of receipts. Proving time and setup are additional costs. |
 
 ## Built during Full Orbit
 

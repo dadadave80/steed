@@ -95,13 +95,13 @@ For an authorized preview, upload **only the contents of the exported web direct
 
 Set `STEED_SPONSORSHIP=public` for writable, stable hosted Testnet services. Missing or invalid configuration fails at startup. A local operator can opt in with the same setting. This flag selects admission limits. It does not start a deployment or enable Testnet signing by itself. The protected guest rehearsal uses a separate deployment scope.
 
-| Whole Testnet XLM | Default ceiling | Optional lower limit |
-| --- | ---: | --- |
-| Per deployment epoch | 2,000 | `STEED_SPONSOR_EPOCH_XLM` |
-| Per rolling hour | 500 | `STEED_SPONSOR_HOUR_XLM` |
-| Per workspace across the epoch | 288 | `STEED_SPONSOR_WORKSPACE_EPOCH_XLM` |
-| Per workspace per rolling hour | 144 | `STEED_SPONSOR_WORKSPACE_HOUR_XLM` |
-| Start allowance across the epoch | 100 | `STEED_SPONSOR_FEES_XLM` |
+| Whole Testnet XLM                | Default ceiling | Optional lower limit                |
+| -------------------------------- | --------------: | ----------------------------------- |
+| Per deployment epoch             |           2,000 | `STEED_SPONSOR_EPOCH_XLM`           |
+| Per rolling hour                 |             500 | `STEED_SPONSOR_HOUR_XLM`            |
+| Per workspace across the epoch   |             288 | `STEED_SPONSOR_WORKSPACE_EPOCH_XLM` |
+| Per workspace per rolling hour   |             144 | `STEED_SPONSOR_WORKSPACE_HOUR_XLM`  |
+| Start allowance across the epoch |             100 | `STEED_SPONSOR_FEES_XLM`            |
 
 Each accepted flight reserves 100 XLM and each payment job reserves 44 XLM. The start allowance also charges two units per admitted start, including permanently failed starts. This estimates fee exposure and does not measure actual network charges. Retries, passkey sponsorship, provisioning and any model costs have separate controls. A run that definitively failed before funding releases its principal and fee reservation. A refund after funding does not reset gross authority. An existing epoch retains the tightest limits accepted by any replica. Restarting a process cannot raise those limits.
 

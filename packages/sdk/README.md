@@ -8,11 +8,11 @@ This Apache-2.0 workspace package exposes unsigned contract actions and independ
 | `@steed/sdk/check` | Bounded archive parsing and independent proof, accounting and ledger outcomes |
 | `@steed/sdk/rpc`   | Read-only Stellar Testnet job, deployment and transaction checks              |
 
-| Wallet import | Use |
-| --- | --- |
-| `@steed/sdk/dispatch` | Derive a budget, read state, review actions and check a pending transaction |
-| `@steed/sdk/dispatch-work` | Check a budget job, pay a ticket or claim a proven fee |
-| `@steed/sdk/direct-close` | Return unearned funds to the agreement’s original sponsor after the filing deadline |
+| Wallet import              | Use                                                                                 |
+| -------------------------- | ----------------------------------------------------------------------------------- |
+| `@steed/sdk/dispatch`      | Derive a budget, read state, review actions and check a pending transaction         |
+| `@steed/sdk/dispatch-work` | Check a budget job, pay a ticket or claim a proven fee                              |
+| `@steed/sdk/direct-close`  | Return unearned funds to the agreement’s original sponsor after the filing deadline |
 
 ## Read a receipt
 
