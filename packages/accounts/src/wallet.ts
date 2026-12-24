@@ -128,8 +128,10 @@ export function transactionWallet(load: () => Promise<TransactionExtension>) {
           const key = Keypair.fromPublicKey(address);
           const signature = signed.signatures[0]!;
           requireAccount(
-            Buffer.from(expected.hash()).equals(signed.hash()) &&
-              Buffer.from(key.signatureHint()).equals(signature.hint.value) &&
+            // The browser Buffer implementation requires another Buffer. Stellar SDK 17
+            // returns Uint8Array for transaction hashes and XDR signature hints.
+            Buffer.from(expected.hash()).equals(Buffer.from(signed.hash())) &&
+              Buffer.from(key.signatureHint()).equals(Buffer.from(signature.hint.value)) &&
               key.verify(expected.hash(), signature.signature),
             "SCOPE",
           );
