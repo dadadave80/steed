@@ -24,14 +24,8 @@ jobs:
       - name: Check receipt input, browser controls and local-only test configuration
         run: bun run test:browser --check
       - run: bun test --timeout 30000
-      - name: Verify exported receipts against the pinned public release offline
-        shell: bash
-        run: |
-          samples=apps/web/lib/samples
-          for name in delivery clean payments; do
-            bun --no-env-file scripts/quality/trace.ts \
-              --pin "$samples/deployment.json" --receipt "$samples/$name.json"
-          done
+      - name: Check all ten receipts, six proofs and altered fee splits offline
+        run: bun run judge
 
   soroban:
     name: Soroban contracts and local rehearsal

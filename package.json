@@ -17,6 +17,7 @@
     "lint": "bun run --bun biome check .",
     "test": "bun test",
     "doctor": "bun scripts/doctor.ts",
+    "judge": "bun --no-env-file --no-install scripts/quality/judge/index.ts",
     "judge:fresh": "bun --no-env-file --no-install scripts/quality/fresh/index.ts",
     "proofs:build": "bun packages/prover/scripts/artifacts.ts",
     "contracts:build": "stellar contract build --locked",
