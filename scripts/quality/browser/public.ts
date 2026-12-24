@@ -154,11 +154,21 @@ export async function publicPages(page: Page, touch: boolean) {
   await expect(id).toHaveAccessibleDescription(/from this Steed site/);
   await expect(page.locator("form").filter({ has: id }).getByRole("alert")).toBeInViewport();
   await id.fill(new URL(path, page.url()).href);
+  assert.deepEqual(rpc.calls, [], "Pasting a receipt link must not trigger a ledger read");
+  rpc.mode = "read";
   await button(page, "Open receipt").click();
   await expect(page.locator("#transactions")).toBeInViewport();
   assert.equal(new URL(page.url()).hash, "#transactions");
+  // Opening a public example checks supersession. Wait for this read before
+  // navigating so an unloaded receipt cannot race the next page's network guard.
+  await expect(
+    page.getByText("Stellar lists revision 2. The amounts below are historical."),
+  ).toBeVisible();
+  assert.deepEqual(rpc.calls, ["getNetwork", "getLedgerEntries"]);
+  const afterReceipt = rpc.calls.length;
+  rpc.mode = "idle";
   await budgetTimeline(page, touch);
-  assert.equal(rpc.calls.length, 0, "Viewing the timeline must not contact Stellar");
+  assert.equal(rpc.calls.length, afterReceipt, "Viewing the timeline must not contact Stellar");
   const check = button(page, "Check current state");
   const answer = page.locator(".budget-check").getByRole("status");
   await fits(check);
