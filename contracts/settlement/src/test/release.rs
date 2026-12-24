@@ -23,6 +23,8 @@ cases!(
     approval_survives_failed_reserve,
     failed_transfers_never_advance_evidence_or_receipts,
     funding_limits_and_approval_expiry,
+    worker_authorization_cannot_redirect_or_repeat_a_stipend,
+    correction_must_increase_the_earned_fee,
     payment_work_cutoff_and_unclaimed_principal,
     paid_fourth_ticket_without_timely_filing,
     unrelated_provider_spend_and_replay_cannot_earn_a_fee,
@@ -215,6 +217,94 @@ fn funding_limits_and_approval_expiry(h: &Host) {
     e.ledger().set_timestamp(j.claim_end);
     assert_eq!(c.close(&id).refunded, DELIVERY + ROUTE_BONUS);
     assert_eq!(h.balance(&short.sponsor), 1000 * STROOPS);
+}
+
+fn worker_authorization_cannot_redirect_or_repeat_a_stipend(h: &Host) {
+    use soroban_sdk::{
+        testutils::{MockAuth, MockAuthInvoke},
+        IntoVal,
+    };
+
+    let e = &h.env;
+    let c = h.client();
+    let mut plan = h.plan("book");
+    plan.worker = Address::generate(e);
+    let id = c.fund(&plan);
+    let funded = job_bytes(h, &id);
+    let (to, salt) = beneficiary(h, 0);
+    let (other, other_salt) = beneficiary(h, 1);
+    let authorize = |recipient: &Address| {
+        e.mock_auths(&[MockAuth {
+            address: &plan.worker,
+            invoke: &MockAuthInvoke {
+                contract: &h.address,
+                fn_name: "pay_once",
+                args: (&id, 0u32, recipient, &salt).into_val(e),
+                sub_invokes: &[],
+            },
+        }]);
+    };
+
+    // The worker authorized only ticket zero. A valid second ticket still needs its own approval.
+    authorize(&to);
+    assert!(c.try_pay_once(&id, &1, &other, &other_salt).is_err());
+    unchanged(h, &id, &funded, 1, 44 * STROOPS);
+
+    // Even an exact worker authorization cannot replace the sponsor's committed recipient.
+    authorize(&plan.operator);
+    assert_eq!(
+        c.try_pay_once(&id, &0, &plan.operator, &salt),
+        Err(Ok(Error::Evidence))
+    );
+    unchanged(h, &id, &funded, 1, 44 * STROOPS);
+
+    authorize(&to);
+    c.pay_once(&id, &0, &to, &salt);
+    let transferred = job_bytes(h, &id);
+    authorize(&to);
+    assert_eq!(
+        c.try_pay_once(&id, &0, &to, &salt),
+        Err(Ok(Error::Duplicate))
+    );
+    unchanged(h, &id, &transferred, 1, 34 * STROOPS);
+    assert_eq!(h.balance(&to), 12 * STROOPS);
+    assert_eq!(h.balance(&other), 2 * STROOPS);
+    assert_eq!(h.balance(&plan.operator), 2 * STROOPS);
+    let job = c.get(&id);
+    assert_eq!((job.mask, job.count, job.paid), (1, 1, 0));
+}
+
+fn correction_must_increase_the_earned_fee(h: &Host) {
+    let c = h.client();
+    let id = h.fund("book");
+    h.evidence(&id, "book", 0);
+    let first = h.claim(&id, "book", 0);
+    h.evidence(&id, "book", 1);
+    let job = c.get(&id);
+    let before = job_bytes(h, &id);
+    let (_, proof, signals) = vector(&h.env, &h.data["book"]["proofs"][1]);
+    h.env.set_auths(&[]);
+    h.env.ledger().set_timestamp(job.claim_end - 1);
+    // Use the current context and revision so neither stale guard masks the fee check.
+    for claimed in [3, 2] {
+        let mut changed = signals.clone();
+        let mut count = zero(&h.env);
+        count.set(31, claimed);
+        changed.set(0, count);
+        assert_eq!(
+            c.try_claim(&id, &1, &proof, &changed),
+            Err(Ok(Error::NoIncrease))
+        );
+        unchanged(h, &id, &before, 2, COMMISSION);
+        assert_eq!(h.balance(&job.plan.operator), 5 * STROOPS);
+    }
+    let last = c.claim(&id, &1, &proof, &signals);
+    assert_eq!((last.delta, last.paid), (COMMISSION, 4 * COMMISSION));
+    assert_eq!(last.at, job.claim_end - 1);
+    assert!(last.closed);
+    assert_eq!(c.receipt(&id, &1), first);
+    assert_eq!(h.balance(&job.plan.operator), 6 * STROOPS);
+    assert_eq!(h.balance(&h.address), 0);
 }
 
 fn payment_work_cutoff_and_unclaimed_principal(h: &Host) {
