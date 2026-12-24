@@ -13,7 +13,7 @@ import { type FundingRoute, releaseKeys } from "@steed/engine";
 import type { DeskState, NetworkStatus } from "@steed/engine/desk";
 import { validBundle } from "@steed/prover";
 import { prove, verifyProof } from "@steed/prover/engine";
-import { defaultDirectory, deploymentPin, RPC_URL, testnetServer } from "@steed/provision";
+import { defaultDirectory, deploymentPin, testnetServer } from "@steed/provision";
 import {
   type Confirmation,
   type Deployment,
@@ -28,6 +28,7 @@ import {
   gatewayFundingEffects,
   gatewayFundingKeys,
   invocationEffects,
+  type LedgerReader,
   planFor,
   testnetRpc,
   transferEffect,
@@ -57,10 +58,7 @@ type Progress = {
   fundingRoute?: FundingRoute | null;
 };
 type JourneyStart = {
-  api: Pick<
-    ReturnType<typeof createServiceClient>,
-    "session" | "guest" | "findStart" | "start" | "resume"
-  >;
+  api: Pick<ReturnType<typeof createServiceClient>, "session" | "guest" | "findStart" | "start">;
   status: NetworkStatus;
   state: Progress;
   save: () => void;
@@ -69,12 +67,21 @@ type JourneyStart = {
   configured?: string;
 };
 
-/** Look up an ambiguous submission first. A recovered run never needs another start. */
-export async function beginJourney({ api, status, state, save, input, pin, configured }: JourneyStart) {
+function checkService(status: NetworkStatus, pin: Deployment) {
   ensure(
     status.network === "testnet" && status.core === pin.core && status.epoch === pin.epoch,
     "Service does not match Testnet pin",
   );
+  ensure(
+    status.paused === false || (status.paused === true && status.admissionPausedOnly === true),
+    "Testnet service writes are paused",
+  );
+  ensure(Number.isSafeInteger(status.now) && status.now > 0, "Missing Testnet service time");
+}
+
+/** Look up an ambiguous submission first. A recovered run never needs another start. */
+export async function beginJourney({ api, status, state, save, input, pin, configured }: JourneyStart) {
+  checkService(status, pin);
   const key = state.keys.start;
   ensure(
     !(key || state.runId) || (key && state.cookie),
@@ -89,8 +96,6 @@ export async function beginJourney({ api, status, state, save, input, pin, confi
         state.fundingRoute === undefined ? (fundingGateway(configured) ?? null) : state.fundingRoute;
       state.runId = operation.runId;
       save();
-      if (operation.status === "pending" || operation.status === "queued")
-        await api.resume(operation.runId);
       return { job: operation, original };
     }
     ensure(!state.runId, "The original journey is unavailable");
@@ -142,12 +147,20 @@ export function verifyJourneyFunding(
   );
 }
 
-const start = performance.now();
-function log(...args: unknown[]) {
-  console.info(Math.round((performance.now() - start) / 100) / 10 + "s", ...args);
-}
-async function main() {
-  const [scenario, run, ...flags] = Bun.argv.slice(2);
+type Offline = {
+  reader: LedgerReader;
+  send: (url: string, init: RequestInit) => Promise<Response>;
+  tick: () => Promise<unknown>;
+  log: (...args: unknown[]) => void;
+};
+
+export async function testnetJourney(args: string[], env: NodeJS.ProcessEnv, offline?: Offline) {
+  const start = performance.now();
+  const log =
+    offline?.log ??
+    ((...values: unknown[]) =>
+      console.info(Math.round((performance.now() - start) / 100) / 10 + "s", ...values));
+  const [scenario, run, ...flags] = args;
   ensure(
     scenario && Object.hasOwn(cases, scenario) && run && /^[a-z][a-z0-9-]{0,35}$/.test(run),
     "Use clean, offroute, x402 or mpp, then a unique lowercase run name and --confirm-testnet-writes",
@@ -157,20 +170,20 @@ async function main() {
     !pause || scenario === "x402" || scenario === "mpp",
     "Only a payment journey can pause for correction",
   );
-  const preview = flags.includes("--protected-preview") ? rehearsalClient(process.env) : undefined;
+  ensure(!offline || !flags.includes("--protected-preview"), "Fixtures are loopback only");
+  const preview = flags.includes("--protected-preview") ? rehearsalClient(env) : undefined;
   const {
     writing,
     apiPort,
     origin: localOrigin,
   } = localSettings(
     flags.filter((flag) => flag !== "--pause-after-claim" && flag !== "--protected-preview"),
-    process.env,
+    env,
   );
   const origin = preview?.origin ?? localOrigin;
   ensure(writing, "This synthetic journey needs --confirm-testnet-writes");
   const input = cases[scenario as Case];
-  process.umask(0o077);
-  const dir = realpathSync(process.env.STEED_TESTNET_DIR ?? defaultDirectory());
+  const dir = realpathSync(env.STEED_TESTNET_DIR ?? defaultDirectory());
   const stat = fstatSyncAndClose(openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY));
   ensure(stat.uid === process.getuid?.() && !(stat.mode & 0o077), "Use the private Testnet directory");
   const pin = deployment.parse(await Bun.file(join(dir, "deployment.json")).json());
@@ -180,7 +193,8 @@ async function main() {
     "Missing independent pin",
   );
   const keys = releaseKeys();
-  const network = testnetRpc(RPC_URL, pin);
+  const rpc = offline?.reader ?? testnetServer();
+  const network = testnetRpc(rpc, pin);
   await network.verifyDeployment();
   const statePath = join(dir, "journey-" + scenario + "-" + run + ".sqlite");
   const lock = fstatSyncAndClose(
@@ -213,7 +227,7 @@ async function main() {
         headers.set("origin", origin);
         const result = preview
           ? await preview.request(path, { ...init, headers })
-          : await fetch("http://127.0.0.1:" + apiPort + path, { ...init, headers });
+          : await (offline?.send ?? fetch)("http://127.0.0.1:" + apiPort + path, { ...init, headers });
         const name = preview ? "__Host-steed=" : "steed_testnet=";
         const header = result.headers.getSetCookie().find((v) => v.startsWith(name));
         const cookie = header?.split(";")[0];
@@ -234,25 +248,38 @@ async function main() {
     });
   const api = client(),
     reader = client(true);
-  const ready = async (op: Operation) => {
-    const deadline = Date.now() + 170_000;
-    const first = op;
-    while (op.status !== "succeeded") {
-      if (op.status === "failed") throw new Failure(op.error?.code ?? "Operation failed");
-      ensure(Date.now() < deadline, "Operation in progress, resume the same journey");
-      await Bun.sleep(1500);
-      op = await api.operation(first.operationId);
-    }
-    return op;
+  const tick = offline?.tick ?? (() => Bun.sleep(1500));
+  const currentStatus = async () => {
+    const status = await api.network<NetworkStatus>();
+    checkService(status, pin);
+    if (preview)
+      ensure(status.passkeys === false && status.wallet === false, "Use a guest-only Testnet preview");
+    return status;
   };
-  const verify = async (id: string) => {
+  const verify = async (s: DeskState) => {
+    const summary = s.receipts.at(-1);
+    ensure(summary, "Expected a settlement receipt");
+    const id = summary.publicId;
     const archive = await archiveReceipt(await reader.receipt(id), reader.receipt);
     const check = await checkArchive(archive, {
       pin,
       proof: async (kind, bundle) => validBundle(bundle) && verifyProof(bundle, keys[kind]),
       settlement: network.settlement,
     });
-    const { confirmed, revision, fees } = archive.receipt;
+    const { agreement, action, confirmed, revision, fees } = archive.receipt;
+    ensure(
+      confirmed &&
+        confirmed.hash === summary.confirmed?.hash &&
+        agreement.id === s.agreement.id &&
+        revision === s.revision &&
+        action === (s.stage === "returned" ? "close" : "claim") &&
+        check.ledger === "confirmed" &&
+        check.source === "pinned" &&
+        check.economics === "valid" &&
+        (check.proof === "valid" ||
+          (action === "close" && revision === 1 && check.proof === "not-required")),
+      "Check archive and ledger history",
+    );
     log(
       "receipt",
       revision,
@@ -264,46 +291,63 @@ async function main() {
       "refunded",
       xlm(fees.refunded),
       "XLM",
-      confirmed?.hash,
+      confirmed.hash,
       JSON.stringify(check),
-    );
-    ensure(
-      confirmed &&
-        check.ledger === "confirmed" &&
-        check.source === "pinned" &&
-        check.economics === "valid" &&
-        check.proof === "valid",
-      "Check archive and ledger history",
     );
     writeFileSync(join(dir, "receipt-" + id + ".json"), JSON.stringify(archive, null, 2) + "\n", {
       mode: 0o600,
     });
+    return archive.receipt;
   };
   try {
     log(scenario, run, state.keys.start ? "resuming" : "starting");
-    const status = await api.network<NetworkStatus>();
-    if (preview)
-      ensure(
-        status.passkeys === false && status.wallet === false && status.network === "testnet",
-        "Use a guest-only Testnet preview",
-      );
     const { job, original } = await beginJourney({
       api,
       state,
       input,
       save,
       pin,
-      configured: process.env.STEED_FUNDING_GATEWAY,
-      status,
+      configured: env.STEED_FUNDING_GATEWAY,
+      status: await currentStatus(),
     });
-    await ready(job);
     const id = job.runId;
+    // A private POST can wake a suspended worker. Never use the returned operation
+    // as a substitute for the one we're awaiting. The server may have moved on.
+    let nextWake = 0;
+    const wake = async (now: number) => {
+      if (now < nextWake) return;
+      nextWake = now + 8;
+      const { operation } = await api.resume(id);
+      ensure(!operation || operation.runId === id, "Unexpected resumed journey");
+    };
+    const ready = async (first: Operation) => {
+      const deadline = Date.now() + 170_000;
+      let op = first;
+      for (let attempt = 0; ; attempt++) {
+        ensure(op.runId === id && op.operationId === first.operationId, "Unexpected operation");
+        if (op.status === "succeeded") return;
+        if (op.status === "failed") throw new Failure(op.error?.code ?? "Operation failed");
+        ensure(attempt < 110 && Date.now() < deadline, "Operation in progress, resume the same journey");
+        if (op.status === "pending" || op.status === "queued") await wake((await currentStatus()).now);
+        await tick();
+        op = await api.operation(first.operationId);
+      }
+    };
+    await ready(job);
     const deadline = Date.now() + 200_000;
     let last = "";
-    while (true) {
+    let closing = false;
+    for (let attempt = 0; ; attempt++) {
+      ensure(attempt < 130 && Date.now() < deadline, "Execution incomplete, resume the same journey");
       const view = await api.run(id);
       const s = view.state;
-      ensure(s, "The confirmed start has no run state");
+      ensure(
+        s &&
+          view.runId === id &&
+          s.agreement.kind === input.kind &&
+          (input.kind !== "payments" || s.payment?.rail === input.rail),
+        "Check the confirmed journey and its agreement",
+      );
       if (last !== s.stage) {
         if (!last) {
           const funding = s.history.find((entry) => entry.method === "fund")?.confirmed;
@@ -311,7 +355,7 @@ async function main() {
           log("funding", funding.hash, "ledger", funding.ledger);
           const [snapshot, tx] = await Promise.all([
             network.readJob(s.agreement.id),
-            testnetServer().getTransaction(funding.hash),
+            rpc.getTransaction(funding.hash),
           ]);
           verifyJourneyFunding(pin, s.agreement.id, snapshot, tx, funding, original);
           if (state.fundingRoute === undefined) {
@@ -343,9 +387,24 @@ async function main() {
             s.payment.report.hash,
           );
       }
-      if (s.stage === "executing") {
-        ensure(Date.now() < deadline, "Execution incomplete, resume the same journey");
-        await Bun.sleep(1800);
+      const { now } = await currentStatus();
+      const { workEnd, claimEnd } = s.agreement;
+      const due = now >= claimEnd;
+      const holding = pause && s.stage === "held" && s.payment && !due;
+      const pending = view.progress || view.settling;
+      if (!view.terminal && !holding && (due || pending || s.stage === "executing")) {
+        if (due && !closing) {
+          log(
+            "Filing ended. Checking outstanding work and refund eligibility. No refund confirmed yet.",
+          );
+          closing = true;
+        }
+        if (!due && !pending && s.payment && now >= workEnd)
+          throw new Failure(
+            "Payment work expired. Resume the same journey after filing closes at " + claimEnd,
+          );
+        if (due || pending || now >= (s.mission?.endsAt ?? s.agreement.openedAt + 1)) await wake(now);
+        await tick();
         continue;
       }
       if (s.stage === "provable") {
@@ -367,12 +426,21 @@ async function main() {
           };
           save();
         }
+        // Proof generation may have crossed the deadline or a service pause.
+        if ((await currentStatus()).now >= claimEnd) continue;
         await ready(await api.claim(id, state.proof, key("claim" + s.revision)));
         continue;
       }
-      const receipt = s.receipts.at(-1);
-      ensure(receipt, "Expected a claim receipt");
-      await verify(receipt.publicId);
+      const receipt = await verify(s);
+      if (s.stage === "returned") {
+        const refunded = BigInt(receipt.fees.refunded) + BigInt(receipt.principal?.refunded ?? 0);
+        log("Refund confirmed", xlm(refunded), "Testnet XLM returned to the sponsor.");
+        ensure(
+          scenario === "offroute" && receipt.fees.paid === "750000000" && refunded === 250000000n,
+          "Refund verified, but the requested journey did not complete",
+        );
+        break;
+      }
       if (s.stage === "held" && s.payment) {
         ensure(
           s.fees.paid === "30000000" &&
@@ -380,7 +448,13 @@ async function main() {
             s.payment.transfers.length === 3,
           "Unexpected initial disbursements",
         );
-        if (pause) {
+        const checkedAt = (await currentStatus()).now;
+        if (checkedAt >= claimEnd) continue;
+        if (checkedAt >= workEnd)
+          throw new Failure(
+            "Correction window expired. Resume the same journey after filing closes at " + claimEnd,
+          );
+        if (holding) {
           log("Paused after revision 1. Resume the same journey without --pause-after-claim.");
           break;
         }
@@ -403,8 +477,7 @@ async function main() {
         ensure(s.stage === "paid" && s.fees.paid === "1000000000", "Expected 100 XLM");
       else
         ensure(
-          s.fees.paid === "750000000" &&
-            (s.fees.held === "250000000" || s.fees.refunded === "250000000"),
+          s.stage === "held" && s.fees.paid === "750000000" && s.fees.held === "250000000",
           "Expected a 75/25 split",
         );
       break;
@@ -422,7 +495,8 @@ function fstatSyncAndClose(fd: number) {
 }
 if (import.meta.main)
   try {
-    await main();
+    process.umask(0o077);
+    await testnetJourney(Bun.argv.slice(2), process.env);
   } catch (error) {
     console.error(
       "Testnet check stopped ·",

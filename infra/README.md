@@ -140,6 +140,10 @@ vercel env run --environment development --scope "${STEED_PREVIEW_SCOPE#*:}" -- 
 
 The development identity uses [Trusted Sources](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/trusted-sources) for same-project requests. It requires no shared access link. The runner accepts a guest-only Testnet service, rejects redirects and keeps its session bound to the original origin. A new run name authorizes another synthetic agreement. After an interruption, retry the original scenario, name and deployment. The other scenarios are `offroute`, `x402` and `mpp`.
 
+The same command can wake a sleeping worker for that case, even when new sponsorship is paused. A service-wide pause stops the runner. If a wait times out, keep the original checkpoint. For payments, `--pause-after-claim` stops after the first claim, before requesting the fourth transfer. Resume without it before the work deadline. Timely payments can still be proved until filing closes.
+
+After filing closes, rerun the same command to check for a refund. The runner reports confirmation only after checking the public close receipt against Stellar. An off-route delivery with 75 XLM paid and 25 returned passes. A refund on an incomplete payment or delivery is exported but the journey check exits nonzero.
+
 ## Eligibility and limits
 
 [Vercel Services](https://vercel.com/docs/services) and [Container Runtime](https://vercel.com/docs/functions/runtimes/container) are in beta across plans. Check [Hobby eligibility](https://vercel.com/legal/terms), current allowances and the PostgreSQL provider's terms before choosing a free environment. Hobby is restricted to personal or noncommercial use. No hostname, account, database, paid quota or sponsor balance is included here.
