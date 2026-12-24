@@ -134,6 +134,12 @@ The Dockerfile sets `STEED_HOSTED` and the API, worker and paid roles. Do not ov
 
 Read `bun packages/provision/src/cli.ts --help` for release configuration and reset handling. Confirm the public pin, API health at `/api/v1/health`, rejection of a public `POST /jobs` and the correct passkey origin before permitting test activity. A failed or stale deployment pin requires investigation before enabling new funding.
 
+### Connect Neon through Vercel
+
+Create a separate [Neon Free](https://neon.com/pricing) database near the services. Connect it to the intended Vercel environment only. The `STEED` prefix supplies `STEED_DATABASE_URL` directly. Check the variable name and target without printing its value. Steed manages its own accounts and needs neither Neon Auth nor Realtime.
+
+Keep the database encryption key and worker secret stable across redeployments of the same release. Losing the encryption key can prevent recovery of outstanding jobs. A new container instance must open the same database to preserve guest sessions, leases and sponsorship limits.
+
 ### Check a hosted Testnet release without starting a job
 
 Use the canonical HTTPS origin. These anonymous reads create no guest session and sign no transaction.
