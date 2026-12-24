@@ -24,6 +24,7 @@ type Recovery = { principalId: string | null; sessionId: string; now: number };
 const recoveryWindow = 3600;
 const preparationWindow = 120;
 const relaySession = (sessionId: string) => `relay:${sessionId}`;
+const retiredSetup = (sessionId: string) => `retired:${sessionId}`;
 
 /** Public facts from the exact prepared envelope. No signed payload is retained. */
 export type SubmissionWindow = {
@@ -41,7 +42,7 @@ export type PendingAction = {
   expiryLedger: number;
   prepared?: SubmissionWindow;
 } & (
-  | { type: "create"; candidate: Candidate; birthConstructorArgsHash: string }
+  | { type: "create"; candidate: Candidate; birthConstructorArgsHash: string; setupSession?: string }
   | { type: "add"; candidate: Candidate; birth: Birth }
   | { type: "remove"; targetRuleId: number; survivor: VerifiedOwner }
 );
@@ -267,7 +268,7 @@ export class AccountStore {
         (setup
           ? principalId === null &&
             challenge.workspaceId === workspaceId &&
-            [sessionId, relaySession(sessionId), ""].includes(row.session_id)
+            [sessionId, relaySession(sessionId), retiredSetup(sessionId)].includes(row.session_id)
           : (challenge.purpose === "backup" ||
               challenge.purpose === "replacement" ||
               challenge.purpose === "remove") &&
@@ -282,13 +283,13 @@ export class AccountStore {
     // Compete with relay preparation on the very same row. Retiring its session
     // also blocks a late relay that captured a pre-expiry timestamp. A missing
     // row alone is never evidence, even when there is no reservation yet.
-    const [retired] = await this.db`UPDATE steed_auth_challenges SET session_id='',
-        challenge=${JSON.stringify({ ...challenge, workspaceId })}
+    const [retired] = await this.db`UPDATE steed_auth_challenges
+      SET session_id=${setup ? retiredSetup(sessionId) : ""}, challenge=${JSON.stringify({ ...challenge, workspaceId })}
       WHERE scope=${this.scope} AND id=${operationId} AND expires=${challenge.expires}
         AND challenge=${row.challenge} AND session_id=${row.session_id}
         AND NOT EXISTS (SELECT 1 FROM steed_auth_actions WHERE scope=${this.scope} AND id=${operationId})
       RETURNING id`;
-    if (retired) throw new AccountError(setup ? "INVALID" : "UNSUBMITTED");
+    if (retired) throw new AccountError("UNSUBMITTED");
   }
 
   async action(workspaceId: string, operationId: string, recovery?: Recovery): Promise<ActionStatus> {
@@ -301,8 +302,12 @@ export class AccountStore {
     const action: PendingAction = JSON.parse(row.action);
     if (recovery && action.type !== "create")
       requireAccount(recovery.principalId === action.contractId, "SCOPE");
-    if (row.state === "unsubmitted")
-      throw new AccountError(action.type === "create" ? "INVALID" : "UNSUBMITTED");
+    if (recovery && action.type === "create" && action.setupSession)
+      requireAccount(
+        recovery.principalId === null && recovery.sessionId === action.setupSession,
+        "SCOPE",
+      );
+    if (row.state === "unsubmitted") throw new AccountError("UNSUBMITTED");
     return {
       action,
       state: row.state,

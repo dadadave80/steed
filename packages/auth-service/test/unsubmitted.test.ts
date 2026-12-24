@@ -202,6 +202,14 @@ test.serial(
       const workspaceId = session.session()!.workspaceId;
       const { action, hash } = await fixture.store.action(workspaceId, operationId);
       if (!action.prepared || !hash) throw Error("Missing preparation");
+      if (action.type !== "create" || !action.setupSession) throw Error("Missing guest binding");
+      await expect(
+        fixture.store.action(workspaceId, operationId, {
+          principalId: null,
+          sessionId: "different-guest",
+          now,
+        }),
+      ).rejects.toThrow(PROBLEMS.SCOPE);
       const prepared = action.prepared;
       now = prepared.maxTime + 60;
       const missing: sdkRpc.Api.GetMissingTransactionResponse = {
@@ -336,7 +344,11 @@ test("interrupted registration stays guest-bound and pre-fence reservations neve
   await expect(
     store.action(workspaceId, operationId, { ...recovery, sessionId: "other" }),
   ).rejects.toThrow(PROBLEMS.SCOPE);
-  await expect(store.action(workspaceId, operationId, recovery)).rejects.toThrow(PROBLEMS.INVALID);
+  await expect(store.action(workspaceId, operationId, recovery)).rejects.toThrow(PROBLEMS.UNSUBMITTED);
+  await expect(store.action(workspaceId, operationId, recovery)).rejects.toThrow(PROBLEMS.UNSUBMITTED);
+  await expect(
+    store.action(workspaceId, operationId, { ...recovery, sessionId: "other" }),
+  ).rejects.toThrow(PROBLEMS.SCOPE);
   await expect(store.beginRelay(sessionId, operationId, 11)).rejects.toThrow(PROBLEMS.EXPIRED);
   const legacy = crypto.randomUUID();
   await db`INSERT INTO steed_auth_actions(scope, id, workspace_id, address, state, action, created_at)

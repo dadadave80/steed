@@ -20,6 +20,8 @@ bun --no-env-file --no-install examples/account-check/index.ts --confirm-testnet
 
 Choose one command. Each funded name starts a separate account and case. Keep the same checkout, name, deployment, database and private journal for retries. The journal under `~/.config/steed/testnet/` contains synthetic keys, signed requests and temporary session data. Keep it private and outside Git.
 
+If a passkey request is interrupted, rerun the same command with its original private journal. The check tries the saved request ID first. A request that never reached submission stays pending until the service can retire it. A confirmed retirement stops the command without issuing another request. Rerun it explicitly for a new approval. Keep the original guest session for initial setup.
+
 The funded check signs and revokes the mission with the original owner, then replaces that key. It checks that the retired key cannot sign in, its guest cannot open the private case and the previous session is rejected. Both surviving owners must independently reopen the same case. A stale session reported as `expired` was checked too late to establish early invalidation.
 
 On `awaiting-refund`, rerun the identical command after the printed deadline, normally 15 minutes from funding. The replacement owner requests closure if needed. The check verifies the existing or new receipt against Testnet for a full 100 XLM refund and zero payout. Run within 24 hours of closure while the private case is retained. The normal funded path has four owner changes and four settlement transactions. The sponsor covers Testnet network fees separately.

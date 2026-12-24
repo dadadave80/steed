@@ -10,10 +10,12 @@ Both lookup paths use the same authoritative SQL store. Providing the address ca
 
 Run `bun test packages/auth-service/test/address-login.test.ts` from the repository root to exercise both lookups with temporary credentials, in-memory SQLite and simulated ledger responses.
 
-## Interrupted owner changes
+## Interrupted passkey requests
 
-Use **Check pending change** before retrying a backup, replacement or revocation. If prompted, sign in to the same account with a remaining owner passkey. Steed checks the original operation without resubmitting it.
+Open account access and choose **Check pending change**. Steed looks up the original operation. It never automatically submits a replacement. The tab retains only a request ID scoped to the Testnet release, workspace and account. A reload can restore that reminder. Closing the tab or blocking session storage can lose it.
 
-If the request never reached the relay, check again after the two-minute challenge expires. For one hour after expiry, the service can confirm an unused challenge belongs to that account and workspace, retire it and report `UNSUBMITTED`. Only then can you start a fresh change. Expired challenges cannot authorize a relay. The next challenge issuance prunes records past the recovery window.
+Initial setup requires the original guest session. A backup, replacement or removal requires the same account and workspace. If the previous session expired, sign in with a surviving owner passkey.
 
-A missing challenge, a consumed challenge without a recorded operation or an unavailable store cannot establish that nothing was submitted. Keep the original operation ID for investigation. Run `bun test packages/auth-service/test/unsubmitted.test.ts` for the offline recovery checks.
+An unused or interrupted challenge can be retired after two minutes. The service retains the challenge for one hour after expiry. A reservation that stalled before recording its transaction hash can also be retired after two minutes. A database write prevents the stalled sender from broadcasting later. The original sponsorship quota remains charged. Start a new change only after the service confirms `UNSUBMITTED`.
+
+Once a hash is recorded, the service checks the original signed Testnet transaction and result. A missing result can establish non-inclusion only after expiry, with complete history across the submission interval and an unchanged fee-source sequence. A missing challenge, incomplete historical records, a legacy reservation with insufficient evidence or a network failure can leave the request unresolved. Keep the original operation ID for investigation. Run `bun test packages/auth-service/test/unsubmitted.test.ts` for offline checks.

@@ -343,7 +343,7 @@ export class SteedAccounts {
       } catch (error) {
         if (
           error instanceof AccountError &&
-          (error.code === "INVALID" || (error.code === "UNSUBMITTED" && this.pendingOwnerAddress))
+          (error.code === "INVALID" || (error.code === "UNSUBMITTED" && pending))
         )
           this.clearPending();
         throw error;

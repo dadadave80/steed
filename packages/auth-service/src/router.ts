@@ -178,7 +178,14 @@ async function prepare(
       ledger,
     );
     const { birthConstructorArgsHash } = deploymentFor(candidate);
-    return { ...base, type: "create", contractId, candidate, birthConstructorArgsHash };
+    return {
+      ...base,
+      type: "create",
+      contractId,
+      candidate,
+      birthConstructorArgsHash,
+      ...(actor.principalId === null ? { setupSession: actor.sessionId } : {}),
+    };
   }
   const { owner } = await resolveOwner(store, actor, challenge);
   const contractId = await validateChange(

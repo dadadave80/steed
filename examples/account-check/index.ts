@@ -218,6 +218,7 @@ async function lifecycle(
   const profile = (index?: number, cookie = "") => {
     let token = cookie;
     let ownerExpiry = 0;
+    let originalGuest = false;
     const baseUrl = `${ORIGIN}/api/v1`;
     const request: Request = async (url, init) => {
       const path = url.slice(baseUrl.length);
@@ -272,6 +273,7 @@ async function lifecycle(
       passkeys: authenticator(journal, index),
       onSession: (session) => {
         ownerExpiry = 0;
+        originalGuest = session?.principalId === null && !!cookie && token === cookie;
         if (!session?.principalId) return;
         check(
           session.principalId === address() &&
@@ -293,6 +295,7 @@ async function lifecycle(
         fetch: (url, init) => request(url, init ?? {}),
       }),
       hasOwnerSession: () => !!ownerExpiry,
+      hasOriginalGuest: () => originalGuest && token === cookie,
       snapshot: () => {
         check(ownerExpiry > Date.now() / 1000 && tokenPattern.test(token), "SESSION");
         return { token, expiresAt: ownerExpiry };
@@ -321,12 +324,11 @@ async function lifecycle(
     try {
       confirm(journal, await pending.controller.reconcile(operationId));
     } catch (error) {
-      // Only the original owner's check of an expired, unused challenge can
-      // retire this intent. A timeout or missing record must keep the journal.
+      // Retire only an explicitly fenced request, checked by the original guest
+      // during setup or a verified owner afterward. Never infer this from a timeout.
       if (
         !(error instanceof AccountError && error.code === "UNSUBMITTED") ||
-        !pending.hasOwnerSession() ||
-        !changes.length ||
+        !(changes.length ? pending.hasOwnerSession() : pending.hasOriginalGuest()) ||
         changes.length >= expected.length ||
         state.pending?.operationId !== operationId
       )
@@ -528,7 +530,7 @@ if (import.meta.main) {
       code === "CONFIRM"
         ? "Requires --confirm-testnet-writes for up to four synthetic owner changes. Add --with-funded-case NAME for one sponsored 100 XLM Testnet mission.\n"
         : code === "OWNER_REQUEST_RETIRED"
-          ? "The owner request expired before submission. Run the command again to start a fresh change.\n"
+          ? "The passkey request expired before submission. Run the command again for a fresh approval.\n"
           : `Synthetic account check stopped (${code}).\n`,
     );
     process.exitCode = 1;

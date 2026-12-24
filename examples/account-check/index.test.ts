@@ -466,18 +466,9 @@ for (const { before, after } of [
           expect(pending.operationId).toBeTruthy();
           requests.length = 0;
           now += 119;
-          await expect(run(flags, config)).rejects.toMatchObject({
-            code: before === 1 ? "SCOPE" : "PENDING",
-          });
+          await expect(run(flags, config)).rejects.toMatchObject({ code: "PENDING" });
           expect(readFileSync(path, "utf8") === interrupted).toBeTrue();
           now++;
-          if (before === 1) {
-            // Initial creation has no authenticated owner to establish non-submission.
-            await expect(run(flags, config)).rejects.toMatchObject({ code: "SCOPE" });
-            expect(readFileSync(path, "utf8") === interrupted).toBeTrue();
-            expect(mock.txs.size).toBe(0);
-            return;
-          }
           await expect(run(flags, config)).rejects.toThrow("OWNER_REQUEST_RETIRED");
           expect(readFileSync(path, "utf8").trim() === JSON.stringify(confirmed)).toBeTrue();
           expect(requests.filter((r) => r.startsWith("/auth/"))).toEqual([
