@@ -2,6 +2,7 @@
 import { appendFileSync } from "node:fs";
 import { previewFiles } from "../../infra/archive/inputs";
 import { noticeFiles } from "../../infra/runtime";
+import { included } from "../../infra/test/context";
 import { postgresSuite } from "../../infrastructure/services/postgres-suite";
 import { changes, git } from "./changes";
 import { imports } from "./imports";
@@ -112,13 +113,7 @@ export function router(tracked: string[]) {
     const notices = noticeFiles.some((p) => paths?.includes(p));
     const archive = paths?.some((p) => previewFiles.includes(p));
     const config = has(/^(?:infra\/(?!test\/.*\.test\.)|vercel\.json$|\.dockerignore$)/);
-    const context = changed.some(
-      (p) =>
-        !test.test(p) &&
-        /^(?:(?:apps|packages)\/[^/]+\/(?:package\.json|src\/)|apps\/web\/(app|components|lib|public)\/|scripts\/stage\.ts|packages\/(paid-service|prover)\/scripts\/)/.test(
-          p,
-        ),
-    );
+    const context = paths?.some((p) => !test.test(p) && included(p));
     const affected = consumers([
       ...changed,
       // Files loaded at runtime cannot be discovered from imports alone.
@@ -129,6 +124,15 @@ export function router(tracked: string[]) {
     const uses = (...entries: string[]) => bun || entries.some((p) => affected.has(p));
     const source = [...affected].filter((p) => !test.test(p) && !/\/(?:tests?|fixtures)\//.test(p));
     const app = (dir: string) => source.some((p) => p.startsWith(`${dir}/`));
+    // Build only packets whose allowlisted inputs or smoke tests changed.
+    // The smoke tests are separate programs launched by the packaging scripts.
+    const common = has(/^infra\/(?:test\/(?:runtime|web)-smoke|runtime|sample-files)\.ts$/);
+    const packets = [];
+    if (common || context || has(/^(?:vercel\.json|\.dockerignore)$/) || uses("infra/test/preflight.ts"))
+      packets.push({ name: "Live services", script: "infra/test/preflight.ts" });
+    if (common || archive || uses("infra/archive-preview.ts", "infra/test/archive-smoke.ts"))
+      packets.push({ name: "Read-only examples", script: "infra/archive-preview.ts" });
+
     const web = bun || app("apps/web") || app("packages/bay-scene") || app("packages/prover-worker");
     const browser =
       web || has(/^scripts\/quality\/browser\//) || uses("scripts/quality/browser/check.ts");
@@ -194,6 +198,7 @@ export function router(tracked: string[]) {
     const bundle = host || journeys || demo;
     return {
       matrix,
+      packets,
       lint,
       types,
       infra,
@@ -226,10 +231,11 @@ if (import.meta.main) {
         ? Bun.argv.slice(2)
         : null;
   const plan = router(files)(paths);
-  const { matrix, cargoArgs, ...tasks } = plan;
+  const { matrix, packets, cargoArgs, ...tasks } = plan;
   console.log(paths === null ? "Full verification" : `${paths.length} changed paths`);
   console.table(matrix.map((job) => ({ component: job.name, files: job.files.length })));
   if (cargoArgs) console.log("Cargo", cargoArgs);
+  for (const packet of packets) console.log("Build", packet.name);
   console.log(
     Object.entries(tasks)
       .filter(([, on]) => on)

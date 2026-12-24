@@ -108,6 +108,23 @@ test("web art, styles, samples and archives include their non-imported readers",
   });
 });
 
+test("release checks follow each package's own build inputs", () => {
+  const builds = (paths: string[] | null) => plan(paths).packets.map((entry) => entry.script);
+  const live = "infra/test/preflight.ts";
+  const archive = "infra/archive-preview.ts";
+  expect(builds(null)).toEqual([live, archive]);
+  for (const path of ["infra/Dockerfile", ".dockerignore", "apps/worker/src/index.ts", live])
+    expect(builds([path])).toEqual([live]);
+  for (const path of ["infra/archive/README.md", "infra/test/archive-smoke.ts", archive])
+    expect(builds([path])).toEqual([archive]);
+  for (const path of ["infra/test/web-smoke.ts", "apps/web/app/styles.css", "bun.lock"])
+    expect(builds([path])).toEqual([live, archive]);
+  expect(
+    builds(["README.md", "apps/api/test/api.test.ts", "apps/web/components/mission.test.ts"]),
+  ).toEqual([]);
+  expect(builds(["contracts/settlement/src/lib.rs", "tools/apple-planner/Planner.swift"])).toEqual([]);
+});
+
 test("shared logic follows workspace exports, relative imports and executable entry points", () => {
   const shared = ["packages/schema/src/index.ts"];
   const set = files(shared);

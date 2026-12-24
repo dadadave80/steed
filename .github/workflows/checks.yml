@@ -81,6 +81,26 @@ jobs:
           jq -er '.[]' <<< "$FILES" > "$RUNNER_TEMP/tests"
           bun --no-env-file test --timeout 30000 --files-from "$RUNNER_TEMP/tests"
 
+  packaging:
+    name: Build · ${{ matrix.name }}
+    needs: changes
+    if: fromJSON(needs.changes.outputs.plan).packets[0] != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.plan).packets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - name: Build the filtered release and check it on loopback
+        env:
+          SCRIPT: ${{ matrix.script }}
+        run: bun --no-env-file --no-install "$SCRIPT" --offline
+
   postgres:
     name: PostgreSQL integration
     needs: changes
@@ -126,7 +146,7 @@ jobs:
   # One stable check for branch rules, even when a matrix is intentionally empty.
   verify:
     name: CI
-    needs: [changes, quality, tests, postgres, apple, soroban]
+    needs: [changes, quality, tests, packaging, postgres, apple, soroban]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -141,6 +161,7 @@ jobs:
             .changes.result == "success" and
             .quality.result == expected($p.quality) and
             .tests.result == expected($p.matrix | length > 0) and
+            .packaging.result == expected($p.packets | length > 0) and
             .postgres.result == expected($p.postgres) and
             .apple.result == expected($p.apple) and
             .soroban.result == expected($p.build)
