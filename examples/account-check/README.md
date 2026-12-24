@@ -6,7 +6,9 @@ Run the offline fixtures from the repository root with Bun 1.5.0.
 bun --no-env-file --no-install test examples/account-check/index.test.ts examples/wallet-check/index.test.ts
 ```
 
-The commands below **write to Stellar Testnet**. They require Steed’s local Testnet API at `http://127.0.0.1:4321`, origin `http://localhost:4320`, passkey sponsorship, and the matching public deployment and pin in the project’s default provisioning directory. The funded check also requires direct sponsorship for new cases. Each synthetic owner uses a separate generated software credential. This exercises the account protocol without a personal authenticator, browser or wallet.
+The commands below **write to Stellar Testnet**. They require Steed’s local Testnet API at `http://127.0.0.1:4321`, origin `http://localhost:4320`, passkey sponsorship, and the matching public deployment and pin in the project’s default provisioning directory. Each synthetic owner uses a separate generated software credential. This exercises the account protocol without a personal authenticator, browser or wallet.
+
+For a new funded case with a gateway, export the independently reviewed `STEED_FUNDING_GATEWAY` in the calling shell as `contract-address:gateway-wasm-hash:policy-hash`. Use the operator’s approved pin. Never copy it from the API response. Leave the variable unset for direct sponsorship. The command checks the original transaction against the saved route after a rollout and reports `mission.sponsorPolicyHash` (`null` for direct funding). An accepted case needs no new pin to close.
 
 ```sh
 # Check owner changes only.

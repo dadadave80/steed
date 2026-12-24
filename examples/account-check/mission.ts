@@ -32,6 +32,10 @@ export type Mission = {
   deployment: Deployment;
   progress: MissionProgress;
   save(): void;
+  admission?: {
+    beforeStart(): Promise<void>;
+    verify(state: DeskState): Promise<void>;
+  };
 };
 
 type Profile = {
@@ -83,6 +87,7 @@ export async function approvedMission(p: Profile, mission: Mission, options: Opt
   const { progress, deployment: d, save } = mission;
   const owner = mission.owner;
   if (!progress.start) {
+    await mission.admission?.beforeStart();
     check(!(await api.runs()).length, "EXISTING_RUN");
     const { intent, nonce, feeCap, principal } = await api.draft<Draft>({ kind: "mission" });
     check(
@@ -105,9 +110,13 @@ export async function approvedMission(p: Profile, mission: Mission, options: Opt
     save();
   }
   if (!progress.runId) {
-    options.log("Submitting one sponsored delivery agreement");
     const { approval, key } = progress.start;
     const prior = await api.findStart(key);
+    // A lost reply can outlive a policy. Only a genuinely new start needs its current pin.
+    if (!prior.operation) {
+      await mission.admission?.beforeStart();
+      options.log("Submitting one sponsored delivery agreement");
+    }
     const operation = await resolve(
       p,
       prior.operation ?? (await api.start({ kind: "mission", approval }, key)),
@@ -118,6 +127,7 @@ export async function approvedMission(p: Profile, mission: Mission, options: Opt
   }
   const id = progress.runId;
   let s = confirmed(await api.run(id), mission);
+  await mission.admission?.verify(s);
   if (!s.revoked) {
     if (!progress.revoke) {
       const intent = { owner, core: d.core, id: progress.start.id };

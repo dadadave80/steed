@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import type { FundingRoute } from "@steed/db";
 import type { ConfirmedChange } from "../../packages/accounts/src";
 import { SyntheticAuthenticator } from "../../packages/auth-service/test/authenticator";
 import { deploymentPin } from "../../packages/provision/src";
@@ -38,6 +39,8 @@ type State = {
   workspace?: string;
   name?: string;
   mission?: MissionProgress & {
+    /** The operator's independent pin. Null means direct sponsorship. */
+    fundingRoute?: FundingRoute | null;
     stale?: { token: string; expiresAt: number };
     staleCheck?: "denied" | "expired";
   };

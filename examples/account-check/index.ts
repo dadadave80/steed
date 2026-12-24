@@ -5,10 +5,11 @@
 import { ClientError, createServiceClient } from "@steed/api/client";
 import { errors } from "@steed/db";
 import type { DeskState, NetworkStatus } from "@steed/engine/desk";
-import { type Deployment, deployment, type Receipt } from "@steed/schema";
+import { confirmation, type Deployment, deployment, type Receipt } from "@steed/schema";
 import { ReceiptError } from "@steed/sdk";
-import { LedgerError, ledgerTimestamp, testnetRpc } from "@steed/sdk/rpc";
+import { gatewayFundingKeys, LedgerError, ledgerTimestamp, testnetRpc } from "@steed/sdk/rpc";
 import { StrKey, xdr } from "@stellar/stellar-sdk";
+import { fundingGateway, matchesFundingRoute } from "../../apps/runtime/src/config";
 import {
   AccountError,
   type AccountOptions,
@@ -23,6 +24,7 @@ import {
   testnetServer,
 } from "../../packages/provision/src";
 import { codeKey, instanceKey, requireNetwork } from "../../packages/provision/src/health";
+import { verifyJourneyFunding } from "../../scripts/testnet-journey";
 import {
   approvedMission,
   confirmed,
@@ -49,6 +51,7 @@ type Options = {
   directory: string;
   server: Server;
   send: Request;
+  configured?: string;
   log: (line: string) => void;
   wait?: (ms: number) => Promise<void>;
 };
@@ -70,14 +73,19 @@ async function preflight({ server, send, directory }: Options, funded: boolean) 
     check(response.ok && !response.redirected, "LOCAL_API");
     return response.json();
   };
-  const status = (await get("/network")) as NetworkStatus;
-  check(
-    status?.network === "testnet" &&
-      (status.paused === false || (funded && status.admissionPausedOnly === true)) &&
-      status.passkeys === true,
-    "TESTNET_DISABLED",
-  );
-  check(status.epoch === local.epoch && status.core === local.core, "DEPLOYMENT");
+  const network = async () => {
+    const status = (await get("/network")) as NetworkStatus;
+    check(
+      status?.network === "testnet" &&
+        (status.paused === false ||
+          (funded && status.paused === true && status.admissionPausedOnly === true)) &&
+        status.passkeys === true,
+      "TESTNET_DISABLED",
+    );
+    check(status.epoch === local.epoch && status.core === local.core, "DEPLOYMENT");
+    return status;
+  };
+  const status = await network();
   const live = deployment.parse(await get("/public/deployments/current"));
   check(deploymentPin(live) === pin, "PIN");
 
@@ -106,7 +114,61 @@ async function preflight({ server, send, directory }: Options, funded: boolean) 
     "SAK_VERIFIER_INSTANCE",
   );
   if (funded) await testnetRpc(server, live).verifyDeployment();
-  return { dir, pin, live, status };
+  return { dir, pin, live, status, network };
+}
+
+function admission(
+  { server, configured }: Options,
+  { live, status, network }: Awaited<ReturnType<typeof preflight>>,
+  { state, save }: Journal,
+): NonNullable<Mission["admission"]> {
+  state.mission ??= {};
+  const progress = state.mission;
+  function review(current: NetworkStatus) {
+    check(!current.paused, "SPONSOR_PAUSED");
+    let expected: ReturnType<typeof fundingGateway>;
+    try {
+      expected = fundingGateway(configured);
+    } catch {
+      throw new CheckFailure("STEED_FUNDING_GATEWAY");
+    }
+    check(
+      matchesFundingRoute(current.fundingRoute, expected) &&
+        (progress.fundingRoute === undefined || matchesFundingRoute(progress.fundingRoute, expected)),
+      "STEED_FUNDING_GATEWAY",
+    );
+    if (expected) gatewayFundingKeys(live, expected);
+    return expected ?? null;
+  }
+  if (!progress.start) {
+    check(!progress.runId && state.changes.length <= 2, "MISSION");
+    // Check before sponsoring any owner change and persist before the first approval.
+    progress.fundingRoute = review(status);
+    save();
+  } else if (progress.fundingRoute === undefined) {
+    // Earlier account journals only supported direct starts.
+    progress.fundingRoute = null;
+    save();
+  }
+  const original = progress.fundingRoute;
+  return {
+    async beforeStart() {
+      review(await network());
+    },
+    async verify(s) {
+      const funding = confirmation.parse(s.history.find((h) => h.method === "fund")?.confirmed);
+      const id = s.agreement.id;
+      const [snapshot, tx] = await Promise.all([
+        testnetRpc(server, live).readJob(id),
+        server.getTransaction(funding.hash),
+      ]);
+      try {
+        verifyJourneyFunding(live, id, snapshot, tx, funding, original);
+      } catch {
+        throw new CheckFailure("FUNDING_EFFECTS");
+      }
+    },
+  };
 }
 
 function validate(result: ConfirmedChange, index: number, changes: ConfirmedChange[]) {
@@ -146,6 +208,7 @@ async function lifecycle(
   { send, log, server, wait = (ms) => Bun.sleep(ms) }: Options,
   live: Deployment,
   journal: Journal,
+  policy?: Mission["admission"],
 ) {
   const core = live.core;
   const { state, save } = journal;
@@ -315,10 +378,9 @@ async function lifecycle(
     await primary.controller.addBackup(consent);
     await primary.controller.disconnect();
   }
-  if (state.name) state.mission ??= {};
   const progress = state.mission;
   const mission: Mission | undefined = progress
-    ? { owner: address(), deployment: live, progress, save }
+    ? { owner: address(), deployment: live, progress, save, admission: policy }
     : undefined;
   if (changes.length === 2 || changes.length === 3) {
     log("Checking independent sign-in and replacing the original owner");
@@ -392,12 +454,15 @@ async function lifecycle(
       const opened = confirmed(await current.api.run(runId), mission);
       check(opened.revoked, "REVOKE");
       if (index !== 2) continue;
+      check(policy, "MISSION");
+      await policy.verify(opened);
       const transactions = await verifyRevocation(mission, opened, server);
       const deadline = opened.agreement.claimEnd;
       const access = {
         recoveredBy: [1, 2],
         retiredOwnerDenied: true,
         staleSession: progress.staleCheck,
+        sponsorPolicyHash: progress.fundingRoute?.policyHash ?? null,
       };
       if (ledgerTimestamp((await server.getLatestLedger()).closeTime) < deadline) {
         log(
@@ -426,20 +491,16 @@ export async function run(args: string[], options?: Options) {
   const config: Options = options ?? {
     directory: defaultDirectory(),
     server: testnetServer(),
+    configured: process.env.STEED_FUNDING_GATEWAY,
     send: (url, init) => fetch(url, { ...init, proxy: false, verbose: false }),
     log: (message) => process.stderr.write(`${message}\n`),
   };
-  const { dir, pin, live, status } = await preflight(config, !!name);
+  const release = await preflight(config, !!name);
   return withJournal(
-    dir,
-    pin,
-    (journal) => {
-      if (name && !journal.state.mission?.runId) {
-        check(!status.paused && status.fundingRoute === null, "DIRECT_SPONSOR_REQUIRED");
-        check(journal.state.changes.length <= 2, "MISSION");
-      }
-      return lifecycle(config, live, journal);
-    },
+    release.dir,
+    release.pin,
+    (journal) =>
+      lifecycle(config, release.live, journal, name ? admission(config, release, journal) : undefined),
     name,
   );
 }

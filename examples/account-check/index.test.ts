@@ -24,6 +24,7 @@ import { deploymentPin, NETWORK_ID } from "../../packages/provision/src";
 import { codeKey } from "../../packages/provision/src/health";
 import { buildRelease } from "../../packages/provision/src/release";
 import { scenario } from "../../packages/testnet/test/fixture";
+import { admission, gateway, upgraded } from "../../packages/testnet/test/gateway";
 import { reason, run } from "./index";
 import type { Server } from "./mission";
 import { API, ORIGIN, publicRelease, withJournal } from "./state";
@@ -154,9 +155,15 @@ test("rejects wrong network, stale deployment and missing SAK code before any PO
 });
 
 const funded = [...flags, "--with-funded-case", "recovery"];
-for (const lost of ["none", "fund", "revoke", "retire", "close", "worker"]) {
+const encode = (pin: typeof gateway) => [pin.address, pin.wasmHash, pin.policyHash].join(":");
+for (const { lost, pinned } of [
+  ...["none", "fund", "revoke", "retire", "close", "worker"].map((lost) => ({ lost, pinned: false })),
+  { lost: "none", pinned: true },
+  { lost: "fund", pinned: true },
+]) {
   const recovery = lost === "worker" ? "worker closes first" : `lost reply: ${lost}`;
-  test.serial(`funded case survives owner replacement, ${recovery}`, async () => {
+  const mode = pinned ? "gateway" : "direct";
+  test.serial(`${mode} funded case survives owner replacement, ${recovery}`, async () => {
     await sandbox((directory) =>
       scenario(async (f) => {
         const { server: probe, statePath, d } = setup(directory, f.options.deployment);
@@ -171,17 +178,23 @@ for (const lost of ["none", "fund", "revoke", "retire", "close", "worker"]) {
         const mock = simulatedRpc();
         try {
           f.controls.ledger = mock.state.ledger;
-          const { app, worker } = assemble({
-            ledger: f.ledger,
-            store,
-            origins: [ORIGIN],
-            auth: createAuthRouter({
-              origin: ORIGIN,
-              now: store.now,
-              sponsor: mock.sponsor,
-              epoch: d.epoch,
-            }),
+          const auth = createAuthRouter({
+            origin: ORIGIN,
+            now: store.now,
+            sponsor: mock.sponsor,
+            epoch: d.epoch,
           });
+          const sponsor = pinned ? admission(f) : undefined;
+          if (sponsor) sponsor.controls.upgraded = true;
+          const service = (route?: typeof gateway) =>
+            assemble({
+              ledger: route ? sponsor!.withPin(route).ledger : f.ledger,
+              fundingRoute: route,
+              store,
+              origins: [ORIGIN],
+              auth,
+            });
+          let { app, worker } = service(sponsor ? upgraded : undefined);
           const server: Server = {
             ...f.options.server,
             getLedgerEntries: (...keys) =>
@@ -199,6 +212,7 @@ for (const lost of ["none", "fund", "revoke", "retire", "close", "worker"]) {
           const config = {
             server,
             directory,
+            configured: sponsor ? encode(upgraded) : undefined,
             log: (line: string) => logs.push(line),
             wait: async (ms: number) => f.advance(f.controls.now + Math.ceil(ms / 1000)),
             send: async (url: string, init: RequestInit) => {
@@ -239,21 +253,67 @@ for (const lost of ["none", "fund", "revoke", "retire", "close", "worker"]) {
               return response;
             },
           };
-          if (lost === "none") {
-            const routed = {
+          if (!sponsor && lost === "none") {
+            const routed = (route?: typeof gateway) => ({
               ...config,
+              configured: route && encode(route),
               send: async (url: string, init: RequestInit) => {
                 const result = await config.send(url, init);
                 return url.endsWith("/network")
-                  ? Response.json({ ...(await result.json()), fundingRoute: {} })
+                  ? Response.json({ ...(await result.json()), fundingRoute: route })
                   : result;
               },
-            };
-            await expect(run(funded, routed)).rejects.toThrow("DIRECT_SPONSOR_REQUIRED");
+            });
+            await expect(run(funded, routed())).rejects.toThrow("STEED_FUNDING_GATEWAY");
+            await expect(run(funded, routed({ ...gateway, address: d.core }))).rejects.toMatchObject({
+              code: "ARTIFACT_MISMATCH",
+            });
+            await expect(run(funded, { ...config, configured: encode(gateway) })).rejects.toThrow(
+              "STEED_FUNDING_GATEWAY",
+            );
             expect(writes).toHaveLength(0);
           }
-          if (["fund", "revoke", "retire"].includes(lost))
+          if (sponsor && lost === "fund") {
+            // No API response alone can authorize this policy. Invalid pins must stop even enrollment.
+            for (const configured of [undefined, "invalid", encode(gateway)])
+              await expect(run(funded, { ...config, configured })).rejects.toThrow(
+                "STEED_FUNDING_GATEWAY",
+              );
+            expect(writes).toHaveLength(0);
+            const changed = {
+              ...config,
+              send: async (url: string, init: RequestInit) => {
+                const response = await config.send(url, init);
+                return url.endsWith("/network") && writes.includes("/draft")
+                  ? Response.json({ ...(await response.json()), fundingRoute: gateway })
+                  : response;
+              },
+            };
+            // A rollout between signing and POST must not consume this approval under a new policy.
+            await expect(run(funded, changed)).rejects.toThrow("STEED_FUNDING_GATEWAY");
+            await expect(run(funded, { ...changed, configured: encode(gateway) })).rejects.toThrow(
+              "STEED_FUNDING_GATEWAY",
+            );
+            expect(writes).not.toContain("/runs");
+            expect(f.signed).toHaveLength(0);
             await expect(run(funded, config)).rejects.toThrow();
+            expect(dropped).toBeTrue();
+            expect(f.signed).toHaveLength(2);
+            // Recover an accepted start under a different, paused service, without an active gateway.
+            sponsor.controls.offline = true;
+            await store.setPaused(true);
+            ({ app, worker } = service(gateway));
+            config.configured = undefined;
+          } else if (["fund", "revoke", "retire"].includes(lost))
+            await expect(run(funded, config)).rejects.toThrow();
+          const path = join(`${statePath}-funded-recovery`, "state.json");
+          if (!sponsor && lost === "fund") {
+            // Legacy direct journals had no route. Even a new local pin cannot change the original.
+            const saved = JSON.parse(readFileSync(path, "utf8"));
+            delete saved.mission.fundingRoute;
+            writeFileSync(path, JSON.stringify(saved));
+            config.configured = encode(upgraded);
+          }
           const first = await run(funded, config);
           if (!("mission" in first) || !("deadline" in first.mission))
             throw Error("Expected an open case");
@@ -262,6 +322,7 @@ for (const lost of ["none", "fund", "revoke", "retire", "close", "worker"]) {
             retiredOwnerDenied: true,
             staleSession: "denied",
             status: "awaiting-refund",
+            sponsorPolicyHash: sponsor ? upgraded.policyHash : null,
           });
           expect(reads.slice(-4)).toEqual([404, 401, 1, 2]);
           expect(reads[0]).toBe(0);
@@ -271,6 +332,15 @@ for (const lost of ["none", "fund", "revoke", "retire", "close", "worker"]) {
           expect(job?.revoked).toBeTrue();
           expect(job?.paid).toBe(0n);
           expect(f.signed).toHaveLength(3);
+          if (sponsor) {
+            const { fund, approve } = first.mission.transactions;
+            const bad = {
+              ...server,
+              getTransaction: (hash: string) => server.getTransaction(hash === fund ? approve : hash),
+            };
+            await expect(run(funded, { ...config, server: bad })).rejects.toThrow("FUNDING_EFFECTS");
+            expect(f.signed).toHaveLength(3);
+          }
           f.advance(first.mission.deadline - 1);
           expect(await run(funded, config)).toEqual(first);
           expect(writes.some((path) => path.endsWith("/close"))).toBeFalse();
@@ -304,9 +374,9 @@ for (const lost of ["none", "fund", "revoke", "retire", "close", "worker"]) {
             ),
           ).toHaveLength(lost === "worker" ? 3 : 4);
           expect(existsSync(statePath)).toBeFalse();
-          const path = join(`${statePath}-funded-recovery`, "state.json");
           const state = JSON.parse(readFileSync(path, "utf8"));
           expect(state.mission.stale).toBeUndefined();
+          expect(state.mission.fundingRoute).toEqual(sponsor ? upgraded : null);
           expect(statSync(path).mode & 0o777).toBe(0o600);
           expect(bundles).toHaveLength(2);
           const output = JSON.stringify({ logs, first, final, bundles });
