@@ -50,7 +50,7 @@ export const previewFiles = [
   ).map((page) => `${page}/page.tsx`),
   ...names(
     "apps/web/components/",
-    "cases diagnostics dispatch-timeline exhibit-viewer exhibits fee-example flight-replay fresh-import guide-tools proof-lab ledger-evidence mission navigation pair-picker parts payment-graph payments receipt-checks receipt-index receipt recovery settlement-story start-recovery verify wallet-review workspace",
+    "cases diagnostics dispatch-timeline exhibit-viewer exhibits fee-example flight-replay fresh-import funding-notice guide-tools proof-lab ledger-evidence mission navigation pair-picker parts payment-graph payments receipt-checks receipt-index receipt recovery settlement-story start-recovery verify wallet-review workspace",
   ).map((name) => `${name}.tsx`),
   ...names(
     "apps/web/components/",
@@ -58,7 +58,7 @@ export const previewFiles = [
   ).map((name) => `${name}.css`),
   ...names(
     "apps/web/lib/",
-    "access.ts budget-story.ts copied-fee.ts diagnostics.ts fresh-import.ts mode.ts progress.ts proof-lab.ts receipts.ts release.ts sample-transfers.ts samples.ts settlement-story.ts start-recovery.ts wallet-review.ts",
+    "access.ts budget-story.ts copied-fee.ts diagnostics.ts fresh-import.ts funding.ts mode.ts progress.ts proof-lab.ts receipts.ts release.ts sample-transfers.ts samples.ts settlement-story.ts start-recovery.ts wallet-review.ts",
   ),
   ...Object.keys(sampleHashes).map((name) => `apps/web/lib/samples/${name}.json`),
   ...names("apps/web/public/exhibits/", "dispatch.glb dispatch.webp disbursement.glb disbursement.webp"),
