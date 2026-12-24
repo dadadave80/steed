@@ -1,4 +1,10 @@
-import { type Execute, type ReceiptValidator, ServiceError, type Store } from "@steed/db";
+import {
+  type Execute,
+  type ExecutionResult,
+  type ReceiptValidator,
+  ServiceError,
+  type Store,
+} from "@steed/db";
 
 export { createDeliveryApp, signDelivery } from "./delivery.ts";
 
@@ -21,6 +27,25 @@ async function pause(signal: AbortSignal, ms: number) {
   });
 }
 
+function staleLease(error: unknown) {
+  return error instanceof ServiceError && error.code === "STALE_REVISION";
+}
+
+// Both writes check the token and deadline, then consume the lease atomically.
+// Retry only the same write once. A lost commit reply can return stale on retry.
+async function persist(write: () => Promise<unknown>) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await write();
+      return;
+    } catch (error) {
+      if (staleLease(error)) return;
+      if (error instanceof ServiceError && error.code !== "SERVICE_UNAVAILABLE") throw error;
+      if (attempt) throw new ServiceError("SERVICE_UNAVAILABLE");
+    }
+  }
+}
+
 /** The outbox owns job identity and retries. No transaction spans external I/O. */
 export function createWorker<State = unknown, Bundle = unknown>({
   store,
@@ -31,28 +56,45 @@ export function createWorker<State = unknown, Bundle = unknown>({
     const job = await store.take<State>(operationId);
     if (!job) return false;
     const { context, lease } = job;
-    let expired = false;
+    let lost = false;
+    let renewing = false;
     const timer = setInterval(
-      () => {
-        store.heartbeat(lease).catch(() => {
-          expired = true;
-        });
+      async () => {
+        if (renewing) return;
+        renewing = true;
+        try {
+          await store.heartbeat(lease);
+        } catch (error) {
+          // A connection failure does not determine ownership. The next heartbeat
+          // or final write must still pass the database's lease check.
+          if (staleLease(error)) {
+            lost = true;
+            clearInterval(timer);
+          }
+        } finally {
+          renewing = false;
+        }
       },
       Math.max(250, Math.floor((store.leaseSeconds * 1000) / 3)),
     );
     try {
-      if (job.rejectedClaim || job.rejectedClose) throw new ServiceError("PROCESSING_FAILED");
-      const output = await execute(context);
-      if (!expired) await store.complete(lease, output);
-    } catch (error) {
-      if (!expired) {
-        // Do not persist a provider's exception text or expose it in public responses.
+      let output: ExecutionResult<State, Bundle>;
+      try {
+        if (job.rejectedClaim || job.rejectedClose) throw new ServiceError("PROCESSING_FAILED");
+        output = await execute(context);
+      } catch (error) {
         const code = error instanceof ServiceError ? error.code : "PROCESSING_FAILED";
-        try {
-          await store.fail(lease, code);
-        } catch (stale) {
-          if (!(stale instanceof ServiceError && stale.code === "STALE_REVISION")) throw stale;
-        }
+        if (!lost) await persist(() => store.fail(lease, code));
+        return true;
+      }
+      if (lost) return true;
+      try {
+        await persist(() => store.complete(lease, output));
+      } catch (error) {
+        // Only a definitive domain rejection can turn completion into failure.
+        // On an unknown database outcome leave the outbox to reconcile after expiry.
+        if (!(error instanceof ServiceError) || error.code === "SERVICE_UNAVAILABLE") throw error;
+        await persist(() => store.fail(lease, error.code));
       }
     } finally {
       clearInterval(timer);
