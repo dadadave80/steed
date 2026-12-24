@@ -3,9 +3,12 @@ import { type Account, AccountError, type AccountStep } from "@steed/accounts";
 import { createServiceClient, type PublicSession } from "@steed/api/client";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { caseAccess } from "./cases";
 import {
   AccessProgress,
   accessDescription,
+  accessMode,
+  accessNotice,
   accessOptions,
   changeNotice,
   OwnerInstructions,
@@ -96,7 +99,7 @@ test("restored sessions offer only the correct reauthentication method", () => {
 });
 
 test("access guidance distinguishes local, disconnected, unsupported and wallet-only sessions", () => {
-  const network = { network: "testnet" as const, wallet: true, passkeys: true };
+  const network = { network: "testnet" as const, wallet: true, passkeys: true, paused: false };
   expect(accessDescription(undefined, true, null)).toContain("offline");
   expect(accessDescription({ ...network, network: "local" }, false, true)).toContain("local rehearsal");
   expect(accessDescription(network, false, false)).toContain("in this browser");
@@ -105,6 +108,51 @@ test("access guidance distinguishes local, disconnected, unsupported and wallet-
   );
   expect(accessDescription(network, false, false, "G-wallet")).toContain("same wallet");
   expect(accessDescription(network, false, true, "C-account")).toContain("verified owner");
+});
+
+test("a protected preview requires both the host marker and confirmed guest capabilities", () => {
+  const network = { network: "testnet" as const, wallet: false, passkeys: false, paused: false };
+  const mode = accessMode(network, false, true);
+  expect(mode).toBe("preview");
+  expect(accessDescription(network, false, true, null, mode)).toContain("sponsored guest access");
+  expect(accessMode(network, false, false)).toBe("unavailable");
+  expect(accessMode(undefined, false, true)).toBe("checking");
+  expect(accessMode(network, true, true)).toBe("offline");
+  const paused = { ...network, paused: true };
+  expect(accessMode(paused, false, true)).toBe("unavailable");
+  expect(accessDescription(paused, false, true)).not.toContain("guest");
+  for (const account of [{ wallet: true }, { passkeys: true }]) {
+    const enabled = accessMode({ ...paused, ...account }, false, false);
+    expect(enabled).toBe("accounts");
+    expect(caseAccess(enabled, false)?.action).toBe("Sign in");
+  }
+});
+
+test("guest expiry, explicit sign-out and a changed session offer only valid recovery paths", async () => {
+  const { blocked } = await fundingSession(fixture(null).api, guest, access);
+  const signedOut = "Signed out. Sign in or choose guest access to start a new agreement.";
+  for (const mode of ["local", "preview"] as const) {
+    const expired = caseAccess(mode, false);
+    expect(expired?.message).toContain("original guest session");
+    expect(expired?.action).toBeUndefined();
+    expect(caseAccess(mode, true)?.action).toBe("Review access");
+    expect(accessNotice(blocked!, mode)).toContain(
+      "Your session ended or changed. Select “Continue as guest”",
+    );
+    expect(accessNotice(signedOut, mode)).toBe(
+      "Signed out. Select “Continue as guest” before starting a new run.",
+    );
+    const failure = "We couldn’t restore your session. Check your connection and try again.";
+    expect(accessNotice(failure, mode)).toBe(failure);
+  }
+  expect(accessNotice(signedOut, "accounts")).toBe(signedOut);
+  expect(caseAccess("checking", false)).toBeNull();
+  for (const mode of ["offline", "unavailable"] as const) {
+    expect(caseAccess(mode, false)?.action).toBe("Retry");
+    expect(caseAccess(mode, false)?.retry).toBeTrue();
+    expect(accessNotice(signedOut, mode)).toBe("Signed out.");
+    expect(caseAccess(mode, false)?.message).not.toContain("guest");
+  }
 });
 
 test("a sign-in during recovery only survives retirement of the original owner's unused request", () => {
