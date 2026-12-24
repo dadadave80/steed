@@ -1,6 +1,6 @@
 # Running Steed on Vercel Services
 
-Use the repository root as the Vercel project directory. The shared [service configuration](../vercel.json) selects four targets in [one Dockerfile](Dockerfile).
+The shared [service configuration](../vercel.json) selects four targets in [one Dockerfile](Dockerfile). Deploy the filtered export below with the exported directory as the project root.
 
 | Service | Public traffic                | Process                                              |
 | ------- | ----------------------------- | ---------------------------------------------------- |
@@ -45,6 +45,17 @@ Omit `--offline` to allow dependency installation on a new machine. The command 
 The check runs standalone Next.js on a loopback port, confirms the public deployment is rendered, reassembles the split payment proving key and verifies image and model downloads. It follows the guide links to all three saved Testnet examples and their earlier revisions, confirms each public receipt ID and compares the license notices served by Next.js and included in the runtime to the originals. It checks browser assets for server configuration references and enforces a 4 MiB budget per static file to stay under the [buffered response limit](https://vercel.com/docs/errors/function_response_payload_too_large).
 
 The API, worker and paid service share one runtime image. The check imports the Testnet entry point outside the build tree, creates synthetic Testnet settings and exercises these roles using in-memory SQLite with outbound HTTP blocked. It verifies the read-only guard, public release and private worker and report routes. Run `bun test apps/runtime/test/paid-recovery.test.ts` to exercise both payment rails across separate Hono instances with mocked ledger access and lost responses. These checks exclude PostgreSQL, Linux binaries, Docker's ignore parser, Vercel ingress and the live Stellar ledger. Native contract builds belong to provisioning. The runtime loads the public proof manifest and both verifier keys.
+
+### Export the four services for Vercel
+
+Use a new directory outside Git. The same preflight can produce the service build inputs after the checks pass.
+
+```sh
+packet=$(mktemp -d)
+bun --no-env-file --no-install infra/test/preflight.ts --offline --output "$packet/services"
+```
+
+The export contains the selected tracked files, `vercel.json` and a generated `.dockerignore`. It names every included directory explicitly. Buildah can otherwise skip whole workspaces when an exclusion precedes a wildcard exception. The top-level directory is private. Source files inside it are readable by the container's unprivileged Bun process. Use a separate project link for the export and check the file list with `vercel deploy --dry --json` before uploading. Keep environment files, credentials and installed dependencies out of the export.
 
 ## Package the saved Testnet examples separately
 

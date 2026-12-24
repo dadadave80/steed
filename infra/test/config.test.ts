@@ -2,8 +2,9 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { dockerContext } from "../archive/inputs";
 import { dependencyFile, noticeFiles, workspaceFile } from "../runtime";
-import { included } from "./context";
+import { contextMatcher, included } from "./context";
 
 const root = resolve(import.meta.dir, "../..");
 const read = (path: string) => readFileSync(resolve(root, path), "utf8");
@@ -132,6 +133,39 @@ test("no credentials, build outputs, environment files or local databases enter 
     "backup/steed.sqlite-wal",
   ])
     expect(included(file), file).toBe(false);
+});
+
+test("the exported container can traverse every workspace without opening private siblings", () => {
+  const inputs = [
+    ...new Bun.Glob("{apps,packages}/*/package.json").scanSync({ cwd: root, onlyFiles: true }),
+    "apps/web/app/missions/[id]/page.tsx",
+    "apps/worker/src/index.ts",
+    "packages/db/src/index.ts",
+    "infra/Dockerfile",
+    "vercel.json",
+  ];
+  expect(inputs.length).toBeGreaterThan(20);
+  const allowed = contextMatcher(dockerContext(inputs.sort()));
+  for (const path of inputs) {
+    if (path === "vercel.json") continue;
+    const parts = path.split("/");
+    for (let count = 1; count <= parts.length; count++) {
+      const p = parts.slice(0, count).join("/");
+      expect(allowed(p), p).toBeTrue();
+    }
+  }
+  for (const path of [
+    "vercel.json",
+    ".vercel/project.json",
+    ".env.local",
+    "apps/worker/secret.env",
+    "apps/web/app/missions/[id]/private.tsx",
+    "packages/db/src/key.ts",
+    "packages/db/.env",
+    "packages/other/package.json",
+    "infra/test/config.test.ts",
+  ])
+    expect(allowed(path), path).toBeFalse();
 });
 
 test("runtime packaging excludes development fixtures and retains the production dependencies", () => {

@@ -1,15 +1,27 @@
 import assert from "node:assert/strict";
-import { renameSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { dockerContext } from "../archive/inputs";
 import { isolatedBuild } from "./build";
 import { contextMatcher } from "./context";
 
-const args = Bun.argv.slice(2);
-assert(
-  args.length === 0 || (args.length === 1 && args[0] === "--offline"),
-  "Usage: bun infra/test/preflight.ts [--offline]",
-);
-await isolatedBuild(args.includes("--offline"), ({ dir, ref, files, read, extract, run, install }) => {
+const { values } = parseArgs({
+  args: Bun.argv.slice(2),
+  strict: true,
+  options: { offline: { type: "boolean" }, output: { type: "string" } },
+});
+const destination = values.output === undefined ? undefined : resolve(values.output);
+if (destination) {
+  assert(!existsSync(destination), "Choose a new export directory");
+  let parent = realpathSync(dirname(destination));
+  while (true) {
+    assert(!existsSync(join(parent, ".git")), "Export only outside a Git working tree");
+    if (parent === dirname(parent)) break;
+    parent = dirname(parent);
+  }
+}
+await isolatedBuild(!!values.offline, ({ dir, ref, files, read, extract, run, install }) => {
   const build = join(dir, "source");
   const runtime = join(dir, "runtime");
   const selected = files.filter(contextMatcher(read(".dockerignore")));
@@ -27,4 +39,23 @@ await isolatedBuild(args.includes("--offline"), ({ dir, ref, files, read, extrac
   run(["bun", "--no-install", "--no-env-file", "infra/test/web-smoke.ts", build, runtime], dir, {
     NODE_ENV: "production",
   });
+  if (destination) {
+    // Buildah prunes ignored parent directories before matching some glob negations.
+    // Expand the approved files to literal paths, including Next's [name] directories.
+    const inputs = [...selected, "vercel.json"].sort();
+    const rules = dockerContext(inputs);
+    const allowed = contextMatcher(rules);
+    for (const path of selected) {
+      for (let p = path; p !== "."; p = dirname(p)) assert(allowed(p), "Unreachable input " + p);
+    }
+    mkdirSync(destination, { mode: 0o700 });
+    extract(inputs, destination);
+    writeFileSync(join(destination, ".dockerignore"), rules, { flag: "wx" });
+    // An owner-only umask on the host must not block USER bun in the image.
+    for (const name of [...inputs, ".dockerignore"]) {
+      chmodSync(join(destination, name), 0o644);
+      for (let p = dirname(name); p !== "."; p = dirname(p)) chmodSync(join(destination, p), 0o755);
+    }
+    console.info(`Exported ${inputs.length + 1} service inputs to ${destination} from ${ref}`);
+  }
 });
