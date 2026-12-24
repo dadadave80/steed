@@ -105,6 +105,8 @@ export type NetworkStatus = {
   fundingRoute?: FundingRoute | null;
   epoch: string;
   paused: boolean;
+  /** New sponsorship is paused, but the service can still resume an existing Testnet run. */
+  admissionPausedOnly?: true;
   core: string;
   rails: Rail[];
   passkeys: boolean;

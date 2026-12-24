@@ -120,17 +120,23 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
       checkClaimReplay(ledger, state, publicId, () => store.getReceipt(publicId), store.now()),
     ...(queue ? { onEnqueued: queue } : { execute }),
     writesPaused: !enabled,
-    networkStatus: async (): Promise<NetworkStatus> => ({
-      network: d.network,
-      ...(d.network === "testnet" ? { fundingRoute: configured ?? null } : {}),
-      epoch: d.epoch,
-      core: d.core,
-      paused: !enabled || (await store.health()).paused,
-      passkeys: enabled && !!auth,
-      wallet: enabled && !!auth,
-      rails: payments?.rails ?? [],
-      now: store.now(),
-    }),
+    networkStatus: async (): Promise<NetworkStatus> => {
+      const health = enabled ? await store.health() : null;
+      return {
+        network: d.network,
+        ...(d.network === "testnet" ? { fundingRoute: configured ?? null } : {}),
+        epoch: d.epoch,
+        core: d.core,
+        paused: !health?.available || health.paused,
+        ...(d.network === "testnet" && health?.available && health.paused
+          ? { admissionPausedOnly: true }
+          : {}),
+        passkeys: enabled && !!auth,
+        wallet: enabled && !!auth,
+        rails: payments?.rails ?? [],
+        now: store.now(),
+      };
+    },
     deployment: (version) => {
       if (version !== d.epoch && version !== "current") throw new ServiceError("NOT_FOUND");
       return d;
