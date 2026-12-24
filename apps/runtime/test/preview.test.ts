@@ -94,6 +94,20 @@ for (const preview of [true, false, undefined]) {
         expect(await start.json()).toMatchObject({ status: "queued", operationId: queued.at(-1) });
       }
       expect(queued).toHaveLength(2);
+      if (!preview) {
+        await store.setPaused(true);
+        const paused = await app.request(`${base}/auth/capabilities`, { headers: { cookie } });
+        expect(await paused.json()).toEqual({
+          origin,
+          passkey: true,
+          external: true,
+          sponsorship: false,
+        });
+        const create = await post("/auth/challenges", { purpose: "create" });
+        expect(create.status).toBe(503);
+        expect(await create.json()).toEqual({ code: "DISABLED" });
+        expect((await post("/auth/challenges", { purpose: "login" })).status).toBe(200);
+      }
       expect((await post("/guest-sessions/logout", {})).status).toBe(200);
     } finally {
       queue.mockRestore();

@@ -4,7 +4,7 @@ import { openStore } from "@steed/db";
 import { derive } from "@steed/engine";
 import { defaultDirectory, loadTestnet } from "@steed/provision";
 import { SQL } from "bun";
-import { fundingGateway } from "./config";
+import { fundingGateway, sponsorship } from "./config";
 import { testnetRuntime } from "./live";
 
 export function localSettings(args: string[], env: NodeJS.ProcessEnv) {
@@ -25,13 +25,26 @@ export function localSettings(args: string[], env: NodeJS.ProcessEnv) {
   const apiPort = port(env.STEED_API_PORT ?? "4321");
   const webPort = port(env.STEED_WEB_PORT ?? "4320");
   if (apiPort === webPort) throw Error("Choose two ports");
-  return { writing, apiPort, webPort, origin: "http://localhost:" + webPort, verbose };
+  return {
+    writing,
+    apiPort,
+    webPort,
+    origin: "http://localhost:" + webPort,
+    verbose,
+    sponsorship: sponsorship(env),
+  };
 }
 
 async function main() {
   if (Bun.version !== "1.5.0") throw Error("Requires Bun 1.5.0");
   process.umask(0o077);
-  const { writing, apiPort: port, origin, verbose } = localSettings(Bun.argv.slice(2), process.env);
+  const {
+    writing,
+    apiPort: port,
+    origin,
+    verbose,
+    sponsorship,
+  } = localSettings(Bun.argv.slice(2), process.env);
   const directory = process.env.STEED_TESTNET_DIR ?? defaultDirectory();
   const release = loadTestnet({ directory, pin: process.env.STEED_TESTNET_PIN });
   const { epoch } = release.deployment;
@@ -43,6 +56,7 @@ async function main() {
     encryptionKey: databaseKey,
     network: "testnet",
     epoch,
+    sponsorship,
     limits: {
       activeGlobal: 12,
       globalStartsPerHour: 36,
@@ -62,6 +76,7 @@ async function main() {
         writing,
         port,
         origin,
+        sponsorship,
         fundingGateway: fundingGateway(process.env.STEED_FUNDING_GATEWAY),
         localModel: process.env.STEED_OLLAMA_MODEL,
         apple: process.env.STEED_APPLE_PLANNER === "1",

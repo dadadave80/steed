@@ -63,8 +63,8 @@ function integer(input: string | undefined, max: number, field: string) {
   return Number(input);
 }
 
-// An environment may opt into lower limits. The durable store preserves the strictest
-// values across restarts and replicas. Use a new epoch for a larger allowance.
+// Stable hosted writes require explicit public sponsorship. Operator overrides can only
+// tighten those ceilings. The durable store also keeps the strictest values seen per epoch.
 const sponsorFields = {
   STEED_SPONSOR_EPOCH_XLM: "epochXlm",
   STEED_SPONSOR_HOUR_XLM: "hourXlm",
@@ -73,15 +73,16 @@ const sponsorFields = {
   STEED_SPONSOR_FEES_XLM: "feesXlm",
 } as const satisfies Record<string, keyof Sponsorship>;
 
-function sponsorship(env: Env): Sponsorship | undefined {
+export function sponsorship(env: Env, requirePublic = false): Sponsorship | undefined {
   const mode = env.STEED_SPONSORSHIP;
+  if (requirePublic && mode !== "public") missing("STEED_SPONSORSHIP");
   const limits = { ...publicSponsorship };
   for (const [field, value] of Object.entries(env)) {
     if (!field.startsWith("STEED_SPONSOR_") || value === undefined) continue;
     if (!Object.hasOwn(sponsorFields, field)) missing("STEED_SPONSOR_*");
     if (mode !== "public") missing("STEED_SPONSORSHIP");
     const key = sponsorFields[field as keyof typeof sponsorFields];
-    limits[key] = integer(value, 999_999, field);
+    limits[key] = integer(value, publicSponsorship[key], field);
   }
   if (mode === undefined) return;
   if (mode !== "public") missing("STEED_SPONSORSHIP");
@@ -191,19 +192,20 @@ export function runtimeConfig(env: Env): RuntimeConfig {
     missing("STEED_APPLE_PLANNER must run locally by itself");
   if (env.STEED_TESTNET_WRITES && !["enabled", "disabled"].includes(env.STEED_TESTNET_WRITES))
     missing("STEED_TESTNET_WRITES");
+  const writing = env.STEED_TESTNET_WRITES === "enabled";
   const config: RuntimeConfig = {
     role,
     port,
     hosted,
     preview: preview !== undefined,
-    writing: env.STEED_TESTNET_WRITES === "enabled",
+    writing,
     origin: base.origin,
     workerUrl,
     paidUrl,
     postgresUrl: database.href,
     databaseKey,
     deliveryKey,
-    sponsorship: sponsorship(env),
+    sponsorship: sponsorship(env, hosted && writing && preview === undefined),
     fundingGateway: fundingGateway(env.STEED_FUNDING_GATEWAY),
     gateway,
     localModel,

@@ -80,7 +80,16 @@ export function testnetRuntime(
       })
     : undefined;
   const auth = accountDb
-    ? createAuthRouter({ origin: config.origin, db: accountDb, epoch: deployment.epoch, sponsor })
+    ? createAuthRouter({
+        origin: config.origin,
+        db: accountDb,
+        epoch: deployment.epoch,
+        sponsor,
+        async canCreate() {
+          const status = await store.health();
+          return status.available && !status.paused;
+        },
+      })
     : undefined;
   const queue = config.workerUrl ? sendDelivery(config.workerUrl, store, config.deliveryKey) : undefined;
   const direct = config.role === "combined" && reportOrigin === config.origin;

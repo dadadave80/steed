@@ -49,6 +49,8 @@ export type AuthOptions = {
   sponsor?: Sponsor;
   limits?: Partial<Limits>;
   paused?: () => boolean;
+  /** Gate new primary accounts independently of an existing owner's backup or replacement. */
+  canCreate?: () => Promise<boolean>;
   now?: () => number;
 };
 
@@ -205,6 +207,15 @@ export function createAuthRouter(options: AuthOptions) {
   const ledger = options.ledger ?? testnetLedger();
   const limits = { ...DEFAULT_LIMITS, ...options.limits };
   const enabled = () => Boolean(sponsor) && !options.paused?.();
+  const creationOpen = async () => {
+    if (!options.canCreate) return true;
+    try {
+      return (await options.canCreate()) === true;
+    } catch {
+      // No relay has been reserved yet, so return a definitive refusal, never a pending result.
+      return false;
+    }
+  };
   const app = new Hono<AuthEnv>();
   app.use("*", bodyLimit({ maxSize: 65536, onError: (c) => c.json({ code: "INVALID" }, 413) }));
   app.use("*", async (c, next) => {
@@ -241,8 +252,8 @@ export function createAuthRouter(options: AuthOptions) {
     return c.json({ code }, status);
   });
 
-  app.get("/capabilities", (c) =>
-    c.json({ origin, passkey: true, sponsorship: enabled(), external: true }),
+  app.get("/capabilities", async (c) =>
+    c.json({ origin, passkey: true, sponsorship: enabled() && (await creationOpen()), external: true }),
   );
 
   app.post("/challenges", async (c) => {
@@ -251,7 +262,8 @@ export function createAuthRouter(options: AuthOptions) {
     const enrolled: string[] = [];
     if (ceremony.purpose !== "login" && ceremony.purpose !== "external") {
       requireAccount(enabled(), "DISABLED");
-      if (ceremony.purpose !== "create") {
+      if (ceremony.purpose === "create") requireAccount(await creationOpen(), "DISABLED");
+      else {
         const { owner, owners } = await resolveOwner(store, actor, ceremony);
         await ledger.verifyOwner(publicBinding(owner));
         enrolled.push(...owners.map((o) => o.credentialId));
@@ -386,6 +398,8 @@ export function createAuthRouter(options: AuthOptions) {
     const challenge = await store.consume(actor.sessionId, body.challengeId, now());
     requireAccount(sponsor && enabled(), "DISABLED");
     const action = await prepare(origin, store, ledger, actor, challenge, body);
+    // A valid challenge may predate a pause. Preserve the daily quota for existing owners.
+    if (action.type === "create") requireAccount(await creationOpen(), "DISABLED");
     requireAccount(challenge.expires > now() && actor.expiresAt > now(), "EXPIRED");
     await store.reserve(action, limits, now());
     const { operationId, workspaceId, contractId, type } = action;

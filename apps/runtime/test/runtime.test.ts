@@ -2,13 +2,14 @@ import { expect, test } from "bun:test";
 import { inspect } from "node:util";
 import { createApi } from "@steed/api";
 import type { SponsorRequest } from "@steed/auth-service";
-import { openStore, ServiceError } from "@steed/db";
+import { openStore, publicSponsorship, ServiceError } from "@steed/db";
 import { type Ledger, releaseDir, type SavedState } from "@steed/engine";
 import { createGatewayPlanner, type PlannerView } from "@steed/payment-agent";
 import { prove } from "@steed/prover/engine";
 import { feeCap, proofBundle, TERMS, XLM } from "@steed/schema";
 import { createDeliveryApp, createWorker, signDelivery } from "@steed/worker";
 import { SQL } from "bun";
+import { Hono } from "hono";
 import { reserveXlm } from "../../../packages/db/src/sponsorship";
 import { provision } from "../../../packages/provision/src/provision";
 import { fixture } from "../../../packages/provision/test/fixture";
@@ -113,6 +114,9 @@ test("a disposable preview accepts only its own provider-generated HTTPS origin"
     expect(parsed.preview).toBeTrue();
     expect(parsed.origin).toBe("https://" + domain);
     expect(parsed.writing).toBeFalse();
+    const rehearsal = runtimeConfig({ ...env, STEED_SERVICE: role, STEED_TESTNET_WRITES: "enabled" });
+    expect(rehearsal.preview).toBeTrue();
+    expect(rehearsal.sponsorship).toBeUndefined();
   }
   for (const change of [
     { STEED_HOSTED: "0" },
@@ -133,6 +137,43 @@ test("a disposable preview accepts only its own provider-generated HTTPS origin"
     { VERCEL_URL: domain + "/path" },
   ])
     expect(() => runtimeConfig({ ...env, ...change })).toThrow("STEED_PREVIEW_SCOPE");
+});
+
+test("stable hosted writes require bounded public sponsorship on every service", () => {
+  const env = {
+    ...config,
+    STEED_HOSTED: "1",
+    STEED_ORIGIN: "https://steed.example",
+    STEED_TESTNET_CONFIG: "test",
+    STEED_TESTNET_PIN: "a".repeat(64),
+    STEED_DATABASE_URL: "postgres://db.example/test?sslmode=require",
+    STEED_WORKER_URL: "http://worker.internal",
+    STEED_PAID_URL: "http://paid.internal",
+    STEED_TESTNET_WRITES: "enabled",
+  };
+  expect(runtimeConfig({ ...config, STEED_TESTNET_WRITES: "enabled" }).sponsorship).toBeUndefined();
+  for (const role of ["api", "worker", "paid"]) {
+    const live = { ...env, STEED_SERVICE: role };
+    expect(() => runtimeConfig(live)).toThrow("STEED_SPONSORSHIP");
+    // Only a provider-bound, generated rehearsal origin qualifies for the preview exception.
+    expect(() => runtimeConfig({ ...live, VERCEL_ENV: "preview" })).toThrow("STEED_SPONSORSHIP");
+    const bounded = { ...live, STEED_SPONSORSHIP: "public" };
+    expect(runtimeConfig(bounded).sponsorship).toEqual(publicSponsorship);
+    for (const [field, key] of [
+      ["STEED_SPONSOR_EPOCH_XLM", "epochXlm"],
+      ["STEED_SPONSOR_HOUR_XLM", "hourXlm"],
+      ["STEED_SPONSOR_WORKSPACE_EPOCH_XLM", "workspaceEpochXlm"],
+      ["STEED_SPONSOR_WORKSPACE_HOUR_XLM", "workspaceHourXlm"],
+      ["STEED_SPONSOR_FEES_XLM", "feesXlm"],
+    ] as const) {
+      const ceiling = publicSponsorship[key];
+      expect(runtimeConfig({ ...bounded, [field]: String(ceiling - 1) }).sponsorship?.[key]).toBe(
+        ceiling - 1,
+      );
+      expect(runtimeConfig({ ...bounded, [field]: String(ceiling) }).sponsorship?.[key]).toBe(ceiling);
+      expect(() => runtimeConfig({ ...bounded, [field]: String(ceiling + 1) })).toThrow(field);
+    }
+  }
 });
 
 test("the optional sponsor pin cannot be partially set or confused with the model gateway", () => {
@@ -203,6 +244,54 @@ test("The loopback API rejects unexpected flags, ports and hosted secrets", () =
   expect(() => localSettings([], { ...env, STEED_TESTNET_CONFIG: "private" })).toThrow();
   expect(() => localSettings([], { ...env, STEED_WEB_PORT: "4321" })).toThrow();
   expect(() => localSettings([], { ...env, STEED_API_PORT: "4321/path" })).toThrow();
+});
+
+test("loopback public budgets are opt-in, bounded and independent of write authorization", async () => {
+  const defaults = { NODE_ENV: "test" } as const;
+  const env = { ...defaults, STEED_SPONSORSHIP: "public" };
+  const write = ["--confirm-testnet-writes"];
+  expect(localSettings([], defaults).sponsorship).toBeUndefined();
+  expect(localSettings(write, defaults).sponsorship).toBeUndefined();
+  expect(localSettings([], env)).toMatchObject({ writing: false, sponsorship: publicSponsorship });
+  for (const [field, invalid] of [
+    ["STEED_SPONSOR_EPOCH_XLM", "2001"],
+    ["STEED_SPONSOR_HOUR_XLM", "501"],
+    ["STEED_SPONSOR_WORKSPACE_EPOCH_XLM", "289"],
+    ["STEED_SPONSOR_WORKSPACE_HOUR_XLM", "145"],
+    ["STEED_SPONSOR_FEES_XLM", "101"],
+  ] as const) {
+    expect(() => localSettings(write, { ...env, [field]: invalid })).toThrow(field);
+    expect(() => localSettings(write, { ...defaults, [field]: "1" })).toThrow("STEED_SPONSORSHIP");
+  }
+  expect(() => localSettings(write, { ...env, STEED_SPONSORSHIP: "off" })).toThrow("STEED_SPONSORSHIP");
+  expect(() => localSettings(write, { ...env, STEED_SPONSOR_FEE_XLM: "5" })).toThrow("STEED_SPONSOR");
+  const settings = localSettings(write, {
+    ...env,
+    STEED_SPONSOR_EPOCH_XLM: "144",
+    STEED_SPONSOR_FEES_XLM: "4",
+  });
+  expect(settings.writing).toBeTrue();
+  expect(settings.sponsorship).toEqual({ ...publicSponsorship, epochXlm: 144, feesXlm: 4 });
+  const store = await openStore({
+    sqlitePath: ":memory:",
+    network: "testnet",
+    epoch: "loopback-caps",
+    encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+    sponsorship: settings.sponsorship,
+  });
+  try {
+    const { actor } = await store.createSession();
+    const reserve = (user: typeof actor, kind: "mission" | "payments") =>
+      store.enqueue(user, { kind: "start", input: { kind }, key: crypto.randomUUID() });
+    await reserve(actor, "mission");
+    await reserve(actor, "payments");
+    expect(await store.health()).toEqual({ available: true, paused: true });
+    await expect(reserve((await store.createSession()).actor, "payments")).rejects.toMatchObject({
+      code: "LIMIT_EXCEEDED",
+    });
+  } finally {
+    await store.close();
+  }
 });
 test("Health checks share one in-flight read, discard failures and expire success", async () => {
   let time = 60,
@@ -276,6 +365,54 @@ test("Only one account operation may hold the payer while a sponsored call is in
     await store.close();
   }
 });
+test("a full job budget stops new passkeys but preserves owner changes and the shared payer lock", async () => {
+  const store = await openStore({
+    sqlitePath: ":memory:",
+    network: "testnet",
+    epoch: "owner-recovery",
+    encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+    sponsorship: { ...publicSponsorship, epochXlm: 100 },
+  });
+  const payer = "passkey-fee-payer";
+  const calls: string[] = [];
+  const started = Promise.withResolvers<void>();
+  const done = Promise.withResolvers<void>();
+  const create = { type: "create" } as SponsorRequest;
+  const add = { type: "add" } as SponsorRequest;
+  const remove = { type: "remove" } as SponsorRequest;
+  try {
+    const { actor } = await store.createSession();
+    await store.enqueue(actor, { kind: "start", input: { kind: "mission" }, key: crypto.randomUUID() });
+    expect(await store.health()).toEqual({ available: true, paused: true });
+    const send = async (request: SponsorRequest) => {
+      calls.push(request.type);
+      started.resolve();
+      await done.promise;
+      return { hash: "b".repeat(64) };
+    };
+    const submit = serializedSponsor(store, payer, send);
+    await expect(submit(create)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    const owner = submit(add);
+    await started.promise;
+    await expect(serializedSponsor(store, payer, send)(remove)).rejects.toMatchObject({
+      code: "OPERATION_PENDING",
+    });
+    done.resolve();
+    await owner;
+    await submit(remove);
+    const unavailable = serializedSponsor(
+      { ...store, health: async () => ({ available: false, paused: true }) },
+      payer,
+      send,
+    );
+    await expect(unavailable(add)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    await expect(unavailable(remove)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(calls).toEqual(["add", "remove"]);
+  } finally {
+    done.resolve();
+    await store.close();
+  }
+});
 test("The private worker accepts a signed delivery twice but processes one intent", async () => {
   const store = await openStore({ sqlitePath: ":memory:" });
   const secret = new Uint8Array(32).fill(42);
@@ -317,8 +454,9 @@ test("health and network agree on both runtime and database pauses", () =>
       encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
     });
     try {
+      const auth = new Hono();
       for (const enabled of [false, true]) {
-        const { app } = assemble({ store, ledger, enabled });
+        const { app } = assemble({ store, ledger, enabled, auth });
         for (const paused of [true, false]) {
           await store.setPaused(paused);
           const health = await app.request("/api/v1/health");
@@ -333,15 +471,20 @@ test("health and network agree on both runtime and database pauses", () =>
           const status = await network.json();
           expect(status.paused).toBe(!enabled || paused);
           expect(status.admissionPausedOnly).toBe(enabled && paused ? true : undefined);
+          expect(status.passkeys).toBe(enabled);
+          expect(status.wallet).toBe(enabled);
         }
       }
       const unavailable = assemble({
         ledger,
+        auth,
         store: { ...store, health: async () => ({ available: false, paused: true }) },
       });
       const status = await (await unavailable.app.request("/api/v1/network")).json();
       expect(status.paused).toBeTrue();
       expect(status.admissionPausedOnly).toBeUndefined();
+      expect(status.passkeys).toBeFalse();
+      expect(status.wallet).toBeFalse();
     } finally {
       await store.close();
     }

@@ -131,8 +131,8 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
         ...(d.network === "testnet" && health?.available && health.paused
           ? { admissionPausedOnly: true }
           : {}),
-        passkeys: enabled && !!auth,
-        wallet: enabled && !!auth,
+        passkeys: !!health?.available && !!auth,
+        wallet: !!health?.available && !!auth,
         rails: payments?.rails ?? [],
         now: store.now(),
       };

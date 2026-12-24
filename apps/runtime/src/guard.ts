@@ -33,7 +33,13 @@ export function selectPlanner(
 export function serializedSponsor(store: Store, payer: string, sponsor: Sponsor): Sponsor {
   const leases = store.cas<{ token: string; until: number }>("account.payer.v1");
   return async (request) => {
-    if ((await store.health()).paused) throw new ServiceError("SERVICE_UNAVAILABLE");
+    // A job admission pause must not lock an existing owner out of recovery. The auth
+    // router already checked ownership and reserved its separate passkey quota. The
+    // runtime never constructs this sponsor at all when Testnet writes are disabled.
+    const status = await store.health();
+    const ownerChange = request.type === "add" || request.type === "remove";
+    if (!status.available || (status.paused && !ownerChange))
+      throw new ServiceError("SERVICE_UNAVAILABLE");
     const token = crypto.randomUUID();
     const held = await leases.update<boolean>(payer, (prior) => {
       const now = store.now();
