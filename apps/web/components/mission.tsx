@@ -22,9 +22,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { fundingIssue } from "../lib/funding";
 import { missionWindow, pendingLabel } from "../lib/progress";
 import { CaseRecords, Deadline, LoadingCase } from "./cases";
 import { availableFrame, FlightReplay, lockFrame, replay } from "./flight-replay";
+import { FundingNotice } from "./funding-notice";
 import { CheckMark, CopyValue, Details, Drawer, feedback, mediumDate, mmss } from "./parts";
 import { type DeskRun, useActions, useNow, useRun, useWorkspace } from "./workspace";
 import "./mission.css";
@@ -369,7 +371,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
     void a.start({ kind: "mission", deviation });
   };
   const mismatch = deviation && (reached || (live && available >= EXCEPTION_PROGRESS));
-  const paused = w.network?.paused;
+  const fundingLimit = fundingIssue(w.network, "mission");
   const network = w.network?.network === "testnet" ? "Stellar Testnet" : "Local rehearsal";
   const routeOption = (
     <fieldset className="flight-choice" aria-label="Choose simulated route">
@@ -381,7 +383,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
       </button>
     </fieldset>
   );
-  const canStart = !!w.network && !paused && !w.offline && !a.busy;
+  const canStart = !!w.network && !fundingLimit && !w.offline && !a.busy;
   const openReceipt = recent ? (
     <Link className="btn primary" href={`/r/${recent.publicId}`}>
       Open public receipt
@@ -445,11 +447,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 ? "Point 11 will be 75 m off course. The corridor allows 50 m."
                 : "Keep all 16 samples within 50 m to earn the full bonus."}
             </p>
-            {paused && (
-              <p role="status" className="warn">
-                Sponsorship is paused.
-              </p>
-            )}
+            {!w.offline && <FundingNotice message={fundingLimit} retry={w.retry} />}
             {w.offline && (
               <button className="text-btn" type="button" onClick={w.retry}>
                 Reconnect to service
@@ -639,6 +637,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 : "This runs the local Soroban contracts with simulated transaction authorization. No Testnet funds move."}{" "}
               The simulated flight takes 18 seconds.
             </p>
+            <FundingNotice message={fundingLimit} retry={w.retry} />
             <button className="btn primary" type="button" disabled={!canStart} onClick={sign}>
               Fund and dispatch
               <ArrowRight />

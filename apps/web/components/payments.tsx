@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { fundingIssue } from "../lib/funding";
 import {
   activityLabel,
   paymentWindow,
@@ -25,6 +26,7 @@ import {
 } from "../lib/progress";
 import { returnedAmount } from "../lib/receipts";
 import { CaseFooter, CaseRecords, Deadline, LoadingCase } from "./cases";
+import { FundingNotice } from "./funding-notice";
 import { Details, Drawer, feedback, Spinner, Transaction } from "./parts";
 import { PaymentGraph } from "./payment-graph";
 import { type DeskRun, useActions, useNow, useRun, useWorkspace } from "./workspace";
@@ -109,7 +111,8 @@ export function Payments({ id }: { id?: string }) {
   const terminal = !!run.data?.terminal;
   const partial = s?.stage === "held";
   const { workExpired, expired, ready, canRepair } = paymentWindow(s, now);
-  const launchable = !w.offline && !w.network?.paused && w.network?.rails.includes(rail);
+  const fundingLimit = fundingIssue(w.network, "payments");
+  const launchable = !w.offline && !fundingLimit && w.network?.rails.includes(rail);
   const blocked = !!actions.busy || !!progress || !!settling;
   const local = w.network?.network === "local";
   const openRail = p?.rail ?? rail;
@@ -319,7 +322,7 @@ export function Payments({ id }: { id?: string }) {
                 </button>
               </p>
             )}
-            {w.network?.paused && !s && <p className="warn">Sponsorship is paused.</p>}
+            {!w.offline && !s && <FundingNotice message={fundingLimit} retry={w.retry} />}
             {p?.reportStatus === "unresolved" && (
               <p role="alert" className="warn">
                 Report charge unresolved. No new charge will be requested.
@@ -418,6 +421,7 @@ export function Payments({ id }: { id?: string }) {
                   ? "The local host simulates authorization. The planner uses deterministic rules unless a model is connected."
                   : "The sponsor supplies Testnet funds. Transfers, their addresses, amounts and timing are visible on Stellar."}
               </p>
+              <FundingNotice message={fundingLimit} retry={w.retry} />
               <button
                 className="btn primary"
                 disabled={blocked || !launchable}

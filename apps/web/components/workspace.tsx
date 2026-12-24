@@ -41,6 +41,7 @@ import {
   visibleSession,
   watchPrivateCases,
 } from "../lib/access";
+import { fundingIssue, reviewIssue } from "../lib/funding";
 import { archiveOnly, protectedPreview } from "../lib/mode";
 import {
   canSubmitStart,
@@ -244,6 +245,8 @@ function Scope({ children }: { children: ReactNode }) {
       waiting.current = false;
       setChecked(true);
       serverSession.current = fresh;
+      if (changed || before?.workspaceId !== fresh?.workspaceId || mode === "end")
+        void query.invalidateQueries({ queryKey: ["network"], exact: true });
       decision.current = review;
       rememberAccess(review ? "review" : fresh?.principalId ? "owner" : null);
       if (changed || review || mode === "end") {
@@ -781,9 +784,21 @@ export function useActions(run?: DeskRun) {
       }
       if (w.offline || w.network?.paused !== false)
         throw new UserNotice("Sponsorship is unavailable. Refresh to check service status.");
+      const limit = fundingIssue(w.network, input.kind);
+      if (limit) throw new UserNotice(limit);
       const session = await w.guest();
       bind(session);
       requireSession(session);
+      if (w.network.network === "testnet") {
+        setBusy("Checking sponsorship…");
+        const live = await w.api.network<NetworkStatus>();
+        requireSession(session);
+        const issue = reviewIssue(w.network, live, input);
+        if (issue) {
+          void query.invalidateQueries({ queryKey: ["network"], exact: true });
+          throw new UserNotice(issue);
+        }
+      }
       const funding = w.api.commands(session);
       const key = startKey(session, input.kind);
       if (!canSubmitStart(sessionStorage, key, previous)) throw new UserNotice(review);
@@ -827,6 +842,9 @@ export function useActions(run?: DeskRun) {
             "We couldn’t confirm funding. Open the execution desk to recover this request.",
           );
         throw e;
+      } finally {
+        if (w.network.network === "testnet")
+          void query.invalidateQueries({ queryKey: ["network"], exact: true });
       }
       requireSession(session);
       if (op.status === "failed") clearStart(sessionStorage, intent);
