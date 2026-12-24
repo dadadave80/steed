@@ -16,7 +16,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { archiveOnly, protectedPreview } from "../lib/mode";
 import { changedOutcome, distances, type Experiment, labRequest, projection } from "../lib/proof-lab";
-import { Spinner } from "./parts";
+import { Spinner, useInteractive } from "./parts";
 import "./proof-lab.css";
 
 const x = (index: number) => 32 + index * 42;
@@ -115,8 +115,9 @@ function Tickets({
   confirmed: readonly boolean[];
   change: (value: boolean[]) => void;
 }) {
+  const ready = useInteractive();
   return (
-    <fieldset className="lab-tickets">
+    <fieldset className="lab-tickets" disabled={!ready}>
       <legend>Which transfers have evidence?</legend>
       {confirmed.map((active, i) => (
         <button
@@ -149,6 +150,7 @@ function downloadProof(bundle: ProofBundle) {
 }
 
 export function ProofLab({ policy }: { policy: Policy }) {
+  const ready = useInteractive();
   const flight = policy === "mission";
   const [metres, setMetres] = useState(51);
   const [tickets, setTickets] = useState([true, true, true, false]);
@@ -294,6 +296,7 @@ export function ProofLab({ policy }: { policy: Policy }) {
               </div>
               <input
                 id="lab-slider"
+                disabled={!ready}
                 type="range"
                 min={0}
                 max={100}
@@ -305,7 +308,13 @@ export function ProofLab({ policy }: { policy: Policy }) {
               />
               <div className="lab-presets">
                 {[0, 50, 51, 75].map((v) => (
-                  <button type="button" key={v} onClick={() => adjust(v)} aria-pressed={metres === v}>
+                  <button
+                    type="button"
+                    disabled={!ready}
+                    key={v}
+                    onClick={() => adjust(v)}
+                    aria-pressed={metres === v}
+                  >
                     {v} m
                   </button>
                 ))}
@@ -392,7 +401,7 @@ export function ProofLab({ policy }: { policy: Policy }) {
               </button>
             </div>
           ) : (
-            <button type="button" className="btn primary" onClick={prove}>
+            <button type="button" className="btn primary" disabled={!ready} onClick={prove}>
               {issue ? "Try again" : "Generate & check proof"} <ArrowRight aria-hidden size={18} />
             </button>
           )}

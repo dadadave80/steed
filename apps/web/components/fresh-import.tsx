@@ -9,7 +9,7 @@ import {
   type FreshImportResult,
   openFreshImport,
 } from "../lib/fresh-import";
-import { Spinner } from "./parts";
+import { Spinner, useInteractive } from "./parts";
 import "./fresh-import.css";
 
 type Props = {
@@ -20,6 +20,7 @@ type Props = {
 };
 
 export function FreshImport({ release, opening, setOpening, onOpen }: Props) {
+  const ready = useInteractive();
   const [error, fail] = useState<FreshImportError | null>(null);
   const [checking, setChecking] = useState(false);
   const manifest = useRef<HTMLInputElement>(null);
@@ -61,7 +62,7 @@ export function FreshImport({ release, opening, setOpening, onOpen }: Props) {
   const field = (name: FreshField) => ({
     id: `fresh-${name}`,
     required: true,
-    disabled: opening,
+    disabled: !ready || opening,
     "aria-invalid": error?.field === name,
     "aria-describedby":
       error?.field === name ? "fresh-error" : name === "digest" ? "fresh-source" : "fresh-files",
@@ -115,7 +116,7 @@ export function FreshImport({ release, opening, setOpening, onOpen }: Props) {
             {error.message}
           </p>
         )}
-        <button className="btn ink" type="submit" disabled={opening}>
+        <button className="btn ink" type="submit" disabled={!ready || opening}>
           {checking ? (
             <>
               <Spinner />

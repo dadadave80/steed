@@ -10,7 +10,7 @@ import { receiptLink, type SavedLink } from "../lib/receipts";
 import { FeeExample, type FeeExamples } from "./fee-example";
 import { FreshImport } from "./fresh-import";
 import { DownloadPin, ManifestDigest } from "./guide-tools";
-import { CopyValue, Details, Spinner } from "./parts";
+import { CopyValue, Details, Spinner, useInteractive } from "./parts";
 import { Statement } from "./receipt";
 import "./paper.css";
 import "./receipt-index.css";
@@ -120,6 +120,7 @@ export function VerifyReceipt({
   examples,
   ...pins
 }: Pins & { saved?: SavedLink[]; examples?: FeeExamples }) {
+  const ready = useInteractive();
   const [source, select] = useState<Source>("active");
   const release = importRelease(pins, source);
   const { pin } = release;
@@ -217,6 +218,7 @@ export function VerifyReceipt({
               Public link or receipt ID
               <input
                 ref={linkInput}
+                disabled={!ready}
                 aria-invalid={error?.field === "link" || undefined}
                 aria-describedby={error?.field === "link" ? errorId : undefined}
                 value={raw}
@@ -230,7 +232,7 @@ export function VerifyReceipt({
                 }}
               />
             </label>
-            <button className="btn ink" type="submit" disabled={!raw.trim()}>
+            <button className="btn ink" type="submit" disabled={!ready || !raw.trim()}>
               Open receipt
               <ArrowRight />
             </button>
@@ -255,9 +257,10 @@ export function VerifyReceipt({
               <div className="alternative">
                 <span>or</span>
               </div>
-              <ReleaseChoice release={release} select={select} disabled={opening} />
+              <ReleaseChoice release={release} select={select} disabled={!ready || opening} />
               <input
                 ref={choose}
+                disabled={!ready}
                 type="file"
                 hidden
                 aria-label="Receipt JSON"
@@ -271,7 +274,7 @@ export function VerifyReceipt({
               <button
                 type="button"
                 className="btn ghost"
-                disabled={opening}
+                disabled={!ready || opening}
                 ref={fileButton}
                 aria-describedby={error?.field === "file" ? errorId : undefined}
                 onClick={() => choose.current?.click()}

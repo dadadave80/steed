@@ -14,7 +14,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { BudgetStory } from "../lib/budget-story";
 import { archiveOnly } from "../lib/mode";
-import { CopyValue, Spinner, Transaction } from "./parts";
+import { CopyValue, Spinner, Transaction, useInteractive } from "./parts";
 import "./budgets.css";
 
 const balances = {
@@ -28,6 +28,7 @@ const names = Object.keys(balances) as (keyof typeof balances)[];
 const explorer = "https://stellar.expert/explorer/testnet/contract/";
 
 function CheckBudget({ pin, story }: { pin: Deployment; story: BudgetStory }) {
+  const ready = useInteractive();
   const [answer, set] = useState<{
     phase: "checking" | "changed" | "ok" | "unavailable";
     ledger?: number;
@@ -52,7 +53,7 @@ function CheckBudget({ pin, story }: { pin: Deployment; story: BudgetStory }) {
   }
   return (
     <div className="budget-check">
-      <button type="button" className="btn ghost" disabled={pending} onClick={compare}>
+      <button type="button" className="btn ghost" disabled={!ready || pending} onClick={compare}>
         {pending ? <Spinner /> : <RefreshCcw size={16} aria-hidden />}
         {pending ? "Reading Stellar…" : "Check current state"}
       </button>
@@ -71,6 +72,7 @@ function CheckBudget({ pin, story }: { pin: Deployment; story: BudgetStory }) {
   );
 }
 export function DispatchTimeline({ pin, story }: { pin: Deployment; story: BudgetStory }) {
+  const ready = useInteractive();
   const [index, select] = useState(7);
   const { example, frames } = story;
   const f = frames[index]!;
@@ -103,6 +105,7 @@ export function DispatchTimeline({ pin, story }: { pin: Deployment; story: Budge
           <select
             aria-label="Testnet transaction"
             className="budget-select"
+            disabled={!ready}
             value={index}
             onChange={(e) => select(Number(e.target.value))}
           >
@@ -117,6 +120,7 @@ export function DispatchTimeline({ pin, story }: { pin: Deployment; story: Budge
             {frames.map((item, i) => (
               <button
                 type="button"
+                disabled={!ready}
                 aria-current={i === index ? "step" : undefined}
                 key={item.hash}
                 onClick={() => select(i)}
@@ -140,7 +144,7 @@ export function DispatchTimeline({ pin, story }: { pin: Deployment; story: Budge
                 className="icon-btn"
                 aria-label="Previous transaction"
                 onClick={() => select(index - 1)}
-                disabled={index === 0}
+                disabled={!ready || index === 0}
               >
                 <ArrowLeft size={19} />
               </button>
@@ -149,7 +153,7 @@ export function DispatchTimeline({ pin, story }: { pin: Deployment; story: Budge
                 className="icon-btn"
                 aria-label="Next transaction"
                 onClick={() => select(index + 1)}
-                disabled={index === frames.length - 1}
+                disabled={!ready || index === frames.length - 1}
               >
                 <ArrowRight size={19} />
               </button>

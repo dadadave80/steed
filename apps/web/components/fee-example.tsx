@@ -4,12 +4,13 @@ import { ArrowUpRight, Check, ShieldX } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { checkFeeCopy, withFee } from "../lib/copied-fee";
-import { Spinner } from "./parts";
+import { Spinner, useInteractive } from "./parts";
 import "./fee-example.css";
 
 export type FeeExamples = { pin: Deployment; flight: Receipt; payments: Receipt };
 type Verdict = Awaited<ReturnType<typeof checkFeeCopy>>;
 export function FeeExample({ examples }: { examples: FeeExamples }) {
+  const ready = useInteractive();
   const [delivery, choose] = useState(true);
   const original = delivery ? examples.flight : examples.payments;
   const [fee, setFee] = useState(() => Number(xlm(original.fees.funded)));
@@ -62,6 +63,7 @@ export function FeeExample({ examples }: { examples: FeeExamples }) {
             {[true, false].map((flight) => (
               <label key={String(flight)}>
                 <input
+                  disabled={!ready}
                   type="radio"
                   name={group}
                   checked={delivery === flight}
@@ -115,6 +117,7 @@ export function FeeExample({ examples }: { examples: FeeExamples }) {
           <output htmlFor={label}>{fee} XLM</output>
         </div>
         <input
+          disabled={!ready}
           id={label}
           type="range"
           min={1}
@@ -125,14 +128,20 @@ export function FeeExample({ examples }: { examples: FeeExamples }) {
           onChange={(e) => change(e.currentTarget.valueAsNumber)}
         />
         <div className="fee-options">
-          <button type="button" disabled={fee === earned} onClick={() => change(earned)}>
+          <button type="button" disabled={!ready || fee === earned} onClick={() => change(earned)}>
             Use original fee
           </button>
-          <button type="button" disabled={fee === total} onClick={() => change(total)}>
+          <button type="button" disabled={!ready || fee === total} onClick={() => change(total)}>
             Use full reserve
           </button>
         </div>
-        <button type="button" className="btn ink" aria-disabled={waiting || undefined} onClick={verify}>
+        <button
+          type="button"
+          className="btn ink"
+          disabled={!ready}
+          aria-disabled={waiting || undefined}
+          onClick={verify}
+        >
           {waiting ? (
             <>
               <Spinner />

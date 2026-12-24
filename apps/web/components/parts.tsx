@@ -2,8 +2,17 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { shorten } from "@steed/schema";
 import { ArrowUpRight, Check, Copy, LoaderCircle, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Actions } from "./workspace";
+
+// Until React attaches its handlers, native inputs could diverge from calculated
+// amounts and form submission could silently discard a selected receipt.
+const subscribe = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
+export function useInteractive() {
+  return useSyncExternalStore(subscribe, clientReady, serverReady);
+}
 
 export function Mark() {
   return (

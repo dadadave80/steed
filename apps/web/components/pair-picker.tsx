@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { archiveOnly } from "../lib/mode";
 import { receiptId, type SavedLink, validPairIds } from "../lib/receipts";
+import { useInteractive } from "./parts";
 import "./paper.css";
 import "./receipt-index.css";
 
@@ -40,6 +41,7 @@ export function PairPicker({
   saved: SavedLink[];
   cases: { label: string; detail: string; ids: [string, string] }[];
 }) {
+  const ready = useInteractive();
   const [values, set] = useState<[string, string]>([first, ""]);
   const [error, fail] = useState<{ field: 0 | 1; message: string } | null>(null);
   const id = useId();
@@ -68,6 +70,7 @@ export function PairPicker({
             <label key={i} className="form-label">
               {i === 0 ? "First receipt" : "Second receipt"}
               <input
+                disabled={!ready}
                 ref={(el) => {
                   inputs.current[i] = el;
                 }}
@@ -93,7 +96,7 @@ export function PairPicker({
               {error.message}
             </p>
           )}
-          <button type="submit" className="btn ink" disabled={!values.every((v) => v.trim())}>
+          <button type="submit" className="btn ink" disabled={!ready || !values.every((v) => v.trim())}>
             Compare receipts <ArrowRight />
           </button>
           <p className="muted fine">

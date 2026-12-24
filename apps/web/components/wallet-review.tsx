@@ -4,7 +4,7 @@ import { ArrowRight, Check, ExternalLink, Wallet as WalletIcon } from "lucide-re
 import { useEffect, useRef, useState } from "react";
 import { archiveOnly } from "../lib/mode";
 import { type Approval, InputNotice, signReview, type Wallet, walletNotice } from "../lib/wallet-review";
-import { CopyValue, Drawer, mediumDate, Spinner, Transaction } from "./parts";
+import { CopyValue, Drawer, mediumDate, Spinner, Transaction, useInteractive } from "./parts";
 import "./direct-wallet.css";
 
 type Receipt = {
@@ -14,6 +14,7 @@ type Receipt = {
   refresh?: () => Promise<void>;
 };
 export function useWalletReview(enabled: boolean) {
+  const ready = useInteractive();
   const [wallet, setWallet] = useState<Wallet>();
   const [receipt, setReceipt] = useState<Receipt>();
   const [approval, setApproval] = useState<Approval>();
@@ -29,7 +30,7 @@ export function useWalletReview(enabled: boolean) {
       live.current = false;
     };
   }, []);
-  const blocked = !!step || !!approval || receipt?.status === "unknown";
+  const blocked = !ready || !!step || !!approval || receipt?.status === "unknown";
   async function start(name: string, run: () => Promise<void>, allowPending = false) {
     if (!access || lock.current || (!allowPending && receipt?.status === "unknown")) return;
     lock.current = true;
