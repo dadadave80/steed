@@ -111,7 +111,7 @@ jobs:
         run: |
           xcrun --sdk macosx swiftc -target arm64-apple-macos26.0 -parse-as-library \
             tools/apple-planner/Planner.swift -o "$RUNNER_TEMP/steed-planner"
-          xcrun lipo -verify_arch arm64 "$RUNNER_TEMP/steed-planner"
+          xcrun lipo "$RUNNER_TEMP/steed-planner" -verify_arch arm64
 
   soroban:
     needs: changes
