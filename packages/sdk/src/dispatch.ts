@@ -30,7 +30,12 @@ export { type JobSpec, jobId, termsHash } from "@steed/chain";
 export function testnetWalletAddress(value: unknown): value is string {
   return typeof value === "string" && StrKey.isValidEd25519PublicKey(value);
 }
-export { type DispatchPin, type DispatchSnapshot, dispatchReserve } from "./dispatch-read";
+export {
+  type DispatchPin,
+  type DispatchSnapshot,
+  dispatchReserve,
+  NoActiveBudget,
+} from "./dispatch-read";
 export { DISPATCH_WASM_SHA256 } from "./dispatch-spec";
 
 export type DispatchAction =

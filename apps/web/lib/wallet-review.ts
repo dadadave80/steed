@@ -15,7 +15,7 @@ export type Approval = {
   label: string;
   check: (xdr: string) => string;
   submit: (xdr: string) => Promise<string>;
-  refresh?: () => Promise<void>;
+  refresh?: (status: "confirmed" | "failed") => Promise<void>;
 };
 
 export class InputNotice extends Error {}

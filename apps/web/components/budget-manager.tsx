@@ -7,7 +7,9 @@ import {
   dispatchAddress,
   dispatchBudget,
   dispatchReserve,
+  type JobSpec,
   jobId,
+  NoActiveBudget,
 } from "@steed/sdk/dispatch";
 import { ArrowRight, ArrowUpRight, Check, Plus, RefreshCcw } from "lucide-react";
 import Link from "next/link";
@@ -56,7 +58,7 @@ function Slots({
   dispatcher: boolean;
   disabled: boolean;
   local?: StipendPlan;
-  open: () => void;
+  open: (plan: JobSpec) => void;
 }) {
   const remaining = BigInt(s.cap) - BigInt(s.committed);
   return (
@@ -100,7 +102,12 @@ function Slots({
               </button>
             )}
             {used && plan.source === "contract" && (
-              <button type="button" className="btn secondary" disabled={disabled} onClick={open}>
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={disabled}
+                onClick={() => open(plan)}
+              >
                 {activeFile ? "Open stipend job" : "Load a private plan"}
               </button>
             )}
@@ -240,10 +247,13 @@ export function BudgetManager({ release }: { release: Deployment }) {
   const [input, setInput] = useState("");
   const [budget, setBudget] = useState<DispatchPin>();
   const [s, setSnapshot] = useState<DispatchSnapshot>();
+  const [inactiveAt, setInactiveAt] = useState<number>();
   const [activity, setActivity] = useState("");
   const [issue, fail] = useState("");
   const [mode, setMode] = useState<Mode>("guide");
   const [local, keep] = useState<StipendPlan>();
+  const [selectedJob, selectJob] = useState<JobSpec>();
+  const [draft, stage] = useState<StipendPlan>();
   const [stopId, setStopId] = useState("");
   const slot = useRef<HTMLDivElement>(null);
   const walletArea = useRef<HTMLDivElement>(null);
@@ -265,6 +275,18 @@ export function BudgetManager({ release }: { release: Deployment }) {
     fail("");
     requestAnimationFrame(() => slot.current?.focus({ preventScroll: false }));
   }
+  function openJob(plan?: JobSpec) {
+    selectJob(plan);
+    if (plan && local && !matchesPlan(plan, local)) keep(undefined);
+    panel("work");
+  }
+  function clearPlans() {
+    keep(undefined);
+    selectJob(undefined);
+    stage(undefined);
+    setMode("guide");
+    setStopId("");
+  }
   async function refresh(newOwner: string = currentOwner()) {
     if (lock.current) return;
     lock.current = true;
@@ -273,21 +295,17 @@ export function BudgetManager({ release }: { release: Deployment }) {
     try {
       setSnapshot(undefined);
       setBudget(undefined);
+      setInactiveAt(undefined);
       const selected = dispatchAddress(release, newOwner.trim());
-      if (budget?.address !== selected.address) {
-        keep(undefined);
-        setMode("guide");
-        setStopId("");
-      }
+      if (budget?.address !== selected.address) clearPlans();
       setBudget(selected);
       setInput(selected.owner);
       const live = await dispatchBudget(release, selected).read();
       setSnapshot(live);
       return live;
-    } catch {
-      fail(
-        "Couldn’t confirm a budget. Check the owner address and the Testnet connection. A new owner can review a first deployment.",
-      );
+    } catch (e) {
+      if (e instanceof NoActiveBudget) setInactiveAt(e.ledger);
+      else fail(walletNotice(e));
     } finally {
       lock.current = false;
       setActivity("");
@@ -302,7 +320,7 @@ export function BudgetManager({ release }: { release: Deployment }) {
     fail("");
     lock.current = true;
     try {
-      const next = planFromFile(release.core, budget, await readPlanFile(file));
+      const next = planFromFile(release.core, budget, await readPlanFile(file), selectedJob);
       keep(next);
       setMode("work");
     } catch (e) {
@@ -323,17 +341,19 @@ export function BudgetManager({ release }: { release: Deployment }) {
         target: action.method === "topUp" ? release.asset : budget.address,
         check: (signed) => client.checkSigned(request, signed),
         submit: (signed) => client.submit(request, signed),
-        refresh: async () => {
+        refresh: async (result) => {
           const state = await refresh(budget.owner);
-          if (!state) return;
-          if (
-            action.method === "launch" &&
-            local &&
-            state.plans[action.slot] &&
-            matchesPlan(state.plans[action.slot]!, local)
-          )
-            setMode("work");
-          else setMode("guide");
+          if (!state || result !== "confirmed") return;
+          if (action.method === "grant") {
+            if (draft && state.plans.some((plan) => matchesPlan(plan, draft))) keep(draft);
+            stage(undefined);
+          }
+          if (action.method === "launch" && state.generation === action.generation) {
+            const launched = state.plans[action.slot];
+            if (launched?.source === "contract" && state.used & (1 << action.slot))
+              return openJob(launched);
+          }
+          panel("guide");
         },
       };
     });
@@ -349,7 +369,7 @@ export function BudgetManager({ release }: { release: Deployment }) {
       disabled={busy}
       local={local}
       prepare={prepare}
-      open={() => panel("work")}
+      open={openJob}
     />
   ) : owner ? (
     <div className="direct-pane">
@@ -429,9 +449,8 @@ export function BudgetManager({ release }: { release: Deployment }) {
                   if (budget) {
                     setBudget(undefined);
                     setSnapshot(undefined);
-                    setMode("guide");
-                    setStopId("");
-                    keep(undefined);
+                    setInactiveAt(undefined);
+                    clearPlans();
                   }
                 }}
               />
@@ -457,7 +476,13 @@ export function BudgetManager({ release }: { release: Deployment }) {
               <p>
                 Owner <CopyValue label="budget owner" value={budget.owner} />
               </p>
-              {owner && !s && (
+              {inactiveAt && (
+                <p role="status">
+                  No active budget at ledger {inactiveAt}. {owner && "Review a first deployment here."}{" "}
+                  If you deployed one before, check whether it needs restoring.
+                </p>
+              )}
+              {owner && inactiveAt && (
                 <button
                   className="btn primary"
                   type="button"
@@ -581,12 +606,7 @@ export function BudgetManager({ release }: { release: Deployment }) {
                     </button>
                   </>
                 )}
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={busy}
-                  onClick={() => panel("work")}
-                >
+                <button type="button" className="btn ghost" disabled={busy} onClick={() => openJob()}>
                   Stipend job
                 </button>
               </div>
@@ -623,8 +643,8 @@ export function BudgetManager({ release }: { release: Deployment }) {
               approve={prepare}
               snapshot={s}
               disabled={busy}
-              staged={local}
-              setStaged={keep}
+              staged={draft}
+              setStaged={stage}
             />
           ) : mode === "stop" ? (
             <form
@@ -668,6 +688,15 @@ export function BudgetManager({ release }: { release: Deployment }) {
           ) : (
             <div className="direct-form">
               <h2>Open a stipend job</h2>
+              {selectedJob && (
+                <p>
+                  Agreement{" "}
+                  <CopyValue
+                    label="selected agreement"
+                    value={jobId(s.core, s.address, selectedJob.nonce)}
+                  />
+                </p>
+              )}
               <p>
                 Choose the private plan you saved or received directly from the owner. The file stays in
                 this browser. Steed checks its commitments against the funded job before any payment.
@@ -680,6 +709,7 @@ export function BudgetManager({ release }: { release: Deployment }) {
                   disabled={busy}
                   onChange={(e) => {
                     const file = e.currentTarget.files?.[0];
+                    e.currentTarget.value = "";
                     if (file) void load(file);
                   }}
                 />

@@ -47,6 +47,11 @@ test("private plan rebuilds the exact 44 XLM grant without persisting any wallet
   expect(a.plan.policyRoot).not.toBe(b.plan.policyRoot);
   const copy = await readPlanFile(new File([JSON.stringify(a.file)], "plan.json"));
   expect(planFromFile(samplePin.core, budget, copy)).toEqual(a);
+  expect(planFromFile(samplePin.core, budget, copy, a.plan)).toEqual(a);
+  expect(() => planFromFile(samplePin.core, budget, copy, b.plan)).toThrow("different job");
+  expect(() => planFromFile(samplePin.core, budget, copy, { ...a.plan, filingSeconds: 60 })).toThrow(
+    "different job",
+  );
   expect(externalJobs([a.plan, b.plan], budget)).toEqual([a.plan, b.plan]);
   for (const bad of [
     { ...a.file, unknown: "no" },

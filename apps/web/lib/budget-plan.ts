@@ -39,7 +39,12 @@ function exactKeys(value: unknown, keys: string) {
     Object.keys(value).sort().join() === keys
   );
 }
-export function planFromFile(core: string, pin: DispatchPin, raw: unknown): StipendPlan {
+export function planFromFile(
+  core: string,
+  pin: DispatchPin,
+  raw: unknown,
+  selected?: JobSpec,
+): StipendPlan {
   const file = raw as WorkFile;
   requireInput(
     exactKeys(file, "budget,core,format,nonce,operator,policySalt,tickets,worker") &&
@@ -83,7 +88,12 @@ export function planFromFile(core: string, pin: DispatchPin, raw: unknown): Stip
     workSeconds: TERMS.workSeconds,
     filingSeconds: TERMS.filingSeconds,
   };
-  return { file, id, plan };
+  const local = { file, id, plan };
+  requireInput(
+    !selected || matchesPlan(selected, local),
+    "This file belongs to a different job. Choose the private plan for the selected agreement.",
+  );
+  return local;
 }
 
 export function createStipendPlan(

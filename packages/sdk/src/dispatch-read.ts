@@ -232,6 +232,14 @@ export function dispatchState(
 }
 
 type Reader = Pick<rpc.Server, "getNetwork" | "getLedgerEntries" | "getLatestLedger">;
+/** The release and budget code are live, but this ledger returned no active instance.
+ * An archived contract may need restoration. Only a successful simulation can offer creation. */
+export class NoActiveBudget extends Error {
+  constructor(readonly ledger: number) {
+    super("No active budget was returned for this owner.");
+  }
+}
+
 export async function readDispatch(server: Reader, release: Deployment, pin: DispatchPin) {
   const instance = new Contract(pin.address).getFootprint();
   const code = xdr.LedgerKey.contractCode(
@@ -242,10 +250,13 @@ export async function readDispatch(server: Reader, release: Deployment, pin: Dis
   requireMatch((await server.getNetwork()).passphrase === TESTNET, "WRONG_NETWORK");
   const response = await server.getLedgerEntries(...keys, balance);
   const hasBalance = response.entries.some((e) => e.key.equals(balance));
-  const snapshot = checkedSnapshot(response, hasBalance ? [...keys, balance] : keys, release);
+  const hasBudget = response.entries.some((e) => e.key.equals(instance));
+  const required = hasBudget ? keys : keys.filter((k) => k !== instance);
+  const snapshot = checkedSnapshot(response, hasBalance ? [...required, balance] : required, release);
   const latest = await server.getLatestLedger();
   if (latest.sequence < snapshot.latestLedger || latest.sequence > snapshot.latestLedger + 2)
     throw new LedgerError("HISTORY_UNAVAILABLE");
+  if (!hasBudget) throw new NoActiveBudget(snapshot.latestLedger);
   const value = (key: xdr.LedgerKey) => {
     const entry = response.entries.find((e) => e.key.equals(key));
     requireMatch(entry?.val.type === "contractData");

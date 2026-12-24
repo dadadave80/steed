@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { directClose } from "@steed/sdk/direct-close";
-import { dispatchBudget } from "@steed/sdk/dispatch";
-import { rpc } from "@stellar/stellar-sdk";
+import { dispatchBudget, NoActiveBudget } from "@steed/sdk/dispatch";
+import { Contract, rpc } from "@stellar/stellar-sdk";
 import { example, samplePin } from "../../../apps/web/lib/samples";
 import report from "../../../examples/dispatch-budget/report.json";
 import saved from "./testnet-read.json";
@@ -66,10 +66,13 @@ export function testnetRead({ jsonrpc, method, params }: ReadRequest, mismatch =
 export async function checkPublicReads() {
   const server = new rpc.Server("https://offline.invalid");
   let mismatch = false;
+  const omitted = new Set<string>();
   Object.assign(server.httpClient, {
-    post: async (_url: string, payload: ReadRequest) => ({
-      data: { result: testnetRead(payload, mismatch) },
-    }),
+    post: async (_url: string, payload: ReadRequest) => {
+      const result = testnetRead(payload, mismatch);
+      if ("entries" in result) result.entries = result.entries.filter((e) => !omitted.has(e.key));
+      return { data: { result } };
+    },
   });
   const budget = await dispatchBudget(samplePin, report.budget, server).read();
   assert.equal(budget.ledger, snapshotLedger);
@@ -77,6 +80,14 @@ export async function checkPublicReads() {
     { ...budget, ledger: report.final.ledger, ledgerTime: report.final.ledgerTime },
     report.final,
   );
+  // Only an absent instance on an otherwise complete, verified ledger can offer deployment.
+  omitted.add(new Contract(report.budget.address).getFootprint().toXdr("base64"));
+  await assert.rejects(dispatchBudget(samplePin, report.budget, server).read(), NoActiveBudget);
+  omitted.add(new Contract(samplePin.core).getFootprint().toXdr("base64"));
+  await assert.rejects(dispatchBudget(samplePin, report.budget, server).read(), {
+    code: "HISTORY_UNAVAILABLE",
+  });
+  omitted.clear();
   const recovery = directClose(samplePin, server);
   for (const [name, fees, principal] of refunds) {
     const receipt = example(name)!.archive.receipt;

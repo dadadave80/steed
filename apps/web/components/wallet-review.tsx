@@ -11,7 +11,7 @@ type Receipt = {
   hash: string;
   status: "confirmed" | "unknown" | "failed";
   label: string;
-  refresh?: () => Promise<void>;
+  refresh?: Approval["refresh"];
 };
 export function useWalletReview(enabled: boolean) {
   const ready = useInteractive();
@@ -79,7 +79,7 @@ export function useWalletReview(enabled: boolean) {
     setReceipt(r);
     if (r.status === "unknown") return;
     try {
-      await r.refresh?.();
+      await r.refresh?.(r.status);
     } catch {
       if (live.current)
         note("The transaction status is available. Refresh to load the latest balances.");
