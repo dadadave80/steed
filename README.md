@@ -8,9 +8,9 @@ A drone delivers a parcel across San Francisco Bay. It leaves the agreed corrido
 
 Steed releases **75 XLM for delivery** and holds the **25 XLM route bonus**. The receiving dock signs the simulated handoff. The flight record decides the bonus. The same Stellar contract settles a payment provider’s invoice by counting distinct transfers.
 
-| [Bay delivery](https://usesteed.vercel.app/examples/delivery?revision=1) | [Stipend payments](https://usesteed.vercel.app/examples/payments?revision=1) |
-| --- | --- |
-| [![A delivery drone crossing the bay between two loading docks](apps/web/public/exhibits/dispatch.webp)](https://usesteed.vercel.app/examples/delivery?revision=1) | [![A payment agent matching invoices to transfers](apps/web/public/exhibits/disbursement.webp)](https://usesteed.vercel.app/examples/payments?revision=1) |
+| [Bay delivery](https://usesteed.vercel.app/examples/delivery?revision=1)                                                                                                        | [Stipend payments](https://usesteed.vercel.app/examples/payments?revision=1)                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [![A delivery drone crossing the bay between two loading docks](apps/web/public/exhibits/dispatch.webp)](https://usesteed.vercel.app/examples/delivery?revision=1)              | [![A payment agent matching invoices to transfers](apps/web/public/exhibits/disbursement.webp)](https://usesteed.vercel.app/examples/payments?revision=1)  |
 | Sample 11 was 75 m off course. The corridor allowed 50 m. The operator kept 75 XLM and the sponsor [recovered the 25 XLM bonus](https://usesteed.vercel.app/examples/delivery). | Four invoice lines referenced three transfers. A fourth payment and a fresh proof [earned the final 1 XLM](https://usesteed.vercel.app/examples/payments). |
 
 **Try it without a wallet.** Open the [fee check](https://usesteed.vercel.app/verify#fee-check) and select **Bay delivery**. Leave the copy at 100 XLM, then select **Check the copy**. The amounts still add up, but the proof only supports 75. Select **Use original fee** and check again.
@@ -104,6 +104,10 @@ With the Testnet demo running, choose **one** command in a second terminal with 
 Both commands check the 3 XLM claim and 1 XLM correction. Add `--pause-after-claim` to inspect the first receipt. Resume without that flag before the ten-minute work deadline. After an interruption, reuse the same rail, name and directory so the CLI can look up the original command. The private checkpoint requires the original one-hour guest session. Save the exported `receipt-<id>.json` files and public deployment manifest for later verification.
 
 To test competing claims and repairs, `bun --no-env-file scripts/quality/compete.ts race-01 --confirm-testnet-writes` funds a separate x402 agreement at the same cost. Reuse the original name to resume. The check verifies four transfers and two fee payments even when several requests compete for each revision.
+
+### What happens if a worker stops mid-payment?
+
+In a separate [restart exercise](scripts/quality/restart/README.md), the worker stopped as soon as Stellar Testnet accepted a claim, before it saved the result. Its replacement looked up the original hash with new submissions disabled. It confirmed [one 100 XLM payout in ledger 6410423](https://stellar.expert/explorer/testnet/tx/97481ba3ad83b2b46754a67d7fc7cac82b7eb7d2c6aadc02abf79f70d2facf7b) and a closed agreement at revision 1. The offline version also tests a delayed confirmation.
 
 ### What can change after funding?
 
