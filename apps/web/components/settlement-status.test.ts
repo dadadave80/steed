@@ -91,6 +91,10 @@ test("the last committed state governs payment and refund once confirmation ends
   const held = mission({ ...done, state: { ...flight, fees: paid, stage: "held" } });
   expect(held).toContain("75 XLM paid for delivery");
   expect(held).toContain("Bonus held");
+  expect(held).toContain("reopen this case to check the refund");
+  expect(mission({ ...done, state: { ...flight, stage: "revoked", mission: null } })).toContain(
+    "recover unused funds after the claim deadline",
+  );
   const due = mission({ ...done, expired: true, state: flight });
   expect(due).toContain("Refund due");
   expect(due).toContain("No delivery fee claimed");

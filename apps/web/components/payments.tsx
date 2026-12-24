@@ -416,7 +416,7 @@ function LivePayments({ id }: { id?: string }) {
               <p className="muted">
                 Only approved recipients can be paid. The agent pauses before payment 04. Revocation
                 stops new payments. Finish payments before work ends and file proof before claims close.
-                Unspent funds and unearned fees return to the sponsor.
+                The sponsor can recover unused funds and unearned fees after the deadline.
               </p>
               <p className="muted">
                 {local

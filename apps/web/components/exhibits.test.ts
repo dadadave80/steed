@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { type ComponentProps, createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
+import { example } from "../lib/samples";
 import { ExhibitHall } from "./exhibits";
 import type { DeskRun } from "./workspace";
 
@@ -26,10 +27,11 @@ const initial: Hall["list"] = {
     throw Error("Unexpected refetch");
   },
 };
-function page(session: Hall["workspace"]["session"], list = initial, desk = true) {
+function page(session: Hall["workspace"]["session"], list = initial, desk = true, asOf = 0) {
   return render(
     createElement(ExhibitHall, {
       desk,
+      asOf,
       workspace: {
         session,
         offline: false,
@@ -125,4 +127,53 @@ for (const cached of [undefined, [], [pending]]) {
       }
     },
   );
+}
+
+for (const slug of ["delivery", "payments"] as const) {
+  test(slug + " shows closed claims on the desk without assuming a refund", () => {
+    const r = example(slug, "1")!.archive.receipt;
+    const run: DeskRun = {
+      ...pending,
+      runId: "held_case",
+      kind: r.agreement.kind,
+      state: {
+        agreement: r.agreement,
+        reference: "CASE-41",
+        owner: "guest",
+        stage: "held",
+        revision: r.revision,
+        revoked: false,
+        fees: r.fees,
+        principal: r.principal,
+        history: [],
+        receipts: [r],
+        evidence: r.evidence,
+        request: null,
+        mission: null,
+        payment: null,
+      },
+    };
+    const end = r.agreement.claimEnd;
+    const pendingCopy = { ...pending, kind: run.kind, runId: "newer_run" };
+    const list = { ...initial, data: [run] };
+    const cue = "Claims closed · Check settlement";
+    expect(page(guest, list, true, end - 1)).not.toContain(cue);
+    const due = page(guest, list, true, end);
+    expect(due).toContain(cue);
+    expect(due).toContain("Resume");
+    expect(due).toContain("check for a refund");
+    expect(due).not.toContain("XLM returned");
+    const earlier = page(guest, { ...list, data: [pendingCopy, run] }, true, end + 1);
+    expect(earlier).toContain("Earlier runs");
+    expect(earlier).toContain(cue);
+    expect(earlier).toContain((slug === "delivery" ? "/missions/" : "/payments/") + run.runId);
+    expect(page(null, list, true, end)).not.toContain(cue);
+    expect(page(guest, list, false, end)).not.toContain(cue);
+    for (const state of [
+      { ...list, isPaused: true },
+      { ...list, isError: true },
+      { ...list, data: [{ ...run, terminal: true }] },
+    ])
+      expect(page(guest, state, true, end)).not.toContain(cue);
+  });
 }

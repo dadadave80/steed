@@ -37,10 +37,15 @@ const stories = {
     alt: "A thermal printer routing two invoice lines to the same payment terminal",
   },
 } as const;
-function details(run: DeskRun) {
+// The list contains the last committed state. Open the case to reconcile any in-flight claim.
+function filingEnded(run: DeskRun, now: number) {
+  return !run.terminal && !!run.state && now >= run.state.agreement.claimEnd;
+}
+function details(run: DeskRun, now: number) {
   const s = run.state;
   if (!s) return "Checking funding on Stellar…";
   if (s.stage === "returned") return xlm(returnedAmount(s)) + " XLM returned";
+  if (filingEnded(run, now)) return "Claims closed · Check settlement";
   if (s.stage === "revoked") return "Authority revoked";
   if (s.stage === "executing") return s.mission ? "Simulated flight underway" : "Processing payments";
   if (s.stage === "provable") return "Evidence ready to prove";
@@ -49,9 +54,9 @@ function details(run: DeskRun) {
   );
 }
 type StoryMode = "loading" | "review" | "ready";
-type StoryProps = { kind: Kind; run?: DeskRun; desk: boolean; mode: StoryMode };
+type StoryProps = { kind: Kind; run?: DeskRun; desk: boolean; mode: StoryMode; now: number };
 
-function Story({ kind, run, desk, mode }: StoryProps) {
+function Story({ kind, run, desk, mode, now }: StoryProps) {
   const entry = stories[kind];
   const flying = kind === "mission";
   const s = run?.state;
@@ -89,7 +94,7 @@ function Story({ kind, run, desk, mode }: StoryProps) {
           <h2>{s ? s.reference : entry.title}</h2>
           <p>
             {run
-              ? details(run)
+              ? details(run, now)
               : desk
                 ? flying
                   ? "Simulated flight · 100 XLM reserve"
@@ -123,10 +128,13 @@ function Story({ kind, run, desk, mode }: StoryProps) {
 export function Exhibits({ desk = false }: { desk?: boolean }) {
   const workspace = useWorkspace();
   const list = useList();
-  return <ExhibitHall desk={desk} workspace={workspace} list={list} />;
+  // A successful poll refreshes this timestamp even when all balances stayed the same.
+  const asOf = desk && list.dataUpdatedAt && workspace.network ? workspace.clock() : 0;
+  return <ExhibitHall desk={desk} workspace={workspace} list={list} asOf={asOf} />;
 }
 
 type HallProps = {
+  asOf?: number;
   desk: boolean;
   workspace: Pick<ReturnType<typeof useWorkspace>, "network" | "offline" | "retry" | "session">;
   list: Pick<
@@ -135,7 +143,7 @@ type HallProps = {
   >;
 };
 
-export function ExhibitHall({ desk, workspace, list }: HallProps) {
+export function ExhibitHall({ desk, workspace, list, asOf = 0 }: HallProps) {
   const { network, offline, retry, session } = workspace;
   const active = desk && !archiveOnly;
   const runs = active && session ? (list.data ?? []).filter((r) => r.state || !r.terminal) : [];
@@ -145,6 +153,7 @@ export function ExhibitHall({ desk, workspace, list }: HallProps) {
   const waiting = active && (session === undefined || (!!session && !list.data && !failed && !paused));
   const retrying = failed && list.isFetching;
   const mode = waiting ? "loading" : failed || paused ? "review" : "ready";
+  const now = offline || failed || paused ? 0 : asOf;
   const message = () => {
     if (archiveOnly)
       return "Review the two saved Testnet cases. New funding is disabled in this preview.";
@@ -162,6 +171,8 @@ export function ExhibitHall({ desk, workspace, list }: HallProps) {
         ? "We couldn’t refresh your runs. These details may be out of date."
         : "We couldn’t load your runs. Check again before starting a new one.";
     if (!session) return "Choose a case to review the terms.";
+    if (runs.some((run) => filingEnded(run, now)))
+      return "Open the case with closed claims to check for a refund.";
     return runs.length
       ? "Resume a case or fund a new agreement."
       : "No runs yet. Choose a case to review the terms.";
@@ -218,8 +229,8 @@ export function ExhibitHall({ desk, workspace, list }: HallProps) {
             </div>
           )}
           <div className="pair">
-            <Story kind="mission" run={mission} desk={desk} mode={mode} />
-            <Story kind="payments" run={payment} desk={desk} mode={mode} />
+            <Story kind="mission" run={mission} desk={desk} mode={mode} now={now} />
+            <Story kind="payments" run={payment} desk={desk} mode={mode} now={now} />
           </div>
         </div>
         <div className="hall-edge">
@@ -274,7 +285,7 @@ export function ExhibitHall({ desk, workspace, list }: HallProps) {
           {recent.map((r) => (
             <Link key={r.runId} href={runLink(r)}>
               <span>{r.state?.reference ?? stories[r.kind].title}</span>
-              <span>{details(r)}</span>
+              <span>{details(r, now)}</span>
               <ArrowUpRight size={19} />
             </Link>
           ))}

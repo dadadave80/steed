@@ -91,7 +91,10 @@ export function MissionFees({
       <p>{label}</p>
       <strong>{amount} XLM</strong>
       {!reached && stage !== "executing" && stage !== "returned" && !expired && !refunding && (
-        <span>Unearned funds return to the sponsor at the claim deadline.</span>
+        <span>The sponsor can recover unused funds after the claim deadline.</span>
+      )}
+      {stage === "held" && !expired && !settling && (
+        <span>After the deadline, reopen this case to check the refund.</span>
       )}
       {reached && state.revoked && <span>Authority revoked after handoff</span>}
       {deviation && (
@@ -420,7 +423,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             />
             <p>
               The bonus requires all 16 scheduled samples to be within 50 m of the agreed positions. A
-              deviation cannot be erased. Unearned funds return to the sponsor when claims close.
+              deviation cannot be erased. The sponsor can recover the unused reserve after the deadline.
             </p>
             {routeOption}
             <p className="muted">
@@ -452,7 +455,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
           <div className="stack">
             <p>
               Only a handoff recorded before revocation takes effect can earn a fee. An earlier delivery
-              can still be proved. The sponsor gets any unused reserve back at the claim deadline.
+              can still be proved. The sponsor can recover unused funds after the claim deadline.
             </p>
             <Details
               rows={[
