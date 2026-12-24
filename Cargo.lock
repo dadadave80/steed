@@ -1916,6 +1916,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "steed-dispatch"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde_json",
+ "soroban-sdk",
+ "steed-settlement",
+ "steed-verifier",
+]
+
+[[package]]
 name = "steed-gateway"
 version = "0.1.0"
 dependencies = [
