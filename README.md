@@ -295,7 +295,20 @@ The target buyers are dispatch companies paying independent operators and progra
 
 The first commit in this repository is [`b928a09`](https://github.com/dadadave80/steed/commit/b928a090bd20d01ab84d8498874b4a2d3ec8eb9b), created on 23 December 2026 at 05:02:17 UTC, during [Stellar Hacks Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit). The repository has no pre-event parent. Inspect the [initial tree](https://github.com/dadadave80/steed/tree/b928a090bd20d01ab84d8498874b4a2d3ec8eb9b), [changes since that tree](https://github.com/dadadave80/steed/compare/b928a090bd20d01ab84d8498874b4a2d3ec8eb9b...main) and [signed history](https://github.com/dadadave80/steed/commits/main). The comparison starts after the root commit, so inspect both links for the full body of work.
 
-This build implements the Steed contracts, proof policies, execution services, SDK, browser application, original Blender exhibits and reproduction tools. The idea draws on earlier exploration of evidence-based payment. A solo developer used parallel AI coding tools during implementation and testing. The build also uses existing libraries, including Stellar SDK, Soroban SDK, Smart Account Kit, Circom, snarkjs, Next.js and Three.js. The [dependency, artwork and data notices](THIRD_PARTY_NOTICES.md) identify the third-party components, public terrain and map sources. See [the workflow](https://github.com/dadadave80/steed/actions/workflows/checks.yml) for the checks on each published commit.
+This build implements the Steed contracts, proof policies, execution services, SDK, browser application, original Blender exhibits and reproduction tools. The idea draws on earlier exploration of evidence-based payment. A solo developer used parallel AI coding tools during implementation and testing. The build also uses existing libraries, including Stellar SDK, Soroban SDK, Smart Account Kit, Circom, snarkjs, Next.js and Three.js. The [dependency, artwork and data notices](THIRD_PARTY_NOTICES.md) identify the third-party components, public terrain and map sources.
+
+## Continuous integration
+
+[Verify Steed](https://github.com/dadadave80/steed/actions/workflows/checks.yml) runs on pushes, pull requests and merge queue entries. It compares Git trees and follows workspace imports, shared assets and contracts loaded by other tests. Independent checks run in parallel. The final **CI** check fails if a selected job fails, gets cancelled or unexpectedly skips.
+
+To see which checks a change selects, pass repository paths from the project root. The first example selects one web test. The second also checks the contracts that use the verifier.
+
+```sh
+bun --no-env-file --no-install scripts/ci/affected.ts apps/web/components/mission.test.ts
+bun --no-env-file --no-install scripts/ci/affected.ts contracts/verifier/src/lib.rs
+```
+
+Omit the paths to see every check. Select **Run workflow** in GitHub Actions to run them all. The workflow uses disposable databases and a local Soroban host. It needs no signing credentials and makes no deployment.
 
 ## Reproduce the checks
 
