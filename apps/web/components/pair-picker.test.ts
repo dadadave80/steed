@@ -28,12 +28,12 @@ test("same origin links and public IDs navigate to the pair without sending past
   expect(pairTarget([a, delivery], origin, saved, false)).toMatchObject({ field: 1 });
   expect(pairTarget([b, a], origin, saved, true)).toMatchObject({ field: 0 });
 });
-test("verification and comparison resolve every saved revision and the settlement checks anchor", () => {
+test("verification and comparison resolve every saved revision and the settlement and transfer anchors", () => {
   for (const { id, path } of saved) {
     expect(receiptLink(id, origin, saved)).toEqual({ id, href: path, saved: true });
     for (const route of [path, "/r/" + id])
       for (const prefix of ["", origin])
-        for (const anchor of ["", "#check"]) {
+        for (const anchor of ["", "#check", "#transactions"]) {
           const value = prefix + route + anchor;
           expect(receiptLink(value, origin, saved)).toEqual({ id, href: path + anchor, saved: true });
           const other = id === payment ? delivery : payment;
@@ -63,6 +63,10 @@ test("comparison rejects unrelated routes, secrets, credential-bearing URLs, off
     "/examples/payments?revision=1&other=value",
     "/examples/payments?revision=1#unrelated",
     "/examples/payments#check#check",
+    "/examples/payments#transactions#check",
+    "/examples/delivery#check#transactions",
+    "/examples/delivery#transactions?revision=1",
+    "https://foreign.invalid/examples/delivery#transactions",
     "/examples/payments?revision=1#check?param=2",
     "https://user:pass@demo.invalid/examples/delivery",
     "https://demo.invalid@foreign.invalid/examples/payments",

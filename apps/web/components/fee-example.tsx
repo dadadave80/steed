@@ -16,6 +16,8 @@ export function FeeExample({ examples }: { examples: FeeExamples }) {
   const [fee, setFee] = useState(() => Number(xlm(original.fees.funded)));
   const [status, show] = useState<Verdict | "checking" | null>(null);
   const task = useRef<AbortController | null>(null);
+  const check = useRef<HTMLButtonElement>(null);
+  const verdict = useRef<HTMLDivElement>(null);
   const heading = useId(),
     label = useId(),
     group = useId();
@@ -23,6 +25,15 @@ export function FeeExample({ examples }: { examples: FeeExamples }) {
   const earned = Number(xlm(original.fees.paid));
   const copy = withFee(original, fee);
   useEffect(() => () => task.current?.abort(), []);
+  useEffect(() => {
+    if (!status || status === "checking" || !check.current || !verdict.current) return;
+    // Keep a late proof from pulling someone back after they have moved on.
+    const button = check.current.getBoundingClientRect();
+    if (button.bottom <= 0 || button.top >= window.innerHeight) return;
+    if (document.activeElement !== document.body && document.activeElement !== check.current) return;
+    if (verdict.current.getBoundingClientRect().bottom > window.innerHeight)
+      verdict.current.scrollIntoView({ block: "nearest" });
+  }, [status]);
   function change(amount: number) {
     task.current?.abort();
     task.current = null;
@@ -137,6 +148,7 @@ export function FeeExample({ examples }: { examples: FeeExamples }) {
         </div>
         <button
           type="button"
+          ref={check}
           className="btn ink"
           disabled={!ready}
           aria-disabled={waiting || undefined}
@@ -151,7 +163,7 @@ export function FeeExample({ examples }: { examples: FeeExamples }) {
             "Check the copy"
           )}
         </button>
-        <div className="fee-outcome" role="status" aria-atomic="true">
+        <div ref={verdict} className="fee-outcome" role="status" aria-atomic="true">
           {changed || status === "matched" ? (
             <>
               <strong data-changed={changed}>

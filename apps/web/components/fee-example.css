@@ -88,6 +88,7 @@
   color: var(--text);
 }
 .fee-outcome {
+  scroll-margin-block-end: 18px;
   font-size: 1rem;
   min-height: 5.4em;
   margin-top: 20px;

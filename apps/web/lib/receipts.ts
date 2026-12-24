@@ -178,7 +178,7 @@ export type SavedLink = { id: string; path: string };
 export function receiptLink(value: string, origin: string, saved: readonly SavedLink[]) {
   const input = value.trim();
   const path = input.startsWith(origin + "/") ? input.slice(origin.length) : input;
-  const anchor = path.endsWith("#check") ? "#check" : "";
+  const anchor = ["#check", "#transactions"].find((hash) => path.endsWith(hash)) ?? "";
   const route = path.slice(0, path.length - anchor.length);
   const alias = saved.find((item) => item.path === route);
   const id = alias?.id ?? route.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? input;

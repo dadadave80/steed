@@ -203,6 +203,11 @@ export function VerifyReceipt({
         headingRef={receiptHeading}
       />
     );
+  const feedback = error && (
+    <p role="alert" id={errorId} className="alert">
+      {error.message}
+    </p>
+  );
   return (
     <div className="paper verification">
       <div className="intro-copy">
@@ -236,6 +241,7 @@ export function VerifyReceipt({
               Open receipt
               <ArrowRight />
             </button>
+            {error?.field === "link" && feedback}
           </form>
           <div className="verify-actions">
             <Link className="inline-link" prefetch={false} href="/receipts/compare">
@@ -281,6 +287,7 @@ export function VerifyReceipt({
               >
                 {opening ? <Spinner /> : <Upload />}Open JSON file
               </button>
+              {error?.field === "file" && feedback}
               <details className="verify-paste" ref={pastePanel}>
                 <summary>Paste receipt JSON</summary>
                 <form
@@ -310,6 +317,7 @@ export function VerifyReceipt({
                   <button type="submit" disabled={opening || !pasted.trim()} className="btn ink">
                     Check pasted receipt <ArrowRight />
                   </button>
+                  {error?.field === "paste" && feedback}
                 </form>
               </details>
               <p className="muted fine">
@@ -317,11 +325,6 @@ export function VerifyReceipt({
                 receipt service. Its proof alone cannot confirm a transfer.
               </p>
             </>
-          )}
-          {error && (
-            <p role="alert" id={errorId} className="alert">
-              {error.message}
-            </p>
           )}
         </div>
         <section>

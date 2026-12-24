@@ -119,8 +119,43 @@ async function offlineRpc(page: Page) {
   return replay;
 }
 
+async function feeCopy(page: Page) {
+  const section = page.locator("#fee-check");
+  const check = button(section, "Check the copy");
+  const output = section.locator(".fee-outcome");
+  await page.goto("/verify#fee-check");
+  await expect(check).toBeEnabled();
+  for (const [name, earned, total] of [
+    ["Bay delivery", 75, 100],
+    ["Stipend payments", 3, 4],
+  ] as const) {
+    await section.getByRole("radio", { name }).check();
+    await check.click();
+    await expect(output).toContainText("Copy rejected");
+    await expect(output).toContainText(`allows ${earned} XLM. Your copy says ${total} XLM.`);
+    // Visibility is the behavior being tested. No scroll helper before this assertion.
+    await expect(output).toBeInViewport({ ratio: 0.99 });
+    await button(section, "Use original fee").click();
+    await check.click();
+    await expect(output).toContainText("Copy matches");
+    await expect(output).toBeInViewport({ ratio: 0.99 });
+  }
+}
+
 export async function publicPages(page: Page, touch: boolean) {
   const rpc = await offlineRpc(page);
+  await feeCopy(page);
+  assert.equal(rpc.calls.length, 0, "A local fee comparison must not contact Stellar");
+  const id = page.getByRole("textbox", { name: "Public link or receipt ID" });
+  const path = "/examples/delivery?revision=1#transactions";
+  await id.fill("https://foreign.invalid" + path);
+  await button(page, "Open receipt").click();
+  await expect(id).toBeFocused();
+  await expect(page.getByRole("alert")).toContainText("from this Steed site");
+  await id.fill(new URL(path, page.url()).href);
+  await button(page, "Open receipt").click();
+  await expect(page.locator("#transactions")).toBeInViewport();
+  assert.equal(new URL(page.url()).hash, "#transactions");
   await budgetTimeline(page, touch);
   assert.equal(rpc.calls.length, 0, "Viewing the timeline must not contact Stellar");
   const check = button(page, "Check current state");
