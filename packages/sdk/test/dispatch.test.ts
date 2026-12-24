@@ -12,14 +12,16 @@ import {
   dispatchReserve,
   jobId,
   type PreparedDispatch,
+  transactionState,
 } from "@steed/sdk/dispatch";
-import { Account, Address, Keypair, type rpc, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { Account, Address, Keypair, rpc, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import manifest from "../../../apps/web/lib/samples/deployment.json";
 import archive from "../../../examples/dispatch-budget/report.json";
 import { checkPlans, dispatchState, encodeGrant } from "../src/dispatch-read";
 import { dispatchABI } from "../src/dispatch-spec";
 import { proposal, verifyWalletBody } from "../src/dispatch-wallet";
 import { symbol } from "../src/storage";
+import { fixture } from "./fixture";
 
 const release = deployment.parse(manifest);
 const report = archive as DispatchReport;
@@ -29,6 +31,59 @@ const { plans } = final;
 const empty = "0".repeat(64);
 const cap = 100n * XLM;
 const committed = 44n * XLM;
+
+test("a read-only recheck distinguishes confirmed, failed and unknown for the original Testnet hash", async () => {
+  const success = fixture();
+  const hash = success.confirmed.hash;
+  expect(await transactionState(hash, success.reader)).toBe("confirmed");
+  const failed = fixture({ mutation: "result" });
+  failed.reader.getTransaction = async () => ({
+    ...failed.transaction,
+    status: rpc.Api.GetTransactionStatus.FAILED,
+  });
+  expect(await transactionState(failed.confirmed.hash, failed.reader)).toBe("failed");
+  success.reader.getTransaction = async () => ({
+    ...success.transaction,
+    status: rpc.Api.GetTransactionStatus.NOT_FOUND,
+  });
+  expect(await transactionState(hash, success.reader)).toBe("unknown");
+});
+
+test("a pending check rejects malformed hashes, wrong networks, substituted bodies, fee bumps and contradictory results", async () => {
+  const { reader, transaction } = fixture();
+  const hash = transaction.txHash;
+  let calls = 0;
+  reader.getTransaction = async () => {
+    calls++;
+    return transaction;
+  };
+  for (const invalid of [hash.toUpperCase(), hash.slice(1), `${hash} `, `${hash}\n`]) {
+    await expect(transactionState(invalid, reader)).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  }
+  const wrong = fixture({ mutation: "network" }).reader;
+  wrong.getTransaction = reader.getTransaction;
+  await expect(transactionState(hash, wrong)).rejects.toMatchObject({ code: "WRONG_NETWORK" });
+  expect(calls).toBe(0);
+  const bumped = fixture({ feeBump: true });
+  await expect(transactionState(bumped.confirmed.hash, bumped.reader)).rejects.toThrow();
+  for (const invalid of [
+    { ...transaction, txHash: empty },
+    { ...transaction, envelopeXdr: fixture({ source: "contract" }).transaction.envelopeXdr },
+    { ...transaction, feeBump: true },
+    { ...transaction, status: rpc.Api.GetTransactionStatus.FAILED as const },
+    { ...transaction, resultXdr: fixture({ mutation: "result" }).transaction.resultXdr },
+  ]) {
+    reader.getTransaction = async () => invalid;
+    await expect(transactionState(hash, reader)).rejects.toMatchObject({ code: "SETTLEMENT_MISMATCH" });
+  }
+  bumped.reader.getTransaction = async () => ({ ...bumped.transaction, feeBump: false });
+  await expect(transactionState(bumped.confirmed.hash, bumped.reader)).rejects.toThrow();
+  reader.getTransaction = async () => {
+    throw Error("private provider detail");
+  };
+  await expect(transactionState(hash, reader)).rejects.toMatchObject({ code: "RPC_UNAVAILABLE" });
+});
+
 const grant = {
   generation: 1,
   dispatcher,

@@ -143,7 +143,7 @@ export function proposal(
 
 export function verifyWalletBody(
   originalTx: Transaction,
-  prepared: PreparedDispatch,
+  prepared: Pick<PreparedDispatch, "signer" | "hash">,
   signedXdr: string,
 ) {
   const tx = TransactionBuilder.fromXDR(signedXdr, TESTNET);

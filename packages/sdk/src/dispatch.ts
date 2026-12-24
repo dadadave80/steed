@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { asHex, type ChainJob, type JobSpec } from "@steed/chain";
-import { type Deployment, hashParts, rawDigest, TESTNET, XLM } from "@steed/schema";
+import { type Deployment, digest, hashParts, rawDigest, TESTNET, XLM } from "@steed/schema";
 import {
   Account,
   Address,
@@ -9,7 +9,7 @@ import {
   Operation,
   rpc,
   StrKey,
-  type Transaction,
+  Transaction,
   TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
@@ -23,10 +23,13 @@ import {
 import { DISPATCH_WASM_SHA256, dispatchABI } from "./dispatch-spec";
 import { limit, proposal, verifyWalletBody } from "./dispatch-wallet";
 import { confirmedInvocation, ledgerTimestamp } from "./effects";
-import { requireMatch } from "./pins";
+import { LedgerError, requireMatch } from "./pins";
 import { checkedSnapshot, dataKey, decode, jobKey, planFor, releaseKeys } from "./storage";
 
-export { type JobSpec, jobId } from "@steed/chain";
+export { type JobSpec, jobId, termsHash } from "@steed/chain";
+export function testnetWalletAddress(value: unknown): value is string {
+  return typeof value === "string" && StrKey.isValidEd25519PublicKey(value);
+}
 export { type DispatchPin, type DispatchSnapshot, dispatchReserve } from "./dispatch-read";
 export { DISPATCH_WASM_SHA256 } from "./dispatch-spec";
 
@@ -177,14 +180,43 @@ export class DispatchPending extends Error {
   }
 }
 
+const testnet = () =>
+  new rpc.Server("https://soroban-testnet.stellar.org", {
+    allowHttp: false,
+    timeout: 12000,
+  });
+
+/** Recheck the original hash without signing or resubmitting. Missing history cannot prove failure. */
+export async function transactionState(
+  hash: string,
+  server: Pick<Server, "getNetwork" | "getTransaction"> = testnet(),
+): Promise<"confirmed" | "failed" | "unknown"> {
+  input(digest.safeParse(hash).success);
+  const unavailable = () => {
+    throw new LedgerError("RPC_UNAVAILABLE");
+  };
+  const network = await server.getNetwork().catch(unavailable);
+  requireMatch(network.passphrase === TESTNET, "WRONG_NETWORK");
+  const result = await server.getTransaction(hash).catch(unavailable);
+  requireMatch(result.txHash === hash);
+  if (result.status === rpc.Api.GetTransactionStatus.NOT_FOUND) return "unknown";
+  const tx = TransactionBuilder.fromXDR(result.envelopeXdr, TESTNET);
+  requireMatch(result.feeBump === false && tx instanceof Transaction && asHex(tx.hash()) === hash);
+  if (result.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+    requireMatch(result.resultXdr.result.type === "txSuccess");
+    return "confirmed";
+  }
+  requireMatch(
+    result.status === rpc.Api.GetTransactionStatus.FAILED && result.resultXdr.result.type === "txFailed",
+  );
+  return "failed";
+}
+
 /** Testnet only. No secret or signer is held here. Wallet approval and submission are separate user actions. */
 export function dispatchBudget(
   deployment: Deployment,
   supplied: DispatchPin,
-  server: Server = new rpc.Server("https://soroban-testnet.stellar.org", {
-    allowHttp: false,
-    timeout: 12000,
-  }),
+  server: Server = testnet(),
 ) {
   const { release, pin } = dispatchRelease(deployment, supplied);
   const identity = JSON.stringify([release, pin]);

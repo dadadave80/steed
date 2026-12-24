@@ -10,6 +10,7 @@ import {
   Keypair,
   nativeToScVal,
   type rpc,
+  StrKey,
   scValToNative,
   Transaction,
   TransactionBuilder,
@@ -123,6 +124,13 @@ export async function checkReport(report: DispatchReport) {
       const op = signed.operations[0]!;
       assert(op.type === "invokeHostFunction" && op.func.type === "hostFunctionTypeCreateContractV2");
       const args = op.func.createContractV2;
+      const preimage = xdr.HashIdPreimage.envelopeTypeContractId(
+        new xdr.HashIdPreimageContractId({
+          networkId: rawDigest(pin.networkId),
+          contractIdPreimage: args.contractIdPreimage,
+        }),
+      );
+      assert.equal(StrKey.encodeContract(hash(preimage.toXdr())), budget.address);
       assert(
         args.executable.type === "contractExecutableWasm" &&
           args.executable.wasmHash.toXdr("hex") === budget.wasmHash,

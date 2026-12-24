@@ -50,7 +50,7 @@ const confirmed = await client.submit(review, signedXdr);
 const state = await client.read();
 ```
 
-A review expires in at most two minutes of ledger time. The SDK checks the signature, signer, exact transaction body and network before submission. If confirmation is uncertain, look up the original hash before trying another action. Returning owners can derive the same address and call `read()` directly.
+A review expires in at most two minutes of ledger time. The SDK checks the signature, signer, exact transaction body and network before submission. If confirmation is uncertain, call `transactionState(hash)` from `@steed/sdk/dispatch` to check the original transaction. An `unknown` result can mean missing history. Keep the hash and reconcile the budget before retrying. Returning owners can derive the same address and call `read()` directly.
 
 Use the same review and approval steps for each action. Deposit via `{ method: "topUp", amount: "440000000" }` for 44 Testnet XLM. Supply canonical decimal **stroops** strings, ledger timestamps in seconds, and the current generation in every generation-bound action. A grant takes `expected`, `dispatcher`, `expiresAt`, `cap` and complete `plans`. Each plan binds `owner` and `sponsor` to the budget, never to a wallet. Derive fresh agreement IDs and payment commitments for that budget. [The exercise](index.ts) demonstrates the full plan construction.
 

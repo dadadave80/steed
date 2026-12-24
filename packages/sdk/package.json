@@ -9,6 +9,7 @@
     "./check": "./src/check.ts",
     "./direct-close": "./src/direct-close.ts",
     "./dispatch": "./src/dispatch.ts",
+    "./dispatch-work": "./src/dispatch-work.ts",
     "./rpc": "./src/rpc.ts"
   },
   "dependencies": {
