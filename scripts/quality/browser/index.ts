@@ -4,6 +4,8 @@ import { chromium, expect, type Page, webkit } from "@playwright/test";
 import { accountMenu, button, dismiss, inspectFlight, layout, panel } from "./controls";
 import { type Desk, root, web, withDesk } from "./host";
 import { flight, guestReturn, isolation, payments, receipts } from "./journeys";
+import { publicPages } from "./public";
+import { proofLab } from "./public-lab";
 
 async function unsupported(page: Page) {
   // A read-only capability fixture. No registration, wallet connection or signing.
@@ -101,6 +103,16 @@ async function exercise(desk: Desk, touchOnly = false) {
     console.info(
       "Touch, guest re-entry, responsive controls, unsupported passkeys and WebGL fallback passed.",
     );
+    const examples = await profile(touchOnly);
+    if (touchOnly) await examples.setViewportSize({ width: 360, height: 800 });
+    const beforeExamples = desk.writes.length;
+    await proofLab(examples);
+    console.info("Browser lab, downloaded proofs and changed outcomes passed for both policies.");
+    await publicPages(examples, touchOnly);
+    await examples.context().close();
+    assert.equal(desk.writes.length, beforeExamples, "Exploring examples caused a write");
+    assert.equal(external + rpc + pageErrors, 0, "Unexpected public request or page exception");
+    console.info("Ten budget steps, outage handling and four historical refund checks passed.");
     if (touchOnly) return;
     const dispatch = await profile();
     await inspectFlight(dispatch, desk);
@@ -125,10 +137,17 @@ async function exercise(desk: Desk, touchOnly = false) {
   }
 }
 
-assert.equal(Bun.version, (await Bun.file(resolve(root, ".bun-version")).text()).trim());
-const args = Bun.argv.slice(2);
-if (!args.length) await withDesk(exercise);
-else if (args.length === 1 && args[0] === "--webkit") await withDesk((desk) => exercise(desk, true));
-else if (args.length === 1 && args[0] === "--check") {
-  await (await import("./check")).check();
-} else throw Error("Usage: bun run test:browser [--check|--webkit]");
+try {
+  assert.equal(Bun.version, (await Bun.file(resolve(root, ".bun-version")).text()).trim());
+  const args = Bun.argv.slice(2);
+  if (!args.length) await withDesk(exercise);
+  else if (args.length === 1 && args[0] === "--webkit") await withDesk((desk) => exercise(desk, true));
+  else if (args.length === 1 && args[0] === "--check") {
+    await (await import("./check")).check();
+  } else throw Error("Usage: bun run test:browser [--check|--webkit]");
+} catch (error) {
+  console.error(error);
+  process.exitCode = 1;
+}
+// The independent snarkjs verifier retains a worker pool after browser and host cleanup.
+process.exit(process.exitCode ?? 0);

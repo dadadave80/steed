@@ -5,6 +5,7 @@ import { FlightReplay, replay } from "../../../apps/web/components/flight-replay
 import { PaymentGraph } from "../../../apps/web/components/payment-graph";
 import { duplicate, original, shared, timeline } from "./controls";
 import { apiPort, planner, web } from "./host";
+import { checkPublicReads } from "./testnet-read";
 
 // This mode deliberately works before the local host is built or Chromium is installed.
 export async function check() {
@@ -50,7 +51,8 @@ export async function check() {
   assert.equal(receipt.agreement.network, "testnet");
   archive.receipt.fees.paid = "50000000";
   assert.throws(() => parseArchive(archive));
+  await checkPublicReads();
   console.info(
-    "Local rewrite, planner fixture, rendered selectors and receipt input passed. No browser launched.",
+    "Local rewrite, planner, selectors, receipt input, offline budget and four refunds passed. No browser launched.",
   );
 }

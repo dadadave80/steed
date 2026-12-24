@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { directClose } from "@steed/sdk/direct-close";
+import { dispatchBudget } from "@steed/sdk/dispatch";
+import { rpc } from "@stellar/stellar-sdk";
+import { example, samplePin } from "../../../apps/web/lib/samples";
+import report from "../../../examples/dispatch-budget/report.json";
+import saved from "./testnet-read.json";
+
+export const snapshotLedger = saved.head.sequence;
+export const refunds = [
+  ["delivery", 25, 0],
+  ["partial-refund", 1, 10],
+  ["missing-handoff", 100, 0],
+  ["unfiled-correction", 1, 0],
+] as const;
+const rows = Object.values(saved.cases);
+
+type ReadRequest = {
+  jsonrpc: string;
+  method: string;
+  params: { keys?: string[]; startLedger?: number; hash?: string } | null;
+};
+
+// The browser and the pre-build check use the same SDK wire responses. This is
+// an explicit allowlist. A missing entry or a new method can never fall through.
+export function testnetRead({ jsonrpc, method, params }: ReadRequest, mismatch = false) {
+  assert.equal(jsonrpc, "2.0");
+  switch (method) {
+    case "getNetwork":
+    case "getLatestLedger":
+      assert.equal(params, null);
+      return method === "getNetwork" ? saved.network : saved.head;
+    case "getLedgerEntries": {
+      const keys = params?.keys;
+      assert(Array.isArray(keys) && keys.length > 0);
+      const entries = saved.entries.filter((e) => keys.includes(e.key));
+      assert.equal(entries.length, keys.length, "Unknown or repeated ledger key");
+      return { entries, latestLedger: snapshotLedger };
+    }
+    case "getEvents": {
+      const row = rows.find(({ tx }) => tx.ledger === params?.startLedger);
+      assert(row, "Unknown refund ledger");
+      assert.deepEqual(params, {
+        startLedger: row.tx.ledger,
+        endLedger: row.tx.ledger + 1,
+        filters: [
+          { type: "contract", contractIds: [samplePin.core], topics: [row.events.events[0]!.topic] },
+        ],
+        pagination: { limit: 2 },
+      });
+      return row.events;
+    }
+    case "getTransaction": {
+      const row = rows.find(({ tx }) => tx.txHash === params?.hash);
+      assert(row, "Unknown refund transaction");
+      // The SDK populates txHash from the request. Swap real signed envelopes
+      // to exercise the ledger verifier while leaving the index intact.
+      if (mismatch) return { ...row.tx, envelopeXdr: rows.find((r) => r !== row)!.tx.envelopeXdr };
+      return row.tx;
+    }
+    default:
+      throw Error(`Unexpected RPC method: ${method}`);
+  }
+}
+
+export async function checkPublicReads() {
+  const server = new rpc.Server("https://offline.invalid");
+  let mismatch = false;
+  Object.assign(server.httpClient, {
+    post: async (_url: string, payload: ReadRequest) => ({
+      data: { result: testnetRead(payload, mismatch) },
+    }),
+  });
+  const budget = await dispatchBudget(samplePin, report.budget, server).read();
+  assert.equal(budget.ledger, snapshotLedger);
+  assert.deepEqual(
+    { ...budget, ledger: report.final.ledger, ledgerTime: report.final.ledgerTime },
+    report.final,
+  );
+  const recovery = directClose(samplePin, server);
+  for (const [name, fees, principal] of refunds) {
+    const receipt = example(name)!.archive.receipt;
+    const { id } = receipt.agreement;
+    const state = await recovery.read(id);
+    assert(state.closed && !state.ready);
+    assert.equal(state.ledger, snapshotLedger);
+    assert.equal(state.feeRefund, String(fees * 10_000_000));
+    assert.equal(state.principalRefund, String(principal * 10_000_000));
+    if (name === "delivery") {
+      mismatch = true;
+      await assert.rejects(() => recovery.confirm(id));
+      mismatch = false;
+    }
+    assert.deepEqual((await recovery.confirm(id)).confirmed, receipt.confirmed);
+  }
+  assert.throws(() => testnetRead({ jsonrpc: "2.0", method: "sendTransaction", params: null }));
+}

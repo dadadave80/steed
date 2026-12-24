@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
 import type { Desk } from "./host";
 
 export const button = (root: Page | Locator, name: string | RegExp) =>
@@ -12,6 +12,32 @@ export const timeline = "Simulated flight time";
 export const duplicate = "Invoice row 04, payment 03, duplicate, 0 XLM fee";
 export const original = "Invoice row 03, payment 03, 1 XLM fee";
 export const shared = "Inspect transfer 03, 10 XLM, linked to rows 03 and 04";
+
+// A native select, slider or form can change before React handles events. Hold
+// the local app scripts and check the actual server-rendered controls first.
+export async function openWithDelayedScripts(page: Page, path: string, ...controls: Locator[]) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const scripts = /\/_next\/static\/.*\.js(?:\?.*)?$/;
+  const hold = async (route: Route) => {
+    await gate;
+    await route.fallback();
+  };
+  await page.route(scripts, hold);
+  try {
+    await page.goto(path, { waitUntil: "commit" });
+    for (const control of controls) await expect(control).toBeDisabled();
+  } finally {
+    release();
+    // Let each paused request fall back through the context's network guard
+    // before removing this handler. Removing it mid-request can dispatch twice.
+    await page.waitForLoadState("load");
+    await page.unroute(scripts, hold);
+  }
+  for (const control of controls) await expect(control).toBeEnabled();
+}
 
 export async function dismiss(page: Page) {
   await page.keyboard.press("Escape");
