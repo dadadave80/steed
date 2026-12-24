@@ -40,7 +40,13 @@ test("full runs partition the entire Bun suite without overlap", () => {
 
 test("receipt documentation and individual test edits stay isolated", () => {
   expect(files(["README.md"])).toEqual(["./scripts/quality/judge/readme.test.ts"]);
-  expect(plan(["README.md"])).toMatchObject({ build: false, postgres: false, quality: false });
+  expect(plan(["README.md"])).toMatchObject({
+    build: false,
+    postgres: false,
+    quality: true,
+    lint: true,
+    types: false,
+  });
   const path = "apps/web/components/mission.test.ts";
   expect(files([path])).toEqual([`./${path}`]);
   expect(plan([path])).toMatchObject({
@@ -50,7 +56,15 @@ test("receipt documentation and individual test edits stay isolated", () => {
     browser: false,
     build: false,
   });
-  expect(plan(["scripts/quality/browser/README.md"])).toEqual(plan([]));
+});
+
+test("standalone Markdown changes still run Biome without exercising their owners", () => {
+  for (const file of ["scripts/quality/browser/README.md", "packages/db/README.md", "infra/README.md"]) {
+    expect(plan([file])).toEqual({ ...plan([]), lint: true, quality: true });
+  }
+  expect(plan([".gitignore"])).toEqual(plan([]));
+  for (const file of [".github/workflows/soroban.yml", "apps/web/app/icon.svg"])
+    expect(plan([file]).lint).toBe(true);
 });
 
 test("deletions, documentation and shared actions use the right owners", () => {
@@ -58,7 +72,6 @@ test("deletions, documentation and shared actions use the right owners", () => {
   expect(files([removed])).toContain("./apps/web/components/mission.test.ts");
   expect(files([removed])).not.toContain(`./${removed}`);
   expect(files(["scripts/ci/affected.test.ts"])).toEqual(["./scripts/ci/affected.test.ts"]);
-  expect(plan(["packages/db/README.md", "infra/README.md"])).toEqual(plan([]));
   expect(files(["infra/archive/README.md"])).toEqual(["./infra/test/archive.test.ts"]);
   expect(plan([".github/workflows/soroban.yml"])).toMatchObject({
     rust: true,
@@ -73,7 +86,8 @@ test("deletions, documentation and shared actions use the right owners", () => {
     bundle: true,
     demo: true,
     journeys: true,
-    quality: false,
+    lint: true,
+    types: false,
     matrix: [],
   });
 });

@@ -183,7 +183,9 @@ export function router(tracked: string[]) {
       bun ||
       has(/^infrastructure\/services\//) ||
       [...affected].some((p) => postgresSuite.some((path) => p === path || p.startsWith(`${path}/`)));
-    const lint = bun || has(/\.(?:[cm]?[jt]sx?|css|jsonc?)$/);
+    // Prose is excluded from executable dependencies, but Biome formats it.
+    const lint =
+      bun || (paths ?? []).some((p) => /\.(?:[cm]?[jt]sx?|css|jsonc?|md|svg|ya?ml)$/i.test(p));
     const types =
       bun ||
       has(/^(?:tsconfig\.json|(?:apps|packages)\/[^/]+\/(?:tsconfig|package)\.json)$/) ||

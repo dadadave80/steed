@@ -138,11 +138,11 @@ Read `bun packages/provision/src/cli.ts --help` for release configuration and re
 
 Use the canonical HTTPS origin. These anonymous reads create no guest session and sign no transaction.
 
-| GET path | What to check |
-| --- | --- |
-| `/api/v1/health` | Expect HTTP 200, `ok: true` and `network: "testnet"`. A healthy database can still report `paused: true`. |
-| `/api/v1/public/deployments/current` | Compare the [deployment digest](../packages/provision/src/release.ts) to the independently saved `deployment.sha256`. |
-| `/api/v1/network` | Match the core and epoch to that deployment. Check the funding route, available payment rails and admission for each scenario. |
+| GET path                             | What to check                                                                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `/api/v1/health`                     | Expect HTTP 200, `ok: true` and `network: "testnet"`. A healthy database can still report `paused: true`.                      |
+| `/api/v1/public/deployments/current` | Compare the [deployment digest](../packages/provision/src/release.ts) to the independently saved `deployment.sha256`.          |
+| `/api/v1/network`                    | Match the core and epoch to that deployment. Check the funding route, available payment rails and admission for each scenario. |
 
 Check `passkeys` and `wallet` on the stable origin. Both stay off for a protected guest rehearsal. A working example page alone cannot establish database connectivity or live sponsorship. A full worker check requires an authorized synthetic settlement and confirmation of its transaction on Testnet.
 
