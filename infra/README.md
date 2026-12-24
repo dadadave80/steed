@@ -59,7 +59,7 @@ The export contains the selected tracked files, `vercel.json` and a generated `.
 
 ## Package the saved Testnet examples separately
 
-The archive preview runs just the web container. It serves six saved Testnet examples, their earlier revisions and a browser verifier. It cannot fund an agreement, enroll a passkey or sign in to a workspace. The proof lab creates synthetic proofs in a local browser worker. Only the public circuit Wasm and proving keys pinned by the release manifest ship alongside the two verifier keys. Payment key chunks are reassembled and checked against the full digest. The preview holds no contract signing authority.
+The archive preview runs just the web container. It serves six saved Testnet agreements, ten receipt revisions, the proof lab, a ten-step budget history, four refund checks and a browser verifier. It cannot fund an agreement, enroll a passkey or sign in to a workspace. The proof lab creates synthetic proofs in a local browser worker. Only the public circuit Wasm and proving keys pinned by the release manifest ship alongside the two verifier keys. Payment key chunks are reassembled and checked against the full digest. The preview holds no contract signing authority.
 
 With the pinned Bun version and a warm package cache, run the local rehearsal from a committed revision.
 
@@ -90,6 +90,24 @@ In archive mode, `/docs` links to the [source build instructions](archive/README
 During staging, Bun reads only the sorted packet index and creates a reproducible tarball at `apps/web/steed-source.tar.gz`. The tarball contains the reduced frozen lockfile, the exact site inputs and the included license files. It excludes generated artifacts, itself and installed dependencies. The server streams this prebuilt download directly. This avoids buffering the archive inside the function and keeps ordinary public files within the existing file-size budget. To serve the source separately, copy that same tarball to the desired static download location.
 
 For an authorized preview, upload **only the contents of the exported web directory** to a separate Vercel Services project without secrets, service bindings, integrations or custom build commands. Keep the build inputs private. The generated `vercel.json` routes every request to `Dockerfile#web`. The Linux build and launcher both pin archive mode. The server defaults to port 80 and honors `PORT=8080` when configured. Check for the **Testnet archive** label at `/examples`, open a receipt and verify it. Confirm `/api/v1/health` and `/jobs` return 404. The repository's root configuration still targets all four services.
+
+## Sponsorship limits
+
+Set `STEED_SPONSORSHIP=public` for writable, stable hosted Testnet services. Missing or invalid configuration fails at startup. A local operator can opt in with the same setting. This flag selects admission limits. It does not start a deployment or enable Testnet signing by itself. The protected guest rehearsal uses a separate deployment scope.
+
+| Whole Testnet XLM | Default ceiling | Optional lower limit |
+| --- | ---: | --- |
+| Per deployment epoch | 2,000 | `STEED_SPONSOR_EPOCH_XLM` |
+| Per rolling hour | 500 | `STEED_SPONSOR_HOUR_XLM` |
+| Per workspace across the epoch | 288 | `STEED_SPONSOR_WORKSPACE_EPOCH_XLM` |
+| Per workspace per rolling hour | 144 | `STEED_SPONSOR_WORKSPACE_HOUR_XLM` |
+| Start allowance across the epoch | 100 | `STEED_SPONSOR_FEES_XLM` |
+
+Each accepted flight reserves 100 XLM and each payment job reserves 44 XLM. The start allowance also charges two units per admitted start, including permanently failed starts. This estimates fee exposure and does not measure actual network charges. Retries, passkey sponsorship, provisioning and any model costs have separate controls. A run that definitively failed before funding releases its principal and fee reservation. A refund after funding does not reset gross authority. An existing epoch retains the tightest limits accepted by any replica. Restarting a process cannot raise those limits.
+
+New funding pauses when the applicable limits prevent admission. Resuming an interrupted request uses its original identifier. Existing jobs can still submit evidence, correct a missing payment, claim and recover their unused balance. A job admission pause preserves sign-in and existing owner changes subject to the separate passkey quota. Disabling Testnet writes, losing database access or turning off the worker has different effects.
+
+Keep the worker available for unattended close attempts. After a restart, inspect the pending operation and original transaction hash before starting another operation. A signed transaction whose outcome cannot be determined must be reconciled. If a worker cannot run, use the [direct close SDK](../packages/sdk/src/direct-close.ts) or a Testnet build’s `/recover` screen at or after the filing deadline. Use the original deployment and agreement ID. A dispatch job additionally requires the budget owner’s public address. A browser using the saved archive can only inspect the four public refunds.
 
 ## Configure an authorized release
 
