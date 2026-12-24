@@ -164,6 +164,18 @@ body:has(.paper) .net {
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+.receipt-origin {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  margin-bottom: 1.3rem;
+  color: var(--muted);
+  font-size: 0.96rem;
+  line-height: 1.5;
+}
+.receipt-origin strong {
+  color: var(--text);
+}
 .superseded {
   background: #efe7cc;
   color: #573615;

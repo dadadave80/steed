@@ -43,6 +43,7 @@ await isolatedBuild(true, ({ dir, ref, read, extract, run, install }) => {
   extract(
     [
       "infra/runtime.ts",
+      "infra/sample-files.ts",
       "infra/test/web-smoke.ts",
       "infra/test/archive-smoke.ts",
       "infra/test/runtime-smoke.ts",

@@ -1,0 +1,146 @@
+{
+  "format": "steed-receipt-v1",
+  "receipt": {
+    "version": 1,
+    "publicId": "57f62fa2b801aa6796b17b1bd4422c05074e93",
+    "previous": "e247513da1ffdcc4223a6933e7aeb10689bb54",
+    "agreement": {
+      "version": 1,
+      "id": "2e7332e231db52abbe52852a391be655867bb797643830b71a1b6bc91e44f183",
+      "kind": "payments",
+      "network": "testnet",
+      "epoch": "testnet-v1-3e847c3c05feedf9fe76e4a0252379dd",
+      "core": "CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2",
+      "verifier": "CCCDQZHKHS3EBJTUOIGMPTYMX6B3SKWLAV7RD7HJ42QJXO3FVNO2H63W",
+      "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "source": "contract",
+      "termsHash": "15db8e877e329e949bc004147cdce1af66922f673864628fbdc74c26cb948fa3",
+      "policyRoot": "17032225358131786694347289486671810170714828028894924972829396343877692354280",
+      "payee": "GDIUCRPRNSEKXCV2P5KTP5BOZKD52F4DXAOBQRUWNFLBUS7UHWQJ4GML",
+      "sponsor": "GAVDZPT65I45QV5EK5G6CUS5AUXJG2GA3ENWI377BCZKTBQLF6QZ6I6X",
+      "openedAt": 1798019888,
+      "workEnd": 1798020008,
+      "claimEnd": 1798020068
+    },
+    "revision": 2,
+    "action": "close",
+    "context": "ba189322338a3583c42c10379098b0a83f9d5843b2c9ed5454b667eb77b78ee2",
+    "evidence": null,
+    "proof": null,
+    "keyHash": "70f3823a8699b2e4e6a90766774f0cd3bfe3256bc8e9f8449d0e010823d1cc17",
+    "fees": {
+      "funded": "40000000",
+      "paid": "30000000",
+      "held": "0",
+      "refunded": "10000000"
+    },
+    "delta": "0",
+    "principal": {
+      "funded": "400000000",
+      "paid": "400000000",
+      "held": "0",
+      "refunded": "0"
+    },
+    "outcome": null,
+    "confirmed": {
+      "hash": "1e3b0081ec7cc52114f9184b616ec7c8aaeb8f0d222dd6b4316302da4735053d",
+      "ledger": 6399284,
+      "closedAt": 1798020078,
+      "eventIndex": 1
+    },
+    "settledAt": 1798020078
+  },
+  "history": [
+    {
+      "version": 1,
+      "publicId": "e247513da1ffdcc4223a6933e7aeb10689bb54",
+      "previous": null,
+      "agreement": {
+        "version": 1,
+        "id": "2e7332e231db52abbe52852a391be655867bb797643830b71a1b6bc91e44f183",
+        "kind": "payments",
+        "network": "testnet",
+        "epoch": "testnet-v1-3e847c3c05feedf9fe76e4a0252379dd",
+        "core": "CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2",
+        "verifier": "CCCDQZHKHS3EBJTUOIGMPTYMX6B3SKWLAV7RD7HJ42QJXO3FVNO2H63W",
+        "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+        "source": "contract",
+        "termsHash": "15db8e877e329e949bc004147cdce1af66922f673864628fbdc74c26cb948fa3",
+        "policyRoot": "17032225358131786694347289486671810170714828028894924972829396343877692354280",
+        "payee": "GDIUCRPRNSEKXCV2P5KTP5BOZKD52F4DXAOBQRUWNFLBUS7UHWQJ4GML",
+        "sponsor": "GAVDZPT65I45QV5EK5G6CUS5AUXJG2GA3ENWI377BCZKTBQLF6QZ6I6X",
+        "openedAt": 1798019888,
+        "workEnd": 1798020008,
+        "claimEnd": 1798020068
+      },
+      "revision": 1,
+      "action": "claim",
+      "context": "61a4345996c5d7d9a26a78803774b32443410d45bddfae7755f12bf775d29f0b",
+      "evidence": {
+        "source": "contract",
+        "root": "6623010786900019545511649835135729943667265029742244620072797058422852157507",
+        "count": 3,
+        "observedAt": 1798019908,
+        "attestation": "24ede1b45a7b2bd6871d0806dd578c4fc3c304302e302f5d5b67ee0315e4681d"
+      },
+      "proof": {
+        "policy": "payments",
+        "proof": {
+          "pi_a": [
+            "8222317665442092188670292546150934288924800909607852586287516805959265062213",
+            "17340119920779602888968052982953806258579368528221539211728059248011758922240",
+            "1"
+          ],
+          "pi_b": [
+            [
+              "19763479367764568062542694604433954284361425664953882954718690445021935288682",
+              "9279422490977110059311692024018303601792819636511753825261432200863353129797"
+            ],
+            [
+              "2365198024436177523156303154288830111762514544555366709497338689524199519658",
+              "499258358792767092424166418786814359367826538651773642775140009710796037940"
+            ],
+            ["1", "0"]
+          ],
+          "pi_c": [
+            "4091599630538123866532624706739715280772646392444311397388837608995090998533",
+            "12728306529975811603240098436857995780210932928580687268926242477533793421262",
+            "1"
+          ],
+          "protocol": "groth16",
+          "curve": "bn128"
+        },
+        "publicSignals": [
+          "3",
+          "17032225358131786694347289486671810170714828028894924972829396343877692354280",
+          "6623010786900019545511649835135729943667265029742244620072797058422852157507",
+          "20046794824119260568119500996354856411297644646053361722204940074654711735253",
+          "129787714059204334242242799626249089828",
+          "89396044210225269443495984258073403147"
+        ]
+      },
+      "keyHash": "70f3823a8699b2e4e6a90766774f0cd3bfe3256bc8e9f8449d0e010823d1cc17",
+      "fees": {
+        "funded": "40000000",
+        "paid": "30000000",
+        "held": "10000000",
+        "refunded": "0"
+      },
+      "delta": "30000000",
+      "principal": {
+        "funded": "400000000",
+        "paid": "300000000",
+        "held": "100000000",
+        "refunded": "0"
+      },
+      "outcome": 3,
+      "confirmed": {
+        "hash": "bf3edf524a726cf022ecc2206cb09950af2bfd500a04f5642ed6eb852e3781d7",
+        "ledger": 6399254,
+        "closedAt": 1798019928,
+        "eventIndex": 1
+      },
+      "settledAt": 1798019928
+    }
+  ]
+}

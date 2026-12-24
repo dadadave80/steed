@@ -23,9 +23,9 @@ test("saved examples work without a workspace and preselect mixed, separate flig
   const html = render(createElement(ReceiptIndex, { saved }));
   expect(html).toContain("/receipts/compare?ids=" + close.publicId + "," + four.publicId);
   const controls = html.match(/<input type="checkbox"[^>]*>/g)!;
-  expect(controls).toHaveLength(5);
+  expect(controls).toHaveLength(10);
   expect(controls.filter((c) => c.includes("checked="))).toHaveLength(2);
-  expect(controls.filter((c) => c.includes("disabled="))).toHaveLength(3);
+  expect(controls.filter((c) => c.includes("disabled="))).toHaveLength(8);
   expect(controls.every((c) => c.includes("aria-label=") && c.includes("aria-describedby="))).toBeTrue();
   expect(initialPair([close, clean, off].map(entry))).toEqual([clean.publicId, off.publicId]);
   expect(initialPair([close, off].map(entry))).toEqual([off.publicId, close.publicId]);

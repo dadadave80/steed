@@ -35,6 +35,24 @@
 .receipt-options .inline-link {
   font-size: 1rem;
 }
+.sample-shortcuts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.45rem;
+  margin-top: 1rem;
+  font-size: 1rem;
+}
+.entry-recorded .inline-link {
+  margin-top: 0.22rem;
+  font-size: 0.92rem;
+}
+.entry-ref > div {
+  min-width: 0;
+}
+.entry-ref small {
+  margin-top: 0.13rem;
+}
 .example-pair {
   display: flex;
   gap: 16px;
@@ -458,7 +476,7 @@
     grid-row: 1;
     min-height: 38px;
   }
-  .entry > time {
+  .entry > .entry-recorded {
     grid-column: 1 / -1;
   }
   .entry > span {

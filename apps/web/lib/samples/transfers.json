@@ -1,0 +1,118 @@
+{
+  "d644a1a560fd998f278f11d11f4ac15cc569a4cc0b151b82eb3e62dc42521846": {
+    "funding": {
+      "hash": "eb1cf4c36aab5ded9c87bfc43fa8f50bbc258c6bcf8601457225bbe2e5086275",
+      "ledger": 6397017,
+      "stroops": "1000000000"
+    },
+    "seal": {
+      "hash": "264a32175657c9912228c4c3756c34188562e7012dafa12638fd76e6afe91c0b",
+      "ledger": 6397023,
+      "stroops": "0"
+    },
+    "principal": []
+  },
+  "cf19e339b6139012bf96bee5504dcdc17cbe9c25081f6125a2fc9f06c4e7e947": {
+    "funding": {
+      "hash": "a91df09e9847692b81d141642d85085b50851c0eaf3375efede7c2d8d155effa",
+      "ledger": 6397140,
+      "stroops": "1000000000"
+    },
+    "seal": {
+      "hash": "5dae3a9426624089fa29b0f708c3069faad15a794354d80fff2e8a30520bdb33",
+      "ledger": 6397145,
+      "stroops": "0"
+    },
+    "principal": []
+  },
+  "e8ad2ac0a3325e9e108d87641c478f38acce61c132fd66c30fcc548a9fd8eb6d": {
+    "funding": {
+      "hash": "9c28ac54cd623ab0ecd14008e22fa8e1b2b4c9ebafca0621daca0a0a6f3b65f6",
+      "ledger": 6397171,
+      "stroops": "440000000"
+    },
+    "principal": [
+      {
+        "hash": "8877cbad75d6c5d987fd34dbe68186757c680d79587a4c272c5ec7cbf649028d",
+        "ledger": 6397173,
+        "stroops": "100000000"
+      },
+      {
+        "hash": "310a8a09884c2eb3839cd40d5c1ab62c2a1276adaa42ab0d7b3ca596c1d06b6e",
+        "ledger": 6397174,
+        "stroops": "100000000"
+      },
+      {
+        "hash": "c2a2d57fc6d52037385bed9bb7e7456aff7779563ebc36459d2890ab7c66f44e",
+        "ledger": 6397175,
+        "stroops": "100000000"
+      },
+      {
+        "hash": "1169eca99b143465d80412694d9a97da6a97cbc3f2efbe0cc5e68ca75ed96b9c",
+        "ledger": 6397182,
+        "stroops": "100000000"
+      }
+    ]
+  },
+  "549415fe1df4bcccb900c839f495ea994088d84d06a6ea7c6e5482be0054dc68": {
+    "funding": {
+      "hash": "6e1ca49ea197a93890be2a2f26fec419d0d05880072fa6cecebac3f75a1daaff",
+      "ledger": 6399455,
+      "stroops": "1000000000"
+    },
+    "principal": []
+  },
+  "2b0d6e0e661caa271515dd679f159fc8255e359cc494097d661b844788fb1b0b": {
+    "funding": {
+      "hash": "165c00f2d135ad3c6f76acce6d4c63b2c7b2353a47048818f4498da91d300821",
+      "ledger": 6399204,
+      "stroops": "440000000"
+    },
+    "principal": [
+      {
+        "hash": "e44b625843934126000ae432d95a18540f3473cd2178877e2d54cf7b89e70b90",
+        "ledger": 6399207,
+        "stroops": "100000000"
+      },
+      {
+        "hash": "eb334fe35ab41df22341dd731d290716567afb4414ecffc02796be25ce136482",
+        "ledger": 6399208,
+        "stroops": "100000000"
+      },
+      {
+        "hash": "9af635987e01d7d9947d638bac78f8598f02a31a514a6b282da4e4ea9e5c82fb",
+        "ledger": 6399209,
+        "stroops": "100000000"
+      }
+    ]
+  },
+  "2e7332e231db52abbe52852a391be655867bb797643830b71a1b6bc91e44f183": {
+    "funding": {
+      "hash": "5306e4338063a0a7fbe10fb08d77d5ba4ab15d3ab669ba54bab505f9587d2eed",
+      "ledger": 6399246,
+      "stroops": "440000000"
+    },
+    "principal": [
+      {
+        "hash": "08170787dc3cd02472d365392ed818bdb956d76b6e0326702b0866704258cfef",
+        "ledger": 6399248,
+        "stroops": "100000000"
+      },
+      {
+        "hash": "883812f556d93ec818f9ae515bfdfb9700957df62950dd6b890d6e29a6bd6e0a",
+        "ledger": 6399249,
+        "stroops": "100000000"
+      },
+      {
+        "hash": "29b55e58da2ce4a12281c265dca1f7d175957fd04e2b66891b88c4f0c2ef92fd",
+        "ledger": 6399250,
+        "stroops": "100000000"
+      },
+      {
+        "hash": "1c021925c0e10723810d035d93d5af1d6be138c1648b5d47f535d3e52005cde8",
+        "ledger": 6399257,
+        "stroops": "100000000"
+      }
+    ]
+  }
+}

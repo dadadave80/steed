@@ -1,6 +1,6 @@
 "use client";
 import type { ReceiptSummary } from "@steed/engine/desk";
-import { type Kind, type Receipt, TERMS, xlm } from "@steed/schema";
+import { type Deployment, type Kind, type Receipt, TERMS, xlm } from "@steed/schema";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ArrowUpRight, Check, ChevronsLeftRight, FileCheck2, Printer } from "lucide-react";
 import Link from "next/link";
@@ -16,24 +16,45 @@ import {
   returnedAmount,
   validPairIds,
 } from "../lib/receipts";
+import { ContractRecord } from "./ledger-evidence";
 import { CopyValue, mediumDate, Spinner, Transaction } from "./parts";
 import { runLink, useList, useWorkspace } from "./workspace";
 import "./paper.css";
 import "./receipt-index.css";
 
-type Entry = { r: ReceiptSummary; kind: Kind; agreementId: string; ref: string; run?: string };
+type Entry = {
+  r: ReceiptSummary;
+  kind: Kind;
+  agreementId: string;
+  ref: string;
+  run?: string;
+  historical?: boolean;
+};
+type SavedOptions = { pin?: Deployment; compareExpiry?: string };
+
+function caseLabel({ r, kind }: Entry) {
+  if (kind === "mission") {
+    if (r.action === "close") return r.revision === 1 ? "No handoff claim" : "Bonus returned";
+    return r.fees.held === "0" ? "Inside corridor" : "Outside corridor";
+  }
+  if (r.action === "close" && r.principal) return xlm(r.principal.paid) + " XLM sent";
+  return r.outcome + " of " + TERMS.count + " matched";
+}
 const refName = (r: Receipt) =>
   (r.agreement.kind === "mission" ? "Flight " : "Payment ") + r.agreement.id.slice(0, 6).toUpperCase();
 
-export function ReceiptIndex({ saved }: { saved?: Receipt[] }) {
+export function ReceiptIndex({ saved, pin, compareExpiry }: { saved?: Receipt[] } & SavedOptions) {
   if (!saved) return <WorkspaceReceipts />;
   const entries = saved.map((r) => ({
     r,
     kind: r.agreement.kind,
     agreementId: r.agreement.id,
     ref: refName(r),
+    historical: saved.some(
+      (other) => other.agreement.id === r.agreement.id && other.revision > r.revision,
+    ),
   }));
-  return <Register entries={entries} saved />;
+  return <Register entries={entries} saved pin={pin} compareExpiry={compareExpiry} />;
 }
 
 function WorkspaceReceipts() {
@@ -63,6 +84,8 @@ function WorkspaceReceipts() {
 function Register({
   entries,
   saved = false,
+  pin,
+  compareExpiry,
   loading,
   retry,
   manage,
@@ -72,13 +95,12 @@ function Register({
   loading?: boolean;
   retry?: () => void;
   manage?: () => void;
-}) {
+} & SavedOptions) {
   const [choice, choose] = useState<string[] | null>(null);
   const [filter, select] = useState<"all" | Kind>("all");
   const hint = useId();
-  const visible = entries
-    .filter((x) => filter === "all" || x.kind === filter)
-    .sort((a, b) => b.r.settledAt - a.r.settledAt || b.r.revision - a.r.revision);
+  const visible = entries.filter((x) => filter === "all" || x.kind === filter);
+  if (!saved) visible.sort((a, b) => b.r.settledAt - a.r.settledAt || b.r.revision - a.r.revision);
   const { selected, ids, ready, canCompare, option } = receiptSelection(visible, choice);
   function instructions() {
     if (!canCompare) return null;
@@ -100,7 +122,7 @@ function Register({
           <h1>{saved ? "Testnet examples" : "Receipts"}</h1>
           <p>
             {saved ? (
-              "Five revisions across three saved cases. Choose Missions to compare flights or Payments to see the fourth transfer."
+              "Ten receipts from six agreements. Trace a simulated delivery, a corrected payment or a refund after the deadline."
             ) : (
               <>
                 Every settlement and correction in this workspace.{" "}
@@ -110,6 +132,16 @@ function Register({
               </>
             )}
           </p>
+          {saved && compareExpiry && (
+            <div className="sample-shortcuts">
+              <Link className="inline-link" href={compareExpiry} prefetch={false}>
+                Compare 11 XLM and 1 XLM refunds <ArrowRight size={16} />
+              </Link>
+              <Link className="inline-link" href="/docs#fresh-delivery">
+                Run a fresh delivery <ArrowUpRight size={16} />
+              </Link>
+            </div>
+          )}
         </div>
         <div className="receipt-options">
           <Link className="btn ghost" href="/verify">
@@ -239,14 +271,20 @@ function Register({
                       </Link>
                       <small>
                         Revision {r.revision}
-                        {r.action === "close" ? " · Return" : ""}
+                        {entry.historical ? " · Superseded" : r.action === "close" ? " · Return" : ""}
                       </small>
+                      {saved && <small>{caseLabel(entry)}</small>}
                     </div>
                   </div>
-                  <time dateTime={new Date(r.settledAt * 1000).toISOString()}>
-                    <span className="sr-only">Recorded </span>
-                    {mediumDate(r.settledAt)}
-                  </time>
+                  <div className="entry-recorded">
+                    <time dateTime={new Date(r.settledAt * 1000).toISOString()}>
+                      <span className="sr-only">Recorded </span>
+                      {mediumDate(r.settledAt)}
+                    </time>
+                    {saved && r.confirmed && (
+                      <Transaction hash={r.confirmed.hash} label={"Ledger " + r.confirmed.ledger} />
+                    )}
+                  </div>
                   <span>
                     <small>Fee paid</small>
                     {xlm(r.fees.paid)} XLM
@@ -281,6 +319,7 @@ function Register({
               : "Agreement links return to your private workspace. "}
             Fees are cumulative at each revision. Returns include any unused principal.
           </p>
+          {saved && pin && <ContractRecord pin={pin} />}
         </>
       )}
     </div>
@@ -296,9 +335,27 @@ function constraint(r: Receipt) {
   return d.mission ? "Recorded flight is final" : "Transfers must finish before the work deadline";
 }
 
-function columnTitles({ a, b, mode, linked }: Pair) {
+function fourthPayment(a: Column, b: Column) {
+  const cases = [a, b];
+  return (
+    cases.every(
+      ({ r, claim }) =>
+        r.action === "close" &&
+        claim?.outcome === 3 &&
+        r.principal &&
+        r.fees.refunded === String(TERMS.commission),
+    ) &&
+    cases.some(({ r }) => r.principal?.refunded === String(TERMS.beneficiary)) &&
+    cases.some(({ r }) => r.principal?.refunded === "0")
+  );
+}
+
+function columnTitles({ a, b, mode, linked, sameCore }: Pair) {
   if (linked) return ["Before", "After"];
   if (mode === "mixed") return [describe(a.r).title, describe(b.r).title];
+  if (sameCore && mode === "payments" && fourthPayment(a, b)) {
+    return [a, b].map(({ r }) => (r.principal?.refunded === "0" ? "4 sent" : "3 sent"));
+  }
   const result = ({ claim }: Column) => {
     if (!claim) return "No claim";
     if (mode === "mission") return claim.outcome === 1 ? "Inside" : "Off route";
@@ -391,7 +448,7 @@ function summary({ mode, a, b, linked, sameCore }: Pair) {
     if (a.claim && b.claim && a.claim.outcome !== b.claim.outcome)
       return [
         "Two deliveries, one bonus",
-        "Both flights earned 75 XLM for delivery. Only the flight with all 16 samples inside the corridor earned the 25 XLM bonus.",
+        "Both simulated flights earned 75 XLM for delivery. Only the flight with all 16 samples inside the corridor earned the 25 XLM bonus.",
       ];
     return [
       "Two flights",
@@ -399,6 +456,11 @@ function summary({ mode, a, b, linked, sameCore }: Pair) {
     ];
   }
   if (mode === "payments") {
+    if (!linked && fourthPayment(a, b))
+      return [
+        "Why 11 XLM or 1 XLM?",
+        "Both providers earned 3 XLM. One left a 10 XLM stipend unsent, so the sponsor got 11 XLM back. The other sent all four but never claimed the last fee. Only 1 XLM came back.",
+      ];
     if (linked && b.r.action === "close")
       return [
         "Unused funds returned",

@@ -1,18 +1,12 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { noticeFiles } from "../runtime";
+import { sampleHashes, verifySampleFiles } from "../sample-files";
 import { writeSourceIndex } from "./source";
 
 // Explicit reviewed inputs. An extra TS module, sample or image is not a preview input
 // until reviewed. Only the public network sample is trusted here.
-export const sampleHashes = {
-  clean: "627053549b1769a4b32048ca86bca040409c55c52b7f33c206ee5bc29c1f3273",
-  delivery: "e82331637f46b3bbebf08aecdde5a54c43100a709a50b5f39f63ad7f196ceb47",
-  deployment: "b50d5540df3b7a81ccde953ebfa17fc2e6b7623d7dcb07ead332ba0361061ffa",
-  payments: "def1eca3d69e3559823e61ca9c250517bd21c14ea83a3ce3606a1413f1430933",
-};
 const names = (prefix: string, files: string) =>
   files
     .trim()
@@ -56,15 +50,15 @@ export const previewFiles = [
   ).map((page) => `${page}/page.tsx`),
   ...names(
     "apps/web/components/",
-    "cases diagnostics exhibit-viewer exhibits fee-example flight-replay guide-tools mission navigation pair-picker parts payment-graph payments receipt-checks receipt-index receipt verify workspace",
+    "cases diagnostics exhibit-viewer exhibits fee-example flight-replay guide-tools ledger-evidence mission navigation pair-picker parts payment-graph payments receipt-checks receipt-index receipt verify workspace",
   ).map((name) => `${name}.tsx`),
   ...names(
     "apps/web/components/",
-    "exhibit-viewer exhibits fee-example mission paper payments receipt-index",
+    "exhibit-viewer exhibits fee-example ledger-evidence mission paper payments receipt-index",
   ).map((name) => `${name}.css`),
   ...names(
     "apps/web/lib/",
-    "access.ts copied-fee.ts diagnostics.ts mode.ts progress.ts receipts.ts release.ts samples.ts",
+    "access.ts copied-fee.ts diagnostics.ts mode.ts progress.ts receipts.ts release.ts sample-transfers.ts samples.ts",
   ),
   ...Object.keys(sampleHashes).map((name) => `apps/web/lib/samples/${name}.json`),
   ...names("apps/web/public/exhibits/", "dispatch.glb dispatch.webp disbursement.glb disbursement.webp"),
@@ -92,14 +86,7 @@ export const previewFiles = [
 ];
 
 export function preparePacket(root: string) {
-  for (const [name, expected] of Object.entries(sampleHashes)) {
-    const file = readFileSync(join(root, `apps/web/lib/samples/${name}.json`));
-    assert.equal(
-      createHash("sha256").update(file).digest("hex"),
-      expected,
-      `Unreviewed public fixture: ${name}`,
-    );
-  }
+  verifySampleFiles(root);
   for (const [src, dst] of relocate) {
     mkdirSync(dirname(join(root, dst)), { recursive: true });
     renameSync(join(root, src), join(root, dst));

@@ -35,7 +35,15 @@ await isolatedBuild(!!values.offline, ({ dir, ref, files, read, extract, run, in
   run(["bun", "infra/runtime.ts"], build);
   renameSync(join(build, ".runtime"), runtime);
   // Use the same harness from the archive revision, outside both application trees.
-  extract(["infra/runtime.ts", "infra/test/web-smoke.ts", "infra/test/runtime-smoke.ts"], dir);
+  extract(
+    [
+      "infra/runtime.ts",
+      "infra/sample-files.ts",
+      "infra/test/web-smoke.ts",
+      "infra/test/runtime-smoke.ts",
+    ],
+    dir,
+  );
   run(["bun", "--no-install", "--no-env-file", "infra/test/web-smoke.ts", build, runtime], dir, {
     NODE_ENV: "production",
   });

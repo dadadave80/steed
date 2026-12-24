@@ -14,7 +14,7 @@ import { archiveOnly } from "../lib/mode";
 export const metadata: Metadata = {
   title: { default: "Steed · Settlement for autonomous work", template: "%s · Steed" },
   description:
-    "Dispatch a simulated drone or run a payment agent. Check the evidence, prove the outcome and settle the earned fee on Stellar.",
+    "Follow a simulated drone delivery and a payment agent on Stellar Testnet. Verify which fees were earned, held or returned, then run a fresh delivery.",
   robots: { index: false, follow: false },
 };
 export const viewport: Viewport = { themeColor: "#0c0e0f", width: "device-width", initialScale: 1 };

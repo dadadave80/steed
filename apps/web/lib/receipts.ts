@@ -225,7 +225,7 @@ export function describe(r: Receipt) {
         ? "No delivery proof is recorded. This refund does not establish whether a handoff took place."
         : "No provider proof is recorded. The refund alone does not establish which stipends were paid."
     : source === "simulator"
-      ? "The simulator and receiving dock sign the same flight record. The proof checks that input against the agreed corridor. It cannot establish that a real aircraft flew."
+      ? "The simulator and receiving dock sign the same flight record. The proof checks its 16 samples against the agreed corridor. We rely on the signers for the record’s accuracy. It cannot establish that a real aircraft flew."
       : source === "contract"
         ? "The payment contract records a transfer as it moves the funds. The proof counts distinct matches against the four agreed tickets. It does not examine invoice rows."
         : "A designated observer signs its reading of standard Stellar payments. The proof relies on that observer to report the ledger accurately.";
@@ -237,8 +237,8 @@ export function describe(r: Receipt) {
         : "The claim window closed without a recorded fee claim."
     : mission
       ? held
-        ? "Delivery confirmed. The flight left the agreed corridor."
-        : "Delivery confirmed. All 16 samples passed the corridor check."
+        ? "The simulated handoff earned 75 XLM. At least one flight sample fell outside the corridor."
+        : "The simulated handoff earned 75 XLM. All 16 samples passed the corridor check for the 25 XLM bonus."
       : held
         ? r.outcome + " of 4 obligations matched distinct transfers."
         : "All four obligations matched distinct transfers.";

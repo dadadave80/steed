@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { noticeFiles } from "../runtime";
+import { sampleNames } from "../sample-files";
 import { inventory, runtimeSmoke } from "./runtime-smoke";
 
 const root = resolve(process.argv[2] ?? ".");
@@ -70,7 +71,7 @@ try {
   }
   assert(ready, "The isolated Next.js bundle did not start");
   const examples = new Map<string, string>();
-  for (const name of ["clean", "delivery", "payments"]) {
+  for (const name of sampleNames) {
     const { receipt, history } = await Bun.file(join(app, "lib/samples", `${name}.json`)).json();
     examples.set(`/examples/${name}`, receipt.publicId);
     for (const older of history)
@@ -81,6 +82,7 @@ try {
     [["/examples/delivery?revision=1", "/examples/delivery"], "The route bonus returned"],
     [["/examples/payments?revision=1", "/examples/payments"], "One more match"],
     [["/examples/delivery", "/examples/payments"], "One settlement contract"],
+    [["/examples/partial-refund", "/examples/unfiled-correction"], "Why 11 XLM or 1 XLM?"],
   ];
   const pairs = new Map<string, string>(
     comparisons.map(
@@ -116,7 +118,11 @@ try {
     }
     assert.equal(response.headers.get("x-content-type-options"), "nosniff");
     assert.match(response.headers.get("content-security-policy") ?? "", /worker-src 'self'/);
+    if (archive && (path === "/" || path === "/app" || path === "/examples"))
+      assert(page.includes('href="/docs#fresh-delivery"'), path);
     if (path === "/docs") {
+      assert(page.includes('id="fresh-delivery"'));
+      assert(page.includes("bun run judge:fresh --confirm-testnet-writes"));
       for (const route of examples.keys()) assert(page.includes(`href="${route}"`), route);
       const deployment = await Bun.file(join(app, "lib/samples/deployment.json")).json();
       assert(page.includes(deployment.core), "Missing Testnet example pin");
@@ -132,7 +138,12 @@ try {
       assert(!response.headers.has("set-cookie"));
     }
     const id = examples.get(path);
-    if (id) assert(page.includes(id), path);
+    if (id) {
+      assert(page.includes(id), path);
+      assert(page.includes("https://stellar.expert/explorer/testnet/tx/"), path);
+      assert(page.includes("https://stellar.expert/explorer/testnet/contract/"), path);
+      assert.equal(page.includes("Superseded by revision"), path.includes("?revision="), path);
+    }
     if (path === "/verify") {
       assert(
         page.includes('id="fee-check"') && page.includes("Check the copy"),

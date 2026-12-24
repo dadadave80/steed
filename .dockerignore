@@ -31,6 +31,10 @@
 !apps/web/lib/samples/clean.json
 !apps/web/lib/samples/delivery.json
 !apps/web/lib/samples/payments.json
+!apps/web/lib/samples/missing-handoff.json
+!apps/web/lib/samples/partial-refund.json
+!apps/web/lib/samples/unfiled-correction.json
+!apps/web/lib/samples/transfers.json
 !apps/web/public/exhibits/*.glb
 !apps/web/public/exhibits/*.webp
 !packages/*/package.json
@@ -59,6 +63,7 @@
 !infra/Dockerfile
 !infra/web.sh
 !infra/check-assets.ts
+!infra/sample-files.ts
 !infra/runtime.ts
 
 # Generated files, store state and development credentials never enter the build.

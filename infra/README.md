@@ -42,7 +42,7 @@ bun --no-env-file --no-install infra/test/preflight.ts --offline
 
 Omit `--offline` to allow dependency installation on a new machine. The command archives only the tracked build inputs selected by the committed `.dockerignore`. It runs the pinned MPP postinstall, validates the proof release and rebuilds Next.js in a fresh temporary directory. Bun may report a blocked `@stellar/mpp` prepare script. The workspace verifies that dependency’s source hash and compiles its Charge exports in `packages/paid-service/scripts/build-mpp.ts`. Keep the upstream script blocked. The isolated build path provides Bun and shell utilities. Local databases, credentials and uncommitted changes stay outside the build. The command removes its own temporary files when it exits.
 
-The check runs standalone Next.js on a loopback port, confirms the public deployment is rendered, reassembles the split payment proving key and verifies image and model downloads. It follows the guide links to all three saved Testnet examples and their earlier revisions, confirms each public receipt ID and compares the license notices served by Next.js and included in the runtime to the originals. It checks browser assets for server configuration references and enforces a 4 MiB budget per static file to stay under the [buffered response limit](https://vercel.com/docs/errors/function_response_payload_too_large).
+The check runs standalone Next.js on a loopback port, confirms the public deployment is rendered, reassembles the split payment proving key and verifies image and model downloads. It follows the guide links to all six saved Testnet examples and their earlier revisions, confirms each public receipt ID and compares the license notices served by Next.js and included in the runtime to the originals. It checks browser assets for server configuration references and enforces a 4 MiB budget per static file to stay under the [buffered response limit](https://vercel.com/docs/errors/function_response_payload_too_large).
 
 The API, worker and paid service share one runtime image. The check imports the Testnet entry point outside the build tree, creates synthetic Testnet settings and exercises these roles using in-memory SQLite with outbound HTTP blocked. It verifies the read-only guard, public release and private worker and report routes. Run `bun test apps/runtime/test/paid-recovery.test.ts` to exercise both payment rails across separate Hono instances with mocked ledger access and lost responses. These checks exclude PostgreSQL, Linux binaries, Docker's ignore parser, Vercel ingress and the live Stellar ledger. Native contract builds belong to provisioning. The runtime loads the public proof manifest and both verifier keys.
 
@@ -59,7 +59,7 @@ The export contains the selected tracked files, `vercel.json` and a generated `.
 
 ## Package the saved Testnet examples separately
 
-The archive preview runs just the web container. It serves three saved Testnet examples, their earlier revisions and a browser verifier. It cannot fund an agreement, enroll a passkey or sign in to a workspace. The manifest retains the original proving-key hashes. Verification uses the two public verifier keys and a locally bundled browser worker. No proving key or circuit Wasm ships in this preview.
+The archive preview runs just the web container. It serves six saved Testnet examples, their earlier revisions and a browser verifier. It cannot fund an agreement, enroll a passkey or sign in to a workspace. The manifest retains the original proving-key hashes. Verification uses the two public verifier keys and a locally bundled browser worker. No proving key or circuit Wasm ships in this preview.
 
 With the pinned Bun version and a warm package cache, run the local rehearsal from a committed revision.
 
@@ -74,7 +74,7 @@ preview=$(mktemp -d)
 bun --no-env-file --no-install infra/archive-preview.ts --offline --output "$preview/web"
 ```
 
-The tool selects tracked, regular files from the [archive allowlist](archive/inputs.ts) and checks all four public JSON files against their reviewed hashes. It trims workspace manifests to the web graph, compares each dependency resolution with the original lockfile and installs with lifecycle scripts disabled. The browser client, desk types and wire types remain for Next.js type checking. API handlers, database connections, worker services, private settings and repository metadata stay outside the directory.
+The tool selects tracked, regular files from the [archive allowlist](archive/inputs.ts) and checks all eight public JSON files against their reviewed hashes. It trims workspace manifests to the web graph, compares each dependency resolution with the original lockfile and installs with lifecycle scripts disabled. The browser client, desk types and wire types remain for Next.js type checking. API handlers, database connections, worker services, private settings and repository metadata stay outside the directory.
 
 The rehearsal compiles standalone Next.js with `STEED_HOSTED=1` and `STEED_ARCHIVE_ONLY=1`, then serves it on loopback. It follows the saved receipt links, verifies the bundled worker against each saved proof and checks that unknown receipts, live runs and API requests return 404. This tests the host's Bun runtime. To check the actual Linux image with a Docker daemon, build from the exported directory.
 

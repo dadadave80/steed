@@ -9,6 +9,7 @@ import "./guide.css";
 
 export const metadata = { title: "Developer guide" };
 const chapters = [
+  ["fresh-delivery", "Fresh delivery"],
   ["examples", "Testnet examples"],
   ["local", "Run locally"],
   ["agreement", "How settlement works"],
@@ -21,6 +22,9 @@ const examples = [
   ["delivery", "Off-route delivery", "75 XLM paid", "25 XLM returned after the deadline"],
   ["clean", "In-corridor delivery", "100 XLM paid", "All 16 samples passed"],
   ["payments", "Corrected disbursement", "3 + 1 XLM paid", "One new transfer earned the last fee"],
+  ["missing-handoff", "No handoff claim", "100 XLM returned", "The claim window closed with no proof"],
+  ["partial-refund", "Three stipends sent", "11 XLM returned", "10 XLM unspent and 1 XLM unearned"],
+  ["unfiled-correction", "Fourth stipend sent", "1 XLM returned", "No new fee claim before close"],
 ] as const;
 const verifyDownload = `PIN=/path/to/deployment.json
 RECEIPT=/path/to/receipt.json
@@ -60,8 +64,9 @@ export default function Guide() {
       <header>
         <h1>From agreement to receipt</h1>
         <p>
-          One contract pays for two kinds of work. A completed delivery earns a fee even when a drone
-          leaves its route. Two invoice rows for the same payment earn just one fee.
+          A dispatcher can pay for a reported handoff and withhold a route bonus. A program sponsor can
+          pay a provider for three transfers even when the invoice lists four. Both use one settlement
+          contract.
         </p>
       </header>
       <div className="guide-columns">
@@ -78,6 +83,51 @@ export default function Guide() {
           </Link>
         </nav>
         <div className="chapters">
+          <section id="fresh-delivery">
+            <h2>Run a fresh delivery</h2>
+            <p>
+              Create a new agreement, record a simulated handoff and earn 100 Testnet XLM with a fresh
+              proof. The command signs real Testnet transactions on your computer. This website stays
+              read-only.
+            </p>
+            <p>
+              Start with Git and Bun 1.5.0 on macOS or Linux. Use the{" "}
+              <a href="https://github.com/dadadave80/steed">full repository</a> and an ordinary writable
+              home directory. No wallet, API token or Rust build is needed.
+            </p>
+            <Snippet label="One-time setup">
+              {
+                "git clone https://github.com/dadadave80/steed.git\ncd steed\nbun install --frozen-lockfile"
+              }
+            </Snippet>
+            <Snippet label="Create a new Testnet delivery">
+              {"bun run judge:fresh --confirm-testnet-writes"}
+            </Snippet>
+            <p>
+              The first run uses Friendbot for disposable accounts, checks the published Wasm and deploys
+              separate contract instances. The output includes a new transaction link, the ledger number
+              and a checked receipt. Our first run took 82 seconds after installation. Timing depends on
+              Friendbot, Stellar RPC and continued access to the test deployment.
+            </p>
+            <p>
+              Run the same command to resume or recheck. Add <code>--name second</code> to create a
+              separate delivery. Only share the files in the printed <code>public/</code> directory. Its
+              parent contains private keys. This fresh receipt has its own deployment, so verify it with
+              that deployment and the SDK, outside the saved gallery.
+            </p>
+            <h3>Check the examples without spending</h3>
+            <Snippet label="Offline receipt and tamper checks">{"bun run judge"}</Snippet>
+            <Snippet label="Read the public Testnet ledger">{"bun run judge --network"}</Snippet>
+            <p>
+              The first check verifies six claim proofs, ten fee calculations and altered copies. The
+              second also inspects 29 transactions and runs unsigned simulations. Neither submits a
+              transaction. See the{" "}
+              <a href="https://github.com/dadadave80/steed/actions/workflows/checks.yml">
+                build and test results
+              </a>
+              .
+            </p>
+          </section>
           <section id="examples">
             <h2>Testnet examples</h2>
             <p>
@@ -106,7 +156,10 @@ export default function Guide() {
             <p className="fine">
               Start with the <Link href="/examples/delivery?revision=1">held bonus</Link> or the{" "}
               <Link href="/examples/payments?revision=1">missing stipend</Link> to inspect the original
-              claim. Historic Testnet data can expire. You can still verify the proofs offline.
+              claim. Compare the first claims for{" "}
+              <Link href="/examples/partial-refund?revision=1">three stipends</Link> and the{" "}
+              <Link href="/examples/unfiled-correction?revision=1">unfiled correction</Link>. Historic
+              Testnet data can expire. You can still verify the proofs offline.
             </p>
           </section>
           <section id="local">
@@ -206,9 +259,10 @@ export default function Guide() {
               <div>
                 <dt>Expiry</dt>
                 <dd>
-                  After work ends, five more minutes remain to file timely evidence. Once filing closes,
-                  the remaining reserve returns to the sponsor through a close transaction. Completed
-                  transfers stay paid.
+                  The standard rehearsal allows five more minutes to file after work ends. At or after
+                  the agreement’s claim deadline in ledger time, anyone can submit <code>close(id)</code>{" "}
+                  directly to the contract. The sponsor gets the unspent principal and unearned fee.
+                  Closing requires a transaction. Completed transfers stay paid.
                 </dd>
               </div>
             </dl>
@@ -265,6 +319,19 @@ export default function Guide() {
               tickets in the agreement. Invoice rows illustrate the billing error and never enter the
               proof. A separate reconciliation report costs up to 0.01 XLM on Testnet through x402 or
               MPP. A repair reuses the original purchase. A charge alone earns no fee.
+            </p>
+            <h3>Who can send the 40 XLM?</h3>
+            <p>
+              The sponsor funds four fixed 10 XLM tickets. The designated worker authorizes each{" "}
+              <code>pay_once</code> call. The contract checks the ticket index, the committed recipient
+              and salt, the work deadline and revocation. A spent ticket cannot be reused or redirected.
+              This authorization moves principal before a fee claim. The planner cannot choose a new
+              recipient or change the amount.
+            </p>
+            <p>
+              At close, three transfers with three fees earned leave{" "}
+              <Link href="/examples/partial-refund">11 XLM to return</Link>. Four transfers with only
+              three fees claimed leave <Link href="/examples/unfiled-correction">1 XLM to return</Link>.
             </p>
             <h3>Observer record</h3>
             <p>
@@ -385,6 +452,30 @@ export default function Guide() {
               recipient and salt. The observer example puts a ticket digest in the payment memo. Payments
               can be linked to tickets on the public ledger. Use synthetic data only.
             </p>
+            <h3>Why use a proof?</h3>
+            <p>
+              A dispatcher may need to keep the route samples off the public ledger. A sponsor may need
+              to withhold the full roster and invoice mapping. If these inputs can be public, a signed
+              report and a direct policy check may be simpler.
+            </p>
+            <dl className="guide-defs">
+              <div>
+                <dt>Signed report</dt>
+                <dd>
+                  A direct check needs the inputs and pays to check them on-chain. A signed verdict alone
+                  is cheaper to transmit but asks the sponsor to trust the signer’s calculation. This is
+                  a design alternative.
+                </dd>
+              </div>
+              <div>
+                <dt>Steed proof</dt>
+                <dd>
+                  The operator does the calculation privately. Proving adds time and a test-only setup.
+                  The contract pays for proof verification. The proof binds the calculation to the
+                  committed record, while the signer remains responsible for its accuracy.
+                </dd>
+              </div>
+            </dl>
             <h3>Saved Testnet deployment</h3>
             <p>
               This manifest belongs to the gallery examples. For a new receipt, match the deployment
@@ -394,6 +485,8 @@ export default function Guide() {
               {[
                 ["Manifest SHA-256", sampleDigest],
                 ["Core", samplePin.core],
+                ["Core Wasm SHA-256", samplePin.coreHash],
+                ["Verifier Wasm SHA-256", samplePin.verifierHash],
                 ["Mission verifier", samplePin.mission.verifier],
                 ["Payment verifier", samplePin.payments.verifier],
               ].map(([label, value]) => (

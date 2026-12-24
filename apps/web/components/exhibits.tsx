@@ -22,7 +22,7 @@ import "./exhibits.css";
 const stories = {
   mission: {
     title: "Bay delivery",
-    story: "A drone delivers a parcel across San Francisco Bay.",
+    story: "A simulated drone carries a parcel across San Francisco Bay.",
     action: "Dispatch a drone",
     href: "/missions",
     asset: "dispatch",
@@ -100,8 +100,8 @@ function Story({ kind, run, desk, mode, now }: StoryProps) {
                   ? "Simulated flight · 100 XLM reserve"
                   : "Four stipends · 40 XLM + 4 XLM fees"
                 : flying
-                  ? "The parcel arrived. Why hold back 25 XLM?"
-                  : "Four bills. Did everyone get paid?"}
+                  ? "A simulated flight earned 75 XLM. Why hold back 25?"
+                  : "Four bills, three transfers. What earns the last fee?"}
           </p>
         </div>
         <div className="exhibit-actions">
@@ -155,8 +155,7 @@ export function ExhibitHall({ desk, workspace, list, asOf = 0 }: HallProps) {
   const mode = waiting ? "loading" : failed || paused ? "review" : "ready";
   const now = offline || failed || paused ? 0 : asOf;
   const message = () => {
-    if (archiveOnly)
-      return "Review the two saved Testnet cases. New funding is disabled in this preview.";
+    if (archiveOnly) return "Review saved Testnet runs here. Start a new delivery from your terminal.";
     if (waiting) return "Loading your workspace…";
     if (paused)
       return runs.length
@@ -213,19 +212,23 @@ export function ExhibitHall({ desk, workspace, list, asOf = 0 }: HallProps) {
                   )}
                 </p>
               </div>
-              <Link className="inline-link" href="/receipts">
-                Your receipts
+              <Link className="inline-link" href={archiveOnly ? "/docs#fresh-delivery" : "/receipts"}>
+                {archiveOnly ? "Run a fresh delivery" : "Your receipts"}
                 <ArrowUpRight size={17} />
               </Link>
             </div>
           ) : (
             <div className="hall-title">
-              <h1>Settlement for autonomous work</h1>
-              <p>
-                {archiveOnly
-                  ? "Explore two saved Stellar Testnet runs. Verify what each operator earned."
-                  : "Set the terms. Prove what happened. Pay the earned fee on Stellar."}
-              </p>
+              <h1>Pay only what the evidence supports</h1>
+              <p>Steed holds funds on Stellar, pays earned fees and returns the rest at close.</p>
+              {archiveOnly && (
+                <div className="hall-judge">
+                  <Link className="inline-link" href="/docs#fresh-delivery">
+                    Run a fresh delivery <ArrowUpRight size={17} />
+                  </Link>
+                  <span>Bun · Stellar Testnet</span>
+                </div>
+              )}
             </div>
           )}
           <div className="pair">

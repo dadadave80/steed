@@ -1,6 +1,6 @@
 # Steed Testnet archive
 
-This directory contains the build inputs for the read-only site. It includes three saved Testnet examples, the web interface, the browser proof verifier, two verifier keys, public artwork and all build scripts. You can inspect receipts without a database, wallet, API key or service account.
+This directory contains the build inputs for the read-only site. It includes six saved Testnet examples with ten receipts, the web interface, the browser proof verifier, two verifier keys, public artwork and all build scripts. You can inspect receipts without a database, wallet, API key or service account.
 
 ## Run locally
 

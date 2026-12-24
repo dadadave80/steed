@@ -65,7 +65,7 @@
   font-size: clamp(1.04rem, 1.25vw, 1.2rem);
 }
 .chapters section {
-  scroll-margin-top: 34px;
+  scroll-margin-top: calc(var(--nav) + 20px);
   padding: clamp(36px, 4vw, 66px) 0;
   border-top: 1px solid var(--line);
 }

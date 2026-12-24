@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { SiteManifest } from "../../packages/prover/src/artifacts";
 import type { ProofBundle } from "../../packages/prover/src/signals";
 import type { Response as WorkerResult } from "../../packages/prover-worker/src/protocol";
+import { sampleNames } from "../sample-files";
 
 async function verify(script: string, bundle: ProofBundle, vk: unknown) {
   const worker = new Worker(script, { type: "module" });
@@ -80,7 +81,7 @@ export async function archiveSmoke(
     assert.equal(bytes.length, item.bytes);
   }
   let verified = 0;
-  for (const name of ["clean", "delivery", "payments"]) {
+  for (const name of sampleNames) {
     const { receipt, history } = await Bun.file(join(app, `lib/samples/${name}.json`)).json();
     for (const row of [receipt, ...history]) {
       if (!row.proof) continue;
@@ -91,7 +92,8 @@ export async function archiveSmoke(
       verified++;
     }
   }
-  assert(verified >= 3);
+  assert.equal(examples.size, 10);
+  assert.equal(verified, 6);
   console.info(
     `Archive-only Next.js, ${examples.size} receipt links and ${verified} browser-worker proofs verified`,
   );

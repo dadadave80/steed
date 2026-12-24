@@ -207,6 +207,9 @@ export function Checks({
           />
           <Result label="Revision" value={revision.value} tone={revision.tone} />
         </dl>
+        {imported && !local && (!online || result?.freshness === "unknown") && (
+          <p className="muted">Current state unknown. A file alone cannot show later revisions.</p>
+        )}
         {cancelled ? (
           <p className="muted">Verification cancelled.</p>
         ) : error ? (

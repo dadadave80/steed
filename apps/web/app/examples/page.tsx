@@ -1,6 +1,6 @@
 import { ReceiptIndex } from "../../components/receipt-index";
-import { sampleReceipts } from "../../lib/samples";
+import { expiryComparison, samplePin, sampleReceipts } from "../../lib/samples";
 export const metadata = { title: "Testnet examples" };
 export default function Examples() {
-  return <ReceiptIndex saved={sampleReceipts()} />;
+  return <ReceiptIndex saved={sampleReceipts()} pin={samplePin} compareExpiry={expiryComparison()} />;
 }

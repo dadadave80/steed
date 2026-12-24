@@ -11,6 +11,7 @@ import { prove } from "@steed/prover/engine";
 import { type Deployment, deployment, type Receipt } from "@steed/schema";
 import { checkReceipt, parseArchive } from "@steed/sdk/check";
 import { proofAdapter } from "../../examples/verify-receipt/proof";
+import { sampleNames } from "../../infra/sample-files";
 
 const root = resolve(import.meta.dir, "../..");
 const loopback = "127.0.0.1";
@@ -88,7 +89,7 @@ async function page(origin: string, path: string) {
 
 async function gallery(origin: string) {
   const guide = await page(origin, "/docs");
-  for (const name of ["delivery", "clean", "payments"]) {
+  for (const name of sampleNames) {
     const { receipt, history } = parseArchive(
       await Bun.file(`apps/web/lib/samples/${name}.json`).json(),
     );
@@ -97,6 +98,12 @@ async function gallery(origin: string) {
       assert(guide.includes(`href="${path}"`), `Missing guide link ${path}`);
       const html = await page(origin, path);
       assert(html.includes(row.publicId), `Incorrect receipt on ${path}`);
+      assert(html.includes("https://stellar.expert/explorer/testnet/tx/" + row.confirmed!.hash), path);
+      assert(
+        html.includes("https://stellar.expert/explorer/testnet/contract/" + row.agreement.core),
+        path,
+      );
+      assert.equal(html.includes("Superseded by revision"), row !== receipt, path);
       assert.equal(
         html.includes("This is a historical receipt."),
         row !== receipt,
@@ -104,7 +111,7 @@ async function gallery(origin: string) {
       );
     }
   }
-  console.info("Developer guide links and all five saved receipt pages passed.");
+  console.info("Developer guide links and all ten saved receipt pages passed.");
 }
 
 async function ready(origin: string, child: Bun.Subprocess, end: number) {

@@ -20,6 +20,7 @@ import { type Ref, useEffect, useId, useRef, useState } from "react";
 import { protectedPreview } from "../lib/mode";
 import { describe, returnBreakdown, returnedAmount, sameReceipt, saveFile } from "../lib/receipts";
 import { DownloadPin, ManifestDigest } from "./guide-tools";
+import { LedgerEvidence, LedgerRevision } from "./ledger-evidence";
 import { CopyValue, Details, Drawer, mediumDate, Spinner, Transaction } from "./parts";
 import { Checks } from "./receipt-checks";
 import { useWorkspace } from "./workspace";
@@ -392,6 +393,7 @@ export function Statement({
   const fromFile = imported && !samplePath;
   const matchingPin = pin && trusted(r, pin) ? pin : null;
   const mismatch = fromFile && !matchingPin;
+  const publicPin = !fromFile && matchingPin && !local && r.confirmed ? matchingPin : null;
   const fileTransactions = fromFile && !mismatch && !local && completeness;
   const sharing = imported
     ? null
@@ -424,19 +426,29 @@ export function Statement({
           {local || samplePath
             ? "This is a historical receipt."
             : "The host lists this as a historical receipt."}{" "}
+          <strong>
+            Superseded by revision {latest.revision} ·{" "}
+            {latest.action === "close"
+              ? xlm(returnedAmount(latest)) + " XLM returned"
+              : xlm(latest.fees.paid) + " XLM in fees paid to date"}
+          </strong>
           <Link className="inline-link" href={samplePath ?? "/r/" + latest.publicId}>
             See revision {latest.revision}
             <ArrowRight size={16} />
           </Link>
         </p>
       )}
-      {imported && (
+      {publicPin && (
+        <p className="receipt-origin" id={warningId}>
+          {samplePath && <strong>Saved Testnet run.</strong>}
+          <LedgerRevision key={r.publicId} pin={publicPin} receipt={r} />
+        </p>
+      )}
+      {fromFile && (
         <p className="superseded" id={warningId}>
-          {samplePath
-            ? "Saved Testnet run. Use the settlement checks to verify this revision against Stellar."
-            : mismatch
-              ? `Imported archive. Balances reflect revision ${r.revision}. This release cannot verify them.`
-              : `Imported archive. Balances reflect revision ${r.revision}. ${closed && !r.previous ? "Check the settlement" : "Check the proof and settlement"} before relying on them.`}
+          {mismatch
+            ? `Imported archive. Balances reflect revision ${r.revision}. This release cannot verify them.`
+            : `Imported archive. Balances reflect revision ${r.revision}. ${closed && !r.previous ? "Check the settlement" : "Check the proof and settlement"} before relying on them.`}
         </p>
       )}
       <div className="headline">
@@ -451,6 +463,9 @@ export function Statement({
           {heading}
         </h1>
         <div className="row output-tools">
+          {publicPin && r.confirmed && (
+            <Transaction hash={r.confirmed.hash} label={closed ? "View refund" : "View fee transfer"} />
+          )}
           {sharing && (
             <button
               type="button"
@@ -547,7 +562,7 @@ export function Statement({
         <p>
           {mission
             ? "The receipt omits flight coordinates, sample details and site identities."
-            : "The receipt omits the roster, invoice mapping and individual payment references."}
+            : "The receipt JSON omits the roster and invoice mapping."}
           {local
             ? " This is a local rehearsal."
             : mission
@@ -555,6 +570,15 @@ export function Statement({
               : " Stellar shows addresses, amounts and timing. Paid tickets can be linked to their recipients."}
         </p>
       </div>
+      {matchingPin && (publicPin || fileTransactions) && (
+        <LedgerEvidence
+          pin={matchingPin}
+          receipt={r}
+          history={history}
+          saved={!!samplePath}
+          fromFile={fromFile}
+        />
+      )}
       <div className="receipt-body technical">
         <section>
           <h2>Evidence</h2>

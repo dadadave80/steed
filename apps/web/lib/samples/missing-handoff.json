@@ -1,0 +1,49 @@
+{
+  "format": "steed-receipt-v1",
+  "receipt": {
+    "version": 1,
+    "publicId": "955dc67a3521569f805a519be88a9d558b0e3f",
+    "previous": null,
+    "agreement": {
+      "version": 1,
+      "id": "549415fe1df4bcccb900c839f495ea994088d84d06a6ea7c6e5482be0054dc68",
+      "kind": "mission",
+      "network": "testnet",
+      "epoch": "testnet-v1-3e847c3c05feedf9fe76e4a0252379dd",
+      "core": "CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2",
+      "verifier": "CA425XQXYOU7X7XUUQZCVIIRWSOIFESPFPZDKMLS2OM7GTLBAWOALBT3",
+      "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "source": "simulator",
+      "termsHash": "34ec439a99eaa32aca03f9f0fbbef3a79391131a13beede29b44f712e70330fa",
+      "policyRoot": "4648761615675135570719934885991352040184431413882164729976381713737785463823",
+      "payee": "GDIUCRPRNSEKXCV2P5KTP5BOZKD52F4DXAOBQRUWNFLBUS7UHWQJ4GML",
+      "sponsor": "GAVDZPT65I45QV5EK5G6CUS5AUXJG2GA3ENWI377BCZKTBQLF6QZ6I6X",
+      "openedAt": 1798020933,
+      "workEnd": 1798020983,
+      "claimEnd": 1798021073
+    },
+    "revision": 1,
+    "action": "close",
+    "context": "69cc8f5e9d2709deaff6a3f02c669e06db72cc9bf8f5e01b4c9eb4604414db14",
+    "evidence": null,
+    "proof": null,
+    "keyHash": "c53f899a3d2093cb54d47ba3c6a0da513bcccd098e587ab9b57fae4b8b098e0f",
+    "fees": {
+      "funded": "1000000000",
+      "paid": "0",
+      "held": "0",
+      "refunded": "1000000000"
+    },
+    "delta": "0",
+    "principal": null,
+    "outcome": null,
+    "confirmed": {
+      "hash": "b085071bc47e8faafe0ffd95d87ddf84b83c6f98818824c986ab5855431dc0df",
+      "ledger": 6399485,
+      "closedAt": 1798021083,
+      "eventIndex": 1
+    },
+    "settledAt": 1798021083
+  },
+  "history": []
+}

@@ -30,6 +30,23 @@
   margin: 14px auto 0;
   font-weight: 445;
 }
+.hall-judge {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  margin-top: 0.55rem;
+}
+.hall-judge a {
+  min-height: 44px;
+  color: var(--lime);
+  text-underline-offset: 0.24em;
+}
+.hall-judge span {
+  font-size: 0.9rem;
+  color: #b6bbbd;
+}
 .in-desk {
   display: flex;
   align-items: center;

@@ -5,7 +5,10 @@ import { type Revision, validPairIds } from "./receipts";
 import clean from "./samples/clean.json";
 import delivery from "./samples/delivery.json";
 import release from "./samples/deployment.json";
+import missingHandoff from "./samples/missing-handoff.json";
+import partialRefund from "./samples/partial-refund.json";
 import payments from "./samples/payments.json";
+import unfiledCorrection from "./samples/unfiled-correction.json";
 
 // This digest comes from the independently provisioned Testnet release.
 // Never derive a deployment or verification key from an imported receipt.
@@ -32,7 +35,17 @@ const samples = new Map([
   ["delivery", sample(delivery)],
   ["clean", sample(clean)],
   ["payments", sample(payments)],
+  ["missing-handoff", sample(missingHandoff)],
+  ["partial-refund", sample(partialRefund)],
+  ["unfiled-correction", sample(unfiledCorrection)],
 ]);
+
+export function expiryComparison() {
+  const ids = ["partial-refund", "unfiled-correction"].map(
+    (name) => samples.get(name)!.receipt.publicId,
+  );
+  return "/receipts/compare?ids=" + ids.join(",");
+}
 export function example(name: string, revision?: string | string[]) {
   const archive = samples.get(name);
   if (!archive) return null;

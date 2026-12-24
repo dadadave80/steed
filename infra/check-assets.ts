@@ -7,6 +7,7 @@ import { testnetPin } from "@steed/sdk/rpc";
 import { checkAsset, checkRelease, type SiteManifest } from "../packages/prover/src/artifacts";
 import { assetParts } from "../packages/prover-worker/src/parts";
 import { noticeFiles } from "./runtime";
+import { sampleHashes, sampleNames, verifySampleFiles } from "./sample-files";
 
 const publicRoot = resolve("apps/web/public");
 const proofs = resolve(publicRoot, "proofs");
@@ -45,8 +46,14 @@ for (const file of noticeFiles) {
 }
 const samples = resolve("apps/web/lib/samples");
 {
-  const files = ["clean.json", "delivery.json", "payments.json"];
-  assert.deepEqual(readdirSync(samples).sort(), [...files, "deployment.json"].sort());
+  verifySampleFiles(".");
+  const files = sampleNames.map((name) => name + ".json");
+  assert.deepEqual(
+    readdirSync(samples).sort(),
+    Object.keys(sampleHashes)
+      .map((name) => name + ".json")
+      .sort(),
+  );
   const pin = testnetPin(deployment.parse(await Bun.file(resolve(samples, "deployment.json")).json()));
   for (const file of files) {
     const archive = await Bun.file(resolve(samples, file)).json();

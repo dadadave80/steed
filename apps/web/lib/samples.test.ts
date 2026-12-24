@@ -12,7 +12,14 @@ describe("Public Testnet examples", () => {
     expect(sampleLink("private")).toBeNull();
   });
   test("history is complete and each revision has a stable public route", async () => {
-    for (const name of ["clean", "delivery", "payments"]) {
+    for (const name of [
+      "clean",
+      "delivery",
+      "payments",
+      "missing-handoff",
+      "partial-refund",
+      "unfiled-correction",
+    ]) {
       const { archive, head } = example(name)!;
       const result = await checkArchive(archive, { pin: samplePin });
       expect(result.economics).toBe("valid");
@@ -40,7 +47,7 @@ test("saved comparison accepts only two distinct public revisions", async () => 
   const { examplePair, sampleReceipts } = await import("./samples");
   const id = example("delivery")!.head.publicId;
   const second = example("payments", "1")!.archive.receipt.publicId;
-  expect(sampleReceipts()).toHaveLength(5);
+  expect(sampleReceipts()).toHaveLength(10);
   expect(examplePair([id, second])).toHaveLength(2);
   expect(examplePair([id, id])).toBeUndefined();
   expect(examplePair([id, "unknown"])).toBeUndefined();

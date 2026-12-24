@@ -39,6 +39,11 @@ export default async function Page({
           ids: [id("payments", "1"), id("payments")],
         },
         {
+          label: "Why 11 XLM or 1 XLM?",
+          detail: "Compare a missed stipend with a paid stipend whose claim was never filed.",
+          ids: [id("partial-refund"), id("unfiled-correction")],
+        },
+        {
           label: "One settlement contract",
           detail: "Compare a delivery with a disbursement.",
           ids: [id("delivery"), id("payments")],
