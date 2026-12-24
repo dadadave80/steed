@@ -107,7 +107,7 @@ export function BayScene({
     deviation,
   );
   const { width, height, project, reserved, usable, mobile } = frame;
-  const log = missionTrace(deviation);
+  const log = planOnly ? REFERENCE : missionTrace(deviation);
   const vehicle = flightAt(time, deviation);
   const points = log.map(project);
   const first = points[0]!,

@@ -13,6 +13,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   ChevronRight,
+  Clock3,
   History,
   Info,
   MapPin,
@@ -21,13 +22,232 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { archiveOnly } from "../lib/mode";
 import { missionWindow, pendingLabel } from "../lib/progress";
 import { CaseRecords, Deadline, LoadingCase } from "./cases";
 import { availableFrame, FlightReplay, lockFrame, replay } from "./flight-replay";
-import { CheckMark, CopyValue, Details, Drawer, feedback, mmss } from "./parts";
+import { CheckMark, CopyValue, Details, Drawer, feedback, mediumDate, mmss } from "./parts";
 import { type DeskRun, useActions, useNow, useRun, useWorkspace } from "./workspace";
 import "./mission.css";
+
+const scenarios = {
+  delivery: "Off route",
+  clean: "Stay inside",
+  "missing-handoff": "Missing handoff",
+} as const;
+
+export type FlightExample = {
+  name: keyof typeof scenarios;
+  outcome: number | null;
+  paid: string;
+  held: string;
+  returned: string;
+  workEnd: number;
+  claimEnd: number;
+  settledAt: number;
+  ledger: number;
+};
+
+function FlightLinks({ record }: { record: FlightExample }) {
+  return (
+    <div className="flight-links">
+      {record.returned !== "0" && (
+        <Link href={`/recover?example=${record.name}`}>
+          Check on Stellar <ArrowUpRight size={15} />
+        </Link>
+      )}
+      {record.outcome !== null && (
+        <Link href="/lab">
+          Test the 50 m rule <ArrowUpRight size={15} />
+        </Link>
+      )}
+    </div>
+  );
+}
+
+// Saved decisions have their own read-only screen. No workspace, funding
+// action or live worker is needed to inspect an archived flight.
+export function ArchivedMission({
+  initial,
+  examples,
+}: {
+  initial: FlightExample["name"];
+  examples: Record<FlightExample["name"], FlightExample>;
+}) {
+  const [selected, setSelected] = useState(initial);
+  const record = examples[selected];
+  const planOnly = record.outcome === null;
+  const deviation = record.outcome === 0;
+  const [track] = useState(() => replay(deviation ? EXCEPTION_PROGRESS : 0, false));
+  const [panel, setPanel] = useState<"terms" | number | null>(null);
+  function inspect(point: number) {
+    lockFrame(track, (point - 1) / (REFERENCE.length - 1));
+    setPanel(point);
+  }
+  const choices = (
+    <fieldset className="flight-choice saved-choice" aria-label="Choose saved mission">
+      {Object.values(examples).map(({ name }) => (
+        <button
+          key={name}
+          type="button"
+          aria-pressed={name === selected}
+          onClick={() => {
+            track.setState({
+              mode: "pause",
+              camera: "overview",
+              zoom: 1,
+              progress: examples[name].outcome === 0 ? EXCEPTION_PROGRESS : 0,
+            });
+            setSelected(name);
+            const url = new URL(window.location.href);
+            if (name === "delivery") url.searchParams.delete("route");
+            else url.searchParams.set("route", name);
+            window.history.replaceState(null, "", url);
+          }}
+        >
+          {scenarios[name]}
+          {name === "delivery" && <span className="sr-only"> at 11</span>}
+        </button>
+      ))}
+    </fieldset>
+  );
+  const receipt = (
+    <Link
+      className="btn primary"
+      href={deviation ? "/examples/delivery?revision=1" : `/examples/${selected}`}
+    >
+      {planOnly
+        ? `See the ${record.returned} XLM refund`
+        : deviation
+          ? `See why ${record.held} XLM was held`
+          : `See the ${record.paid} XLM payout`}
+      <ArrowRight />
+    </Link>
+  );
+  return (
+    <div className="flight-page saved-flight" data-plan-only={planOnly}>
+      {planOnly ? (
+        <div className="scene">
+          <BayScene progress={0} deviation={false} planOnly reducedMotion />
+        </div>
+      ) : (
+        <FlightReplay
+          clock={() => record.settledAt}
+          track={track}
+          deviation={deviation}
+          inspect={inspect}
+        />
+      )}
+      <section className="mission-box" aria-label="Flight status and settlement">
+        <div className="mission-heading">
+          <div>
+            <h1>Cross-bay delivery</h1>
+            <p>
+              {planOnly ? "Route plan" : "Simulation"}
+              <span> · San Francisco Bay</span>
+            </p>
+          </div>
+          <button
+            className="icon-btn"
+            aria-label="View flight terms"
+            aria-haspopup="dialog"
+            type="button"
+            onClick={() => setPanel("terms")}
+          >
+            <Info />
+          </button>
+        </div>
+        {choices}
+        <div className="saved-result" aria-live="polite" aria-atomic="true">
+          <div className="flight-events">
+            <span>
+              {planOnly ? <Clock3 size={18} /> : <CheckMark />}
+              {planOnly ? "No signed handoff" : "Delivery confirmed"}
+            </span>
+            {planOnly ? (
+              <span className="muted">Deadline passed · No observations to replay</span>
+            ) : (
+              <button
+                type="button"
+                className={deviation ? "signal" : "inside-route"}
+                aria-haspopup="dialog"
+                onClick={() => inspect(deviation ? 11 : 16)}
+              >
+                {deviation ? <TriangleAlert size={19} /> : <CheckMark />}
+                {deviation ? "Point 11 · 25 m outside corridor" : "All 16 samples inside the corridor"}
+                <ChevronRight size={16} />
+              </button>
+            )}
+          </div>
+          <div className="pay-split">
+            <p>{planOnly ? "Returned to sponsor" : deviation ? "Bonus held" : "Operator paid"}</p>
+            <strong>{planOnly ? record.returned : deviation ? record.held : record.paid} XLM</strong>
+            <span>
+              {planOnly ? "0 XLM paid" : deviation ? `${record.paid} XLM paid` : "With 25 XLM bonus"}
+            </span>
+          </div>
+        </div>
+        {receipt}
+        <FlightLinks record={record} />
+      </section>
+      <Drawer
+        title={panel === "terms" ? "Review flight terms" : "Flight evidence"}
+        open={panel !== null}
+        onClose={() => setPanel(null)}
+        wide={typeof panel === "number"}
+      >
+        {panel === "terms" && (
+          <div className="stack flight-terms">
+            <p>
+              A dispatch company reserved 100 XLM for a simulated delivery from West hub to East dock.
+              Both sites are fictional. The settlement is a saved Stellar Testnet transaction.
+            </p>
+            {choices}
+            <Details
+              rows={[
+                ["Fee for a signed handoff", "75 XLM"],
+                ["Bonus for all 16 within 50 m", "25 XLM"],
+                ["Work deadline", mediumDate(record.workEnd)],
+                ["Claim deadline", mediumDate(record.claimEnd)],
+                [
+                  planOnly ? "Closed" : deviation ? "Bonus returned" : "Paid",
+                  mediumDate(record.settledAt),
+                ],
+              ]}
+            />
+            <p aria-live="polite">
+              {planOnly
+                ? `No signed handoff or observations were filed. After the deadline the contract returned all ${record.returned} XLM to the sponsor. No proof was needed to close the agreement.`
+                : deviation
+                  ? `Point 11 missed the limit by 25 m. The operator earned ${record.paid} XLM for delivery. The sponsor got the remaining ${record.returned} XLM back after the deadline.`
+                  : `A signed handoff and all 16 qualifying samples earned the operator ${record.paid} XLM.`}
+            </p>
+            {receipt}
+            {deviation && (
+              <Link className="inline-link" href="/examples/delivery">
+                See the final {record.returned} XLM refund
+              </Link>
+            )}
+            <FlightLinks record={record} />
+          </div>
+        )}
+        {typeof panel === "number" && !planOnly && (
+          <Inspector
+            available={1}
+            point={panel}
+            deviation={deviation}
+            record={record}
+            highlight={inspect}
+            focus={() => {
+              track.setState({ camera: "exception", zoom: 1 });
+              lockFrame(track, EXCEPTION_PROGRESS);
+              setPanel(null);
+            }}
+          />
+        )}
+      </Drawer>
+    </div>
+  );
+}
 
 export function Mission({ id, clean = false }: { id?: string; clean?: boolean }) {
   const run = useRun(id);
@@ -37,7 +257,7 @@ export function Mission({ id, clean = false }: { id?: string; clean?: boolean })
       <div className="empty-page">
         <h1>This case is a payment run</h1>
         <p>Inspect its evidence on the payment graph.</p>
-        <Link className="btn primary" href={"/payments/" + id}>
+        <Link className="btn primary" href={`/payments/${id}`}>
           Open payment run
         </Link>
       </div>
@@ -150,17 +370,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
   };
   const mismatch = deviation && (reached || (live && available >= EXCEPTION_PROGRESS));
   const paused = w.network?.paused;
-  const network = archiveOnly
-    ? "Saved Testnet example"
-    : w.network?.network === "testnet"
-      ? "Stellar Testnet"
-      : "Local rehearsal";
-  const archiveReceipt = (
-    <Link className="btn primary" href={deviation ? "/examples/delivery?revision=1" : "/examples/clean"}>
-      {deviation ? "See why 25 XLM was held" : "See the 100 XLM payout"}
-      <ArrowRight />
-    </Link>
-  );
+  const network = w.network?.network === "testnet" ? "Stellar Testnet" : "Local rehearsal";
   const routeOption = (
     <fieldset className="flight-choice" aria-label="Choose simulated route">
       <button type="button" aria-pressed={deviation} onClick={() => choose(true)}>
@@ -173,7 +383,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
   );
   const canStart = !!w.network && !paused && !w.offline && !a.busy;
   const openReceipt = recent ? (
-    <Link className="btn primary" href={"/r/" + recent.publicId}>
+    <Link className="btn primary" href={`/r/${recent.publicId}`}>
       Open public receipt
       <ArrowUpRight />
     </Link>
@@ -196,10 +406,10 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
       <section className="mission-box" aria-label="Flight status and settlement">
         <div className="mission-heading">
           <div>
-            <h1>{s ? "Mission " + s.reference.slice(4) : "Cross-bay delivery"}</h1>
+            <h1>{s ? `Mission ${s.reference.slice(4)}` : "Cross-bay delivery"}</h1>
             <p>
               Simulated flight
-              <span>{s ? " · " + s.reference.substring(0, 3) : " · San Francisco Bay"}</span>
+              <span>{s ? ` · ${s.reference.substring(0, 3)}` : " · San Francisco Bay"}</span>
             </p>
           </div>
           <button
@@ -231,13 +441,9 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             />
             {routeOption}
             <p className="flight-explain" aria-live="polite">
-              {archiveOnly
-                ? deviation
-                  ? "Sample 11 missed the 50 m corridor by 25 m. The delivery still earned 75 XLM."
-                  : "All 16 samples stayed inside the corridor. The operator earned the bonus."
-                : deviation
-                  ? "Point 11 will be 75 m off course. The corridor allows 50 m."
-                  : "Keep all 16 samples within 50 m to earn the full bonus."}
+              {deviation
+                ? "Point 11 will be 75 m off course. The corridor allows 50 m."
+                : "Keep all 16 samples within 50 m to earn the full bonus."}
             </p>
             {paused && (
               <p role="status" className="warn">
@@ -249,20 +455,16 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 Reconnect to service
               </button>
             )}
-            {archiveOnly ? (
-              archiveReceipt
-            ) : (
-              <button
-                className="btn primary"
-                disabled={!canStart}
-                type="button"
-                aria-haspopup="dialog"
-                onClick={() => setPanel("terms")}
-              >
-                Review and dispatch
-                <ArrowRight />
-              </button>
-            )}
+            <button
+              className="btn primary"
+              disabled={!canStart}
+              type="button"
+              aria-haspopup="dialog"
+              onClick={() => setPanel("terms")}
+            >
+              Review and dispatch
+              <ArrowRight />
+            </button>
           </div>
         ) : (
           <>
@@ -429,26 +631,18 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             <p className="muted">
               {deviation
                 ? "Point 11 is 75 m from the target. Delivery can still earn 75 XLM."
-                : archiveOnly
-                  ? "All 16 recorded samples passed the corridor check."
-                  : "All points start inside the corridor. You can introduce an exception before point 11."}
+                : "All points start inside the corridor. You can introduce an exception before point 11."}
             </p>
             <p className="muted">
-              {archiveOnly
-                ? "This read-only replay illustrates two saved cases. It cannot fund another flight."
-                : w.network?.network === "testnet"
-                  ? "The sponsor covers Testnet funding and transaction fees."
-                  : "This runs the local Soroban contracts with simulated transaction authorization. No Testnet funds move."}{" "}
+              {w.network?.network === "testnet"
+                ? "The sponsor covers Testnet funding and transaction fees."
+                : "This runs the local Soroban contracts with simulated transaction authorization. No Testnet funds move."}{" "}
               The simulated flight takes 18 seconds.
             </p>
-            {archiveOnly ? (
-              archiveReceipt
-            ) : (
-              <button className="btn primary" type="button" disabled={!canStart} onClick={sign}>
-                Fund and dispatch
-                <ArrowRight />
-              </button>
-            )}
+            <button className="btn primary" type="button" disabled={!canStart} onClick={sign}>
+              Fund and dispatch
+              <ArrowRight />
+            </button>
           </div>
         )}
         {panel === "revoke" && s && (
@@ -460,7 +654,7 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             <Details
               rows={[
                 ["Mission", s.reference],
-                ["Fee reserve", xlm(s.fees.held) + " XLM"],
+                ["Fee reserve", `${xlm(s.fees.held)} XLM`],
               ]}
             />
             {availableToRevoke ? (
@@ -536,12 +730,14 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
 function Inspector({
   available,
   state,
+  record,
   point,
   deviation,
   highlight,
   focus,
 }: {
   state?: DeskState;
+  record?: FlightExample;
   available: number;
   point: number;
   deviation: boolean;
@@ -554,19 +750,38 @@ function Inspector({
   const off = sampleDistance(pos, REFERENCE[point - 1]!);
   const m = state?.mission;
   return (
-    <div className="stack">
+    <div className="stack flight-inspector">
       <p className="muted">
-        {m?.dockSignature
-          ? "Private operator record · Signed simulation"
-          : "Simulated route preview · No signed handoff yet"}
+        {record
+          ? `Simulator replay · Testnet ledger ${record.ledger.toLocaleString("en-US")}`
+          : m?.dockSignature
+            ? "Private operator record · Signed simulation"
+            : "Simulated route preview · No signed handoff yet"}
       </p>
-      <h2 aria-live="polite" aria-atomic="true">
-        Point {point} at {mmss(pos.t)}
-        <span className="sr-only">
-          . {off.toFixed(1)} metres from plan,{" "}
-          {off > 50 ? "outside the corridor" : "inside the corridor"}.
-        </span>
-      </h2>
+      <div className="sample-current">
+        <h2 aria-live="polite" aria-atomic="true">
+          Point {point} at {mmss(pos.t)}
+          <span className="sr-only">
+            . {off.toFixed(1)} metres from plan,{" "}
+            {off > 50 ? "outside the corridor" : "inside the corridor"}.
+          </span>
+        </h2>
+        <div className="sample-measure" data-outside={off > 50}>
+          <div>
+            <strong>{off.toFixed(1)} m</strong>
+            <span>from plan</span>
+            <span className="sample-verdict">{off > 50 ? "Outside" : "Inside"}</span>
+          </div>
+          <div className="sample-scale" aria-hidden="true">
+            <span style={{ width: `${Math.min(off, 100)}%` }} />
+          </div>
+          <div className="sample-legend" aria-hidden="true">
+            <span>0 m</span>
+            <span>50 m limit</span>
+            <span>100 m</span>
+          </div>
+        </div>
+      </div>
       <p>
         {off > 50
           ? "The drone was " +
@@ -576,19 +791,6 @@ function Inspector({
             " m beyond the allowance. The 25 XLM bonus cannot be earned on this flight."
           : "This observation is inside the 50 m allowance. All 16 must qualify to earn the route bonus."}
       </p>
-      <Details
-        rows={[
-          ["Distance from plan", off.toFixed(1) + " m"],
-          ["Allowed distance", "50 m"],
-          ["Simulated distance", (distanceTravelled(deviation) / 1000).toFixed(2) + " km"],
-          [
-            "Condition",
-            <span key="pass" className={off > 50 ? "warn" : "good"}>
-              {off > 50 ? "Outside" : "Inside"}
-            </span>,
-          ],
-        ]}
-      />
       {deviation && (
         <button
           className="btn primary"
@@ -600,10 +802,13 @@ function Inspector({
           <ArrowUpRight />
         </button>
       )}
-      <h3>{m?.dockSignature ? "Recorded" : "Scheduled"} samples</h3>
+      {record && <FlightLinks record={record} />}
+      <h3>{record ? "Simulated" : m?.dockSignature ? "Recorded" : "Scheduled"} samples</h3>
       <p className="muted">
-        Select a time to review a point. Coordinates are east and north in metres from the Bay frame
-        origin.
+        Select a time to review a point on this {(distanceTravelled(deviation) / 1000).toFixed(2)} km
+        simulation. East and north are metres from the Bay frame origin.
+        {record &&
+          " The simulator supplies the coordinates. The public receipt records the proof and outcome."}
       </p>
       <table className="sample-table" aria-label="Flight positions and corridor offsets">
         <thead>

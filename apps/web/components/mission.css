@@ -102,6 +102,40 @@
   background: #323536;
   color: #fff;
 }
+.saved-choice {
+  grid-template-columns: 0.91fr 1fr 1.47fr;
+  margin: 17px 0 10px;
+}
+.saved-choice button {
+  font-size: 0.875rem;
+  letter-spacing: -0.012em;
+}
+.flight-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+}
+.flight-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.flight-links a:hover {
+  color: var(--lime);
+}
+.mission-box > .flight-links {
+  margin-top: 10px;
+  margin-bottom: -6px;
+}
+.flight-terms .saved-choice {
+  margin-block: 0;
+}
 .flight-explain {
   margin-bottom: 16px;
 }
@@ -136,6 +170,24 @@
 }
 .signal:hover {
   color: var(--amber);
+}
+.inside-route {
+  width: 100%;
+  text-align: left;
+}
+.inside-route > svg:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+.inside-route:hover {
+  color: var(--lime);
+}
+.saved-result .flight-events {
+  margin-top: 0;
+}
+.saved-result .flight-events > * {
+  font-size: 0.955rem;
+  gap: 8px;
 }
 .pay-split {
   margin: 15px 0;
@@ -190,7 +242,7 @@
   display: grid;
   gap: 12px;
 }
-.map-tools > div {
+.flight-page .map-tools > div {
   display: grid;
   overflow: hidden;
   border-radius: 10px;
@@ -207,13 +259,13 @@
 .map-tools button[aria-pressed="true"] {
   color: var(--lime);
 }
-.map-tools button:enabled:hover {
-  background: #ffffff20;
-}
 .map-tools button:focus-visible {
   outline-offset: -4px;
 }
-.map-tools button svg {
+.map-tools button:enabled:hover {
+  background: #ffffff20;
+}
+.flight-page .map-tools svg {
   width: 21px;
   height: 21px;
 }
@@ -330,10 +382,6 @@
   text-align: right;
   font-size: 0.94rem;
 }
-.sample-table th:first-child,
-.sample-table td:first-child {
-  text-align: left;
-}
 .sample-table td,
 .sample-table th {
   padding: 8px 6px;
@@ -343,8 +391,12 @@
   font-weight: 560;
   color: var(--muted);
 }
-.sample-table button {
-  min-height: 29px;
+.sample-table th:first-child,
+.sample-table td:first-child {
+  text-align: left;
+}
+.sample-table .text-btn {
+  min-height: 33px;
 }
 .sample-table button[aria-pressed="true"] {
   text-decoration: underline;
@@ -352,6 +404,99 @@
 }
 .sample-table [data-active="true"] {
   background: #ffffff12;
+}
+.sample-current {
+  background: #151819;
+}
+.sample-current h2 {
+  padding-block: 10px 14px;
+  font-size: clamp(1.4rem, 4vw, 2.05rem);
+}
+@media (min-height: 560px) {
+  .sample-current {
+    position: sticky;
+    z-index: 1;
+    top: -26px;
+  }
+  .flight-inspector :is(button, a) {
+    scroll-margin-top: 186px;
+  }
+}
+.sample-measure {
+  --decision: var(--lime);
+  padding-block: 14px;
+  border-block: 1px solid var(--line);
+}
+.sample-measure[data-outside="true"] {
+  --decision: var(--amber);
+}
+.sample-measure > div:first-child {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--muted);
+}
+.sample-measure strong {
+  color: var(--text);
+  font-size: 1.85rem;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+.sample-verdict {
+  margin-left: auto;
+  color: var(--decision);
+  font-weight: 650;
+}
+.sample-scale {
+  position: relative;
+  height: 6px;
+  margin: 18px 0 8px;
+  background: #414444;
+}
+.sample-scale > span {
+  display: block;
+  height: 100%;
+  background: var(--decision);
+}
+.sample-scale::after {
+  content: "";
+  position: absolute;
+  inset: -5px auto -5px calc(50% - 1px);
+  width: 2px;
+  background: var(--text);
+}
+.sample-legend {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+.sample-legend span:last-child {
+  text-align: right;
+}
+.flight-inspector .sample-table [data-active="true"] {
+  box-shadow: inset 3px 0 var(--lime);
+}
+.flight-inspector .sample-table .warn[data-active="true"] {
+  box-shadow: inset 3px 0 var(--amber);
+}
+@media (min-width: 760px) {
+  .saved-flight .mission-box {
+    width: clamp(328px, 25vw, 360px);
+  }
+  .saved-result .pay-split {
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 2px 12px;
+  }
+  .saved-result .pay-split p {
+    grid-column: 1 / -1;
+  }
+  .saved-result .pay-split span {
+    margin: 0;
+    text-align: right;
+    font-size: 0.87rem;
+  }
 }
 @media (min-width: 1500px) and (min-height: 910px) {
   .mission-box {
@@ -429,13 +574,62 @@
     bottom: calc(var(--bar) + 20px);
   }
 }
+@media (min-width: 760px) and (max-height: 790px) {
+  .flight-page {
+    min-height: 510px;
+  }
+  .saved-flight .mission-box {
+    padding: 12px 15px;
+  }
+  .saved-flight .mission-heading > div {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .saved-flight .mission-heading h1 {
+    font-size: 1.17rem;
+  }
+  .saved-flight .mission-heading p {
+    font-size: 0.82rem;
+  }
+  .saved-flight .mission-heading button {
+    width: 32px;
+    height: 32px;
+    margin-top: -3px;
+  }
+  .saved-result .flight-events > * {
+    font-size: 0.88rem;
+    min-height: 27px;
+  }
+  .saved-result .pay-split {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .saved-result .pay-split p {
+    font-size: 0.86rem;
+  }
+  .saved-result .pay-split strong {
+    font-size: 1.25rem;
+  }
+  .saved-result .pay-split span {
+    margin-left: auto;
+    font-size: 0.79rem;
+  }
+  .saved-flight .mission-heading p span {
+    display: none;
+  }
+  .mission-box > .flight-links {
+    margin-top: 5px;
+  }
+}
 @media (max-width: 759px) {
   .flight-page[data-plan-only="true"] {
-    min-height: 576px;
+    min-height: 512px;
   }
   .flight-page {
     --bar: 86px;
-    min-height: 688px;
+    min-height: 552px;
   }
   .mission-box {
     top: auto;
@@ -495,6 +689,9 @@
     min-height: 32px;
     font-size: 0.89rem;
   }
+  .mission-box .saved-choice button {
+    font-size: 0.84rem;
+  }
   .mission-box .flight-explain {
     font-size: 0.865rem;
     line-height: 1.3;
@@ -527,12 +724,23 @@
   .flight-events .check-circle svg {
     width: 12px;
   }
-  .flight-events .signal > svg:first-child {
+  .flight-events .signal > svg:where(:first-child) {
     width: 18px;
     height: 18px;
   }
-  .flight-events .signal > svg:last-child {
+  .flight-events .signal > svg:where(:last-child) {
     display: none;
+  }
+  .saved-result {
+    display: flex;
+    flex-direction: column-reverse;
+  }
+  .saved-result .flight-events {
+    padding: 0 0 7px;
+    border-bottom: 0;
+  }
+  .saved-result .flight-events > * {
+    font-size: 0.88rem;
   }
   .pay-split {
     display: flex;
@@ -571,19 +779,19 @@
     display: flex;
     gap: 8px;
   }
-  .map-tools > div {
+  .flight-page .map-tools > div {
     display: flex;
     border-radius: 8px;
   }
-  .map-tools button {
+  .flight-page .map-tools button {
     width: 36px;
     height: 36px;
   }
-  .map-tools button svg {
+  .flight-page .map-tools svg {
     width: 17px;
     height: 17px;
   }
-  .map-tools button + button {
+  .flight-page .map-tools button + button {
     border-top: none;
     border-left: 1px solid var(--line);
   }
@@ -631,6 +839,37 @@
   .sample-table th {
     padding-inline: 3px;
   }
+  .saved-result .flight-events button > svg:last-child {
+    display: inline;
+  }
+  .saved-result .pay-split {
+    margin: 2px 0;
+  }
+  .saved-result .pay-split span {
+    margin-left: auto;
+  }
+  .flight-inspector .sample-table tbody th {
+    padding-left: 8px;
+  }
+  .sample-current {
+    top: -21px;
+  }
+  .flight-terms .details {
+    font-size: 0.9rem;
+  }
+  .flight-terms .details > div {
+    gap: 6px;
+    padding-block: 10px;
+  }
+  .flight-terms .details dd {
+    text-wrap: balance;
+  }
+}
+@media (max-width: 759px), (max-height: 670px) {
+  .saved-flight[data-plan-only="false"] .flight-events > span:first-child,
+  .saved-flight[data-plan-only="false"] .mission-box > .flight-links {
+    display: none;
+  }
 }
 @media (max-width: 520px) {
   .mission-heading p span {
@@ -654,6 +893,22 @@
   .preflight .details {
     font-size: 0.77rem;
   }
+  .mission-box .saved-choice button {
+    font-size: 0.81rem;
+  }
+  .saved-result .pay-split p,
+  .saved-result .flight-events > * {
+    font-size: 0.82rem;
+  }
+  .saved-result .pay-split strong {
+    font-size: 1.15rem;
+  }
+  .saved-result .pay-split span {
+    font-size: 0.76rem;
+  }
+  .flight-inspector .sample-table {
+    font-size: 0.78rem;
+  }
 }
 
 @media (max-width: 759px) {
@@ -673,8 +928,46 @@
     padding: 0 7px;
     gap: 4px;
   }
-  .map-tools button {
+  .flight-page .map-tools button {
     width: 34px;
+  }
+  .frame-readout {
+    white-space: nowrap;
+    font-size: 0.78rem;
+  }
+  .replay {
+    gap: 0 6px;
+    padding-inline: 8px;
+  }
+  .saved-flight .mission-heading p {
+    font-size: 0.72rem;
+  }
+}
+@media (max-width: 759px) and (max-height: 742px) {
+  .flight-page {
+    --bar: 73px;
+  }
+  .replay {
+    grid-template-rows: 28px 38px;
+    padding-bottom: 6px;
+  }
+  .map-tools {
+    right: auto;
+    left: 54px;
+    gap: 6px;
+  }
+  .flight-page .steed-bay button.sb-source {
+    width: 36px;
+    justify-content: center;
+    padding: 0;
+  }
+  .flight-page .steed-bay .sb-source span {
+    position: absolute;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
   }
 }
 .mission-heading p {
