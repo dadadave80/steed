@@ -1,6 +1,7 @@
 import { AccountError, type RelayPayload, requireAccount, TESTNET } from "@steed/accounts/protocol";
 import { BASE_FEE, type Keypair, Operation, rpc, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import type { Change } from "./stellar";
+import type { SubmissionWindow } from "./store";
 
 const validated = Symbol("validated account change");
 
@@ -10,7 +11,7 @@ type Request = RelayPayload & {
   contractId: string;
   type: Change["type"];
   /** Persist the transaction hash before any network submission. */
-  recordHash: (hash: string) => Promise<void>;
+  recordHash: (hash: string, prepared?: SubmissionWindow) => Promise<void>;
 };
 
 export type SponsorRequest = Readonly<Request & { [validated]: true }>;
@@ -71,6 +72,14 @@ export function createTestnetSponsor(options: {
     const op = prepared.operations[0];
     requireAccount(
       prepared.source === feePayer.publicKey() &&
+        prepared.sequence === tx.sequence &&
+        prepared.timeBounds?.minTime === "0" &&
+        prepared.timeBounds.maxTime === tx.timeBounds?.maxTime &&
+        Number.isSafeInteger(Number(prepared.timeBounds.maxTime)) &&
+        Number(prepared.timeBounds.maxTime) > 0 &&
+        Number.isSafeInteger(sim.latestLedger) &&
+        sim.latestLedger > 0 &&
+        sim.latestLedger <= 0xffff_ffff &&
         prepared.operations.length === 1 &&
         op?.type === "invokeHostFunction" &&
         !op.source &&
@@ -85,7 +94,12 @@ export function createTestnetSponsor(options: {
     );
     prepared.sign(feePayer);
     const hash = xdr.encodeBytes(prepared.hash(), "hex");
-    await request.recordHash(hash);
+    await request.recordHash(hash, {
+      ledger: sim.latestLedger,
+      maxTime: Number(prepared.timeBounds.maxTime),
+      payer: prepared.source,
+      sequence: prepared.sequence,
+    });
     const result = await server.sendTransaction(prepared);
     requireAccount(
       result.hash === hash && (result.status === "PENDING" || result.status === "DUPLICATE"),

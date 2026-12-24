@@ -180,6 +180,9 @@ export function simulatedRpc() {
     state.ledger++;
     txs.set(id, {
       status: rpc.Api.GetTransactionStatus.SUCCESS,
+      txHash: id,
+      feeBump: false,
+      resultXdr: { result: { type: "txSuccess" } },
       ledger: state.ledger,
       envelopeXdr: tx.toEnvelope(),
       returnValue,
@@ -188,6 +191,7 @@ export function simulatedRpc() {
   };
 
   return {
+    server,
     rules,
     txs,
     state,

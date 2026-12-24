@@ -26,6 +26,7 @@ import {
   type PendingAction,
   publicBinding,
   type StoredOwner,
+  type SubmissionWindow,
 } from "./store";
 import { authenticate, issueChallenge, verifyCandidate } from "./webauthn";
 
@@ -270,11 +271,7 @@ export function createAuthRouter(options: AuthOptions) {
       }
     }
     const { stored, response } = await issueChallenge(ceremony, origin, now(), enrolled);
-    if (
-      ceremony.purpose === "backup" ||
-      ceremony.purpose === "replacement" ||
-      ceremony.purpose === "remove"
-    )
+    if (ceremony.purpose !== "login" && ceremony.purpose !== "external")
       stored.workspaceId = actor.workspaceId;
     await store.challenge(actor.sessionId, stored, now());
     return c.json(response);
@@ -358,14 +355,11 @@ export function createAuthRouter(options: AuthOptions) {
         hash,
         type,
         payloadHash: action.payloadHash,
+        prepared: action.prepared,
       });
     } catch (e) {
-      if (
-        e instanceof AccountError &&
-        (e.code === "INVALID" ||
-          (e.code === "PENDING" && (await ledger.currentLedger()) > action.expiryLedger))
-      ) {
-        await store.fail(operationId);
+      if (e instanceof AccountError && e.code === "INVALID") {
+        await store.fail(operationId, hash);
         throw new AccountError("INVALID");
       }
       throw new AccountError("PENDING");
@@ -395,15 +389,16 @@ export function createAuthRouter(options: AuthOptions) {
   app.post("/relay", async (c) => {
     const actor = c.get("actor");
     const body = relaySchema.parse(await c.req.json());
-    const challenge = await store.consume(actor.sessionId, body.challengeId, now());
+    const challenge = await store.beginRelay(actor.sessionId, body.challengeId, now());
     requireAccount(sponsor && enabled(), "DISABLED");
     const action = await prepare(origin, store, ledger, actor, challenge, body);
     // A valid challenge may predate a pause. Preserve the daily quota for existing owners.
     if (action.type === "create") requireAccount(await creationOpen(), "DISABLED");
     requireAccount(challenge.expires > now() && actor.expiresAt > now(), "EXPIRED");
-    await store.reserve(action, limits, now());
+    await store.reserve(action, limits, now(), actor.sessionId);
     const { operationId, workspaceId, contractId, type } = action;
-    const recordHash = (hash: string) => store.submitted(operationId, hash);
+    const recordHash = (hash: string, prepared?: SubmissionWindow) =>
+      store.submitted(operationId, hash, prepared && { ...action, prepared });
     try {
       const result = await sponsor(
         sponsorRequest({
@@ -415,7 +410,9 @@ export function createAuthRouter(options: AuthOptions) {
           recordHash,
         }),
       );
-      await recordHash(result.hash);
+      // The sponsor must have durably claimed the exact hash before broadcasting.
+      const saved = await store.action(workspaceId, operationId);
+      requireAccount(saved.hash && saved.hash === result.hash, "PENDING");
     } catch (error) {
       if ((await store.action(workspaceId, operationId)).hash) throw new AccountError("PENDING");
       await store.fail(operationId);

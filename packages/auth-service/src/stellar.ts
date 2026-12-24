@@ -15,6 +15,7 @@ import {
   BASE_FEE,
   FeeBumpTransaction,
   hash,
+  Keypair,
   Operation,
   rpc,
   TransactionBuilder,
@@ -22,6 +23,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { createDefaultContext, LEDGERS_PER_HOUR, signerToScVal } from "smart-account-kit";
 import { Client, type ContextRule } from "smart-account-kit-bindings";
+import type { SubmissionWindow } from "./store";
 
 export type Change =
   | { type: "create"; enrollment: Enrollment }
@@ -33,6 +35,7 @@ export type Submitted = {
   type: Change["type"];
   payloadHash: string;
   hash: string;
+  prepared?: SubmissionWindow;
 };
 
 export type Confirmation = { ledger: number; ruleId?: number };
@@ -128,10 +131,30 @@ export function confirmTransaction(
   response: rpc.Api.GetTransactionResponse,
 ): Confirmation {
   if (response.status === rpc.Api.GetTransactionStatus.NOT_FOUND) throw new AccountError("PENDING");
-  requireAccount(response.status === rpc.Api.GetTransactionStatus.SUCCESS, "INVALID");
-  const envelope = TransactionBuilder.fromXdr(response.envelopeXdr, TESTNET.networkPassphrase);
-  requireAccount(xdr.encodeBytes(envelope.hash(), "hex") === request.hash, "SCOPE");
-  const tx = envelope instanceof FeeBumpTransaction ? envelope.innerTransaction : envelope;
+  requireAccount(
+    response.txHash === request.hash &&
+      response.feeBump === false &&
+      ledgerNumber(response.ledger) &&
+      (response.status === rpc.Api.GetTransactionStatus.SUCCESS ||
+        response.status === rpc.Api.GetTransactionStatus.FAILED),
+    "PENDING",
+  );
+  const tx = TransactionBuilder.fromXdr(response.envelopeXdr, TESTNET.networkPassphrase);
+  requireAccount(
+    !(tx instanceof FeeBumpTransaction) && xdr.encodeBytes(tx.hash(), "hex") === request.hash,
+    "PENDING",
+  );
+  const prepared = request.prepared;
+  if (prepared)
+    requireAccount(
+      response.ledger > prepared.ledger &&
+        tx.source === prepared.payer &&
+        tx.sequence === prepared.sequence &&
+        tx.timeBounds?.maxTime === String(prepared.maxTime) &&
+        tx.signatures.length === 1 &&
+        Keypair.fromPublicKey(prepared.payer).verify(tx.hash(), tx.signatures[0]!.signature),
+      "PENDING",
+    );
   const op = tx.operations[0];
   requireAccount(
     tx.operations.length === 1 &&
@@ -148,18 +171,77 @@ export function confirmTransaction(
     }) === request.payloadHash,
     "SCOPE",
   );
+  if (response.status === rpc.Api.GetTransactionStatus.FAILED) {
+    requireAccount(response.resultXdr.result.type === "txFailed", "PENDING");
+    throw new AccountError("INVALID");
+  }
+  requireAccount(response.resultXdr.result.type === "txSuccess", "PENDING");
   if (request.type !== "add") return { ledger: response.ledger };
-  requireAccount(response.returnValue, "INVALID");
+  requireAccount(response.returnValue, "PENDING");
   const rule: ContextRule = spec(request.contractId).funcResToNative(
     "add_context_rule",
     response.returnValue.toXdr("base64"),
   );
-  requireAccount(Number.isSafeInteger(rule.id) && rule.id > 0, "INVALID");
+  requireAccount(Number.isSafeInteger(rule.id) && rule.id > 0, "PENDING");
   return { ledger: response.ledger, ruleId: rule.id };
+}
+
+function ledgerNumber(value: number) {
+  return Number.isSafeInteger(value) && value > 0 && value <= 0xffff_ffff;
+}
+
+function seconds(value: unknown) {
+  // RPC returns some 64-bit fields as decimal strings.
+  const n = typeof value === "string" && /^[1-9]\d{0,15}$/.test(value) ? Number(value) : value;
+  requireAccount(typeof n === "number" && Number.isSafeInteger(n) && n > 0, "PENDING");
+  return n;
+}
+
+// A missing result never proves absence by itself. The RPC must retain the entire
+// interval from simulation through expiry. Check that even a fee-bumped inclusion
+// could not have consumed the exact source sequence on that ledger or a later one.
+async function expiredUnused(
+  server: rpc.Server,
+  request: Submitted,
+  result: rpc.Api.GetMissingTransactionResponse,
+  now: number,
+) {
+  const prepared = request.prepared;
+  if (
+    !prepared ||
+    result.txHash !== request.hash ||
+    !ledgerNumber(prepared.ledger) ||
+    !ledgerNumber(result.oldestLedger) ||
+    !ledgerNumber(result.latestLedger) ||
+    result.oldestLedger > prepared.ledger ||
+    result.latestLedger <= prepared.ledger ||
+    !/^[1-9]\d{0,18}$/.test(prepared.sequence) ||
+    seconds(result.oldestLedgerCloseTime) > seconds(prepared.maxTime) ||
+    seconds(result.latestLedgerCloseTime) <= prepared.maxTime ||
+    seconds(result.latestLedgerCloseTime) > seconds(now)
+  )
+    return false;
+  const accountId = Keypair.fromPublicKey(prepared.payer).xdrAccountId();
+  const key = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId }));
+  const { entries, latestLedger } = await server.getLedgerEntries(key);
+  const entry = entries[0];
+  return (
+    ledgerNumber(latestLedger) &&
+    latestLedger >= result.latestLedger &&
+    entries.length === 1 &&
+    entry?.key.equals(key) &&
+    entry.val.type === "account" &&
+    entry.val.account.accountId.equals(accountId) &&
+    entry.lastModifiedLedgerSeq !== undefined &&
+    ledgerNumber(entry.lastModifiedLedgerSeq) &&
+    entry.lastModifiedLedgerSeq <= latestLedger &&
+    BigInt(entry.val.account.seqNum) + 1n === BigInt(prepared.sequence)
+  );
 }
 
 export function testnetLedger(
   server = new rpc.Server(TESTNET.rpcUrl, { timeout: 10_000 }),
+  now = () => Math.floor(Date.now() / 1000),
 ): AccountLedger {
   async function checkCode(address: string, expectedHash: string) {
     const { val } = await server.getContractData(address, xdr.ScVal.scvLedgerKeyContractInstance());
@@ -211,8 +293,15 @@ export function testnetLedger(
       ]);
     },
     async confirm(request) {
-      requireAccount(/^[a-f0-9]{64}$/.test(request.hash), "INVALID");
+      requireAccount(/^[a-f0-9]{64}$/.test(request.hash), "PENDING");
+      const network = await server.getNetwork();
+      requireAccount(network.passphrase === TESTNET.networkPassphrase, "WRONG_NETWORK");
       const response = await server.pollTransaction(request.hash, { attempts: 7 });
+      if (
+        response.status === rpc.Api.GetTransactionStatus.NOT_FOUND &&
+        (await expiredUnused(server, request, response, now()))
+      )
+        throw new AccountError("INVALID");
       return confirmTransaction(request, response);
     },
   };

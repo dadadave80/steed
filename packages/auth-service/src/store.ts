@@ -22,6 +22,16 @@ export type Challenge = Ceremony & {
 
 type Recovery = { principalId: string | null; sessionId: string; now: number };
 const recoveryWindow = 3600;
+const preparationWindow = 120;
+const relaySession = (sessionId: string) => `relay:${sessionId}`;
+
+/** Public facts from the exact prepared envelope. No signed payload is retained. */
+export type SubmissionWindow = {
+  ledger: number;
+  maxTime: number;
+  payer: string;
+  sequence: string;
+};
 
 export type PendingAction = {
   operationId: string;
@@ -29,6 +39,7 @@ export type PendingAction = {
   contractId: string;
   payloadHash: string;
   expiryLedger: number;
+  prepared?: SubmissionWindow;
 } & (
   | { type: "create"; candidate: Candidate; birthConstructorArgsHash: string }
   | { type: "add"; candidate: Candidate; birth: Birth }
@@ -127,8 +138,8 @@ export class AccountStore {
   async challenge(sessionId: string, data: Challenge, now: number) {
     await prepareAccountSchema(this.db);
     const db = this.db;
-    // Retain unused challenges for one session after expiry. This never extends
-    // their two-minute authorization window or keeps a consumed challenge.
+    // Retain evidence of unused and interrupted relays for one session after
+    // expiry. Neither a claimed nor an expired challenge can be used to sign in.
     await db`DELETE FROM steed_auth_challenges WHERE scope=${this.scope} AND expires<=${now - recoveryWindow}`;
     await db`INSERT INTO steed_auth_challenges(scope, id, session_id, expires, challenge)
       VALUES (${this.scope}, ${data.challengeId}, ${sessionId}, ${data.expires}, ${JSON.stringify(data)})`;
@@ -138,6 +149,16 @@ export class AccountStore {
     await prepareAccountSchema(this.db);
     const [row] = await this.db`DELETE FROM steed_auth_challenges WHERE
       scope=${this.scope} AND id=${challengeId} AND session_id=${sessionId}
+      AND session_id<>'' AND expires>${now} RETURNING challenge`;
+    requireAccount(row, "EXPIRED");
+    return JSON.parse(row.challenge);
+  }
+
+  /** A consumed relay cannot be replayed. Its marker survives interruption during validation. */
+  async beginRelay(sessionId: string, challengeId: string, now: number): Promise<Challenge> {
+    await prepareAccountSchema(this.db);
+    const [row] = await this.db`UPDATE steed_auth_challenges SET session_id=${relaySession(sessionId)}
+      WHERE scope=${this.scope} AND id=${challengeId} AND session_id=${sessionId}
       AND session_id<>'' AND expires>${now} RETURNING challenge`;
     requireAccount(row, "EXPIRED");
     return JSON.parse(row.challenge);
@@ -166,10 +187,33 @@ export class AccountStore {
     requireAccount(row, "REVOKED");
   }
 
-  async reserve(action: PendingAction, limits: Limits, now: number) {
+  /** Only new, explicitly fenced reservations can be retired without a ledger lookup.
+   * A late sender must win the complementary update in submitted() before it can broadcast. */
+  private async retirePreparations(now: number) {
+    const rows = await this.db`SELECT id, action FROM steed_auth_actions
+      WHERE scope=${this.scope} AND state='pending' AND tx_hash IS NULL
+      AND created_at<=${now - preparationWindow}`;
+    for (const row of rows) {
+      if (JSON.parse(row.action).awaitingHash !== true) continue;
+      await this.db`UPDATE steed_auth_actions SET state='unsubmitted'
+        WHERE scope=${this.scope} AND id=${row.id} AND state='pending'
+        AND action=${row.action} AND tx_hash IS NULL`;
+    }
+  }
+
+  async reserve(action: PendingAction, limits: Limits, now: number, sessionId?: string) {
     await prepareAccountSchema(this.db);
+    await this.retirePreparations(now);
     const day = Math.floor(now / 86400);
     await this.db.begin(async (db) => {
+      if (sessionId) {
+        // Race an expired owner check on this very row. A stale timestamp cannot
+        // resurrect the request after reconciliation retired it.
+        const [marker] = await db`DELETE FROM steed_auth_challenges
+          WHERE scope=${this.scope} AND id=${action.operationId}
+          AND session_id=${relaySession(sessionId)} AND expires>${now} RETURNING id`;
+        requireAccount(marker, "EXPIRED");
+      }
       // Acquire the shared daily counter first, serializing concurrent budget checks.
       for (const [bucket, cap] of [
         ["global", limits.globalPerDay],
@@ -204,7 +248,7 @@ export class AccountStore {
       const [claimed] =
         await db`INSERT INTO steed_auth_actions(scope, id, workspace_id, address, state, action, created_at)
         VALUES (${this.scope}, ${action.operationId}, ${action.workspaceId}, ${action.contractId},
-          'pending', ${JSON.stringify(action)}, ${now})
+          'pending', ${JSON.stringify(sessionId ? { ...action, awaitingHash: true } : action)}, ${now})
         ON CONFLICT DO NOTHING RETURNING id`;
       requireAccount(claimed, "BUSY");
     });
@@ -216,13 +260,18 @@ export class AccountStore {
       WHERE scope=${this.scope} AND id=${operationId} AND expires>${now - recoveryWindow}`;
     requireAccount(row, "SCOPE");
     const challenge: Challenge = JSON.parse(row.challenge);
+    const setup = challenge.purpose === "create";
     requireAccount(
       challenge.challengeId === operationId &&
         challenge.expires === Number(row.expires) &&
-        (challenge.purpose === "backup" ||
-          challenge.purpose === "replacement" ||
-          challenge.purpose === "remove") &&
-        challenge.address === principalId &&
+        (setup
+          ? principalId === null &&
+            challenge.workspaceId === workspaceId &&
+            [sessionId, relaySession(sessionId), ""].includes(row.session_id)
+          : (challenge.purpose === "backup" ||
+              challenge.purpose === "replacement" ||
+              challenge.purpose === "remove") &&
+            challenge.address === principalId) &&
         // Before workspace binding was added only the original session can attest to ownership.
         (challenge.workspaceId === undefined
           ? row.session_id === sessionId
@@ -230,7 +279,7 @@ export class AccountStore {
       "SCOPE",
     );
     requireAccount(challenge.expires <= now, "PENDING");
-    // Compete with consume's DELETE on the very same row. Retiring its session
+    // Compete with relay preparation on the very same row. Retiring its session
     // also blocks a late relay that captured a pre-expiry timestamp. A missing
     // row alone is never evidence, even when there is no reservation yet.
     const [retired] = await this.db`UPDATE steed_auth_challenges SET session_id='',
@@ -239,36 +288,56 @@ export class AccountStore {
         AND challenge=${row.challenge} AND session_id=${row.session_id}
         AND NOT EXISTS (SELECT 1 FROM steed_auth_actions WHERE scope=${this.scope} AND id=${operationId})
       RETURNING id`;
-    if (retired) throw new AccountError("UNSUBMITTED");
+    if (retired) throw new AccountError(setup ? "INVALID" : "UNSUBMITTED");
   }
 
   async action(workspaceId: string, operationId: string, recovery?: Recovery): Promise<ActionStatus> {
     await prepareAccountSchema(this.db);
+    if (recovery) await this.retirePreparations(recovery.now);
     const [row] = await this.db`SELECT action, state, tx_hash, rule_id FROM steed_auth_actions
       WHERE scope=${this.scope} AND workspace_id=${workspaceId} AND id=${operationId}`;
-    if (!row && recovery?.principalId) await this.checkUnused(workspaceId, operationId, recovery);
+    if (!row && recovery) await this.checkUnused(workspaceId, operationId, recovery);
     requireAccount(row, "SCOPE");
+    const action: PendingAction = JSON.parse(row.action);
+    if (recovery && action.type !== "create")
+      requireAccount(recovery.principalId === action.contractId, "SCOPE");
+    if (row.state === "unsubmitted")
+      throw new AccountError(action.type === "create" ? "INVALID" : "UNSUBMITTED");
     return {
-      action: JSON.parse(row.action),
+      action,
       state: row.state,
       hash: row.tx_hash ?? undefined,
       ruleId: row.rule_id == null ? undefined : Number(row.rule_id),
     };
   }
 
-  async submitted(operationId: string, hash: string) {
+  async submitted(operationId: string, hash: string, prepared?: PendingAction) {
     await prepareAccountSchema(this.db);
     requireAccount(/^[0-9a-f]{64}$/.test(hash), "INVALID");
+    if (prepared) {
+      requireAccount(prepared.operationId === operationId && prepared.prepared, "SCOPE");
+      const { prepared: window, ...original } = prepared;
+      const [row] = await this.db`UPDATE steed_auth_actions
+        SET tx_hash=${hash}, action=${JSON.stringify({ ...original, prepared: window })}
+        WHERE scope=${this.scope} AND id=${operationId} AND state='pending'
+        AND tx_hash IS NULL AND workspace_id=${prepared.workspaceId}
+        AND action=${JSON.stringify({ ...original, awaitingHash: true })}
+        AND address=${prepared.contractId} RETURNING id`;
+      requireAccount(row, "SCOPE");
+      return;
+    }
     const [row] = await this.db`UPDATE steed_auth_actions SET tx_hash=${hash}
       WHERE scope=${this.scope} AND id=${operationId} AND state='pending'
       AND (tx_hash IS NULL OR tx_hash=${hash}) RETURNING id`;
     requireAccount(row, "SCOPE");
   }
 
-  async fail(operationId: string) {
+  async fail(operationId: string, expectedHash?: string) {
     await prepareAccountSchema(this.db);
-    await this.db`UPDATE steed_auth_actions SET state='failed'
-      WHERE scope=${this.scope} AND id=${operationId} AND state='pending'`;
+    const [failed] = await this.db`UPDATE steed_auth_actions SET state='failed'
+      WHERE scope=${this.scope} AND id=${operationId} AND state='pending'
+      AND COALESCE(tx_hash, '')=${expectedHash ?? ""} RETURNING id`;
+    requireAccount(failed, "PENDING");
   }
 
   async complete(action: PendingAction, owner?: StoredOwner) {
@@ -279,7 +348,14 @@ export class AccountStore {
       const [claimed] = await db`UPDATE steed_auth_actions SET state='confirmed', rule_id=${ruleId}
         WHERE scope=${this.scope} AND id=${action.operationId}
         AND state='pending' AND tx_hash IS NOT NULL RETURNING id`;
-      if (!claimed) return;
+      if (!claimed) {
+        const [prior] = await db`SELECT 1 FROM steed_auth_actions
+          WHERE scope=${this.scope} AND id=${action.operationId} AND state='confirmed'
+          AND address=${action.contractId} AND workspace_id=${action.workspaceId}
+          AND rule_id=${ruleId}`;
+        requireAccount(prior, "PENDING");
+        return;
+      }
       if (action.type === "remove") {
         const [removed] = await db`UPDATE steed_auth_owners SET revoked=1
           WHERE scope=${this.scope} AND address=${action.contractId} AND rule_id=${ruleId}
