@@ -1,4 +1,4 @@
-import { rpc } from "@stellar/stellar-sdk";
+import { rpc, StrKey } from "@stellar/stellar-sdk";
 import { type AccountTransport, SessionApi, type SessionScope } from "./http";
 import { type BrowserPasskeys, browserPasskeys, type EnrollmentStep, Passkeys } from "./passkey";
 import {
@@ -54,6 +54,12 @@ export type AccountOptions = {
   wallet?: StellarWallet;
   passkeys?: BrowserPasskeys;
   latestLedger?: () => Promise<number>;
+  /** Optional, tab-local operation markers. Never persist a session or signed request. */
+  recovery?: {
+    read(scope: SessionScope): string | null;
+    save(scope: SessionScope, operationId: string): void;
+    clear(scope: SessionScope, operationId: string): void;
+  };
 };
 
 async function latestLedger() {
@@ -80,16 +86,30 @@ function normalize(error: unknown) {
 }
 
 type Change = { type: "create" } | { type: "add" | "remove"; address: string; ruleId: number };
-type PendingChange = { id: string; scope: SessionScope; change: Change };
+type PendingChange = {
+  id: string;
+  scope: SessionScope;
+  change: Change | { type: "owner"; address: string };
+};
 
 function matchesChange({ id, change }: PendingChange, result: ConfirmedChange) {
   if (
     result?.operationId !== id ||
-    result.type !== change.type ||
+    typeof result.address !== "string" ||
+    !StrKey.isValidContract(result.address) ||
+    typeof result.hash !== "string" ||
+    !/^[a-f0-9]{64}$/.test(result.hash) ||
     !Number.isSafeInteger(result.ruleId) ||
-    result.ruleId < 0
+    result.ruleId < 0 ||
+    result.ruleId > 0xffff_ffff
   )
     return false;
+  if (change.type === "owner")
+    return (
+      result.address === change.address &&
+      ((result.type === "add" && result.ruleId > 0) || result.type === "remove")
+    );
+  if (result.type !== change.type) return false;
   if (change.type === "create") return result.ruleId === 0;
   return (
     result.address === change.address &&
@@ -133,6 +153,40 @@ export class SteedAccounts {
   get pendingOwnerAddress() {
     const change = this.pending?.change;
     return change && change.type !== "create" ? change.address : null;
+  }
+  /** Restore only a reminder. No session, authority or submission is restored. */
+  restorePending({ workspaceId, principalId }: SessionScope) {
+    requireAccount(!this.busy, "BUSY");
+    return this.readPending({ workspaceId, principalId });
+  }
+
+  private readPending(scope: SessionScope) {
+    if (this.pending) {
+      requireAccount(
+        this.pending.scope.workspaceId === scope.workspaceId &&
+          this.pending.scope.principalId === scope.principalId,
+        "SCOPE",
+      );
+      return this.pending.id;
+    }
+    const owner = scope.principalId;
+    if (!scope.workspaceId || (owner !== null && !StrKey.isValidContract(owner))) return null;
+    if (this.current && this.current.address !== owner) return null;
+    const id = this.options.recovery?.read(scope);
+    if (!id || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id))
+      return null;
+    this.pending = {
+      scope,
+      id,
+      change: owner ? { type: "owner", address: owner } : { type: "create" },
+    };
+    return id;
+  }
+
+  private clearPending() {
+    const previous = this.pending;
+    this.pending = undefined;
+    if (previous) this.options.recovery?.clear(previous.scope, previous.id);
   }
   /** A confirmed change survives a cancelled follow-up login during this operation. */
   get confirmedChange() {
@@ -251,21 +305,24 @@ export class SteedAccounts {
   }
 
   private async relay(request: RelayRequest, change: Change) {
-    this.options.onStep?.("confirm");
     const pending = { id: request.challengeId, scope: this.api.scope, change };
+    requireAccount(!this.readPending(pending.scope), "PENDING");
+    this.options.onStep?.("confirm");
     this.pending = pending;
+    // Save before starting the request. A page unload may prevent its promise from settling.
+    this.options.recovery?.save(pending.scope, pending.id);
     let result: ConfirmedChange;
     try {
       result = await this.api.relay(request);
     } catch (error) {
       if (error instanceof AccountError && error.code !== "PENDING" && error.code !== "UNAVAILABLE") {
-        this.pending = undefined;
+        this.clearPending();
         throw error;
       }
       throw new AccountError("PENDING");
     }
     requireAccount(matchesChange(pending, result), "SCOPE");
-    this.pending = undefined;
+    this.clearPending();
     this.completed = { type: result.type, ruleId: result.ruleId };
     return result;
   }
@@ -288,14 +345,14 @@ export class SteedAccounts {
           error instanceof AccountError &&
           (error.code === "INVALID" || (error.code === "UNSUBMITTED" && this.pendingOwnerAddress))
         )
-          this.pending = undefined;
+          this.clearPending();
         throw error;
       }
       requireAccount(
         pending ? matchesChange(pending, result) : result.operationId === operationId,
         "SCOPE",
       );
-      this.pending = undefined;
+      this.clearPending();
       this.completed = { type: result.type, ruleId: result.ruleId };
       // A login after a lost response already includes the change. If confirmation
       // just occurred, discard the old owner list and require a fresh sign-in.
@@ -444,6 +501,7 @@ export class SteedAccounts {
     requireAccount(this.current && this.current.address === intent.owner, "SIGN_IN");
     requireAccount(this.core && intent.core === this.core, "SCOPE");
     await this.api.requirePrincipal(intent.owner);
+    requireAccount(!this.readPending(this.api.scope), "PENDING");
     this.options.onStep?.("authorize");
     const latest = await this.latest();
     const expiration = latest + MAX_AUTH_LEDGERS;

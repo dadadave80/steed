@@ -1,5 +1,54 @@
+import type { AccountOptions } from "@steed/accounts";
 import { ClientError, type Operation, type PublicSession, type Run } from "@steed/api/client";
+import type { NetworkStatus } from "@steed/engine/desk";
+import { hashParts } from "@steed/schema";
 import type { QueryClient } from "@tanstack/react-query";
+
+type PasskeyRecovery = NonNullable<AccountOptions["recovery"]>;
+type PasskeyScope = Parameters<PasskeyRecovery["read"]>[0];
+const operation = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+/** A workspace-specific tab hint. No address, session token or signed request is written.
+ * The live controller and server independently recheck scope before any status lookup. */
+export function passkeyRecovery(
+  release: Pick<NetworkStatus, "network" | "epoch" | "core"> | undefined,
+  tab: () => Pick<Storage, "getItem" | "setItem" | "removeItem"> = () => sessionStorage,
+): PasskeyRecovery | undefined {
+  if (release?.network !== "testnet" || !release.epoch || !release.core) return;
+  const { epoch, core } = release;
+  function key({ workspaceId, principalId }: PasskeyScope) {
+    if (!workspaceId || (principalId !== null && !/^C[A-Z2-7]{55}$/.test(principalId))) return;
+    const bytes = new TextEncoder().encode(JSON.stringify([epoch, core, workspaceId, principalId]));
+    return `steed.passkey.${hashParts("steed/testnet/passkey/1", bytes)}`;
+  }
+  return {
+    read(scope) {
+      try {
+        const name = key(scope);
+        const value = name && tab().getItem(name);
+        return value && operation.test(value) ? value : null;
+      } catch {
+        return null;
+      }
+    },
+    save(scope, id) {
+      try {
+        const name = key(scope);
+        if (name && operation.test(id)) tab().setItem(name, id);
+      } catch {
+        // A blocked or full tab store must not interfere with in-memory recovery.
+      }
+    },
+    clear(scope, id) {
+      try {
+        const name = key(scope);
+        if (name && tab().getItem(name) === id) tab().removeItem(name);
+      } catch {
+        // Confirmation still stands if the browser has since disabled storage.
+      }
+    },
+  };
+}
 
 // This message is a hint to discard a snapshot and ask the server again. It
 // cannot grant access and never carries the identity, CSRF value or a case ID.

@@ -3,7 +3,13 @@ import { hash, Keypair, Networks, StrKey } from "@stellar/stellar-sdk";
 import { SyntheticAuthenticator } from "../../auth-service/test/authenticator";
 import { authHarness, ORIGIN } from "../../auth-service/test/harness";
 import { simulatedRpc } from "../../auth-service/test/simulated-rpc";
-import { type AccountStep, createSteedAccounts, PROBLEMS, type StellarWallet } from "../src";
+import {
+  type AccountOptions,
+  type AccountStep,
+  createSteedAccounts,
+  PROBLEMS,
+  type StellarWallet,
+} from "../src";
 
 function fixture() {
   const key = Keypair.random();
@@ -262,6 +268,125 @@ test("disconnect from a stale tab drops only the stale signer", async () => {
   expect(disconnected).toBe(1);
   expect(profile.session()).toBeUndefined();
 });
+
+test.serial(
+  "reload recovers only a scoped ID and never retries the signed passkey request",
+  async () => {
+    const rpc = simulatedRpc();
+    try {
+      let now = Math.floor(Date.now() / 1000);
+      const { profile } = authHarness({ sponsor: rpc.sponsor, now: () => now });
+      const browser = profile();
+      const other = profile().start();
+      const core = StrKey.encodeContract(crypto.getRandomValues(new Uint8Array(32)));
+      const passkeys = new SyntheticAuthenticator();
+      let saved: { id: string; workspace: string; principal: string | null } | undefined;
+      const recovery: NonNullable<AccountOptions["recovery"]> = {
+        read: ({ workspaceId, principalId }) =>
+          saved?.workspace === workspaceId && saved.principal === principalId ? saved.id : null,
+        save(scope, id) {
+          expect(Object.keys(scope).sort()).toEqual(["principalId", "workspaceId"]);
+          saved = { id, workspace: scope.workspaceId, principal: scope.principalId };
+        },
+        clear(scope, id) {
+          if (recovery.read(scope) === id) saved = undefined;
+        },
+      };
+      let requests = 0;
+      let relays = 0;
+      let checks = 0;
+      let wrongResult = true;
+      let switched = false;
+      const reload = () =>
+        createSteedAccounts({
+          origin: ORIGIN,
+          core,
+          passkeys,
+          recovery,
+          fetch: async (url, init) => {
+            requests++;
+            if (switched && url.endsWith("/guest-sessions")) return Response.json(other);
+            if (url.endsWith("/auth/relay")) {
+              relays++;
+              expect(saved?.id).toBe(JSON.parse(String(init.body)).challengeId);
+              if (relays < 3) await browser.fetch(url, init);
+              throw Error("Reloaded before receiving a reply");
+            }
+            const result = await browser.fetch(url, init);
+            if (url.endsWith("/auth/reconcile")) {
+              checks++;
+              expect(JSON.parse(String(init.body))).toEqual({ operationId: saved!.id });
+              if (wrongResult) {
+                const actual = await result.json();
+                return Response.json({
+                  ...actual,
+                  type: actual.type === "create" ? "remove" : "create",
+                });
+              }
+            }
+            return result;
+          },
+        });
+      const setup = reload();
+      await expect(setup.createPasskey()).rejects.toThrow(PROBLEMS.PENDING);
+      const guest = browser.session()!;
+      const guestRequests = requests;
+      const second = reload();
+      expect(second.restorePending(other)).toBeNull();
+      expect(second.restorePending(guest)).toBe(setup.pendingOperationId);
+      expect(second.account).toBeNull();
+      expect(requests).toBe(guestRequests);
+      await expect(second.createPasskey()).rejects.toThrow(PROBLEMS.PENDING);
+      switched = true;
+      await expect(second.reconcile()).rejects.toThrow(PROBLEMS.SIGN_IN);
+      expect(checks).toBe(0);
+      expect(saved!.id).toBe(setup.pendingOperationId!);
+      switched = false;
+      await expect(second.reconcile()).rejects.toThrow(PROBLEMS.SCOPE);
+      expect(second.pendingOperationId).toBe(saved!.id);
+      wrongResult = false;
+      expect((await second.reconcile()).type).toBe("create");
+      expect(saved).toBeUndefined();
+      expect(second.account).toBeNull();
+      const { address } = await second.signIn();
+      await expect(second.addBackup({ acceptFullOwnership: true })).rejects.toThrow(PROBLEMS.PENDING);
+      expect(browser.session()).toBeUndefined();
+      const third = reload();
+      expect(third.restorePending(guest)).toBeNull();
+      expect((await third.signIn()).address).toBe(address);
+      await expect(third.signRevocation({ core, owner: address, id: "1".repeat(64) })).rejects.toThrow(
+        PROBLEMS.PENDING,
+      );
+      expect(third.restorePending(browser.session()!)).toBe(second.pendingOperationId);
+      expect(checks).toBe(2);
+      wrongResult = true;
+      await expect(third.reconcile()).rejects.toThrow(PROBLEMS.SCOPE);
+      expect(saved!.id).toBe(second.pendingOperationId!);
+      wrongResult = false;
+      expect(await third.reconcile()).toMatchObject({ type: "add", address, ruleId: 1 });
+      expect(saved).toBeUndefined();
+
+      await expect(third.revokePasskey(0)).rejects.toThrow(PROBLEMS.PENDING);
+      const fourth = reload();
+      expect(fourth.restorePending(browser.session()!)).toBe(third.pendingOperationId);
+      await expect(fourth.reconcile()).rejects.toThrow(PROBLEMS.SIGN_IN);
+      expect(checks).toBe(4);
+      await fourth.signIn();
+      await expect(fourth.reconcile()).rejects.toThrow(PROBLEMS.PENDING);
+      expect(saved!.id).toBe(third.pendingOperationId!);
+      now += 120;
+      await expect(fourth.reconcile()).rejects.toThrow(PROBLEMS.UNSUBMITTED);
+      expect(saved).toBeUndefined();
+      expect(fourth.pendingOperationId).toBeNull();
+      expect(fourth.account?.owners).toHaveLength(2);
+      expect(relays).toBe(3);
+      expect(rpc.txs.size).toBe(2);
+      expect(checks).toBe(6);
+    } finally {
+      rpc.stop();
+    }
+  },
+);
 
 test.serial(
   "lost add and remove replies recover only on the original account without resubmission",

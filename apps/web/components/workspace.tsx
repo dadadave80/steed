@@ -36,6 +36,7 @@ import {
   accessEvents,
   acknowledgeStart,
   actionNotice,
+  passkeyRecovery,
   startKey,
   visibleSession,
   watchPrivateCases,
@@ -188,6 +189,7 @@ function Scope({ children }: { children: ReactNode }) {
   const [account, setAccount] = useState<Account | null>(null);
   const [step, setStep] = useState<AccountStep | null>(null);
   const controller = useRef<SteedAccounts | null>(null);
+  const controllerRelease = useRef<{ core: string; epoch: string } | null>(null);
   const publicPage =
     pathname.startsWith("/r/") ||
     pathname.startsWith("/verify") ||
@@ -426,6 +428,7 @@ function Scope({ children }: { children: ReactNode }) {
       if (!controller.current) {
         const access = createSteedAccounts({
           core: network.core,
+          recovery: archiveOnly ? undefined : passkeyRecovery(network),
           onStep: setStep,
           onSession: (next) => {
             // An owner change revokes prior sessions before the follow-up
@@ -435,9 +438,15 @@ function Scope({ children }: { children: ReactNode }) {
             peer.current?.send();
           },
         });
+        controllerRelease.current = { core: network.core, epoch: network.epoch };
         controller.current = access;
       }
     }
+    if (
+      controllerRelease.current?.core !== network.core ||
+      controllerRelease.current.epoch !== network.epoch
+    )
+      throw new UserNotice("The Testnet deployment changed. Reload before using account controls.");
     return controller.current;
   };
   const signOut = async () => {

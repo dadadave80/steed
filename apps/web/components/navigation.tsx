@@ -16,6 +16,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { passkeyRecovery } from "../lib/access";
 import { archiveOnly, protectedPreview } from "../lib/mode";
 import { CopyValue, Drawer, Mark, Spinner } from "./parts";
 import { errorMessage, UserNotice, useWorkspace } from "./workspace";
@@ -254,12 +255,15 @@ export function changeNotice(
   change: SteedAccounts["confirmedChange"],
   replacement = false,
   pending = false,
+  restored = false,
 ) {
   if (!change) return;
   if (change.type === "create")
     return "Your account was created. Sign in with the new passkey to finish setup.";
   if (change.type === "remove")
     return `Owner ${change.ruleId} was removed. Sign in with a remaining passkey to continue.`;
+  if (restored)
+    return "An owner passkey was added. Sign in with it and review the owner list before removing any passkey.";
   if (replacement)
     return pending
       ? "The replacement was added. Check the pending removal before making another change."
@@ -319,7 +323,7 @@ export function OwnerList({
     </>
   );
 }
-type Pending = { id: string; owner: string | null; replacement: boolean };
+type Pending = { id: string; owner: string | null; replacement: boolean; restored?: boolean };
 
 /** The server retired an unused request. A fresh sign-in during that check
  * can still be accepted, but only for the original owner. */
@@ -348,6 +352,7 @@ export function PendingAccess({
   busy,
   available,
   passkeys,
+  restored = false,
   check,
   leave,
 }: {
@@ -357,6 +362,7 @@ export function PendingAccess({
   busy: boolean;
   available: boolean;
   passkeys: boolean;
+  restored?: boolean;
   check: (signIn: boolean) => void;
   leave?: () => void;
 }) {
@@ -366,11 +372,12 @@ export function PendingAccess({
     <section className="stack">
       <h3>Pending passkey change</h3>
       <p className="muted">
+        {restored && !different && "This tab saved a request ID. "}
         {different
           ? "This change belongs to another account. Disconnect before continuing."
           : signIn
             ? "Use a remaining owner passkey for the same account. Steed will check the original change without submitting it again."
-            : "Check the original submission before making another change. This check won’t submit it again."}
+            : "Check the original request without submitting it again."}
       </p>
       {!different && (
         <button
@@ -406,7 +413,14 @@ function Access() {
   const [error, setError] = useState("");
   const [request, setRequest] = useState<Task | null>(null);
   const [note, setNote] = useState("");
-  const [pending, setPending] = useState<Pending | null>(null);
+  const [memory, setPending] = useState<Pending | null>(null);
+  const reminders = !archiveOnly && w.accessOpen ? passkeyRecovery(w.network) : undefined;
+  const saved = !memory && !running && w.savedSession && reminders?.read(w.savedSession);
+  const pending: Pending | null =
+    memory ??
+    (saved && w.savedSession
+      ? { id: saved, owner: w.savedSession.principalId, replacement: false, restored: true }
+      : null);
   const [consent, setConsent] = useState(false);
   const [address, setAddress] = useState("");
   const a = w.account;
@@ -460,6 +474,7 @@ function Access() {
     success: string | ((owner: SteedAccounts) => string),
   ) {
     if (running) return;
+    if (pending?.restored) setPending(pending);
     setRunning(true);
     setError("");
     setNote("");
@@ -485,6 +500,7 @@ function Access() {
         owner?.confirmedChange,
         pending?.replacement ?? request?.type === "replace",
         !!owner?.pendingOperationId,
+        pending?.restored,
       );
       // The service may have revoked older owner sessions before this tab
       // received the reply. Other tabs must recheck, even after cancellation.
@@ -505,6 +521,7 @@ function Access() {
           id: owner.pendingOperationId,
           owner: owner.pendingOwnerAddress,
           replacement: pending?.replacement ?? request?.type === "replace",
+          restored: pending?.restored,
         });
       } else if (owner) setPending(null);
     }
@@ -634,8 +651,10 @@ function Access() {
                 busy={running}
                 available={available}
                 passkeys={!!enabled}
+                restored={pending.restored}
                 leave={() => {
                   if (!w.forgetEnrollment(pending.id)) return;
+                  if (w.savedSession) reminders?.clear(w.savedSession, pending.id);
                   setPending(null);
                   reset();
                   setNote("Try the new passkey before creating another account.");
@@ -643,6 +662,8 @@ function Access() {
                 check={(signIn) =>
                   act(
                     async (c) => {
+                      if (!c.pendingOperationId && pending.restored && w.savedSession)
+                        c.restorePending(w.savedSession);
                       if (c.pendingOperationId !== pending.id)
                         throw new UserNotice("Sign in again to check your owner list.");
                       if (signIn) await c.signIn();
@@ -653,7 +674,7 @@ function Access() {
                         return "Replacement added. Review the owner list before removing the old passkey.";
                       if (c.account) return "Change confirmed. Review your owner passkeys.";
                       return (
-                        changeNotice(c.confirmedChange, pending.replacement) ??
+                        changeNotice(c.confirmedChange, pending.replacement, false, pending.restored) ??
                         "Change checked. Sign in to confirm access."
                       );
                     },

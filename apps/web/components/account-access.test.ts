@@ -3,6 +3,7 @@ import { type Account, AccountError, type AccountStep } from "@steed/accounts";
 import { createServiceClient, type PublicSession } from "@steed/api/client";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { passkeyRecovery } from "../lib/access";
 import { caseAccess } from "./cases";
 import {
   AccessProgress,
@@ -27,6 +28,61 @@ const guest: PublicSession = {
 const owner: PublicSession = { ...guest, principalId: "C-account", csrfToken: "owner-a" };
 
 const access = { clock: () => 100 };
+
+test("passkey recovery keeps a single opaque ID per Testnet release, workspace and owner in this tab", () => {
+  const data = new Map<string, string>();
+  const tab = () => ({
+    getItem: (name: string) => data.get(name) ?? null,
+    setItem: (name: string, id: string) => {
+      data.set(name, id);
+    },
+    removeItem: (name: string) => {
+      data.delete(name);
+    },
+  });
+  const release = { network: "testnet" as const, epoch: "epoch-a", core: "core-a" };
+  const live = passkeyRecovery(release, tab)!;
+  const principal = { ...owner, principalId: "C" + "A".repeat(55) };
+  const id = crypto.randomUUID();
+  live.save(principal, id);
+  expect(data.size).toBe(1);
+  const [name, value] = [...data][0]!;
+  expect(name).toMatch(/^steed\.passkey\.[a-f0-9]{64}$/);
+  expect(value).toBe(id);
+  expect(
+    passkeyRecovery(release, tab)!.read({ ...principal, csrfToken: "rotated" } as PublicSession),
+  ).toBe(id);
+  expect(live.read(guest)).toBeNull();
+  expect(live.read({ ...principal, workspaceId: "other" })).toBeNull();
+  expect(live.read({ ...principal, principalId: "C" + "B".repeat(55) })).toBeNull();
+  expect(passkeyRecovery({ ...release, epoch: "another" }, tab)?.read(principal)).toBeNull();
+  expect(passkeyRecovery({ ...release, core: "another" }, tab)?.read(principal)).toBeNull();
+  expect(passkeyRecovery({ ...release, network: "local" }, tab)).toBeUndefined();
+  expect(passkeyRecovery(undefined, tab)).toBeUndefined();
+  const newer = crypto.randomUUID();
+  live.save(principal, newer);
+  live.clear(principal, id);
+  expect(live.read(principal)).toBe(newer);
+  live.clear(principal, newer);
+  expect(data.size).toBe(0);
+  live.save(guest, id);
+  expect(live.read(principal)).toBeNull();
+  expect(live.read(guest)).toBe(id);
+  live.clear(guest, id);
+  for (const invalid of ["", "not-a-uuid", JSON.stringify(principal), id + "/extra"]) {
+    live.save(principal, invalid);
+    expect(data.size).toBe(0);
+    data.set(name, invalid);
+    expect(live.read(principal)).toBeNull();
+    data.delete(name);
+  }
+  const blocked = passkeyRecovery(release, () => {
+    throw new DOMException("Blocked", "SecurityError");
+  })!;
+  blocked.save(guest, id);
+  expect(blocked.read(guest)).toBeNull();
+  blocked.clear(guest, id);
+});
 function fixture(session: PublicSession | null) {
   const requests: string[] = [];
   const api = createServiceClient({
@@ -235,6 +291,7 @@ test("a cancelled final sign-in describes the change already confirmed and the n
   expect(changeNotice(added)).toContain("Sign in with that passkey");
   expect(changeNotice(added, true)).toContain("before removing the old passkey");
   expect(changeNotice(added, true, true)).toContain("pending removal");
+  expect(changeNotice(added, false, false, true)).toContain("An owner passkey was added");
   expect(changeNotice({ type: "remove", ruleId: 0 }, true)).toContain("Owner 0 was removed");
 });
 
@@ -258,6 +315,10 @@ test("pending owner changes offer scoped reauthentication or a status check, nev
   }
   const available = page({ active: "C-original", principal: "C-original" });
   expect(available).toContain("Check pending change");
+  const restored = page({ restored: true, principal: "C-original" });
+  expect(restored).toContain("This tab saved a request ID");
+  expect(restored).toContain("Sign in and check change");
+  expect(restored).not.toMatch(/C-original|Add backup|Create a passkey/);
   expect(available).not.toContain("Sign in");
   const different = page({ principal: "C-another" });
   expect(different).toContain("Disconnect before continuing");
