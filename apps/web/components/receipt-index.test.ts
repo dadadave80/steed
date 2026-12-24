@@ -18,6 +18,11 @@ const savedPair = (first: Receipt, second: Receipt) =>
 const page = (first: Receipt, second: Receipt) =>
   render(createElement(CompareReceipts, savedPair(first, second)));
 
+test("ledger timestamps render identically in Bun and browsers regardless of CLDR punctuation", () => {
+  expect(mediumDate(1798020078)).toBe("23 Dec 2026, 10:01:18 UTC");
+  expect(mediumDate(Date.UTC(2027, 0, 1, 0, 0, 4) / 1000)).toBe("01 Jan 2027, 00:00:04 UTC");
+});
+
 test("saved examples work without a workspace and preselect mixed, separate flight or linked payment pairs", () => {
   const saved = sampleReceipts();
   const html = render(createElement(ReceiptIndex, { saved }));

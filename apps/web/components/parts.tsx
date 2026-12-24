@@ -137,15 +137,14 @@ export function Transaction({ hash, label }: { hash: string; label?: string }) {
     </a>
   );
 }
-export const mediumDate = (t: number) =>
-  new Intl.DateTimeFormat("en-GB", {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    timeZone: "UTC",
-  }).format(t * 1000) + " UTC";
+// ICU uses different separators in Bun, Chromium and WebKit. Render the exact
+// same UTC timestamp in the initial document and in the interactive receipt.
+const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+export function mediumDate(t: number) {
+  const date = new Date(t * 1000);
+  const iso = date.toISOString();
+  return `${iso.slice(8, 10)} ${months[date.getUTCMonth()]} ${iso.slice(0, 4)}, ${iso.slice(11, 19)} UTC`;
+}
 export function mmss(time: number) {
   const s = Math.max(0, Math.round(time));
   return [Math.floor(s / 60), s % 60].map((n) => String(n).padStart(2, "0")).join(":");
