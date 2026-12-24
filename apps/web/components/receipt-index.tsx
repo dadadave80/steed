@@ -386,7 +386,7 @@ function summary({ mode, a, b, linked, sameCore }: Pair) {
     if (linked)
       return [
         "The route bonus returned",
-        `The operator kept the ${xlm(b.r.fees.paid)} XLM delivery fee. The sponsor recovered ${xlm(b.r.fees.refunded)} XLM when the filing window closed.`,
+        `The operator kept the ${xlm(b.r.fees.paid)} XLM delivery fee. The sponsor recovered ${xlm(b.r.fees.refunded)} XLM at close.`,
       ];
     if (a.claim && b.claim && a.claim.outcome !== b.claim.outcome)
       return [
@@ -421,7 +421,7 @@ function summary({ mode, a, b, linked, sameCore }: Pair) {
   }
   return [
     "One settlement contract",
-    "Different evidence sets the fee for each job. The same Stellar contract pays the earned amount and returns the rest at expiry.",
+    "Different evidence sets the fee for each job. The same Stellar contract pays the earned amount and returns unused funds at close.",
   ];
 }
 

@@ -4,9 +4,10 @@ import { allocation, type Receipt } from "@steed/schema";
 import { parseArchive, type ReceiptArchive } from "@steed/sdk/check";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
+import { archiveOnly } from "../lib/mode";
 import { example, samplePin } from "../lib/samples";
 import { PaymentGraph } from "./payment-graph";
-import { localReceiptLink, Statement } from "./receipt";
+import { localReceiptLink, receiptSharing, Statement } from "./receipt";
 import { CompareReceipts, ReceiptIndex } from "./receipt-index";
 
 test("local Testnet links need a portable receipt file", () => {
@@ -16,9 +17,76 @@ test("local Testnet links need a portable receipt file", () => {
     expect(localReceiptLink(host)).toBeFalse();
 });
 
+test("only the protected preview requires Vercel access, and the dialog labels match the link", () => {
+  const hosted = { preview: true, local: false, complete: true, hasManifest: true };
+  const preview = receiptSharing(hosted);
+  expect(preview.title).toBe("Share preview receipt");
+  expect(preview.label).toBe("Preview link");
+  expect(preview.access).toContain("Vercel access to this protected preview");
+  expect(preview.access).not.toContain("Anyone");
+  expect(preview.receipt).toContain("Download JSON below Settlement checks");
+  expect(preview.manifest).toContain("Download release manifest at the bottom");
+  expect(preview.manifest).toContain("verify its digest independently");
+
+  const site = receiptSharing({ ...hosted, preview: false });
+  expect(site.label).toBe("Public link");
+  expect(site.access).toContain("Anyone with this link");
+  const local = receiptSharing({ ...hosted, preview: false, local: true });
+  expect(local.label).toBe("Local link");
+  expect(local.access).toContain("on this device");
+});
+
+test("sharing guidance follows the two independent file availability checks", () => {
+  for (const complete of [false, true]) {
+    for (const hasManifest of [false, true]) {
+      const sharing = receiptSharing({ preview: true, local: false, complete, hasManifest });
+      expect(sharing.receipt.includes("choose Download JSON")).toBe(complete);
+      expect(sharing.receipt.includes("Download JSON is disabled")).toBe(!complete);
+      expect(sharing.manifest.includes("Download release manifest")).toBe(hasManifest);
+      expect(sharing.manifest.includes("Obtain one from a trusted source")).toBe(!hasManifest);
+    }
+  }
+});
+
 const clean = example("clean")!.archive;
 const flight = example("delivery")!.archive;
 const payment = example("payments", "1")!.archive;
+
+test("the protected hosting marker changes the live share action only", () => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, "document");
+  try {
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: { documentElement: { dataset: { steedPreview: "1" } } },
+    });
+    const html = render(createElement(Statement, { archive: clean, pin: samplePin }));
+    expect(html.includes("Share preview receipt")).toBe(!archiveOnly);
+    expect(html.includes("Share public receipt")).toBe(archiveOnly);
+    const sample = render(
+      createElement(Statement, {
+        archive: clean,
+        pin: samplePin,
+        imported: true,
+        samplePath: "/examples/clean",
+      }),
+    );
+    expect(sample).not.toContain('aria-haspopup="dialog"');
+  } finally {
+    if (before) Object.defineProperty(globalThis, "document", before);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+});
+
+test("imported and saved statements never offer a live sharing dialog", () => {
+  const page = (imported: boolean, samplePath?: string) =>
+    render(createElement(Statement, { archive: clean, pin: samplePin, imported, samplePath }));
+  expect(page(false)).toContain("Share public receipt");
+  for (const imported of [page(true), page(true, "/examples/clean")]) {
+    expect(imported).not.toContain('aria-haspopup="dialog"');
+    expect(imported).toContain("Download JSON");
+    expect(imported).toContain("Download release manifest");
+  }
+});
 
 // Schema-valid fixtures for rendering only. They do not represent ledger confirmations.
 function close(base: Receipt, withClaim = false): ReceiptArchive {
