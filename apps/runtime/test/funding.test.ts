@@ -15,7 +15,7 @@ import { createDeliveryApp, signDelivery } from "@steed/worker";
 import { type Fixture, scenario } from "../../../packages/testnet/test/fixture";
 import { admission, gateway, upgraded } from "../../../packages/testnet/test/gateway";
 import { beginJourney, verifyJourneyFunding } from "../../../scripts/testnet-journey";
-import { assemble } from "../src/index";
+import { assemble, localPayments } from "../src/index";
 import { guardedServer } from "../src/live";
 
 function service(task: (f: Fixture, store: Store) => Promise<void>, sponsorship?: Sponsorship) {
@@ -74,6 +74,76 @@ function loopback(app: ReturnType<typeof assemble>["app"], state: Progress, drop
   });
   return { api, calls };
 }
+
+test("Testnet admission · network reports only the current session's room for new work", () =>
+  service(async (f, store) => {
+    const { app } = assemble({ store, ledger: f.ledger, payments: localPayments() });
+    const mine = await store.createSession();
+    const other = await store.createSession();
+    async function status(token?: string, suggested?: string) {
+      const query = suggested ? `?workspaceId=${suggested}` : "";
+      const response = await app.request(`/api/v1/network${query}`, {
+        headers: token ? { cookie: `steed_testnet=${token}` } : {},
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(response.headers.has("set-cookie")).toBeFalse();
+      return response.json() as Promise<NetworkStatus>;
+    }
+    const both = { mission: true, payments: true };
+    const neither = { mission: false, payments: false };
+    const baseline = await status();
+    expect(baseline.admission).toEqual(both);
+    const intent = { key: crypto.randomUUID(), kind: "start", input: { kind: "mission" } } as const;
+    const first = await store.enqueue(mine.actor, intent);
+    expect(await status(mine.token, other.actor.workspaceId)).toEqual({
+      ...baseline,
+      admission: { mission: false, payments: true },
+    });
+    await store.enqueue(mine.actor, {
+      key: crypto.randomUUID(),
+      kind: "start",
+      input: { kind: "payments" },
+    });
+    expect(await status(mine.token)).toEqual({ ...baseline, admission: neither });
+    expect(await status(other.token, mine.actor.workspaceId)).toEqual(baseline);
+    expect(await status(undefined, mine.actor.workspaceId)).toEqual(baseline);
+    expect(await store.enqueue(mine.actor, intent)).toEqual(first);
+    expect(
+      (
+        await app.request("/api/v1/network", {
+          headers: { cookie: `steed_testnet=${mine.token}`, origin: "https://other.invalid" },
+        })
+      ).status,
+    ).toBe(403);
+    await store.logout(mine.actor);
+    expect(await status(mine.token)).toEqual(baseline);
+    expect(f.signed).toHaveLength(0);
+  }, publicSponsorship));
+
+test("Testnet admission · a global amount that funds payments need not fund a flight", () =>
+  service(
+    async (f, store) => {
+      const { app } = assemble({ store, ledger: f.ledger, payments: localPayments() });
+      const { api } = loopback(app, { keys: {} });
+      const available = { mission: false, payments: true };
+      expect(await api.network()).toMatchObject({ paused: false, admission: available });
+      await api.guest();
+      expect(await api.network()).toMatchObject({ paused: false, admission: available });
+      await expect(api.start({ kind: "mission" })).rejects.toMatchObject({
+        detail: { code: "LIMIT_EXCEEDED" },
+      });
+      expect(f.signed).toHaveLength(0);
+      expect((await api.start({ kind: "payments" })).status).toBe("succeeded");
+      expect(await api.network()).toMatchObject({
+        paused: true,
+        admissionPausedOnly: true,
+        admission: { mission: false, payments: false },
+      });
+      expect(f.signed).toHaveLength(1);
+    },
+    { ...publicSponsorship, hourXlm: 70 },
+  ));
 
 test("public sponsorship · a capped session can restore its run, reconcile and refund without a second start", () =>
   service(

@@ -1,4 +1,4 @@
-import type { FundingRoute } from "@steed/db";
+import type { Admission, FundingRoute } from "@steed/db";
 import type { ProofRequest } from "@steed/prover";
 import type { Agreement, Balances, Confirmation, EvidenceRef, Mandate, Receipt } from "@steed/schema";
 
@@ -107,6 +107,8 @@ export type NetworkStatus = {
   paused: boolean;
   /** New sponsorship is paused, but the service can still resume an existing Testnet run. */
   admissionPausedOnly?: true;
+  /** New starts only. A valid session includes its own workspace limits. Recheck on enqueue. */
+  admission?: Admission;
   core: string;
   rails: Rail[];
   passkeys: boolean;

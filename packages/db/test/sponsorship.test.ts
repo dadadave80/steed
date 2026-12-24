@@ -94,6 +94,72 @@ test("public sponsorship · the accepted reserve and encrypted worker input use 
   }
 });
 
+test("admission · reject forged or expired sessions and keep global health independent", async () => {
+  const f = await database();
+  try {
+    const store = await f.open({ workspaceHourXlm: 44 });
+    const { actor } = await store.createSession();
+    const other = await store.createSession();
+    const self = { admissionFor: actor };
+    const baseline = { available: true, paused: false, admission: { mission: false, payments: true } };
+    expect(await store.health(self)).toEqual(baseline);
+    const input = start("payments");
+    const started = await store.enqueue(actor, input);
+    expect(await store.health(self)).toEqual({
+      ...baseline,
+      admission: { mission: false, payments: false },
+    });
+    expect(await store.health({ admissionFor: null })).toEqual(baseline);
+    expect(await store.health({ admissionFor: other.actor })).toEqual(baseline);
+    await expect(
+      store.health({ admissionFor: { ...actor, workspaceId: other.actor.workspaceId } }),
+    ).rejects.toMatchObject({ code: "NO_SESSION" });
+    await f.stop();
+    const fresh = await f.open();
+    expect((await fresh.health(self)).admission?.payments).toBeFalse();
+    expect(await fresh.enqueue(actor, input)).toEqual(started);
+    f.advance(3600);
+    expect(await fresh.health(self)).toEqual(baseline);
+    f.advance(2 * 86400);
+    await expect(fresh.health(self)).rejects.toMatchObject({ code: "NO_SESSION" });
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("admission · command and active-run limits apply independently of the XLM allowance", async () => {
+  let clock = 1_800_000_000;
+  const store = await openStore({
+    ...testDatabase(),
+    network: "testnet",
+    epoch: crypto.randomUUID(),
+    encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+    clock: () => clock,
+    limits: { commandsPerMinute: 1, activePerWorkspace: 2, activeGlobal: 3 },
+  });
+  try {
+    const { actor } = await store.createSession();
+    const options = { admissionFor: actor };
+    const blocked = { mission: false, payments: false };
+    const open = { mission: true, payments: true };
+    await store.enqueue(actor, start("payments"));
+    expect((await store.health(options)).admission).toEqual(blocked);
+    await exhausted(store.enqueue(actor, start("mission")));
+    clock += 60;
+    expect((await store.health(options)).admission).toEqual(open);
+    await store.enqueue(actor, start("mission"));
+    clock += 60;
+    expect((await store.health(options)).admission).toEqual(blocked);
+    expect((await store.health({ admissionFor: null })).admission).toEqual(open);
+    await exhausted(store.enqueue(actor, start("payments")));
+    await store.enqueue((await store.createSession()).actor, start("payments"));
+    expect((await store.health({ admissionFor: null })).admission).toEqual(blocked);
+    await exhausted(store.enqueue((await store.createSession()).actor, start("mission")));
+  } finally {
+    await store.close();
+  }
+});
+
 test("public sponsorship · rolling hour and lifetime workspace bounds coexist with the epoch cap", async () => {
   const f = await database();
   try {

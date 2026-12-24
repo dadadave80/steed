@@ -12,6 +12,8 @@ export const commands = [
 export type Command = (typeof commands)[number];
 export type JobStatus = "queued" | "running" | "pending" | "succeeded" | "failed";
 export type RunKind = "mission" | "payments";
+/** A point-in-time hint for new sponsorship only. No quota amounts or workspace identifiers. */
+export type Admission = Readonly<Record<RunKind, boolean>>;
 
 export interface OwnerAuthorization {
   func: string;

@@ -81,12 +81,21 @@ export async function sponsorshipBalance(
   );
   if (!usage || Object.values(usage).some((n) => !Number.isSafeInteger(Number(n)) || Number(n) < 0))
     throw Error("Invalid sponsorship totals");
+  // A fresh workspace cannot exceed either of its own configured ceilings.
+  // Keep this baseline distinct from the current workspace's actual consumption.
+  const global =
+    (Number(usage.starts) + 1) * feeAllowanceXlm > limits.feesXlm
+      ? 0
+      : Math.min(
+          limits.epochXlm - Number(usage.total),
+          limits.hourXlm - Number(usage.hour),
+          limits.workspaceEpochXlm,
+          limits.workspaceHourXlm,
+        );
   return {
-    global:
-      (Number(usage.starts) + 1) * feeAllowanceXlm > limits.feesXlm
-        ? 0
-        : Math.min(limits.epochXlm - Number(usage.total), limits.hourXlm - Number(usage.hour)),
+    global,
     workspace: Math.min(
+      global,
       limits.workspaceEpochXlm - Number(usage.own),
       limits.workspaceHourXlm - Number(usage.own_hour),
     ),

@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { atomicStore } from "./cas.ts";
-import { commandMethods } from "./commands.ts";
+import { commandCapacity, commandMethods, startCapacity } from "./commands.ts";
 import { indexerMethods } from "./indexer.ts";
 import { jobMethods } from "./jobs.ts";
 import { type ReceiptValidator, recoverReceipts } from "./receipts.ts";
@@ -8,6 +8,7 @@ import { quarantinedReport, type ReportResolution, resolveQuarantinedReport } fr
 import { Scope, type StoreOptions } from "./scope.ts";
 import { sessionMethods } from "./sessions.ts";
 import { reserveXlm, sponsorshipBalance } from "./sponsorship.ts";
+import type { Actor, Admission } from "./types.ts";
 import { viewMethods } from "./views.ts";
 
 export type { AtomicStore, Change } from "./cas.ts";
@@ -29,19 +30,40 @@ export async function openStore(options: StoreOptions = {}) {
     saturated: scope.db.saturated,
     leaseSeconds: scope.leaseSeconds,
     now: scope.now,
-    async health() {
+    async health(options?: { admissionFor: Actor | null }): Promise<{
+      available: boolean;
+      paused: boolean;
+      admission?: Admission;
+    }> {
+      const actor = options?.admissionFor ? { ...options.admissionFor } : null;
       return scope.db.read(async (q) => {
+        if (actor) await scope.authorize(q, actor);
+        const workspace = actor?.workspaceId ?? "";
+        const time = scope.now();
         const [row] = await q<{ paused: number; sponsorship: string | null }>(
           sql`SELECT paused, sponsorship FROM steed_epoch WHERE epoch = ${scope.epoch}`,
         );
         let paused = row?.paused !== 0;
+        let remaining = Infinity;
         if (!paused && row && row.sponsorship !== null) {
-          const remaining = await sponsorshipBalance(q, row.sponsorship, scope.epoch, scope.now());
-          paused =
-            Math.min(remaining.global, remaining.workspace) <
-            Math.min(reserveXlm.mission, reserveXlm.payments);
+          const balance = await sponsorshipBalance(q, row.sponsorship, scope.epoch, time, workspace);
+          paused = balance.global < Math.min(reserveXlm.mission, reserveXlm.payments);
+          remaining = balance.workspace;
         }
-        return { available: Boolean(row), paused };
+        const status = { available: Boolean(row), paused };
+        if (!options) return status;
+        // Workspace limits don't pause other guests or block already funded work.
+        const room =
+          !paused &&
+          (await startCapacity(scope, q, workspace, time)) &&
+          (!actor || (await commandCapacity(scope, q, workspace, time)));
+        return {
+          ...status,
+          admission: {
+            mission: room && remaining >= reserveXlm.mission,
+            payments: room && remaining >= reserveXlm.payments,
+          },
+        };
       });
     },
     close: () => scope.db.close(),

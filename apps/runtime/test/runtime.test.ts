@@ -470,6 +470,10 @@ test("health and network agree on both runtime and database pauses", () =>
           });
           const status = await network.json();
           expect(status.paused).toBe(!enabled || paused);
+          expect(status.admission).toEqual({
+            mission: enabled && !paused,
+            payments: enabled && !paused,
+          });
           expect(status.admissionPausedOnly).toBe(enabled && paused ? true : undefined);
           expect(status.passkeys).toBe(enabled);
           expect(status.wallet).toBe(enabled);
@@ -482,6 +486,7 @@ test("health and network agree on both runtime and database pauses", () =>
       });
       const status = await (await unavailable.app.request("/api/v1/network")).json();
       expect(status.paused).toBeTrue();
+      expect(status.admission).toEqual({ mission: false, payments: false });
       expect(status.admissionPausedOnly).toBeUndefined();
       expect(status.passkeys).toBeFalse();
       expect(status.wallet).toBeFalse();

@@ -95,9 +95,20 @@ async function record(scope: Scope, q: Query, intent: Intent): Promise<Operation
   return { operationId: id, runId: intent.runId, status: "queued", revision: intent.revision };
 }
 
-async function checkCapacity(scope: Scope, q: Query, workspaceId: string) {
+// Only the scheduler writes a literal system/ key. Client keys are always hashed.
+// A due finish or refund must not consume its owner's remaining claim allowance.
+export async function commandCapacity(scope: Scope, q: Query, workspaceId: string, time: number) {
+  const [volume] = await q<{
+    total: string | number;
+  }>(sql`SELECT COUNT(*) AS total FROM steed_operation
+    WHERE epoch = ${scope.epoch} AND workspace_id = ${workspaceId} AND created_at > ${time - 60}
+      AND command_key NOT LIKE 'system/%'`);
+  return Number(volume?.total) < scope.limits.commandsPerMinute;
+}
+
+export async function startCapacity(scope: Scope, q: Query, workspaceId: string, time: number) {
   const { epoch, limits } = scope;
-  const since = scope.now() - 3600;
+  const since = time - 3600;
   type Counts = { active: number; starts: number; own_active: number; own_starts: number };
   const [counts] = await q<Counts>(sql`SELECT
     COUNT(*) FILTER (WHERE terminal = 0) AS active,
@@ -105,15 +116,13 @@ async function checkCapacity(scope: Scope, q: Query, workspaceId: string) {
     COUNT(*) FILTER (WHERE terminal = 0 AND workspace_id = ${workspaceId}) AS own_active,
     COUNT(*) FILTER (WHERE created_at > ${since} AND workspace_id = ${workspaceId}) AS own_starts
     FROM steed_run WHERE epoch = ${epoch} AND (terminal = 0 OR created_at > ${since})`);
-  if (
-    !counts ||
-    Number(counts.active) >= limits.activeGlobal ||
-    Number(counts.starts) >= limits.globalStartsPerHour ||
-    Number(counts.own_active) >= limits.activePerWorkspace ||
-    Number(counts.own_starts) >= limits.startsPerHour
-  ) {
-    throw new ServiceError("LIMIT_EXCEEDED");
-  }
+  return (
+    !!counts &&
+    Number(counts.active) < limits.activeGlobal &&
+    Number(counts.starts) < limits.globalStartsPerHour &&
+    Number(counts.own_active) < limits.activePerWorkspace &&
+    Number(counts.own_starts) < limits.startsPerHour
+  );
 }
 
 export async function scheduleDue(scope: Scope, q: Query, time: number, runId?: string) {
@@ -159,7 +168,7 @@ export async function scheduleDue(scope: Scope, q: Query, time: number, runId?: 
 }
 
 export function commandMethods(scope: Scope) {
-  const { epoch, db, now, limits } = scope;
+  const { epoch, db, now } = scope;
   return {
     enqueue(actor: Actor, request: Enqueue, fundingRoute?: FundingRoute): Promise<Operation> {
       // The request digest, reservation and encrypted worker input must refer to the same
@@ -190,14 +199,8 @@ export function commandMethods(scope: Scope) {
           if (existing.request_digest !== requestDigest) throw new ServiceError("IDEMPOTENCY_CONFLICT");
           return view(existing);
         }
-        // Only the scheduler writes a literal system/ key. Client keys are always hashed.
-        // A due finish or refund must not consume its owner's remaining claim allowance.
-        const [volume] = await q<{
-          total: string | number;
-        }>(sql`SELECT COUNT(*) AS total FROM steed_operation
-          WHERE epoch = ${epoch} AND workspace_id = ${workspaceId} AND created_at > ${time - 60}
-            AND command_key NOT LIKE 'system/%'`);
-        if (Number(volume?.total) >= limits.commandsPerMinute) throw new ServiceError("LIMIT_EXCEEDED");
+        if (!(await commandCapacity(scope, q, workspaceId, time)))
+          throw new ServiceError("LIMIT_EXCEEDED");
         let runId = command.runId;
         let revision = 0;
         if (command.kind === "start") {
@@ -215,7 +218,8 @@ export function commandMethods(scope: Scope) {
             );
             if (used) throw new ServiceError("ALREADY_APPLIED");
           }
-          await checkCapacity(scope, q, workspaceId);
+          if (!(await startCapacity(scope, q, workspaceId, time)))
+            throw new ServiceError("LIMIT_EXCEEDED");
           if (sponsorship !== null) {
             const remaining = await sponsorshipBalance(q, sponsorship, epoch, time, workspaceId);
             const cost = reserveXlm[command.input.kind];

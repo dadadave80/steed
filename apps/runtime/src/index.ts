@@ -120,11 +120,18 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
       checkClaimReplay(ledger, state, publicId, () => store.getReceipt(publicId), store.now()),
     ...(queue ? { onEnqueued: queue } : { execute }),
     writesPaused: !enabled,
-    networkStatus: async (): Promise<NetworkStatus> => {
-      const health = enabled ? await store.health() : null;
+    networkStatus: async (actor): Promise<NetworkStatus> => {
+      const health = enabled
+        ? await store.health(d.network === "testnet" ? { admissionFor: actor ?? null } : undefined)
+        : null;
       return {
         network: d.network,
-        ...(d.network === "testnet" ? { fundingRoute: configured ?? null } : {}),
+        ...(d.network === "testnet"
+          ? {
+              fundingRoute: configured ?? null,
+              admission: health?.admission ?? { mission: false, payments: false },
+            }
+          : {}),
         epoch: d.epoch,
         core: d.core,
         paused: !health?.available || health.paused,

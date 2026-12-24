@@ -49,7 +49,7 @@ export interface ApiOptions<
   paid?: Hono<P>;
   mount?: (router: Hono<ServiceEnv>) => void;
   draft?: (actor: Actor, input: StartInput) => MaybePromise<unknown>;
-  networkStatus?: () => MaybePromise<unknown>;
+  networkStatus?: (actor?: Actor) => MaybePromise<unknown>;
   /** Reflect a runtime pause in the health response even while the store is available. */
   writesPaused?: boolean;
   /** Evaluate a previously successful claim only. No command or worker job is created. */
@@ -161,7 +161,11 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
   });
   app.get("/network", async (c) => {
     if (!options.networkStatus) throw new ServiceError("NOT_FOUND");
-    return json(c, await options.networkStatus());
+    if (store.network !== "testnet") return json(c, await options.networkStatus());
+    // A passive status read never creates a guest or trusts a caller-supplied workspace.
+    requireOrigin(c);
+    const session = await getSession(c);
+    return json(c, await options.networkStatus(session?.actor));
   });
   app.get("/public/deployments/:version", async (c) => {
     if (!options.deployment) throw new ServiceError("NOT_FOUND");
