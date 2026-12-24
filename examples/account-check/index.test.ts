@@ -15,12 +15,17 @@ import { join } from "node:path";
 import { createApi } from "@steed/api";
 import { createAuthRouter } from "@steed/auth-service";
 import { openStore } from "@steed/db";
+import { assemble } from "@steed/runtime";
+import type { Deployment } from "@steed/schema";
 import { type rpc, xdr } from "@stellar/stellar-sdk";
 import { TESTNET } from "../../packages/accounts/src";
 import { simulatedRpc } from "../../packages/auth-service/test/simulated-rpc";
-import { NETWORK_ID, type ReadRpc } from "../../packages/provision/src";
+import { deploymentPin, NETWORK_ID } from "../../packages/provision/src";
+import { codeKey } from "../../packages/provision/src/health";
 import { buildRelease } from "../../packages/provision/src/release";
+import { scenario } from "../../packages/testnet/test/fixture";
 import { reason, run } from "./index";
+import type { Server } from "./mission";
 import { API, ORIGIN, publicRelease, withJournal } from "./state";
 
 const flags = ["--confirm-testnet-writes"];
@@ -35,22 +40,31 @@ async function sandbox(body: (directory: string) => Promise<void>) {
 }
 
 // The public deployment uses fixtures only. There is no provisioning journal to open.
-function setup(dir: string) {
-  const { deployment: d, pin } = buildRelease(
-    {
-      version: 1,
-      networkId: NETWORK_ID,
-      seed: "ca".repeat(32),
-      coreHash: "01".repeat(32),
-      verifierHash: "02".repeat(32),
-    },
-    50,
-  );
+function setup(dir: string, live?: Deployment) {
+  const d =
+    live ??
+    buildRelease(
+      {
+        version: 1,
+        networkId: NETWORK_ID,
+        seed: "ca".repeat(32),
+        coreHash: "01".repeat(32),
+        verifierHash: "02".repeat(32),
+      },
+      50,
+    ).deployment;
+  const pin = deploymentPin(d);
   writeFileSync(join(dir, "deployment.json"), JSON.stringify(d), { mode: 0o600 });
   writeFileSync(join(dir, "deployment.sha256"), pin, { mode: 0o600 });
   const status = { network: d.network, core: d.core, epoch: d.epoch, paused: false, passkeys: true };
   const statePath = join(dir, `account-check-${pin.slice(0, 16)}`);
-  const server: ReadRpc = {
+  const server: Server = {
+    async getTransaction() {
+      throw Error("Unexpected transaction lookup");
+    },
+    async getLatestLedger() {
+      throw Error("Unexpected ledger lookup");
+    },
     async getNetwork() {
       return { passphrase: TESTNET.networkPassphrase, protocolVersion: "30" };
     },
@@ -81,7 +95,14 @@ function setup(dir: string) {
 }
 
 test("rejects missing or extra consent and redacts unexpected errors", async () => {
-  for (const args of [[], ["--yes"], [...flags, "--origin=https://invalid.example"]]) {
+  for (const args of [
+    [],
+    ["--yes"],
+    [...flags, "--origin=https://invalid.example"],
+    ["--with-funded-case", "a"],
+    [...flags, "--with-funded-case"],
+    [...flags, "--with-funded-case", "../a"],
+  ]) {
     await expect(run(args)).rejects.toThrow("CONFIRM");
   }
   expect(reason(new Error("request cookie or private key"))).toBe("UNAVAILABLE");
@@ -131,6 +152,181 @@ test("rejects wrong network, stale deployment and missing SAK code before any PO
     expect(requests.every((method) => method === "GET")).toBe(true);
   });
 });
+
+const funded = [...flags, "--with-funded-case", "recovery"];
+for (const lost of ["none", "fund", "revoke", "retire", "close", "worker"]) {
+  const recovery = lost === "worker" ? "worker closes first" : `lost reply: ${lost}`;
+  test.serial(`funded case survives owner replacement, ${recovery}`, async () => {
+    await sandbox((directory) =>
+      scenario(async (f) => {
+        const { server: probe, statePath, d } = setup(directory, f.options.deployment);
+        // Keep the worker isolated from the RPC fixture's pre-leased setup operation.
+        const store = await openStore({
+          sqlitePath: ":memory:",
+          network: "testnet",
+          epoch: d.epoch,
+          clock: f.options.clock,
+          encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+        });
+        const mock = simulatedRpc();
+        try {
+          f.controls.ledger = mock.state.ledger;
+          const { app, worker } = assemble({
+            ledger: f.ledger,
+            store,
+            origins: [ORIGIN],
+            auth: createAuthRouter({
+              origin: ORIGIN,
+              now: store.now,
+              sponsor: mock.sponsor,
+              epoch: d.epoch,
+            }),
+          });
+          const server: Server = {
+            ...f.options.server,
+            getLedgerEntries: (...keys) =>
+              keys[0]?.equals(codeKey(TESTNET.accountWasmHash))
+                ? probe.getLedgerEntries(...keys)
+                : f.options.server.getLedgerEntries(...keys),
+          };
+          const reads: number[] = [];
+          const owners = new Map<string, number>();
+          const cookies = new Set<string>();
+          const logs: string[] = [];
+          const bundles: unknown[] = [];
+          const writes: string[] = [];
+          let dropped = false;
+          const config = {
+            server,
+            directory,
+            log: (line: string) => logs.push(line),
+            wait: async (ms: number) => f.advance(f.controls.now + Math.ceil(ms / 1000)),
+            send: async (url: string, init: RequestInit) => {
+              expect(url.startsWith(`${API}/`)).toBeTrue();
+              expect(init.redirect).toBe("error");
+              const headers = new Headers(init.headers);
+              expect(headers.get("origin")).toBe(ORIGIN);
+              const path = url.slice(API.length);
+              const cookie = headers.get("cookie") ?? "";
+              if (cookie) cookies.add(cookie.split("=")[1]!);
+              if (path.startsWith("/public/")) expect(cookie).toBe("");
+              if (init.method === "POST") writes.push(path);
+              const response = await app.request(url, init);
+              if (path.endsWith("/bundle")) bundles.push(await response.clone().json());
+              // The two in-memory RPC adapters share one sequence of ledger closes.
+              const latest = Math.max(f.controls.ledger, mock.state.ledger);
+              f.controls.ledger = latest;
+              mock.state.ledger = latest;
+              if (path === "/auth/verify" && response.ok) {
+                const owner = (await response.clone().json()).account;
+                owners.set(response.headers.get("set-cookie")!.split(";")[0]!, owner.ruleId);
+              }
+              if (init.method === "GET" && path.startsWith("/runs/")) {
+                reads.push(response.ok ? owners.get(cookie)! : response.status);
+              }
+              if (
+                !dropped &&
+                init.method === "POST" &&
+                response.ok &&
+                ((lost === "fund" && path === "/runs") ||
+                  (lost === "retire" && path === "/auth/relay" && mock.txs.size === 4) ||
+                  (lost === "revoke" && path.endsWith("/revoke")) ||
+                  (lost === "close" && path.endsWith("/close")))
+              ) {
+                dropped = true;
+                throw Error("Interrupted after commit");
+              }
+              return response;
+            },
+          };
+          if (lost === "none") {
+            const routed = {
+              ...config,
+              send: async (url: string, init: RequestInit) => {
+                const result = await config.send(url, init);
+                return url.endsWith("/network")
+                  ? Response.json({ ...(await result.json()), fundingRoute: {} })
+                  : result;
+              },
+            };
+            await expect(run(funded, routed)).rejects.toThrow("DIRECT_SPONSOR_REQUIRED");
+            expect(writes).toHaveLength(0);
+          }
+          if (["fund", "revoke", "retire"].includes(lost))
+            await expect(run(funded, config)).rejects.toThrow();
+          const first = await run(funded, config);
+          if (!("mission" in first) || !("deadline" in first.mission))
+            throw Error("Expected an open case");
+          expect(first.mission).toMatchObject({
+            recoveredBy: [1, 2],
+            retiredOwnerDenied: true,
+            staleSession: "denied",
+            status: "awaiting-refund",
+          });
+          expect(reads.slice(-4)).toEqual([404, 401, 1, 2]);
+          expect(reads[0]).toBe(0);
+          expect(f.jobs.size).toBe(1);
+          const [job] = f.jobs.values();
+          expect(job?.plan.owner).toBe(first.account);
+          expect(job?.revoked).toBeTrue();
+          expect(job?.paid).toBe(0n);
+          expect(f.signed).toHaveLength(3);
+          f.advance(first.mission.deadline - 1);
+          expect(await run(funded, config)).toEqual(first);
+          expect(writes.some((path) => path.endsWith("/close"))).toBeFalse();
+          f.advance(first.mission.deadline);
+          if (lost === "worker") {
+            expect(await worker.runOnce()).toBeTrue();
+            expect(f.signed).toHaveLength(4);
+          }
+          if (lost === "close") await expect(run(funded, config)).rejects.toThrow();
+          const final = await run(funded, config);
+          expect(final).toMatchObject({
+            mission: {
+              status: "refunded",
+              refundedStroops: "1000000000",
+              grantConsumed: true,
+              checks: {
+                ledger: "confirmed",
+                economics: "valid",
+                freshness: "latest",
+                proof: "not-required",
+              },
+            },
+          });
+          expect(await run(funded, config)).toEqual(final);
+          expect(dropped).toBe(lost !== "none" && lost !== "worker");
+          expect(mock.txs.size).toBe(4);
+          expect(f.signed).toHaveLength(4);
+          expect(
+            writes.filter(
+              (p) => p === "/draft" || p === "/runs" || p.endsWith("/revoke") || p.endsWith("/close"),
+            ),
+          ).toHaveLength(lost === "worker" ? 3 : 4);
+          expect(existsSync(statePath)).toBeFalse();
+          const path = join(`${statePath}-funded-recovery`, "state.json");
+          const state = JSON.parse(readFileSync(path, "utf8"));
+          expect(state.mission.stale).toBeUndefined();
+          expect(statSync(path).mode & 0o777).toBe(0o600);
+          expect(bundles).toHaveLength(2);
+          const output = JSON.stringify({ logs, first, final, bundles });
+          const secrets = [
+            ...cookies,
+            state.workspace,
+            state.mission.runId,
+            state.mission.start.approval.auth[0],
+            state.mission.revoke.payload.auth[0],
+            ...state.keys.flatMap((key: { id: string; der: string }) => [key.id, key.der]),
+          ];
+          expect(secrets.every((value) => !output.includes(value))).toBeTrue();
+        } finally {
+          mock.stop();
+          await store.close();
+        }
+      }),
+    );
+  });
+}
 
 for (const { before, after } of [
   ...[0, 1, 2, 3, 4].map((after) => ({ before: 0, after })),

@@ -18,9 +18,11 @@ import { dirname, join } from "node:path";
 import type { ConfirmedChange } from "../../packages/accounts/src";
 import { SyntheticAuthenticator } from "../../packages/auth-service/test/authenticator";
 import { deploymentPin } from "../../packages/provision/src";
+import type { MissionProgress } from "./mission";
 
 export const ORIGIN = "http://localhost:4320";
 export const API = "http://127.0.0.1:4321/api/v1";
+export const caseName = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 export class CheckFailure extends Error {}
 export function check(condition: unknown, code: string): asserts condition {
@@ -34,6 +36,11 @@ type State = {
   changes: ConfirmedChange[];
   pending?: { operationId: string; token: string };
   workspace?: string;
+  name?: string;
+  mission?: MissionProgress & {
+    stale?: { token: string; expiresAt: number };
+    staleCheck?: "denied" | "expired";
+  };
 };
 export type Journal = { state: State; save(): void };
 
@@ -82,9 +89,12 @@ export async function withJournal<T>(
   parent: string,
   pin: string,
   action: (journal: Journal) => Promise<T>,
+  name?: string,
 ) {
   check(/^[a-f0-9]{64}$/.test(pin), "PIN");
-  const path = join(directory(parent), `account-check-${pin.slice(0, 16)}`);
+  check(name === undefined || caseName.test(name), "NAME");
+  const base = `account-check-${pin.slice(0, 16)}`;
+  const path = join(directory(parent), name ? `${base}-funded-${name}` : base);
   if (!existsSync(path)) mkdirSync(path, { mode: 0o700 });
   const dir = directory(path);
   const dest = join(dir, "state.json");
@@ -93,9 +103,13 @@ export async function withJournal<T>(
   const lock = new Database(lockFile);
   try {
     lock.exec("BEGIN EXCLUSIVE");
-    const state: State = existsSync(dest) ? JSON.parse(file(dest)) : { pin, changes: [], keys: [] };
+    const state: State = existsSync(dest)
+      ? JSON.parse(file(dest))
+      : { pin, name, changes: [], keys: [] };
     check(
       state.pin === pin &&
+        state.name === name &&
+        (name || !state.mission) &&
         Array.isArray(state.keys) &&
         state.keys.length <= 3 &&
         Array.isArray(state.changes) &&
@@ -104,10 +118,12 @@ export async function withJournal<T>(
       "STATE",
     );
     function save() {
+      const contents = `${JSON.stringify(state)}\n`;
+      check(Buffer.byteLength(contents) <= 32768, "STATE_SIZE");
       const tmp = join(dir, `.save-${crypto.randomUUID()}`);
       const fd = openSync(tmp, "wx", 0o600);
       try {
-        writeFileSync(fd, `${JSON.stringify(state)}\n`);
+        writeFileSync(fd, contents);
         fsyncSync(fd);
       } finally {
         closeSync(fd);
