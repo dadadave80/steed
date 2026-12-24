@@ -151,7 +151,8 @@ export async function publicPages(page: Page, touch: boolean) {
   await id.fill("https://foreign.invalid" + path);
   await button(page, "Open receipt").click();
   await expect(id).toBeFocused();
-  await expect(page.getByRole("alert")).toContainText("from this Steed site");
+  await expect(id).toHaveAccessibleDescription(/from this Steed site/);
+  await expect(page.locator("form").filter({ has: id }).getByRole("alert")).toBeInViewport();
   await id.fill(new URL(path, page.url()).href);
   await button(page, "Open receipt").click();
   await expect(page.locator("#transactions")).toBeInViewport();
