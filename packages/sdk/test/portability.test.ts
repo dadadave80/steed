@@ -21,7 +21,14 @@ test("the small receipt parser builds without the Stellar SDK, web app or prover
 });
 
 test("public SDK ESM exports build for browsers using one Stellar SDK and no GPL prover tree", async () => {
-  const files = await browserBuild(["@steed/sdk", "@steed/sdk/check", "@steed/sdk/rpc"]);
+  const files = await browserBuild([
+    "@steed/sdk",
+    "@steed/sdk/check",
+    "@steed/sdk/rpc",
+    "@steed/sdk/direct-close",
+    "@steed/sdk/dispatch",
+    "@steed/sdk/dispatch-work",
+  ]);
   expect(files.join("\n")).not.toMatch(
     /apps\/|packages\/(?:prover|engine)|snarkjs|ffjavascript|poseidon-lite|node_modules\/(?:react|next)\//,
   );

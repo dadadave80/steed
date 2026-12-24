@@ -8,6 +8,12 @@ This Apache-2.0 workspace package exposes unsigned contract actions and independ
 | `@steed/sdk/check` | Bounded archive parsing and independent proof, accounting and ledger outcomes |
 | `@steed/sdk/rpc`   | Read-only Stellar Testnet job, deployment and transaction checks              |
 
+| Wallet import | Use |
+| --- | --- |
+| `@steed/sdk/dispatch` | Derive a budget, read state, review actions and check a pending transaction |
+| `@steed/sdk/dispatch-work` | Check a budget job, pay a ticket or claim a proven fee |
+| `@steed/sdk/direct-close` | Return unearned funds to the agreement’s original sponsor after the filing deadline |
+
 ## Read a receipt
 
 Set `origin` to the running service's web origin, such as `http://localhost:4310`, without a trailing slash. Set `publicId` from a receipt that service issued at `/r/<publicId>`. Use the parsed JSON object from an independently trusted deployment manifest as `pin`. For a saved gallery example, use [the JSON file check](../../README.md#verify-a-result-in-a-minute). A fresh service has no record of those IDs.
@@ -68,6 +74,26 @@ Catch `ActionError` for input and state problems. Its stable `code` and short me
 
 Verification trusts the independently selected RPC for ledger data and the caller’s pinned deployment for contract identities and code digests. RPC outages, resets and gaps in retained history produce an unavailable status. A lookup must never choose its RPC or release from an untrusted archive. See Stellar’s [transaction lookup](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getTransaction), [ledger entries](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getLedgerEntries) and [asset events](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0067.md).
 
+## Review a budget action
+
+Use the Testnet deployment pin you independently trust and the owner’s public G address. This example simulates a 44 XLM deposit to an existing budget. It stops before signing. Amounts are integer strings in stroops, with 10,000,000 stroops per XLM.
+
+```ts
+import { dispatchAddress, dispatchBudget } from "@steed/sdk/dispatch";
+
+const budget = dispatchAddress(pin, owner);
+const desk = dispatchBudget(pin, budget);
+const snapshot = await desk.read();
+const request = await desk.prepare(owner, { method: "topUp", amount: "440000000" });
+console.log(snapshot.balance, request.address, request.summary, request.feeStroops, request.expiresAt);
+```
+
+The owner can deploy, deposit, grant, stop, cancel and withdraw. A grant fixes the dispatcher, job plans, expiry and gross spending cap. The dispatcher launches a named slot in that generation. Refunding a job never replenishes its grant. See the [runnable budget example](../../examples/dispatch-budget) for the complete sequence.
+
+Show the action, Testnet network, wallet, destination, amount, fee and expiry before asking a wallet to sign `request.xdr`. Keep the original request in memory. Call `desk.checkSigned(request, signedXdr)` and let the user explicitly confirm `desk.submit(request, signedXdr)` once. Save only the transaction hash for reconciliation. If a response is lost, use `transactionState(hash)` from the same import. Treat `"unknown"` as unresolved. Re-read the job and budget to verify effects before preparing any further action.
+
+Use `budgetWork(pin, budget.address)` to read a job and prepare its `pay_once` or `claim` action. Keep recipient salts and private plans off public services. To close an expired job without the Steed worker, call `directClose(pin)` for a release job or `directCloseForBudget(pin, budget.address)` for a budget job. Supply the expected budget independently. Call `read(id)` first, then `prepare(signer, id)` when eligible. The same review, signature and submission steps apply. The caller pays the network fee and cannot redirect the refund.
+
 ## Exercise an extension
 
 [inspection-policy.ts](examples/inspection-policy.ts) demonstrates a third policy for three temperature checkpoints. The exercise uses a transparent report and runs entirely off-chain. The generic `evaluatePolicy(expected, adapter, input, context)` checks the expected registration, binds the context and invokes the adapter’s verification function. A test also attempts to use that registration with a funded v1 job and checks that it fails before the adapter sees any private input.
@@ -79,4 +105,4 @@ bun run --bun tsc -p packages/sdk/tsconfig.json
 bun test packages/sdk examples/verify-receipt
 ```
 
-The package tests build all three browser exports, inspect the resulting package metadata, exercise both applications and check altered XDR responses locally. The GPL example adds real proof generation and verification in a fresh Bun process. No test in these directories sends a transaction.
+The package tests build all six browser exports, inspect the resulting package metadata, exercise both applications and check altered XDR responses locally. The GPL example adds real proof generation and verification in a fresh Bun process. No test in these directories sends a transaction.
