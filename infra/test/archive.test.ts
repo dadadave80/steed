@@ -61,6 +61,14 @@ test("archive packet allows reviewed files and dynamic page directories only", a
       "apps/web/.env.local",
       "apps/web/lib/samples/key.json",
       "apps/web/app/api/route.ts",
+      "apps/web/app/budgets/manage/page.tsx",
+      "apps/web/lib/budget-plan.ts",
+      "apps/web/lib/testnet-addresses.ts",
+      "apps/web/components/budget-manager.tsx",
+      "apps/web/components/budget-work.tsx",
+      "apps/web/components/budget-grant.tsx",
+      "packages/sdk/src/dispatch-work.ts",
+      "packages/sdk/src/dispatch-work-effects.ts",
       "apps/web/app/examples/[name]/secrets.ts",
       "apps/web/app/examples/other/page.tsx",
       "apps/api/src/index.ts",
@@ -79,6 +87,7 @@ test("archive packet allows reviewed files and dynamic page directories only", a
     }
     for (const path of list.filter((file) => file.endsWith("package.json"))) {
       const pkg = JSON.parse(readFileSync(join(dir, path), "utf8"));
+      if (path === "packages/sdk/package.json") expect(pkg.exports["./dispatch-work"]).toBeUndefined();
       if (path === "packages/engine/package.json")
         expect(pkg.dependencies["@steed/db"]).toBe("workspace:*");
       if (path === "packages/db/package.json") {

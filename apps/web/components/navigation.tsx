@@ -24,6 +24,7 @@ const destinations = [
   ["/app", "Desk"],
   ["/missions", "Missions"],
   ["/payments", "Payments"],
+  ["/budgets", "Budgets"],
   ["/receipts", "Receipts"],
   ["/lab", "Proof lab"],
   ["/docs", "Docs"],
@@ -48,6 +49,7 @@ export function Navigation() {
   const links = destinations.map(([to, label]) => {
     const current =
       path === to ||
+      (path === "/recover" && to === "/budgets") ||
       (example && to === "/receipts") ||
       path.startsWith(to + "/") ||
       (to === "/receipts" && (path.startsWith("/r/") || path === "/verify"));
@@ -435,7 +437,9 @@ function Access() {
   const testnet = w.network?.network === "testnet";
   const available = testnet && !w.offline && w.savedSession !== undefined;
   const enabled = available && supported && w.network?.passkeys;
-  const enroll = enabled && !w.network?.paused;
+  const enroll = enabled && w.network?.paused === false;
+  const ownerChanges =
+    enabled && (w.network?.paused === false || w.network?.admissionPausedOnly === true);
   const wallet = available && w.network?.wallet;
   const disabled = running || !!pending;
   const mode = accessMode(w.network, w.offline);
@@ -604,7 +608,7 @@ function Access() {
           <button
             type="button"
             className="btn primary"
-            disabled={!enroll || disabled || !consent}
+            disabled={!ownerChanges || disabled || !consent}
             onClick={confirm}
           >
             {request.type === "revoke" ? "Revoke this passkey" : "Enroll and test passkey"}
@@ -661,8 +665,8 @@ function Access() {
           ) : a?.mode === "passkey" ? (
             <section className="stack">
               <h3>Owner passkeys</h3>
-              <OwnerList account={a} disabled={!enroll || disabled} choose={setRequest} />
-              {!enroll && supported !== null && (
+              <OwnerList account={a} disabled={!ownerChanges || disabled} choose={setRequest} />
+              {!ownerChanges && supported !== null && (
                 <p className="muted">{w.network?.paused ? "Owner changes are paused." : context}</p>
               )}
               <p className="muted">
@@ -679,7 +683,9 @@ function Access() {
                 {testnet && w.network?.paused && (
                   <p className="muted">
                     {w.network.passkeys
-                      ? "New sponsorship and owner changes are paused."
+                      ? w.network.admissionPausedOnly
+                        ? "New sponsorship is paused. Existing owners can still manage their passkeys."
+                        : "New sponsorship and owner changes are paused."
                       : "New sponsorship is paused."}
                   </p>
                 )}

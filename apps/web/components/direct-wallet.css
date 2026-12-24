@@ -1,0 +1,288 @@
+.direct-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+  gap: clamp(34px, 6.3vw, 104px);
+  border-top: 1px solid var(--fine);
+  padding-top: clamp(26px, 3.5vw, 52px);
+}
+.direct-pane,
+.direct-form,
+.direct-review,
+.direct-empty,
+.direct-status {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  gap: 21px;
+}
+.direct-grid > .direct-pane:last-child {
+  background: var(--charcoal);
+  padding: clamp(20px, 2.75vw, 46px);
+  align-self: start;
+}
+.direct-pane h2 {
+  font-size: clamp(26px, 2.45vw, 36px);
+  font-weight: 595;
+  letter-spacing: -0.03em;
+}
+.direct-empty,
+.direct-status {
+  gap: 17px;
+}
+.direct-pane p:not(.budget-eyebrow, .direct-amount),
+.direct-contract > span,
+.direct-connect p {
+  color: #bdc3bf;
+  line-height: 1.55;
+}
+.direct-pane p[role="alert"],
+.direct-feedback [role="alert"] {
+  color: var(--danger);
+}
+.direct-review {
+  margin-bottom: 18px;
+}
+.direct-review h3 {
+  font-size: 1.6rem;
+}
+.direct-review .direct-summary {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  line-height: 1.6;
+}
+.direct-form label {
+  display: grid;
+  gap: 9px;
+  font-size: 15px;
+  color: #d8ddda;
+  font-weight: 590;
+  max-width: 100%;
+}
+.direct-form :is(input:not(.copy-btn), textarea, select) {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+  accent-color: var(--lime);
+  border-radius: 8px;
+  background: #0c0e0f;
+  border: 1px solid #4a5454;
+  padding: 12px 14px;
+  min-height: 49px;
+  color: var(--text);
+  font: 500 16px / 1.4 var(--mono);
+  text-overflow: ellipsis;
+}
+.direct-form textarea {
+  resize: vertical;
+  min-height: 106px;
+  max-height: 400px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.direct-form :is(input, textarea)::placeholder {
+  font:
+    450 16px "DM Sans Variable",
+    sans-serif;
+  color: #969e9b;
+}
+.direct-form select {
+  appearance: auto;
+  font:
+    510 16px "DM Sans Variable",
+    sans-serif;
+}
+.direct-form :is(input, select, textarea):focus-visible {
+  outline-color: var(--lime);
+}
+.direct-form small {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 450;
+}
+.direct-form p,
+.direct-connect p,
+.direct-contract {
+  font-size: 15px;
+}
+.direct-form .inline-link {
+  justify-content: center;
+  min-height: 44px;
+}
+.direct-contract {
+  display: grid;
+  gap: 8px;
+  padding-top: 20px;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.direct-review dl div,
+.direct-values div {
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+  align-items: baseline;
+  border-top: 1px solid var(--line);
+  padding-block: 14px;
+}
+.direct-review dl div:has(code),
+.direct-values div:has(code) {
+  flex-direction: column;
+  gap: 8px;
+}
+.direct-review dt,
+.direct-values dt {
+  font-size: 15px;
+  color: var(--muted);
+}
+.direct-values dd,
+.direct-review dd {
+  font-size: 15px;
+  font-weight: 560;
+  text-align: right;
+  max-width: 100%;
+}
+.direct-values dd:has(code),
+.direct-review dd:has(code) {
+  text-align: left;
+}
+.direct-review code,
+.direct-status code,
+.contract-link code,
+.direct-values code {
+  overflow-wrap: anywhere;
+  font: 500 14px / 1.45 var(--mono);
+  letter-spacing: 0;
+}
+.direct-review details {
+  border-block: 1px solid var(--line);
+}
+.direct-review details summary {
+  min-height: 46px;
+  padding: 10px 0;
+}
+.direct-review details code {
+  display: block;
+  max-height: 126px;
+  overflow: auto;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 7px 10px;
+  background: #101212;
+}
+.direct-review .copy-btn {
+  margin: 7px 0;
+}
+.direct-review p[role="status"],
+.direct-pane p[role="status"],
+.direct-connect,
+.direct-actions,
+.contract-link,
+.direct-feedback p,
+.direct-confirmation,
+.direct-success {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.direct-connect,
+.direct-actions,
+.direct-confirmation,
+.direct-success {
+  flex-wrap: wrap;
+}
+.direct-connect {
+  gap: 12px 17px;
+}
+.direct-connect p {
+  min-width: 170px;
+  flex: 1;
+}
+.direct-connect .text-btn {
+  margin-left: auto;
+  min-height: 44px;
+}
+.direct-connect .copy-btn {
+  color: var(--text);
+}
+.direct-actions {
+  justify-content: flex-end;
+}
+.direct-feedback:not(:empty) {
+  margin-top: 14px;
+  font-size: 15px;
+}
+.direct-feedback p svg,
+.contract-link svg {
+  flex-shrink: 0;
+}
+.direct-confirmation[data-status="confirmed"] p,
+.direct-status p.direct-success {
+  color: var(--lime);
+}
+.direct-confirmation p {
+  color: var(--amber);
+}
+.direct-feedback p[role="alert"] {
+  color: var(--danger);
+}
+.direct-feedback a {
+  min-height: 44px;
+  color: var(--text);
+}
+.contract-link {
+  justify-content: space-between;
+  min-height: 44px;
+  min-width: 0;
+  color: var(--text);
+}
+.contract-link:hover {
+  color: var(--lime);
+}
+.direct-amount {
+  color: var(--lime);
+  font-size: clamp(48px, 5vw, 80px);
+  font-weight: 540;
+  letter-spacing: -0.05em;
+  line-height: 1.05;
+}
+.direct-amount small {
+  font-size: 0.42em;
+  letter-spacing: -0.02em;
+}
+@media (max-width: 880px) {
+  .direct-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .direct-grid > .direct-pane:last-child {
+    grid-row: auto;
+  }
+}
+@media (max-width: 560px) {
+  .direct-connect .btn,
+  .direct-actions .btn {
+    flex-basis: 100%;
+    justify-content: center;
+  }
+  .direct-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .direct-values div,
+  .direct-review dl div {
+    flex-wrap: wrap;
+    gap: 6px 14px;
+  }
+  .direct-values dd,
+  .direct-review dd {
+    text-align: left;
+  }
+  .direct-form label {
+    font-size: 15px;
+  }
+  .direct-pane {
+    gap: 16px;
+  }
+}

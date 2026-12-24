@@ -46,19 +46,19 @@ export const previewFiles = [
   ...names("apps/web/app/", "icon.svg layout.tsx styles.css not-found.tsx page.tsx docs/guide.css"),
   ...names(
     "apps/web/app/",
-    "app docs examples examples/[name] lab missions missions/[id] payments payments/[id] r/[id] receipts receipts/compare verify",
+    "app budgets docs examples examples/[name] lab missions missions/[id] payments payments/[id] r/[id] recover receipts receipts/compare verify",
   ).map((page) => `${page}/page.tsx`),
   ...names(
     "apps/web/components/",
-    "cases diagnostics exhibit-viewer exhibits fee-example flight-replay fresh-import guide-tools proof-lab ledger-evidence mission navigation pair-picker parts payment-graph payments receipt-checks receipt-index receipt settlement-story start-recovery verify workspace",
+    "cases diagnostics dispatch-timeline exhibit-viewer exhibits fee-example flight-replay fresh-import guide-tools proof-lab ledger-evidence mission navigation pair-picker parts payment-graph payments receipt-checks receipt-index receipt recovery settlement-story start-recovery verify wallet-review workspace",
   ).map((name) => `${name}.tsx`),
   ...names(
     "apps/web/components/",
-    "exhibit-viewer exhibits fee-example fresh-import proof-lab ledger-evidence mission paper payments receipt-index settlement-story start-recovery",
+    "budgets direct-wallet exhibit-viewer exhibits fee-example fresh-import proof-lab ledger-evidence mission paper payments receipt-index settlement-story start-recovery",
   ).map((name) => `${name}.css`),
   ...names(
     "apps/web/lib/",
-    "access.ts copied-fee.ts diagnostics.ts fresh-import.ts mode.ts progress.ts proof-lab.ts receipts.ts release.ts sample-transfers.ts samples.ts settlement-story.ts start-recovery.ts",
+    "access.ts budget-story.ts copied-fee.ts diagnostics.ts fresh-import.ts mode.ts progress.ts proof-lab.ts receipts.ts release.ts sample-transfers.ts samples.ts settlement-story.ts start-recovery.ts wallet-review.ts",
   ),
   ...Object.keys(sampleHashes).map((name) => `apps/web/lib/samples/${name}.json`),
   ...names("apps/web/public/exhibits/", "dispatch.glb dispatch.webp disbursement.glb disbursement.webp"),
@@ -76,12 +76,16 @@ export const previewFiles = [
   ),
   ...names("packages/chain/src/", "abi.ts index.ts spec.generated.ts wire.ts"),
   "packages/mission/src/index.ts",
+  "examples/dispatch-budget/report.json",
   "packages/telemetry/src/index.ts",
   ...names("packages/prover-worker/src/", "index.ts parts.ts protocol.ts worker.ts"),
   ...names("packages/prover/src/", "artifacts.ts engine.ts index.ts inputs.ts signals.ts"),
   "packages/prover/scripts/paths.ts",
   ...names("packages/schema/src/", "context.ts index.ts"),
-  ...names("packages/sdk/src/", "check.ts effects.ts pins.ts rpc.ts storage.ts"),
+  ...names(
+    "packages/sdk/src/",
+    "actions.ts check.ts dispatch.ts dispatch-wallet.ts dispatch-read.ts dispatch-spec.ts direct-close.ts effects.ts pins.ts rpc.ts storage.ts",
+  ),
   ...names("circuits/", "mission.circom payments.circom lib/context.circom"),
   ...names(
     "circuits/release/",
@@ -127,7 +131,10 @@ export function preparePacket(root: string) {
       delete pkg.devDependencies.circomlib;
       delete pkg.exports["./fixtures"];
     }
-    if (dir === "packages/sdk") delete pkg.exports["."];
+    if (dir === "packages/sdk") {
+      delete pkg.exports["."];
+      delete pkg.exports["./dispatch-work"];
+    }
     writeFileSync(path, `${JSON.stringify(pkg, null, 2)}\n`);
   }
   // The packet is freshly produced. A later Docker build still gets an explicit context.

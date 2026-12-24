@@ -1,0 +1,275 @@
+.budget-wallet {
+  margin-bottom: clamp(20px, 3vw, 38px);
+  scroll-margin-top: 106px;
+}
+.budget-manager .direct-grid {
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.14fr);
+  gap: clamp(36px, 5vw, 84px);
+}
+.budget-row,
+.budget-commands,
+.direct-lookup,
+.budget-tabs,
+.budget-ticket-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.budget-row,
+.budget-ticket-list li {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.budget-commands {
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.budget-manager .direct-lookup input {
+  flex: 1;
+}
+.budget-manager .btn {
+  justify-content: center;
+  min-height: 46px;
+  height: auto;
+  white-space: normal;
+  text-align: center;
+  text-wrap: balance;
+}
+.budget-manager .text-btn {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+}
+.budget-manager .direct-form:has(.direct-lookup) {
+  gap: 8px;
+}
+.budget-controls {
+  scroll-margin-block: 90px;
+  outline-offset: 6px;
+}
+.budget-controls:focus-visible {
+  outline: 2px solid var(--lime);
+}
+.budget-manager .budget-controls .confirmed-action {
+  color: var(--lime);
+  font-size: 15px;
+}
+.budget-manager .direct-contract {
+  overflow-wrap: anywhere;
+}
+.budget-measures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 20px;
+}
+.budget-measures > div {
+  min-width: 0;
+}
+.budget-measures p {
+  font-size: 15px;
+}
+.budget-measures strong {
+  display: block;
+  font-size: clamp(26px, 3vw, 48px);
+  font-weight: 535;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.045em;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
+}
+.budget-measures > div:first-child strong {
+  color: var(--lime);
+}
+.budget-measures strong span {
+  font-size: 0.5em;
+  letter-spacing: -0.015em;
+}
+.budget-instructions ol {
+  list-style: none;
+  counter-reset: step;
+}
+.budget-instructions li {
+  border-block-start: 1px solid var(--line);
+  position: relative;
+  padding: 19px 0 19px 48px;
+  counter-increment: step;
+}
+.budget-instructions li:last-child {
+  padding-bottom: 0;
+}
+.budget-instructions li::before {
+  content: counter(step, decimal-leading-zero);
+  position: absolute;
+  inset: 22px auto auto 0;
+  color: var(--lime);
+  font: 500 14px var(--mono);
+}
+.budget-instructions strong {
+  display: block;
+  font-size: 18px;
+  font-weight: 580;
+  margin-bottom: 5px;
+}
+.budget-instructions li p {
+  font-size: 15px;
+}
+.budget-tabs {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  border-block-end: 1px solid var(--fine);
+  gap: 24px;
+}
+.budget-tabs button {
+  min-height: 49px;
+  padding: 10px 2px;
+  color: var(--muted);
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  font-size: 16px;
+  font-weight: 570;
+}
+.budget-tabs button[aria-pressed="true"] {
+  color: var(--lime);
+  border-color: currentColor;
+}
+.budget-tabs button:hover {
+  color: var(--text);
+}
+.grant-composer fieldset.direct-form {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.grant-composer legend {
+  margin-bottom: 16px;
+}
+.grant-composer input::file-selector-button,
+.budget-controls input::file-selector-button {
+  appearance: none;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--track);
+  border: 0;
+  padding: 6px 10px;
+  margin-right: 14px;
+  cursor: pointer;
+}
+.grant-composer .recipients div {
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+.grant-composer .recipients .copy-btn {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.plan-detail {
+  border-top: 1px solid var(--fine);
+}
+.plan-detail summary {
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 570;
+  line-height: 1.5;
+  padding: 15px 0;
+}
+.plan-detail summary::marker {
+  color: var(--muted);
+}
+.plan-detail[open] summary,
+.plan-detail summary:hover {
+  color: var(--lime);
+}
+.budget-controls .slot {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.budget-controls .slot p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  margin-bottom: 8px;
+}
+.budget-controls .slot a {
+  justify-self: start;
+}
+.budget-ticket-list {
+  list-style: none;
+}
+.budget-ticket-list li {
+  border-block-start: 1px solid var(--line);
+  padding: 7px 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.budget-ticket-list strong,
+.budget-controls .slot p svg {
+  color: var(--lime);
+}
+.budget-ticket-list strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 540;
+}
+.budget-ticket-list .copy-btn {
+  color: var(--text);
+  margin-right: auto;
+  min-height: 40px;
+}
+.budget-work [role="status"]:empty {
+  display: none;
+}
+@media (max-width: 920px) {
+  .budget-manager .direct-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .budget-manager .direct-grid > .direct-pane:last-child {
+    grid-row: auto;
+  }
+}
+@media (max-width: 480px) {
+  .budget-manager .btn {
+    padding-inline: 14px;
+  }
+  .budget-commands {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .budget-tabs {
+    gap: 12px;
+  }
+  .budget-tabs button {
+    font-size: 14px;
+  }
+  .budget-manager .inline-link {
+    overflow-wrap: anywhere;
+  }
+  .budget-ticket-list .copy-btn {
+    font-size: 13px;
+  }
+  .budget-controls .direct-pane {
+    gap: 16px;
+  }
+}
+@media (max-width: 365px) {
+  .budget-ticket-list li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .budget-ticket-list li > :last-child {
+    grid-column: 2;
+  }
+  .budget-manager .btn {
+    padding-inline: 10px;
+  }
+}

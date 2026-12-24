@@ -35,6 +35,7 @@
 !apps/web/lib/samples/partial-refund.json
 !apps/web/lib/samples/unfiled-correction.json
 !apps/web/lib/samples/transfers.json
+!examples/dispatch-budget/report.json
 !apps/web/public/exhibits/*.glb
 !apps/web/public/exhibits/*.webp
 !packages/*/package.json

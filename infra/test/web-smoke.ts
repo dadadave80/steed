@@ -96,13 +96,15 @@ try {
     "/missions",
     "/payments",
     "/verify",
+    "/budgets",
+    "/recover",
     "/lab",
     "/lab?case=payments",
     "/receipts",
     "/examples",
     "/receipts/compare",
     ...pairs.keys(),
-    ...(!archive ? ["/r/sample"] : []),
+    ...(!archive ? ["/r/sample", "/budgets/manage"] : []),
     "/docs",
     ...examples.keys(),
   ];
@@ -172,6 +174,7 @@ try {
     ...(archive
       ? [
           "/r/not-a-receipt",
+          "/budgets/manage",
           "/examples/unknown",
           "/api/v1",
           "/missions/not-a-run",
