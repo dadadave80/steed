@@ -25,6 +25,7 @@ const destinations = [
   ["/missions", "Missions"],
   ["/payments", "Payments"],
   ["/receipts", "Receipts"],
+  ["/lab", "Proof lab"],
   ["/docs", "Docs"],
 ] as const;
 export function Navigation() {

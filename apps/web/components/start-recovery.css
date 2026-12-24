@@ -1,0 +1,26 @@
+.start-recovery {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.start-recovery p {
+  color: var(--muted);
+  max-width: 70ch;
+  margin-top: 2px;
+}
+.start-recovery-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 22px;
+}
+.start-recovery .text-btn {
+  min-height: 44px;
+}
+.start-recovery .text-btn:first-child {
+  color: var(--lime);
+}

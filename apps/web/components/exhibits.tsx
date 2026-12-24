@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   ChevronRight,
+  Fingerprint,
   FileCheck2,
   FileSearch,
   ScanLine,
@@ -16,6 +17,7 @@ import Link from "next/link";
 import { archiveOnly } from "../lib/mode";
 import { returnedAmount } from "../lib/receipts";
 import { ExhibitViewer } from "./exhibit-viewer";
+import { StartRecovery } from "./start-recovery";
 import { type DeskRun, runLink, useList, useWorkspace } from "./workspace";
 import "./exhibits.css";
 
@@ -76,6 +78,7 @@ function Story({ kind, run, desk, mode, now }: StoryProps) {
         animate={{ y: 0, opacity: 1 }}
         transition={{ ease: [0.2, 0.72, 0.16, 1], duration: 0.8, delay: flying ? 0 : 0.06 }}
       >
+        <span className="object-label">{flying ? "01 / Physical" : "02 / Digital"}</span>
         <Link tabIndex={-1} aria-hidden inert={mode === "loading"} href={link}>
           <Image
             width={1200}
@@ -100,8 +103,8 @@ function Story({ kind, run, desk, mode, now }: StoryProps) {
                   ? "Simulated flight · 100 XLM reserve"
                   : "Four stipends · 40 XLM + 4 XLM fees"
                 : flying
-                  ? "A simulated flight earned 75 XLM. Why hold back 25?"
-                  : "Four bills, three transfers. What earns the last fee?"}
+                  ? "A simulated flight earns 75 XLM. Why hold back 25?"
+                  : "Four invoice lines, three transfers. What earns the last fee?"}
           </p>
         </div>
         <div className="exhibit-actions">
@@ -113,6 +116,15 @@ function Story({ kind, run, desk, mode, now }: StoryProps) {
             <Link className={actionStyle} href={link}>
               {action()}
               <ArrowRight />
+            </Link>
+          )}
+          {!run && !desk && (
+            <Link
+              href={flying ? "/examples/delivery?revision=1" : "/examples/payments?revision=1"}
+              className="story-saved"
+            >
+              <span>{flying ? "Flight receipt" : "Payment receipt"}</span>
+              <ArrowUpRight size={16} aria-hidden />
             </Link>
           )}
           {run && (
@@ -219,18 +231,14 @@ export function ExhibitHall({ desk, workspace, list, asOf = 0 }: HallProps) {
             </div>
           ) : (
             <div className="hall-title">
-              <h1>Pay only what the evidence supports</h1>
-              <p>Steed holds funds on Stellar, pays earned fees and returns the rest at close.</p>
-              {archiveOnly && (
-                <div className="hall-judge">
-                  <Link className="inline-link" href="/docs#fresh-delivery">
-                    Run a fresh delivery <ArrowUpRight size={17} />
-                  </Link>
-                  <span>Bun · Stellar Testnet</span>
-                </div>
-              )}
+              <h1>Pay for work you can prove.</h1>
+              <p>
+                Steed holds funds on Stellar and pays operators and AI agents when the evidence meets
+                your terms.
+              </p>
             </div>
           )}
+          {desk && <StartRecovery />}
           <div className="pair">
             <Story kind="mission" run={mission} desk={desk} mode={mode} now={now} />
             <Story kind="payments" run={payment} desk={desk} mode={mode} now={now} />
@@ -264,6 +272,16 @@ export function ExhibitHall({ desk, workspace, list, asOf = 0 }: HallProps) {
                 <Link href="/verify">
                   <FileCheck2 />
                   Verify receipt
+                </Link>
+              )}
+              {archiveOnly ? (
+                <Link href="/docs#fresh-delivery">
+                  Run a fresh delivery <ArrowUpRight aria-hidden />
+                </Link>
+              ) : (
+                <Link href="/lab">
+                  <Fingerprint aria-hidden />
+                  Test a payout
                 </Link>
               )}
               <Link href="/examples">

@@ -1,4 +1,12 @@
 import { Exhibits } from "../components/exhibits";
+import { SettlementBook } from "../components/settlement-story";
+import { settlementStories } from "../lib/settlement-story";
+
 export default function Home() {
-  return <Exhibits />;
+  return (
+    <>
+      <Exhibits />
+      <SettlementBook cases={settlementStories()} />
+    </>
+  );
 }

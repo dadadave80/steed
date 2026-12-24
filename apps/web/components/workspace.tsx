@@ -41,6 +41,14 @@ import {
   watchPrivateCases,
 } from "../lib/access";
 import { archiveOnly, protectedPreview } from "../lib/mode";
+import {
+  canSubmitStart,
+  clearStart,
+  definiteRejection,
+  pendingStart,
+  prepareStart,
+  recoverStart,
+} from "../lib/start-recovery";
 
 export type DeskRun = Run<DeskState>;
 export type ClaimTiming = ProofTiming & { confirmationMs: number };
@@ -577,15 +585,16 @@ export function useRun(id?: string) {
   });
   const opened = view.data?.state ? view.data.kind : null;
   useEffect(() => {
-    if (!session || !id || !opened) return;
+    if (!session || !id || !opened || !isCurrent(session)) return;
     try {
-      void acknowledgeStart(startKey(session, opened), id, sessionStorage, api.findStart).catch(
-        () => {},
-      );
+      void acknowledgeStart(startKey(session, opened), id, sessionStorage, async (intent) => {
+        const result = await api.commands(session).findStart(intent);
+        return isCurrent(session) ? result : { operation: null };
+      }).catch(() => {});
     } catch {
       // Keep the retry key if tab storage or the session lookup is unavailable.
     }
-  }, [id, opened, session, api]);
+  }, [id, opened, session, api, isCurrent]);
   const active = view.data && !view.data.terminal ? view.data : null;
   const offset =
     network && "offset" in network && typeof network.offset === "number" ? network.offset : 0;
@@ -740,6 +749,27 @@ export function useActions(run?: DeskRun) {
   }
   function start(input: StartInput) {
     return guard("Funding agreement…", async (bind) => {
+      const review = "Check the previous funding request on the execution desk before trying again.";
+      const known = w.session;
+      const previous = known ? pendingStart(sessionStorage, known, input.kind) : null;
+      if (known && previous) {
+        setBusy("Checking previous request…");
+        const result = await recoverStart(
+          previous,
+          input.kind,
+          known,
+          sessionStorage,
+          (expected) => present.current && w.isCurrent(expected),
+          w.api.commands(known).findStart,
+          w.api.run,
+        );
+        requireSession(known);
+        if (result.status === "found") return router.push(runLink(result.run));
+        if (result.status === "failed")
+          throw new UserNotice("The previous request failed. Review the terms before starting again.");
+        if (result.status !== "missing" || !canSubmitStart(sessionStorage, previous.key, previous))
+          throw new UserNotice(review);
+      }
       if (w.offline || w.network?.paused !== false)
         throw new UserNotice("Sponsorship is unavailable. Refresh to check service status.");
       const session = await w.guest();
@@ -747,20 +777,8 @@ export function useActions(run?: DeskRun) {
       requireSession(session);
       const funding = w.api.commands(session);
       const key = startKey(session, input.kind);
-      const previous = sessionStorage.getItem(key);
-      const requestKey = previous ?? crypto.randomUUID();
-      async function enter(op: Operation) {
-        if (op.status === "failed") sessionStorage.removeItem(key);
-        const activeRun = await resolve(op, session);
-        requireSession(session);
-        sessionStorage.removeItem(key);
-        router.push(runLink(activeRun));
-      }
-      if (previous) {
-        const { operation } = await funding.findStart(previous);
-        requireSession(session);
-        if (operation) return enter(operation);
-      }
+      if (!canSubmitStart(sessionStorage, key, previous)) throw new UserNotice(review);
+      setBusy("Funding agreement…");
       if (session.principalId) {
         const owner = await w.owner();
         requireSession(session);
@@ -784,22 +802,28 @@ export function useActions(run?: DeskRun) {
         setBusy("Funding agreement…");
       }
       requireSession(session);
-      sessionStorage.setItem(key, requestKey);
+      const intent = prepareStart(sessionStorage, key, previous);
+      if (!intent) throw new UserNotice(review);
       let op: Operation;
       try {
-        op = await funding.start(input, requestKey);
+        op = await funding.start(input, intent.requestKey);
       } catch (e) {
-        if (
-          present.current &&
-          w.isCurrent(session) &&
+        if (present.current && w.isCurrent(session) && definiteRejection(e, !!previous))
+          clearStart(sessionStorage, intent);
+        else if (
           e instanceof ClientError &&
-          e.status > 0 &&
-          e.status < 500
+          (e.detail.code === "SERVICE_UNAVAILABLE" || e.detail.code === "IDEMPOTENCY_CONFLICT")
         )
-          sessionStorage.removeItem(key);
+          throw new UserNotice(
+            "We couldn’t confirm funding. Open the execution desk to recover this request.",
+          );
         throw e;
       }
-      await enter(op);
+      requireSession(session);
+      if (op.status === "failed") clearStart(sessionStorage, intent);
+      const activeRun = await resolve(op, session);
+      requireSession(session);
+      if (sessionStorage.getItem(key) === intent.requestKey) router.push(runLink(activeRun));
     });
   }
   function command(kind: "deviation" | "finish" | "repair" | "check-scope" | "revoke" | "close") {
