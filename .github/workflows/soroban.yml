@@ -12,6 +12,7 @@ permissions:
 
 env:
   CARGO_BUILD_JOBS: "4"
+  CARGO_SELECTION: ${{ fromJSON(inputs.plan).cargoArgs }}
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
@@ -24,8 +25,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Check affected crates
+        run: |
+          read -ra selection <<< "$CARGO_SELECTION"
+          read -ra formatting <<< "${CARGO_SELECTION/--workspace/--all}"
+          cargo fmt "${formatting[@]}" -- --check
+          cargo clippy --locked "${selection[@]}" --all-targets -- -D warnings
 
   contracts:
     name: Contracts and local host
@@ -58,13 +63,17 @@ jobs:
           rustup target list --installed | grep -Fx wasm32v1-none
       - name: Native contract tests
         if: fromJSON(inputs.plan).rust
-        run: cargo test --locked --workspace
+        run: |
+          read -ra selection <<< "$CARGO_SELECTION"
+          cargo test --locked "${selection[@]}"
       - name: Compile contracts
         if: fromJSON(inputs.plan).rust || steps.binaries.outputs.cache-hit != 'true'
         run: stellar contract build --locked
       - name: Compiled Wasm tests and proof vectors
         if: fromJSON(inputs.plan).rust
-        run: cargo test --frozen --workspace -- --ignored
+        run: |
+          read -ra selection <<< "$CARGO_SELECTION"
+          cargo test --frozen "${selection[@]}" -- --ignored
       - name: Compile local Soroban host
         if: fromJSON(inputs.plan).bundle && (fromJSON(inputs.plan).rust || steps.binaries.outputs.cache-hit != 'true')
         run: cargo build --locked -p steed-host

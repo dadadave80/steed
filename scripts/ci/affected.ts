@@ -5,6 +5,7 @@ import { noticeFiles } from "../../infra/runtime";
 import { postgresSuite } from "../../infrastructure/services/postgres-suite";
 import { changes, git } from "./changes";
 import { imports } from "./imports";
+import { rustChecks } from "./rust";
 
 // Keep inexpensive suites together. Each matrix leg gets only the affected
 // files in its group, including cross-workspace consumers and test fixtures.
@@ -68,6 +69,7 @@ const bunConfig = new Set([
   "bunfig.toml",
   "bun.lock",
   "tsconfig.base.json",
+  ".github/actions/setup-bun/action.yml",
 ]);
 const directories = new Set([
   "apps",
@@ -83,27 +85,32 @@ const directories = new Set([
   "LICENSES",
 ]);
 function unknown(path: string) {
-  if (path.startsWith(".github/") || path.startsWith("scripts/ci/")) return true;
-  if (path.endsWith(".md") || bunConfig.has(path) || rootConfig.has(path)) return false;
+  if (bunConfig.has(path) || rootConfig.has(path)) return false;
+  if (path === ".github/workflows/soroban.yml" || path === ".github/actions/rehearsal/action.yml")
+    return false;
+  if (path.startsWith("scripts/ci/")) return !test.test(path);
   return !directories.has(path.split("/")[0]!);
 }
 
 // Null means no safe comparison. Never turn an unreadable diff into a green no-op.
 export function router(tracked: string[]) {
   const consumers = imports(tracked);
-  const tests = tracked.filter((p) => test.test(p));
+  const tests = new Set(tracked.filter((p) => test.test(p)));
   return (paths: string[] | null) => {
-    const changed = paths ?? [];
+    // The README, notices and archived documentation have explicit readers below.
+    const changed = (paths ?? []).filter((p) => !p.endsWith(".md"));
     const full = paths === null || changed.some(unknown);
     const has = (re: RegExp) => full || changed.some((p) => re.test(p));
     const bun = full || changed.some((p) => bunConfig.has(p));
-    const cargo = has(/^(?:Cargo\.(toml|lock)|rust-toolchain\.toml)$/);
-    const rust = cargo || has(/^(?:contracts|tools\/host)\//);
-    const core = cargo || has(/^(?:contracts\/(settlement|verifier)\/(src|Cargo\.toml)|tools\/host\/)/);
-    const proofs = has(/^circuits\/(?!\.|.*\.md$)/);
+    const native = rustChecks(
+      changed,
+      has(/^(?:Cargo\.(toml|lock)|rust-toolchain\.toml|\.github\/workflows\/soroban\.yml)$/),
+    );
+    const core = native.abi || native.host || has(/^\.github\/actions\/rehearsal\//);
+    const proofs = has(/^circuits\/(?!\.)/);
     const samples = has(/^apps\/web\/lib\/samples\//);
-    const notices = noticeFiles.some((p) => changed.includes(p));
-    const archive = changed.some((p) => previewFiles.includes(p));
+    const notices = noticeFiles.some((p) => paths?.includes(p));
+    const archive = paths?.some((p) => previewFiles.includes(p));
     const config = has(/^(?:infra\/(?!test\/.*\.test\.)|vercel\.json$|\.dockerignore$)/);
     const context = changed.some(
       (p) =>
@@ -121,10 +128,10 @@ export function router(tracked: string[]) {
     ]);
     const uses = (...entries: string[]) => bun || entries.some((p) => affected.has(p));
     const source = [...affected].filter((p) => !test.test(p) && !/\/(?:tests?|fixtures)\//.test(p));
-    const app = (dir: string) => source.some((p) => p.startsWith(`${dir}/`) && !p.endsWith(".md"));
+    const app = (dir: string) => source.some((p) => p.startsWith(`${dir}/`));
     const web = bun || app("apps/web") || app("packages/bay-scene") || app("packages/prover-worker");
     const browser =
-      web || has(/^scripts\/quality\/browser\/(?!.*\.md$)/) || uses("scripts/quality/browser/check.ts");
+      web || has(/^scripts\/quality\/browser\//) || uses("scripts/quality/browser/check.ts");
     const demo =
       core ||
       web ||
@@ -139,18 +146,12 @@ export function router(tracked: string[]) {
       );
     const journeys = core || proofs || uses("scripts/quality/journeys.ts");
     const host = core || proofs || uses("scripts/rehearse.ts");
-    const abi =
-      cargo ||
-      has(/^contracts\/(settlement|verifier)\//) ||
-      uses("scripts/bindings.ts", "packages/chain/src/spec.generated.ts");
-    const gateway =
-      cargo ||
-      has(/^contracts\/(admission|admission-v2|gateway)\//) ||
-      uses("packages/provision/src/gateway-cli.ts");
+    const abi = native.abi || uses("scripts/bindings.ts", "packages/chain/src/spec.generated.ts");
+    const gateway = native.gateway || uses("packages/provision/src/gateway-cli.ts");
 
     // A source edit also exercises its whole owning component. A single test
-    // edit doesn't select its siblings or their production consumers.
-    const direct = new Set(changed.filter((p) => !test.test(p) && !p.endsWith(".md")).map(root));
+    // edit selects just that file. A deletion exercises the remaining suite.
+    const direct = new Set(changed.filter((p) => !tests.has(p)).map(root));
     const suites = new Map<string, string[]>();
     for (const file of tests) {
       const needed =
@@ -160,7 +161,9 @@ export function router(tracked: string[]) {
         (proofs &&
           /^(packages\/(prover|prover-worker|sdk)\/|examples\/|scripts\/quality\/)/.test(file)) ||
         (file === "scripts/quality/judge/readme.test.ts" &&
-          (samples || has(/^(README\.md|examples\/dispatch-budget\/report\.json)$/))) ||
+          (samples ||
+            paths?.includes("README.md") ||
+            has(/^examples\/dispatch-budget\/report\.json$/))) ||
         (file.startsWith("art/") && has(/^apps\/web\/public\/exhibits\//)) ||
         (file === "infra/test/config.test.ts" && (config || context || notices || proofs)) ||
         (file === "infra/test/archive.test.ts" && (config || archive || notices || samples || proofs)) ||
@@ -198,7 +201,8 @@ export function router(tracked: string[]) {
       judge,
       postgres,
       apple,
-      rust,
+      rust: native.rust,
+      cargoArgs: native.cargoArgs,
       abi,
       gateway,
       host,
@@ -206,7 +210,7 @@ export function router(tracked: string[]) {
       demo,
       bundle,
       quality: lint || types || infra || browser || judge,
-      build: rust || abi || gateway || bundle,
+      build: native.rust || abi || gateway || bundle,
     };
   };
 }
@@ -222,9 +226,10 @@ if (import.meta.main) {
         ? Bun.argv.slice(2)
         : null;
   const plan = router(files)(paths);
-  const { matrix, ...tasks } = plan;
+  const { matrix, cargoArgs, ...tasks } = plan;
   console.log(paths === null ? "Full verification" : `${paths.length} changed paths`);
   console.table(matrix.map((job) => ({ component: job.name, files: job.files.length })));
+  if (cargoArgs) console.log("Cargo", cargoArgs);
   console.log(
     Object.entries(tasks)
       .filter(([, on]) => on)

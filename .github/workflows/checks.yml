@@ -99,14 +99,19 @@ jobs:
     name: Compile Apple planner
     needs: changes
     if: fromJSON(needs.changes.outputs.plan).apple
-    runs-on: macos-latest
+    # Use GitHub's latest Intel macOS image to avoid the arm64 capacity queue.
+    # Cross-compile for the Apple Silicon devices that actually run the planner.
+    runs-on: macos-26-intel
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build without invoking a personal on-device model
-        run: xcrun swiftc -parse-as-library tools/apple-planner/Planner.swift -o "$RUNNER_TEMP/steed-planner"
+        run: |
+          xcrun --sdk macosx swiftc -target arm64-apple-macos26.0 -parse-as-library \
+            tools/apple-planner/Planner.swift -o "$RUNNER_TEMP/steed-planner"
+          xcrun lipo -verify_arch arm64 "$RUNNER_TEMP/steed-planner"
 
   soroban:
     needs: changes

@@ -53,6 +53,31 @@ test("receipt documentation and individual test edits stay isolated", () => {
   expect(plan(["scripts/quality/browser/README.md"])).toEqual(plan([]));
 });
 
+test("deletions, documentation and shared actions use the right owners", () => {
+  const removed = "apps/web/components/deleted.test.ts";
+  expect(files([removed])).toContain("./apps/web/components/mission.test.ts");
+  expect(files([removed])).not.toContain(`./${removed}`);
+  expect(files(["scripts/ci/affected.test.ts"])).toEqual(["./scripts/ci/affected.test.ts"]);
+  expect(plan(["packages/db/README.md", "infra/README.md"])).toEqual(plan([]));
+  expect(files(["infra/archive/README.md"])).toEqual(["./infra/test/archive.test.ts"]);
+  expect(plan([".github/workflows/soroban.yml"])).toMatchObject({
+    rust: true,
+    cargoArgs: "--workspace",
+    bundle: true,
+    postgres: false,
+    matrix: [],
+    apple: false,
+  });
+  expect(plan([".github/actions/rehearsal/action.yml"])).toMatchObject({
+    rust: false,
+    bundle: true,
+    demo: true,
+    journeys: true,
+    quality: false,
+    matrix: [],
+  });
+});
+
 test("web art, styles, samples and archives include their non-imported readers", () => {
   expect(plan(["apps/web/app/styles.css"])).toMatchObject({
     lint: true,
@@ -168,6 +193,38 @@ test("contract and native changes select the relevant native checks", () => {
     judge: true,
     quality: true,
   });
+});
+
+test("native checks include every Wasm reader and keep test vectors local to their crate", () => {
+  const targets = (...paths: string[]) =>
+    plan(paths)
+      .cargoArgs.split(" ")
+      .map((arg) => arg.replace("--package=steed-", ""));
+  expect(targets("contracts/dispatch/src/lib.rs")).toEqual(["dispatch"]);
+  expect(targets("contracts/gateway/src/lib.rs")).toEqual(["gateway", "settlement"]);
+  expect(targets("contracts/admission/src/lib.rs")).toEqual(["admission", "gateway", "settlement"]);
+  expect(targets("contracts/verifier/src/lib.rs")).toEqual([
+    "dispatch",
+    "gateway",
+    "settlement",
+    "verifier",
+  ]);
+  expect(targets("contracts/settlement/src/lib.rs", "tools/host/src/main.rs")).toEqual([
+    "dispatch",
+    "gateway",
+    "host",
+    "settlement",
+  ]);
+  for (const path of ["fixtures/cases.json", "src/test.rs", "src/test/release.rs"]) {
+    expect(plan([`contracts/settlement/${path}`])).toMatchObject({
+      rust: true,
+      cargoArgs: "--package=steed-settlement",
+      abi: false,
+      bundle: false,
+    });
+  }
+  expect(targets("contracts/new/src/lib.rs")).toEqual(["--workspace"]);
+  expect(targets("contracts/admission/Cargo.toml")).toEqual(["--workspace"]);
 });
 
 test("push, PR merge and merge queue compare the correct trees without a file list limit", () => {
