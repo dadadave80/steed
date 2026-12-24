@@ -8,6 +8,9 @@ import { claimJournal, consent, hash, journal, privatePath, settings, snapshot }
 
 async function launch(setup: ReturnType<typeof settings>, offline: boolean) {
   const program = join(import.meta.dir, offline ? "fixture.ts" : "worker.ts");
+  // Capture the OS exit event and drain the pipe independently. An exit
+  // status of 137 alone is never evidence that the worker was killed.
+  const exit = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | number | null }>();
   const proc = Bun.spawn(
     [process.execPath, "--no-env-file", "--no-install", program, setup.name, consent],
     {
@@ -17,10 +20,14 @@ async function launch(setup: ReturnType<typeof settings>, offline: boolean) {
       stdout: "pipe",
       stderr: "ignore",
       timeout: 270_000,
+      onExit(_, code, signal, error) {
+        if (error) exit.reject(error);
+        else exit.resolve({ code, signal });
+      },
     },
   );
-  const [code, text] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
-  return { code, text, signal: proc.signalCode };
+  const [status, text] = await Promise.all([exit.promise, new Response(proc.stdout).text()]);
+  return { ...status, text };
 }
 
 /** The CLI has no fixture flag. Offline tests use a separate child entry point. */
@@ -55,7 +62,17 @@ export async function restart(args: string[], env: NodeJS.ProcessEnv, offline = 
     } else {
       if (saved && !["reserved", "prepared"].includes(saved.phase)) throw new ProvisionError("FAILED");
       const first = await launch(setup, offline);
-      if (first.signal !== "SIGKILL" || !hash.test(first.text)) throw new ProvisionError("PENDING");
+      if (first.signal !== "SIGKILL" || !hash.test(first.text)) {
+        if (offline) {
+          console.error("Offline interruption not witnessed", {
+            code: first.code,
+            signal: first.signal,
+            hashReceived: hash.test(first.text),
+            phase: snapshot(file).claim?.phase ?? "before claim",
+          });
+        }
+        throw new ProvisionError("PENDING");
+      }
       accepted = first.text;
       claimJournal(file, accepted, true);
       writePrivateFile(dir, "interrupted", accepted);
