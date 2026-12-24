@@ -1,0 +1,123 @@
+name: Soroban
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_BUILD_JOBS: "4"
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  clippy:
+    name: Rust formatting and Clippy
+    if: fromJSON(inputs.plan).rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  contracts:
+    name: Contracts and local host
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Cache only compiled inputs. Every selected test runs on both hits and misses.
+      - name: Restore exact host and Wasm binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: binaries
+        if: fromJSON(inputs.plan).bundle
+        with:
+          key: steed-host-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.*', 'contracts/**', 'tools/host/**', '.github/workflows/soroban.yml') }}
+          path: |
+            target/debug/steed-host
+            target/wasm32v1-none/release/*.wasm
+      # The official action resolves the CLI release from its own tag and verifies its attestation.
+      - uses: stellar/stellar-cli@v30.1.0
+        if: fromJSON(inputs.plan).rust || steps.binaries.outputs.cache-hit != 'true'
+      - name: Verify the pinned toolchain
+        if: fromJSON(inputs.plan).rust || steps.binaries.outputs.cache-hit != 'true'
+        run: |
+          rustup show
+          rustup target list --installed | grep -Fx wasm32v1-none
+      - name: Native contract tests
+        if: fromJSON(inputs.plan).rust
+        run: cargo test --locked --workspace
+      - name: Compile contracts
+        if: fromJSON(inputs.plan).rust || steps.binaries.outputs.cache-hit != 'true'
+        run: stellar contract build --locked
+      - name: Compiled Wasm tests and proof vectors
+        if: fromJSON(inputs.plan).rust
+        run: cargo test --frozen --workspace -- --ignored
+      - name: Compile local Soroban host
+        if: fromJSON(inputs.plan).bundle && (fromJSON(inputs.plan).rust || steps.binaries.outputs.cache-hit != 'true')
+        run: cargo build --locked -p steed-host
+      - uses: ./.github/actions/setup-bun
+        if: fromJSON(inputs.plan).abi || fromJSON(inputs.plan).gateway
+      - name: Check committed contract bindings
+        if: fromJSON(inputs.plan).abi
+        run: bun scripts/bindings.ts --check
+      - name: Inspect admission and gateway contracts
+        if: fromJSON(inputs.plan).gateway
+        run: bun run testnet:gateway inspect
+      - name: Share the three rehearsal binaries within this run
+        if: fromJSON(inputs.plan).bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: steed-host
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 1
+          path: |
+            target/debug/steed-host
+            target/wasm32v1-none/release/steed_settlement.wasm
+            target/wasm32v1-none/release/steed_verifier.wasm
+
+  journeys:
+    name: Local settlement and recovery
+    needs: contracts
+    if: fromJSON(inputs.plan).host || fromJSON(inputs.plan).journeys
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rehearsal
+      - name: Exercise the local host
+        if: fromJSON(inputs.plan).host
+        run: bun --no-env-file scripts/rehearse.ts
+      - name: Replay 20 isolated journeys
+        if: fromJSON(inputs.plan).journeys
+        run: bun run test:journeys
+
+  demo:
+    name: Production web and guest flows
+    needs: contracts
+    if: fromJSON(inputs.plan).demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rehearsal
+      - name: Build Next.js and settle both guest flows on loopback
+        run: bun --no-env-file scripts/quality/demo.ts --prebuilt-host

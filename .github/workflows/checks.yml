@@ -1,66 +1,142 @@
 name: Verify Steed
-on: [push, pull_request]
+
+on:
+  push:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+
 permissions:
   contents: read
 
+# Only replace superseded PR checks. A rerun must not cancel a newer revision.
+concurrency:
+  group: steed-ci-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
 jobs:
-  bun:
-    name: Bun and independent receipts
+  changes:
+    name: Detect affected components
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      plan: ${{ steps.route.outputs.plan }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - id: route
+        run: bun --no-env-file --no-install scripts/ci/affected.ts
+
+  quality:
+    name: Static checks and public evidence
+    needs: changes
+    if: fromJSON(needs.changes.outputs.plan).quality
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - run: bun run doctor
-      - run: bun run typecheck
-      - name: Typecheck hosting and release tooling
+      - uses: ./.github/actions/setup-bun
+      - name: Format and lint
+        if: fromJSON(needs.changes.outputs.plan).lint
+        run: bun run lint
+      - name: Typecheck applications and libraries
+        if: fromJSON(needs.changes.outputs.plan).types
+        run: bun run typecheck
+      - name: Typecheck hosting tools
+        if: fromJSON(needs.changes.outputs.plan).infra
         run: bun run --bun tsc -p infra/tsconfig.json --noEmit
-      - run: bun run lint
-      - name: Check receipt input, browser controls and local-only test configuration
+      - name: Check browser configuration and controls
+        if: fromJSON(needs.changes.outputs.plan).browser
         run: bun run test:browser --check
-      - run: bun test --timeout 30000
-      - name: Check all ten receipts, six proofs and altered fee splits offline
+      - name: Verify archived receipts and proof outcomes offline
+        if: fromJSON(needs.changes.outputs.plan).judge
         run: bun run judge
 
-  soroban:
-    name: Soroban contracts and local rehearsal
+  tests:
+    name: Test · ${{ matrix.name }}
+    needs: changes
+    if: fromJSON(needs.changes.outputs.plan).matrix[0] != null
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.plan).matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - name: Run affected tests
+        env:
+          FILES: ${{ toJSON(matrix.files) }}
+        run: |
+          jq -er '.[]' <<< "$FILES" > "$RUNNER_TEMP/tests"
+          bun --no-env-file test --timeout 30000 --files-from "$RUNNER_TEMP/tests"
+
+  postgres:
+    name: PostgreSQL integration
+    needs: changes
+    if: fromJSON(needs.changes.outputs.plan).postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - name: Start a disposable cluster on a private Unix socket
+        run: bun run test:postgres "$(pg_config --bindir)"
+
+  apple:
+    name: Compile Apple planner
+    needs: changes
+    if: fromJSON(needs.changes.outputs.plan).apple
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build without invoking a personal on-device model
+        run: xcrun swiftc -parse-as-library tools/apple-planner/Planner.swift -o "$RUNNER_TEMP/steed-planner"
+
+  soroban:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.plan).build
     permissions:
       contents: read
       attestations: read
-    env:
-      CARGO_BUILD_JOBS: "2"
-      NEXT_TELEMETRY_DISABLED: "1"
+    uses: ./.github/workflows/soroban.yml
+    with:
+      plan: ${{ needs.changes.outputs.plan }}
+
+  # One stable check for branch rules, even when a matrix is intentionally empty.
+  verify:
+    name: CI
+    needs: [changes, quality, tests, postgres, apple, soroban]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-      # The official action installs the release matching its tag and verifies its attestation.
-      - uses: stellar/stellar-cli@v30.1.0
-      - name: Resolve the pinned Rust toolchain and contract target
+      - name: Require every selected job to pass
+        env:
+          JOBS: ${{ toJSON(needs) }}
         run: |
-          rustup show
-          rustup target list --installed | grep -Fx wasm32v1-none
-          cargo fmt --all -- --check
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: bun install --frozen-lockfile
-      - run: cargo test --locked --workspace
-      - name: Build the contracts, check their ABIs and rehearse on the Rust host
-        run: |
-          bun run test:host
-          bun run testnet:gateway inspect
-      - name: Exercise the compiled Wasm with the committed proof vectors
-        run: cargo test --frozen --workspace -- --ignored
-      - name: Replay 20 isolated journeys, including deadline recovery
-        run: bun run test:journeys
-      - name: Start the production demo on loopback and settle both guest flows
-        run: bun --no-env-file scripts/quality/demo.ts
+          jq -e '
+            def expected($enabled): if $enabled then "success" else "skipped" end;
+            (.changes.outputs.plan | fromjson) as $p |
+            .changes.result == "success" and
+            .quality.result == expected($p.quality) and
+            .tests.result == expected($p.matrix | length > 0) and
+            .postgres.result == expected($p.postgres) and
+            .apple.result == expected($p.apple) and
+            .soroban.result == expected($p.build)
+          ' <<< "$JOBS"
