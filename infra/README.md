@@ -126,6 +126,20 @@ The rehearsal permits sponsored guests only. It does not register passkeys, conn
 
 Finish or reconcile outstanding purchases on their original deployment. Changing a hostname changes the signed report URL. Use a new release and a separate database for a concurrent rehearsal.
 
+### Run a synthetic guest journey against a protected Preview
+
+Run the command below from a directory linked only to the rehearsal project. Set `STEED_REPO` to the absolute path of the verified checkout. Keep a separate, owner-only `STEED_TESTNET_DIR` for this client. Seed it with just the public `deployment.json` and independently checked `deployment.sha256`. The runner stores a private session checkpoint there for safe resumption. Do not copy the server signing packet.
+
+Export `STEED_PREVIEW_SCOPE` as the exact project name and team slug separated by a colon. Set `STEED_PREVIEW_DEPLOYMENT` to the nine-character deployment identifier between them in the immutable hostname. For a pinned sponsor, also export the independently reviewed `STEED_FUNDING_GATEWAY` value. Confirm the project, team and Preview in Vercel before requesting any transactions.
+
+```sh
+vercel env run --environment development --scope "${STEED_PREVIEW_SCOPE#*:}" -- \
+  bun --no-env-file --no-install --cwd "$STEED_REPO" scripts/testnet-journey.ts \
+  clean delivery-one --protected-preview --confirm-testnet-writes
+```
+
+The development identity uses [Trusted Sources](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/trusted-sources) for same-project requests. It requires no shared access link. The runner accepts a guest-only Testnet service, rejects redirects and keeps its session bound to the original origin. A new run name authorizes another synthetic agreement. After an interruption, retry the original scenario, name and deployment. The other scenarios are `offroute`, `x402` and `mpp`.
+
 ## Eligibility and limits
 
 [Vercel Services](https://vercel.com/docs/services) and [Container Runtime](https://vercel.com/docs/functions/runtimes/container) are in beta across plans. Check [Hobby eligibility](https://vercel.com/legal/terms), current allowances and the PostgreSQL provider's terms before choosing a free environment. Hobby is restricted to personal or noncommercial use. No hostname, account, database, paid quota or sponsor balance is included here.

@@ -34,6 +34,7 @@ import {
 } from "@steed/sdk/rpc";
 import { fundingGateway, matchesFundingRoute } from "../apps/runtime/src/config";
 import { localSettings } from "../apps/runtime/src/loopback";
+import { rehearsalClient } from "./quality/preview-client";
 
 class Failure extends Error {}
 function ensure(value: unknown, reason: string): asserts value {
@@ -47,6 +48,7 @@ const cases = {
 } as const satisfies Record<string, StartInput>;
 type Case = keyof typeof cases;
 type Progress = {
+  previewOrigin?: string;
   cookie?: string;
   runId?: string;
   proof?: ClaimInput;
@@ -71,7 +73,7 @@ type JourneyStart = {
 export async function beginJourney({ api, status, state, save, input, pin, configured }: JourneyStart) {
   ensure(
     status.network === "testnet" && status.core === pin.core && status.epoch === pin.epoch,
-    "Loopback API does not match Testnet pin",
+    "Service does not match Testnet pin",
   );
   const key = state.keys.start;
   ensure(
@@ -93,11 +95,11 @@ export async function beginJourney({ api, status, state, save, input, pin, confi
     }
     ensure(!state.runId, "The original journey is unavailable");
   }
-  ensure(!status.paused, "Loopback sponsorship is paused");
+  ensure(!status.paused, "Testnet sponsorship is paused");
   const expected = fundingGateway(configured);
   ensure(
     matchesFundingRoute(status.fundingRoute, expected),
-    "Check STEED_FUNDING_GATEWAY against the loopback service before starting a new journey",
+    "Check STEED_FUNDING_GATEWAY against the service before starting a new journey",
   );
   ensure(
     state.fundingRoute === undefined || matchesFundingRoute(state.fundingRoute, expected),
@@ -155,14 +157,17 @@ async function main() {
     !pause || scenario === "x402" || scenario === "mpp",
     "Only a payment journey can pause for correction",
   );
-  const { writing, apiPort, origin } = localSettings(
-    flags.filter((flag) => flag !== "--pause-after-claim"),
+  const preview = flags.includes("--protected-preview") ? rehearsalClient(process.env) : undefined;
+  const {
+    writing,
+    apiPort,
+    origin: localOrigin,
+  } = localSettings(
+    flags.filter((flag) => flag !== "--pause-after-claim" && flag !== "--protected-preview"),
     process.env,
   );
-  ensure(
-    writing,
-    "This synthetic journey needs --confirm-testnet-writes and the loopback Testnet service",
-  );
+  const origin = preview?.origin ?? localOrigin;
+  ensure(writing, "This synthetic journey needs --confirm-testnet-writes");
   const input = cases[scenario as Case];
   process.umask(0o077);
   const dir = realpathSync(process.env.STEED_TESTNET_DIR ?? defaultDirectory());
@@ -190,7 +195,8 @@ async function main() {
   const saved = database
     .query<{ value: string }, [string]>("SELECT value FROM progress WHERE epoch=?")
     .get(pin.epoch);
-  const state: Progress = saved ? JSON.parse(saved.value) : { keys: {} };
+  const state: Progress = saved ? JSON.parse(saved.value) : { keys: {}, previewOrigin: preview?.origin };
+  ensure(state.previewOrigin === preview?.origin, "Use the original deployment for this journey");
   const statements = database.prepare("INSERT OR REPLACE INTO progress VALUES (?,?)");
   const save = () => statements.run(pin.epoch, JSON.stringify(state));
   const key = (name: string) => {
@@ -205,10 +211,21 @@ async function main() {
         const headers = new Headers(init?.headers);
         if (!anonymous && state.cookie) headers.set("cookie", state.cookie);
         headers.set("origin", origin);
-        const result = await fetch("http://127.0.0.1:" + apiPort + path, { ...init, headers });
-        const cookie = result.headers.get("set-cookie")?.split(";")[0];
+        const result = preview
+          ? await preview.request(path, { ...init, headers })
+          : await fetch("http://127.0.0.1:" + apiPort + path, { ...init, headers });
+        const name = preview ? "__Host-steed=" : "steed_testnet=";
+        const header = result.headers.getSetCookie().find((v) => v.startsWith(name));
+        const cookie = header?.split(";")[0];
+        if (!anonymous && result.ok && path === "/api/v1/guest-sessions" && init?.method === "POST") {
+          ensure(cookie && cookie.length > name.length, "Missing guest session");
+          if (preview)
+            ensure(
+              header && /;\s*Secure(?:;|$)/i.test(header) && /;\s*HttpOnly(?:;|$)/i.test(header),
+              "Expected a secure guest cookie",
+            );
+        }
         if (!anonymous && cookie) {
-          ensure(cookie.startsWith("steed_testnet="), "Unexpected session");
           state.cookie = cookie;
           save();
         }
@@ -264,6 +281,12 @@ async function main() {
   };
   try {
     log(scenario, run, state.keys.start ? "resuming" : "starting");
+    const status = await api.network<NetworkStatus>();
+    if (preview)
+      ensure(
+        status.passkeys === false && status.wallet === false && status.network === "testnet",
+        "Use a guest-only Testnet preview",
+      );
     const { job, original } = await beginJourney({
       api,
       state,
@@ -271,7 +294,7 @@ async function main() {
       save,
       pin,
       configured: process.env.STEED_FUNDING_GATEWAY,
-      status: await api.network<NetworkStatus>(),
+      status,
     });
     await ready(job);
     const id = job.runId;
