@@ -51,8 +51,14 @@
 .book-open a:last-child {
   color: #4c544e;
 }
-.book-tools [role="group"],
-.book-version [role="group"] {
+:where(.book) fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.book-tools fieldset,
+.book-version fieldset {
   display: flex;
   gap: 4px;
 }

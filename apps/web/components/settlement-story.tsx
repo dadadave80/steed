@@ -3,9 +3,11 @@ import { ArrowRight, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import type { SettlementStory } from "../lib/settlement-story";
+import { useInteractive } from "./parts";
 import "./settlement-story.css";
 
 export function SettlementBook({ cases }: { cases: SettlementStory[] }) {
+  const ready = useInteractive();
   const [payment, setPayment] = useState(false);
   const [current, setCurrent] = useState(0);
   const [early, setEarly] = useState(false);
@@ -26,19 +28,19 @@ export function SettlementBook({ cases }: { cases: SettlementStory[] }) {
           <p>
             Saved settlements <span>· Stellar Testnet</span>
           </p>
-          <div role="group" aria-label="Type of settlement">
+          <fieldset disabled={!ready} aria-label="Type of settlement">
             <button type="button" aria-pressed={!payment} onClick={() => select(0)}>
               Delivery
             </button>
             <button type="button" aria-pressed={payment} onClick={() => select(3)}>
               Payments
             </button>
-          </div>
+          </fieldset>
         </div>
         <div className="book-grid">
           <div>
             <h2 id="outcome-title">Where did the {row.amount}&nbsp;XLM go?</h2>
-            <div role="group" aria-label="Saved scenarios" className="book-choices">
+            <fieldset disabled={!ready} aria-label="Saved scenarios" className="book-choices">
               {choices.map((item, i) => (
                 <button
                   key={item.name}
@@ -50,19 +52,19 @@ export function SettlementBook({ cases }: { cases: SettlementStory[] }) {
                   <ArrowRight aria-hidden size={20} />
                 </button>
               ))}
-            </div>
+            </fieldset>
           </div>
           <div className="book-sheet">
             <div className="book-version">
               {story.first ? (
-                <div role="group" aria-label="Stage of settlement">
+                <fieldset disabled={!ready} aria-label="Stage of settlement">
                   <button type="button" aria-pressed={!!earlier} onClick={() => setEarly(true)}>
                     First claim
                   </button>
                   <button type="button" aria-pressed={!earlier} onClick={() => setEarly(false)}>
                     {story.latest.label}
                   </button>
-                </div>
+                </fieldset>
               ) : (
                 <strong>{row.label}</strong>
               )}

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { sampleLink, sampleReceipts } from "./samples";
 import { settlementStories, storyBalance } from "./settlement-story";
+
 test("every outcome and earlier split links to its exact public revision", () => {
   const all = sampleReceipts();
   const cases = settlementStories();
