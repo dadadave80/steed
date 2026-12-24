@@ -6,6 +6,7 @@ import { type Desk, root, web, withDesk } from "./host";
 import { flight, guestReturn, isolation, payments, receipts } from "./journeys";
 import { publicPages } from "./public";
 import { proofLab } from "./public-lab";
+import { walletRegression } from "./wallet";
 
 async function unsupported(page: Page) {
   // A read-only capability fixture. No registration, wallet connection or signing.
@@ -48,16 +49,20 @@ async function absentLedger(page: Page, attempts: () => number) {
   await expect(checks).not.toContainText("ledger confirmed");
 }
 
-async function exercise(desk: Desk, touchOnly = false) {
-  const browser = touchOnly
-    ? await webkit.launch({ headless: true })
-    : await chromium.launch({
+function launch(touchOnly: boolean) {
+  return touchOnly
+    ? webkit.launch({ headless: true })
+    : chromium.launch({
         headless: true,
         args: [
           "--disable-background-networking",
           "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
         ],
       });
+}
+
+async function exercise(desk: Desk, touchOnly = false) {
+  const browser = await launch(touchOnly);
   let external = 0;
   let rpc = 0;
   let pageErrors = 0;
@@ -91,6 +96,7 @@ async function exercise(desk: Desk, touchOnly = false) {
     return page;
   }
   try {
+    await walletRegression(browser);
     const small = await profile(true);
     await layout(small, desk);
     await unsupported(small);
@@ -144,7 +150,17 @@ try {
   else if (args.length === 1 && args[0] === "--webkit") await withDesk((desk) => exercise(desk, true));
   else if (args.length === 1 && args[0] === "--check") {
     await (await import("./check")).check();
-  } else throw Error("Usage: bun run test:browser [--check|--webkit]");
+  } else if (
+    args[0] === "--wallet" &&
+    (args.length === 1 || (args.length === 2 && args[1] === "--webkit"))
+  ) {
+    const browser = await launch(args[1] === "--webkit");
+    try {
+      await walletRegression(browser);
+    } finally {
+      await browser.close();
+    }
+  } else throw Error("Usage: bun run test:browser [--check|--webkit|--wallet [--webkit]]");
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

@@ -1,6 +1,6 @@
 # Offline browser journeys
 
-Run from the repository root with the [local toolchain](../../../README.md#run-both-applications-locally) and Bun 1.5.0. The runner uses the locked Playwright library directly. Browser binaries and the local build must already exist before an offline run.
+Run from the repository root with the [local toolchain](../../../README.md#run-both-applications-locally) and Bun 1.5.0. The runner uses the locked Playwright library directly. The full journeys need browser binaries and a local build. Wallet-only checks need just the installed dependencies and the selected browser.
 
 ## Prepare once
 
@@ -19,13 +19,19 @@ Use a clean local build without web environment files. Stop the demo first. The 
 
 ## Run
 
-| Command                         | What runs                                                                                                                                                                 |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run test:browser --check`  | Before building, check the loopback rewrite, synthetic planner, rendered labels, receipt parsing and offline SDK reads for one budget and four refunds. No browser opens. |
-| `bun run test:browser`          | Chromium runs mobile controls, public examples, both local proof and settlement flows, guest isolation, public receipts and JSON imports.                                 |
-| `bun run test:browser --webkit` | WebKit runs touch and layout checks, guest re-entry, review before funding and the public examples at 360 CSS pixels.                                                     |
+| Command                                  | What runs                                                                                                                                 |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run test:browser --check`           | Check the loopback rewrite, synthetic planner, rendered labels, receipt parsing, offline SDK reads and wallet bundle. No browser opens.   |
+| `bun run test:browser --wallet`          | Run the offline wallet check in Chromium.                                                                                                 |
+| `bun run test:browser --wallet --webkit` | Run the same wallet check in WebKit.                                                                                                      |
+| `bun run test:browser`                   | Chromium runs mobile controls, public examples, both local proof and settlement flows, guest isolation, public receipts and JSON imports. |
+| `bun run test:browser --webkit`          | WebKit runs touch and layout checks, guest re-entry, review before funding and the public examples at 360 CSS pixels.                     |
 
-Each run uses disposable browser contexts, a temporary SQLite store, a controlled clock and the local Soroban host with simulated authorization. The planner fixture chooses one allowed action and then returns malformed data to trigger fallback. A read-only capability fixture exercises the unsupported-passkey message. Public receipt downloads stay in the temporary profile. Browser requests outside the test origin are blocked, including the simulated Testnet RPC outage. No external account or model is required.
+The full journeys use disposable browser contexts, a temporary SQLite store, a controlled clock and the local Soroban host with simulated authorization. The planner fixture chooses one allowed action and then returns malformed data to trigger fallback. A read-only capability fixture exercises the unsupported-passkey message. Public receipt downloads stay in the temporary profile. Browser requests outside the test origin are blocked, including the simulated Testnet RPC outage. No external account or model is required.
+
+## Wallet check
+
+Both full journeys also run the wallet check. Bun bundles Steed’s transaction adapter with the web app’s npm `buffer` dependency for an isolated blank page. The page blocks every request and generates a disposable in-memory Testnet signer. A stub implements the Varial extension interface. The test checks the returned signature against the reviewed transaction, then requires a `SCOPE` rejection when the same signer signs a different agreement. Only the results and prompt count leave the page. No account, extension, HTTP server or Testnet connection is needed.
 
 ## Public examples
 

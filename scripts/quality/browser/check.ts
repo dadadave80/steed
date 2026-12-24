@@ -6,6 +6,7 @@ import { PaymentGraph } from "../../../apps/web/components/payment-graph";
 import { duplicate, original, shared, timeline } from "./controls";
 import { apiPort, planner, web } from "./host";
 import { checkPublicReads } from "./testnet-read";
+import { walletBundle } from "./wallet";
 
 // This mode deliberately works before the local host is built or Chromium is installed.
 export async function check() {
@@ -52,7 +53,8 @@ export async function check() {
   archive.receipt.fees.paid = "50000000";
   assert.throws(() => parseArchive(archive));
   await checkPublicReads();
+  await walletBundle();
   console.info(
-    "Local rewrite, planner, selectors, receipt input, offline budget and four refunds passed. No browser launched.",
+    "Local rewrite, planner, selectors, receipt input, offline budget, four refunds and wallet bundle passed. No browser launched.",
   );
 }
