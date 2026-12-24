@@ -92,9 +92,12 @@ try {
   if (command !== "start") {
     await launch([bun, "run", "doctor"]);
     if (command !== "build" && !live) {
-      await launch(["stellar", "contract", "build", "--locked"]);
+      // A clean CI demo can consume the host and Wasm built in the same run.
+      // Keep the ABI check and the normal production build in both paths.
+      const prebuilt = command === "demo" && flags.includes("--prebuilt-host");
+      if (!prebuilt) await launch(["stellar", "contract", "build", "--locked"]);
       await launch([bun, "scripts/bindings.ts", "--check"]);
-      await launch(["cargo", "build", "--locked", "-p", "steed-host"]);
+      if (!prebuilt) await launch(["cargo", "build", "--locked", "-p", "steed-host"]);
     }
     if (command !== "check") {
       await launch([bun, "run", "proofs:build"]);

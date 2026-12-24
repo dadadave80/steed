@@ -65,7 +65,8 @@ function launch() {
   ])
     if (process.env[name]) env[name] = process.env[name];
   // Invoke the same entry point as bun run demo directly so SIGTERM reaches the launcher.
-  const child = Bun.spawn([process.execPath, "--no-env-file", "scripts/local.ts", "demo"], {
+  const args = Bun.argv.includes("--prebuilt-host") ? ["--prebuilt-host"] : [];
+  const child = Bun.spawn([process.execPath, "--no-env-file", "scripts/local.ts", "demo", ...args], {
     env,
     stdin: "ignore",
     stdout: "inherit",
