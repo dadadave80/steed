@@ -1,0 +1,162 @@
+{
+  "network": "testnet",
+  "core": "CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2",
+  "budget": {
+    "address": "CDLB2IRTE7RMCTGWGCM454ISPLY7Z75BHDQ4ZCF7LN5JHJ5VJ465HQUH",
+    "owner": "GCKKVYB3LLPR7YJ3RON37DDPOWJ3F27HJDSJOW5Q4WR47DP5VRB6ITLM",
+    "wasmHash": "bd356df9a8cff7eb746667b44b6201659ba0d13b3bbd636ea818087df5141435"
+  },
+  "dispatcher": "GD6HCBRW6O7RQWRZD556232CX6ALHYZUABAC4XTETRAXUMXRGPL732H2",
+  "planIds": [
+    "51b878a8f5c5a1c0bb0ff8afb975c2d5da7fdcd1b6b3bb0de999ac343005be40",
+    "346acdb32ba222b836e23cbecb36dc6ae69f6ebe5c3c5d2ce92c5f77c3b782de",
+    "65193f90c10e1a39d91ed5b9d39fff5d55f52a5f7339db9535b120e7da9d5d8f"
+  ],
+  "transactions": [
+    {
+      "method": "deploy",
+      "hash": "ef31c076d83291a2b6495b853f0532c1db27851c723c30a8f083e75d7d71ea54",
+      "ledger": 6421071,
+      "stroops": "0"
+    },
+    {
+      "method": "topUp",
+      "hash": "2f525545d1b61a3a0dfe892d6c18ceca579169f299e8642d88e14ae39cfb425a",
+      "ledger": 6421072,
+      "stroops": "1440000000"
+    },
+    {
+      "method": "grant",
+      "hash": "a6d94666b029f70b3f1413967b0a57c31a24fdeaf3d56a5def031cc45ac7de31",
+      "ledger": 6421073,
+      "stroops": "0"
+    },
+    {
+      "method": "launch",
+      "hash": "b2bb98b50ae3a904b7e34c131989f2a6baa2902d8368a72e80e5c7507ca57ced",
+      "ledger": 6421074,
+      "stroops": "440000000"
+    },
+    {
+      "method": "pay_once",
+      "hash": "fa8d35797a77bd94eab74aee363a62397588d661f337d002abdd0e8b4f9a48c1",
+      "ledger": 6421076,
+      "stroops": "100000000"
+    },
+    {
+      "method": "claim",
+      "hash": "7e7213e248e5635f61cb30b7548dc6bd78421b33e58704a711ce1ffaa224a651",
+      "ledger": 6421077,
+      "stroops": "10000000"
+    },
+    {
+      "method": "stop",
+      "hash": "1e7cfe86e85ca12e4b76d4439731d64f39c9f649527898755c241ff7d8c77181",
+      "ledger": 6421079,
+      "stroops": "0"
+    },
+    {
+      "method": "close",
+      "hash": "ccd9448e69b899e8f741b8eebcd74fe8bb3d26859c8ac0fd69f3e930d03d3f7a",
+      "ledger": 6421096,
+      "stroops": "330000000"
+    },
+    {
+      "method": "cancel",
+      "hash": "5f5d40c0f46a5a07a2ecedb7d223d52923ac8bef101a72d78b435d673bef7ceb",
+      "ledger": 6421098,
+      "stroops": "0"
+    },
+    {
+      "method": "withdraw",
+      "hash": "5823bf9a1ef82ba0dca977f58dee4968b25273815010e670903f8925a3a01023",
+      "ledger": 6421099,
+      "stroops": "1330000000"
+    }
+  ],
+  "controls": [
+    {
+      "name": "Duplicate slot",
+      "code": 208
+    },
+    {
+      "name": "Changed recipient",
+      "code": 7
+    },
+    {
+      "name": "Gross cap after refund",
+      "code": 209
+    },
+    {
+      "name": "Cancelled grant",
+      "code": 206
+    }
+  ],
+  "final": {
+    "address": "CDLB2IRTE7RMCTGWGCM454ISPLY7Z75BHDQ4ZCF7LN5JHJ5VJ465HQUH",
+    "owner": "GCKKVYB3LLPR7YJ3RON37DDPOWJ3F27HJDSJOW5Q4WR47DP5VRB6ITLM",
+    "wasmHash": "bd356df9a8cff7eb746667b44b6201659ba0d13b3bbd636ea818087df5141435",
+    "core": "CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2",
+    "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "ledger": 6421099,
+    "ledgerTime": 1798129154,
+    "generation": 1,
+    "dispatcher": "GD6HCBRW6O7RQWRZD556232CX6ALHYZUABAC4XTETRAXUMXRGPL732H2",
+    "expiresAt": 1798132619,
+    "cap": "1000000000",
+    "committed": "440000000",
+    "used": 1,
+    "count": 3,
+    "cancelled": true,
+    "active": false,
+    "balance": "0",
+    "plans": [
+      {
+        "nonce": "65ed0ec60bfcc2ca827e35c94ccaf3c81cd158a1ce038529118735ee8e6c1930",
+        "sponsor": "CDLB2IRTE7RMCTGWGCM454ISPLY7Z75BHDQ4ZCF7LN5JHJ5VJ465HQUH",
+        "owner": "CDLB2IRTE7RMCTGWGCM454ISPLY7Z75BHDQ4ZCF7LN5JHJ5VJ465HQUH",
+        "operator": "GA6OC2OXDIRSCKWEX6GQVU6YRE2JZOUONK5J23U7O5C2CJXK7I36IS3T",
+        "worker": "GD6HCBRW6O7RQWRZD556232CX6ALHYZUABAC4XTETRAXUMXRGPL732H2",
+        "source": "contract",
+        "policyRoot": "158192881614956494949301419596785056038276567419871458993192155792955629154",
+        "tickets": [
+          "989bded7e1f2969b2038834f030a4258c1a7de942e1288603f10d0f4d4a1c539",
+          "ca15336169c61d3742b082c6f110e1eb240ef0857651ed963cd727555d252743",
+          "eda5455012404394f766470030842ff0be711c5472c89fab26710a57e14da4db",
+          "1f9cb888754506eb6cd1e706d40d99d44ec7c5d0e5201dfce61f855e6295cdd0"
+        ],
+        "workSeconds": 75,
+        "filingSeconds": 20
+      },
+      {
+        "nonce": "6f7e864838c2ed48bbaeed0668ef11fd8671a3f9cf726c2cbfcccaa8e4ac7d12",
+        "sponsor": "CDLB2IRTE7RMCTGWGCM454ISPLY7Z75BHDQ4ZCF7LN5JHJ5VJ465HQUH",
+        "owner": "CDLB2IRTE7RMCTGWGCM454ISPLY7Z75BHDQ4ZCF7LN5JHJ5VJ465HQUH",
+        "operator": "GA6OC2OXDIRSCKWEX6GQVU6YRE2JZOUONK5J23U7O5C2CJXK7I36IS3T",
+        "worker": "GD6HCBRW6O7RQWRZD556232CX6ALHYZUABAC4XTETRAXUMXRGPL732H2",
+        "source": "simulator",
+        "policyRoot": "8001057949530478044484808710294217544118884130971780022807920629155854249565",
+        "tickets": [],
+        "workSeconds": 75,
+        "filingSeconds": 20
+      },
+      {
+        "nonce": "d2abff88ac18509982033937a37da2bf91a36271a2b99d64b8d2e550c1c6f72c",
+        "sponsor": "CDLB2IRTE7RMCTGWGCM454ISPLY7Z75BHDQ4ZCF7LN5JHJ5VJ465HQUH",
+        "owner": "CDLB2IRTE7RMCTGWGCM454ISPLY7Z75BHDQ4ZCF7LN5JHJ5VJ465HQUH",
+        "operator": "GA6OC2OXDIRSCKWEX6GQVU6YRE2JZOUONK5J23U7O5C2CJXK7I36IS3T",
+        "worker": "GD6HCBRW6O7RQWRZD556232CX6ALHYZUABAC4XTETRAXUMXRGPL732H2",
+        "source": "contract",
+        "policyRoot": "10966489665818233470577841517444425639038347437990195196276037193453032555214",
+        "tickets": [
+          "23503accdd7bafe42cac2fa33ee3cc845221ec7e9305c586cc1ad1b2e49524fe",
+          "01a25239e051cfcc58ca9b58382726bf3625421c74bf37e8af1f2539868b3a74",
+          "c92a543eace3c50cda2c97984cca02b5729dbcf52cef26f5dea5a808a28c579e",
+          "29888415bdeceb8e504015314bff350064cf7e17de58cdce9811a54c3c84f778"
+        ],
+        "workSeconds": 75,
+        "filingSeconds": 20
+      }
+    ]
+  }
+}
