@@ -189,13 +189,22 @@ test("after Testnet drops the transactions, the judge passes on the contract rec
   const { code, text } = await network(forgotten());
   expect(text.match(/PASS · contract record matches/g)).toHaveLength(6);
   expect(text.match(/NOT CHECKED · /g)).toHaveLength(6);
-  for (const n of [4, 3, 7, 2, 6])
-    expect(text).toContain(`NOT CHECKED · ${n} of ${n} transaction hashes`);
+  expect(text.match(/amounts, outcomes, receipt ledgers and final state/g)).toHaveLength(6);
+  for (const [hashes, ledgers] of [
+    [4, 2],
+    [3, 2],
+    [7, 5],
+    [2, 1],
+    [6, 4],
+  ])
+    expect(text).toContain(
+      `NOT CHECKED · ${hashes} of ${hashes} transaction hashes · ${ledgers} of ${ledgers} funding, handoff and stipend ledgers.`,
+    );
   expect(text).toContain("Verifier simulations accepted original proofs and rejected altered contexts");
   expect(text).toContain("PASS · contract record · 6 agreements · 10 revisions · 6 proofs");
   expect(text).toContain("0 of 29 transactions confirmed");
   expect(text).toContain(
-    "29 transaction hashes, and the token movements in those transactions, were not",
+    "29 transaction hashes, 19 funding, handoff and stipend ledgers, and the token movements in those transactions, were not checked.",
   );
   // A full pass makes each of these claims. None was tested here.
   expect(text).not.toMatch(/· 29 transactions confirmed|balance changes match|signatures match/);

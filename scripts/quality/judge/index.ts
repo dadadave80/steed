@@ -131,7 +131,8 @@ export async function runJudge(
   let agreements = 0,
     revisions = 0,
     proofs = 0,
-    unchecked = 0;
+    unchecked = 0,
+    undated = 0;
   for (const name of Object.keys(cases) as Array<keyof typeof cases>) {
     try {
       const { archive, head } = example(name)!;
@@ -195,14 +196,15 @@ export async function runJudge(
         const dropped = await verifyTransfers(reader, samplePin, rows, refs);
         const missing = dropped.length + ledger.transactions.filter((tx) => !tx.hash).length;
         if (missing) {
-          const total = 1 + (refs.seal ? 1 : 0) + refs.principal.length + rows.length;
+          const moves = 1 + (refs.seal ? 1 : 0) + refs.principal.length;
           print(
-            "  PASS · contract record matches these receipts · amounts, outcomes, ledgers and final state.",
+            "  PASS · contract record matches these receipts · amounts, outcomes, receipt ledgers and final state.",
           );
           print(
-            `  NOT CHECKED · ${missing} of ${total} transaction hashes. Testnet's public history no longer holds them.`,
+            `  NOT CHECKED · ${missing} of ${moves + rows.length} transaction hashes · ${dropped.length} of ${moves} funding, handoff and stipend ledgers. Testnet's public history no longer holds them.`,
           );
           unchecked += missing;
+          undated += dropped.length;
         } else print("  PASS · deployment, invocations, events and XLM balance changes match.");
         if (refs.seal && !dropped.includes(refs.seal))
           print("  Sensor and dock signatures match the simulated flight evidence.");
@@ -236,7 +238,7 @@ export async function runJudge(
         `\nPASS · contract record · ${counts} · ${hashes.size - unchecked} of ${hashes.size} transactions confirmed`,
       );
       print(
-        `Testnet's public history keeps about seven days. ${unchecked} transaction hashes, and the token movements in those transactions, were not checked.`,
+        `Testnet's public history keeps about seven days. ${unchecked} transaction hashes, ${undated} funding, handoff and stipend ledgers, and the token movements in those transactions, were not checked.`,
       );
     } else
       print(
