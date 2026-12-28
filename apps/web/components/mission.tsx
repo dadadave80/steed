@@ -196,6 +196,7 @@ export function ArchivedMission({
         open={panel !== null}
         onClose={() => setPanel(null)}
         wide={typeof panel === "number"}
+        footer={panel === "terms" && receipt}
       >
         {panel === "terms" && (
           <div className="stack flight-terms">
@@ -223,7 +224,6 @@ export function ArchivedMission({
                   ? `Point 11 missed the limit by 25 m. The operator earned ${record.paid} XLM for delivery. The sponsor got the remaining ${record.returned} XLM back after the deadline.`
                   : `A signed handoff and all 16 qualifying samples earned the operator ${record.paid} XLM.`}
             </p>
-            {receipt}
             {deviation && (
               <Link className="inline-link" href="/examples/delivery">
                 See the final {record.returned} XLM refund
@@ -604,6 +604,38 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
         open={!!panel}
         onClose={() => setPanel(null)}
         wide={panel === "evidence"}
+        footer={
+          panel === "terms" ? (
+            <>
+              <FundingNotice message={fundingLimit} retry={w.retry} />
+              <button className="btn primary" type="button" disabled={!canStart} onClick={sign}>
+                Fund and dispatch
+                <ArrowRight />
+              </button>
+            </>
+          ) : (
+            panel === "revoke" && (
+              <>
+                {availableToRevoke && (
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={!!a.busy || !!settling || w.offline}
+                    onClick={() => {
+                      setPanel(null);
+                      void a.command("revoke");
+                    }}
+                  >
+                    Revoke this mandate
+                  </button>
+                )}
+                <button type="button" className="btn ghost" onClick={() => setPanel(null)}>
+                  {availableToRevoke ? "Keep mandate active" : "Back to mission"}
+                </button>
+              </>
+            )
+          )
+        }
       >
         {panel === "terms" && (
           <div className="stack">
@@ -637,11 +669,6 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 : "This runs the local Soroban contracts with simulated transaction authorization. No Testnet funds move."}{" "}
               The simulated flight takes 18 seconds.
             </p>
-            <FundingNotice message={fundingLimit} retry={w.retry} />
-            <button className="btn primary" type="button" disabled={!canStart} onClick={sign}>
-              Fund and dispatch
-              <ArrowRight />
-            </button>
           </div>
         )}
         {panel === "revoke" && s && (
@@ -656,28 +683,13 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 ["Fee reserve", `${xlm(s.fees.held)} XLM`],
               ]}
             />
-            {availableToRevoke ? (
-              <button
-                type="button"
-                className="btn primary"
-                disabled={!!a.busy || !!settling || w.offline}
-                onClick={() => {
-                  setPanel(null);
-                  void a.command("revoke");
-                }}
-              >
-                Revoke this mandate
-              </button>
-            ) : (
+            {!availableToRevoke && (
               <p role="status">
                 {s.revoked
                   ? "Authority has already been revoked."
                   : "The flight has ended. Check the handoff status before claiming."}
               </p>
             )}
-            <button type="button" className="btn ghost" onClick={() => setPanel(null)}>
-              {availableToRevoke ? "Keep mandate active" : "Back to mission"}
-            </button>
           </div>
         )}
         {panel === "evidence" && planOnly && (

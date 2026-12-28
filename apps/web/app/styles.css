@@ -511,6 +511,33 @@ input.copy-btn {
   scroll-padding-block: 12px;
   overscroll-behavior: contain;
 }
+.drawer-content:focus-visible {
+  outline-offset: -3px;
+}
+.drawer-foot {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 12px;
+  max-height: 50%;
+  overflow-y: auto;
+  margin-top: auto;
+  padding: 16px 28px max(16px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+}
+/* Too short to pin anything and still read the terms. */
+@media (max-height: 280px) {
+  .drawer {
+    overflow-y: auto;
+  }
+  .drawer-content {
+    flex-shrink: 0;
+    overflow: visible;
+  }
+  .drawer-foot {
+    max-height: none;
+  }
+}
 .drawer-content h3 {
   font-weight: 660;
   font-size: 1.22rem;
@@ -664,6 +691,9 @@ details[open] > summary {
   }
   .drawer-content {
     padding: 21px 18px 38px;
+  }
+  .drawer-foot {
+    padding-inline: 18px;
   }
   .drawer-cap {
     padding: 10px 10px 10px 18px;

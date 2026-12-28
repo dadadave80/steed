@@ -37,6 +37,7 @@ export function Drawer({
   onClose,
   title,
   children,
+  footer,
   wide = false,
   lock = false,
 }: {
@@ -44,6 +45,8 @@ export function Drawer({
   onClose: () => void;
   title: string;
   children: ReactNode;
+  /** Stays in view while the content scrolls. */
+  footer?: ReactNode;
   wide?: boolean;
   lock?: boolean;
 }) {
@@ -63,7 +66,15 @@ export function Drawer({
               <X />
             </Dialog.Close>
           </header>
-          <div className="drawer-content">{children}</div>
+          <section
+            className="drawer-content"
+            aria-label={footer ? title : undefined}
+            // Without a control inside, Safari can only scroll a focusable area by keyboard.
+            tabIndex={footer ? 0 : undefined}
+          >
+            {children}
+          </section>
+          {footer && <div className="drawer-foot">{footer}</div>}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
