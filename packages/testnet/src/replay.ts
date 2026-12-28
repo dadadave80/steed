@@ -46,7 +46,9 @@ export async function simulateRepeat(server: Reader, deployment: Deployment, r: 
     throw new ServiceError("UNTRUSTED_EVIDENCE");
   // Checks the release, immutable row, actual invocation including proof bytes, and transfer.
   const checked = await testnetRpc(server, pin).settlement(r, pin);
-  if (checked.result === "unavailable") throw new ServiceError("HISTORY_UNAVAILABLE");
+  // A stored row matches the amounts but cannot show which proof bytes were submitted.
+  if (checked.result === "unavailable" || checked.result === "recorded")
+    throw new ServiceError("HISTORY_UNAVAILABLE");
   if (checked.result !== "confirmed") throw new ServiceError("UNTRUSTED_EVIDENCE");
   if (checked.latest !== r.revision) throw new ServiceError("STALE_REVISION");
   const source = await server.getAccount(pin.worker);

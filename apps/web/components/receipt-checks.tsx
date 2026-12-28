@@ -77,6 +77,31 @@ function proofStatus(
   return { value: "Unavailable", tone: "orange" };
 }
 
+export function ledgerStatus(
+  ledger: Review["result"]["ledger"] | undefined,
+  several = false,
+): { value: string; tone: Color; summary?: string; guidance?: string } {
+  if (ledger === "confirmed") return { value: "Confirmed", tone: "green", summary: "ledger confirmed" };
+  if (ledger === "recorded")
+    return {
+      value: "Matches contract record",
+      tone: "green",
+      summary: "matches contract record, hash not checked",
+      guidance: `${several ? "At least one transaction" : "This transaction"} has left Testnet’s public history, so its hash was not checked. The amounts, result and ledger match the contract’s own record.`,
+    };
+  if (ledger === "mismatch") return { value: "Mismatch", tone: "red", summary: "ledger mismatch" };
+  if (ledger === "unavailable")
+    return {
+      value: "Unavailable",
+      tone: "orange",
+      summary: "ledger unavailable",
+      guidance: several
+        ? "Stellar RPC could not confirm every revision. The service may be offline or missing history. Settlement is unconfirmed."
+        : "The RPC may be offline or missing history. Settlement is unconfirmed.",
+    };
+  return { value: "Unchecked", tone: "plain" };
+}
+
 export function Checks({
   receipt: r,
   pin,
@@ -127,15 +152,16 @@ export function Checks({
   const economics = result?.economics;
   const ledger = result?.ledger;
   const revision = revisionStatus(r, reportedHead, result?.freshness, headUnavailable);
-  let guidance = revision.guidance;
-  if (ledger === "unavailable" && online) {
-    guidance =
-      imported && prior.length
-        ? "Stellar RPC could not confirm every revision. The service may be offline or missing history. Settlement is unconfirmed."
-        : "The RPC may be offline or missing history. Settlement is unconfirmed.";
-  } else if (imported && result?.freshness === "historical") {
-    guidance = "Stellar reports a newer revision. Ask for the latest receipt to see updated balances.";
-  }
+  const settlement: ReturnType<typeof ledgerStatus> = local
+    ? { value: "Local only", tone: "plain", summary: "local rehearsal" }
+    : !online
+      ? { value: "Offline check", tone: "plain", summary: "ledger not checked" }
+      : ledgerStatus(ledger, prior.length > 0);
+  const newer =
+    imported && result?.freshness === "historical"
+      ? "Stellar reports a newer revision. Ask for the latest receipt to see updated balances."
+      : revision.guidance;
+  const guidance = [settlement.guidance, ledger !== "unavailable" && newer].filter(Boolean).join(" ");
   const invalid =
     proof === "invalid" ||
     ledger === "mismatch" ||
@@ -180,31 +206,7 @@ export function Checks({
                       : "orange"
             }
           />
-          <Result
-            label="Stellar ledger"
-            value={
-              local
-                ? "Local only"
-                : !online
-                  ? "Offline check"
-                  : !ledger
-                    ? "Unchecked"
-                    : ledger === "confirmed"
-                      ? "Confirmed"
-                      : ledger === "mismatch"
-                        ? "Mismatch"
-                        : "Unavailable"
-            }
-            tone={
-              ledger === "confirmed"
-                ? "green"
-                : ledger === "mismatch"
-                  ? "red"
-                  : online && ledger === "unavailable"
-                    ? "orange"
-                    : "plain"
-            }
-          />
+          <Result label="Stellar ledger" value={settlement.value} tone={settlement.tone} />
           <Result label="Revision" value={revision.value} tone={revision.tone} />
         </dl>
         {imported && !local && (!online || result?.freshness === "unknown") && (
@@ -315,16 +317,7 @@ export function Checks({
       {checked && proof === "valid" && (
         <p className="status-line">
           <ShieldCheck size={19} />
-          {priorClaim ? "Prior proof valid" : "Proof valid"} ·{" "}
-          {ledger === "confirmed"
-            ? "ledger confirmed"
-            : local
-              ? "local rehearsal"
-              : !online
-                ? "ledger not checked"
-                : ledger === "mismatch"
-                  ? "ledger mismatch"
-                  : "ledger unavailable"}
+          {priorClaim ? "Prior proof valid" : "Proof valid"} · {settlement.summary}
         </p>
       )}
     </section>

@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { example, samplePin } from "../lib/samples";
 import { Statement } from "./receipt";
-import { revisionStatus } from "./receipt-checks";
+import { ledgerStatus, revisionStatus } from "./receipt-checks";
 
 const { archive, head } = example("payments", "1")!;
 const first = archive.receipt;
@@ -82,4 +82,24 @@ test("a failed refresh cannot present a cached revision as current", () => {
   );
   expect(markup).toContain("The host could not confirm the latest revision");
   expect(markup).not.toContain("Latest in host");
+});
+
+test("a match with the contract record is never shown as a confirmed transaction", () => {
+  const recorded = ledgerStatus("recorded");
+  expect(recorded.value).toBe("Matches contract record");
+  expect(recorded.tone).toBe("green");
+  expect(recorded.summary).toContain("hash not checked");
+  expect(recorded.guidance).toContain("so its hash was not checked");
+  expect(JSON.stringify(recorded).toLowerCase()).not.toContain("confirmed");
+  expect(ledgerStatus("recorded", true).guidance).toStartWith("At least one transaction");
+
+  expect(ledgerStatus("confirmed")).toEqual({
+    value: "Confirmed",
+    tone: "green",
+    summary: "ledger confirmed",
+  });
+  expect(ledgerStatus("mismatch")).toMatchObject({ value: "Mismatch", tone: "red" });
+  expect(ledgerStatus("unavailable")).toMatchObject({ value: "Unavailable", tone: "orange" });
+  expect(ledgerStatus("unavailable").guidance).toContain("Settlement is unconfirmed");
+  expect(ledgerStatus(undefined)).toMatchObject({ value: "Unchecked", tone: "plain" });
 });

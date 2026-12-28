@@ -12,7 +12,7 @@ import {
   TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
-import { data, entry, event, fixture, mockSuccess, pin } from "../../packages/sdk/test/fixture";
+import { data, entry, event, fixture, forget, mockSuccess, pin } from "../../packages/sdk/test/fixture";
 import gateway from "./fixtures/funding-gateway.json";
 import history from "./fixtures/history.json";
 import { checkChange, type Success } from "./governance";
@@ -86,6 +86,11 @@ test("a failed claim snapshot remains distinct from missing history or an incorr
   });
   const missing = fixture({ mutation: "missing" });
   await expect(claimRevision(missing.reader, pin, missing.bundle)).rejects.toMatchObject({
+    code: "HISTORY_UNAVAILABLE",
+  });
+  const forgotten = fixture();
+  forgotten.reader.getTransaction = forget();
+  await expect(claimRevision(forgotten.reader, pin, forgotten.bundle)).rejects.toMatchObject({
     code: "HISTORY_UNAVAILABLE",
   });
   const incorrect = fixture({ mutation: "transfer" });

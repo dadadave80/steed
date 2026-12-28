@@ -107,7 +107,7 @@ async function offlineRpc(page: Page) {
       assert.notEqual(replay.mode, "idle", "RPC without user action");
       if (method === "getEvents" || method === "getTransaction")
         assert(replay.mode === "verify" || replay.mode === "mismatch", "Unexpected historical lookup");
-      const result = testnetRead(body, replay.mode === "mismatch");
+      const result = testnetRead(body, replay.mode === "mismatch" ? "mismatch" : undefined);
       const payload =
         replay.mode === "outage" ? { error: { code: -32603, message: "Offline" } } : { result };
       return route.fulfill({ headers, json: { jsonrpc: "2.0", id, ...payload } });

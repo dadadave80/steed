@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { asHex, keyArg, NATIVE } from "@steed/chain";
-import { checkReceipt } from "@steed/sdk/check";
+import { checkReceipt, parseReceipt } from "@steed/sdk/check";
 import {
   invocationEffects,
   LedgerError,
@@ -10,7 +10,13 @@ import {
 } from "@steed/sdk/rpc";
 import { hash, rpc } from "@stellar/stellar-sdk";
 import { release } from "../src/pins";
-import { fixture, pin } from "./fixture";
+import { type FixtureOptions, fixture, forget, pin } from "./fixture";
+
+function forgotten(options: FixtureOptions = {}, oldestLedger = 51) {
+  const f = fixture(options);
+  f.reader.getTransaction = forget(oldestLedger);
+  return { ...f, client: testnetRpc(f.reader, pin) };
+}
 
 describe("pinned read-only Testnet RPC", () => {
   test("release digests match both public JSON and on-chain verification-key encodings", async () => {
@@ -214,5 +220,126 @@ describe("pinned read-only Testnet RPC", () => {
     await expect(client.confirmSettlement(f.confirmed.hash, f.action)).rejects.toMatchObject({
       code: "RPC_UNAVAILABLE",
     });
+  });
+});
+
+describe("receipts older than the RPC's transaction history", () => {
+  test("match the contract record for every source, partial claim, correction and refund", async () => {
+    for (const source of ["simulator", "contract", "observer"] as const)
+      for (const [prior, close] of [
+        [false, false],
+        [true, true],
+        [false, true],
+        [true, false],
+      ] as const) {
+        if (source === "simulator" && prior && !close) continue;
+        const { client, bundle, confirmed, action } = forgotten({ source, prior, close });
+        expect(await client.settlement(bundle, pin)).toEqual({
+          result: "recorded",
+          latest: prior ? 2 : 1,
+        });
+        // The transaction itself stays unconfirmed for anyone who asks for it by hash.
+        await expect(client.confirmSettlement(confirmed.hash, action)).rejects.toMatchObject({
+          code: "HISTORY_UNAVAILABLE",
+        });
+      }
+  });
+
+  test("a superseded revision keeps its own row and stays historical", async () => {
+    const { client, bundle } = forgotten({ historical: true });
+    expect(await checkReceipt(bundle, { pin, settlement: client.settlement })).toMatchObject({
+      ledger: "recorded",
+      freshness: "historical",
+    });
+  });
+
+  test("a well-formed receipt that disagrees with any stored field is a mismatch", async () => {
+    const flight = forgotten();
+    const { bundle } = flight;
+    const at = (change: object, settledAt = 300) => ({
+      ...bundle,
+      settledAt,
+      confirmed: { ...bundle.confirmed, ...change },
+    });
+    // A complete forgery: the full bonus, with outcome, fees, increase and signal all agreeing.
+    const bonus = structuredClone(bundle);
+    Object.assign(bonus, {
+      outcome: 1,
+      delta: "1000000000",
+      fees: { ...bundle.fees, paid: "1000000000", held: "0" },
+    });
+    bonus.proof!.publicSignals[0] = "1";
+    for (const copy of [
+      bonus,
+      at({ ledger: 49 }),
+      at({ ledger: 51 }),
+      at({ closedAt: 301 }, 301),
+      fixture({ evidenceRoot: "124" }).bundle,
+      fixture({ policyRoot: "43" }).bundle,
+      { ...bundle, agreement: { ...bundle.agreement, openedAt: 101 } },
+    ]) {
+      // The file itself is consistent, so only the contract can contradict it.
+      expect(await flight.client.settlement(parseReceipt(copy), pin)).toEqual({ result: "mismatch" });
+    }
+    const repair = forgotten({ source: "contract", prior: true });
+    const increase = parseReceipt({ ...repair.bundle, delta: "20000000" });
+    expect(await repair.client.settlement(increase, pin)).toEqual({ result: "mismatch" });
+    const refund = forgotten({ close: true });
+    const fees = { ...refund.bundle.fees, paid: "750000000", refunded: "250000000" };
+    const smaller = parseReceipt({ ...refund.bundle, fees });
+    expect(await refund.client.settlement(smaller, pin)).toEqual({ result: "mismatch" });
+    for (const mutation of ["code", "key", "authority", "network", "job", "head", "root"] as const) {
+      const { client, bundle } = forgotten({ mutation });
+      expect((await client.settlement(bundle, pin)).result, mutation).toBe("mismatch");
+    }
+  });
+
+  test("the stored row cannot reveal a substituted hash or event index", async () => {
+    const { client, bundle } = forgotten();
+    const confirmed = { ...bundle.confirmed!, hash: "ab".repeat(32), eventIndex: 7 };
+    expect(await client.settlement({ ...bundle, confirmed }, pin)).toEqual({
+      result: "recorded",
+      latest: 1,
+    });
+  });
+
+  test("a hash missing from history that still covers its ledger is never a match", async () => {
+    const recent = forgotten({}, 50);
+    expect(await recent.client.settlement(recent.bundle, pin)).toEqual({ result: "unavailable" });
+    const moved = { ...recent.bundle, confirmed: { ...recent.confirmed, ledger: 51 } };
+    expect(await recent.client.settlement(moved, pin)).toEqual({ result: "mismatch" });
+  });
+
+  test("an outage and archived, missing or restored entries stay unavailable", async () => {
+    const down = forgotten();
+    let reads = 0;
+    down.reader.getLedgerEntries = async () => {
+      reads++;
+      throw Error("private provider message");
+    };
+    expect(await down.client.settlement(down.bundle, pin)).toEqual({ result: "unavailable" });
+    expect(reads).toBe(1);
+    down.reader.getTransaction = async () => {
+      throw Error("private provider message");
+    };
+    expect(await down.client.settlement(down.bundle, pin)).toEqual({ result: "unavailable" });
+    expect(reads).toBe(1);
+
+    const absent = forgotten({ mutation: "missing" });
+    expect(await absent.client.settlement(absent.bundle, pin)).toEqual({ result: "unavailable" });
+    // Restoring an evicted row moves its modified ledger. That neither proves nor disproves the original.
+    for (const change of [
+      { liveUntilLedgerSeq: 400_009 },
+      { lastModifiedLedgerSeq: undefined },
+      { lastModifiedLedgerSeq: 400_000 },
+    ]) {
+      const f = forgotten();
+      const entries = f.reader.getLedgerEntries;
+      f.reader.getLedgerEntries = async (...keys) => ({
+        entries: (await entries(...keys)).entries.map((e) => ({ ...e, ...change })),
+        latestLedger: 400_010,
+      });
+      expect(await f.client.settlement(f.bundle, pin)).toEqual({ result: "unavailable" });
+    }
   });
 });

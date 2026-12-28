@@ -305,6 +305,18 @@ export function releaseEntries(d: Deployment = pin, mutation?: FixtureOptions["m
   return asEntries(values, mutation);
 }
 
+/** An RPC whose history starts after the fixture's settlement at ledger 50. */
+export function forget(oldestLedger = 51): LedgerReader["getTransaction"] {
+  return async (txHash) => ({
+    status: rpc.Api.GetTransactionStatus.NOT_FOUND,
+    txHash,
+    latestLedger: 55,
+    latestLedgerCloseTime: 1200,
+    oldestLedger,
+    oldestLedgerCloseTime: 305,
+  });
+}
+
 export function fixture({
   source = "simulator",
   close = false,
@@ -525,7 +537,12 @@ export function fixture({
     confirmed,
     settledAt: at,
   });
-  const values = [asJob(head), asRow(row)];
+  // The settlement wrote both entries at ledger 50. A stale node has not reached it.
+  const written = mutation === "stale" ? 48 : confirmed.ledger;
+  const entries = asEntries([asJob(head), asRow(row)]).map((item) => ({
+    ...item,
+    lastModifiedLedgerSeq: written,
+  }));
   const reader: LedgerReader = {
     async getNetwork() {
       return { passphrase: mutation === "network" ? "other" : TESTNET, protocolVersion: "30" };
@@ -534,10 +551,10 @@ export function fixture({
       return transaction;
     },
     async getLedgerEntries(...keys) {
-      const entries = [...releaseEntries(pin, mutation), ...asEntries(values)]
+      const found = [...releaseEntries(pin, mutation), ...entries]
         .filter(({ key }) => keys.some((k) => k.equals(key)))
         .filter(({ key }) => mutation !== "missing" || !key.equals(dataKey(pin.core, jobKey(id))));
-      return { entries, latestLedger: mutation === "stale" ? 49 : 55 };
+      return { entries: found, latestLedger: mutation === "stale" ? 49 : 55 };
     },
   };
   return { bundle, reader, transaction, action, row, before, head, plan, confirmed };

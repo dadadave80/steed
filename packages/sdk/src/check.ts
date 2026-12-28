@@ -10,18 +10,21 @@ import {
 } from "@steed/schema";
 
 export type ProofCheck = (kind: Kind, proof: ProofBundle, expectedKeyHash: string) => Promise<boolean>;
+/** "recorded" means the transaction has left the RPC's history, but the contract still stores this
+ * exact result. It covers the amounts, outcome, evidence, terms, ledger and close time. It cannot
+ * cover the transaction hash or the event index. */
 export type SettlementCheck = (
   r: Receipt,
   pin: Deployment,
 ) => Promise<{
-  result: "confirmed" | "unavailable" | "mismatch";
+  result: "confirmed" | "recorded" | "unavailable" | "mismatch";
   latest?: number;
 }>;
 export type CheckedReceipt = {
   source: "pinned" | "untrusted";
   proof: "valid" | "invalid" | "unavailable" | "not-required";
   economics: "valid" | "invalid" | "incomplete";
-  ledger: "confirmed" | "mismatch" | "unavailable" | "local";
+  ledger: "confirmed" | "recorded" | "mismatch" | "unavailable" | "local";
   freshness: "latest" | "historical" | "unknown";
 };
 export type CheckOptions = {
@@ -227,22 +230,26 @@ export async function checkReceipt(input: unknown, options: CheckOptions): Promi
     for (const r of chain) {
       try {
         const status = await options.settlement(r, pin);
+        const matched = status.result === "confirmed" || status.result === "recorded";
         if (
           status.result === "mismatch" ||
-          (status.result === "confirmed" &&
+          (matched &&
             status.latest !== undefined &&
             (!Number.isSafeInteger(status.latest) || status.latest < current.revision))
         ) {
           result.ledger = "mismatch";
           break;
         }
-        if (status.result !== "confirmed") result.ledger = "unavailable";
-        else latest = Math.max(latest, status.latest ?? 0);
+        if (!matched) result.ledger = "unavailable";
+        else {
+          if (status.result === "recorded" && result.ledger === "confirmed") result.ledger = "recorded";
+          latest = Math.max(latest, status.latest ?? 0);
+        }
       } catch {
         result.ledger = "unavailable";
       }
     }
-    if (result.ledger === "confirmed" && latest)
+    if (result.ledger !== "mismatch" && result.ledger !== "unavailable" && latest)
       result.freshness = latest > current.revision ? "historical" : "latest";
   }
   return result;

@@ -179,16 +179,23 @@ export async function traceLedger(pin: Deployment, rows: Comparison[], reader: T
     const { result, latest } = await sdk.settlement(r, pin);
     if (result === "mismatch") throw new LedgerError("SETTLEMENT_MISMATCH");
     const tx = transactions.get(r.confirmed!.hash);
-    if (result !== "confirmed" || latest === undefined || latest < latestSeen || !tx)
+    if (
+      result === "unavailable" ||
+      (result === "confirmed" && !tx) ||
+      latest === undefined ||
+      latest < latestSeen
+    )
       throw new LedgerError("HISTORY_UNAVAILABLE");
     latestSeen = latest;
     traces.push({
       revision: r.revision,
-      hash: tx.txHash,
-      ledger: tx.ledger,
+      settlement: result,
+      // The contract record proves the ledger. Only a transaction can prove its hash and cost.
+      hash: tx?.txHash ?? null,
+      ledger: r.confirmed!.ledger,
       latest,
       freshness: r.revision < latest ? "historical" : "latest",
-      cost: transactionCost(tx),
+      cost: tx ? transactionCost(tx) : null,
     });
   }
   const comparisons: Awaited<ReturnType<typeof compare>>[] = [];
@@ -202,7 +209,7 @@ export async function traceLedger(pin: Deployment, rows: Comparison[], reader: T
     code,
     result: {
       deployment: "verified",
-      settlement: "confirmed",
+      settlement: traces.every((t) => t.settlement === "confirmed") ? "confirmed" : "recorded",
       freshness: traces.at(-1)!.freshness,
       transactions: traces.map((trace, i) => ({ ...trace, verifierSimulation: comparisons[i] })),
     },

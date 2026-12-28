@@ -102,20 +102,16 @@ function checkHead(head: ChainJob, settled: ChainJob) {
   } else requireMatch(head.paid > settled.paid || head.returned > 0n);
 }
 
-function compareReceipt(r: Receipt, { row, job, confirmed }: ConfirmedSettlement) {
-  const { agreement: a, confirmed: tx, principal } = r;
+function compareReceipt(r: Receipt, { row, job }: Pick<ConfirmedSettlement, "row" | "job">) {
+  const { agreement: a, principal } = r;
   requireMatch(
-    tx &&
-      tx.hash === confirmed.hash &&
-      tx.ledger === confirmed.ledger &&
-      tx.eventIndex === confirmed.eventIndex &&
-      tx.closedAt === confirmed.closedAt &&
-      job.plan.source === sourceTag[a.source] &&
+    job.plan.source === sourceTag[a.source] &&
       asHex(job.terms) === a.termsHash &&
       asField(job.plan.policy) === a.policyRoot &&
       job.opened === BigInt(a.openedAt) &&
       job.work_end === BigInt(a.workEnd) &&
       job.claim_end === BigInt(a.claimEnd) &&
+      row.at === BigInt(r.settledAt) &&
       row.revision === r.revision &&
       asHex(row.context) === r.context &&
       row.outcome === (r.outcome ?? 0) &&
@@ -173,15 +169,24 @@ export function testnetRpc(source: string | LedgerReader, deploymentPin: Deploym
     requireMatch(row.revision === revision && head.revision >= revision);
     return row;
   };
+  const lookup = async (hash: string) => {
+    validId(hash);
+    await network();
+    const tx = await read(() => server.getTransaction(hash));
+    requireMatch(tx.txHash === hash);
+    return tx;
+  };
   const confirmSettlement = async (
     hash: string,
     action: SettlementAction,
   ): Promise<ConfirmedSettlement> => {
-    validId(hash);
     validId(action.id);
-    await network();
-    const tx = await read(() => server.getTransaction(hash));
-    requireMatch(tx.txHash === hash);
+    return confirmTransaction(await lookup(hash), action);
+  };
+  const confirmTransaction = async (
+    tx: rpc.Api.GetTransactionResponse,
+    action: SettlementAction,
+  ): Promise<ConfirmedSettlement> => {
     const effects = invocationEffects(tx, pin, action);
     // Read the revision returned by this exact invocation, including permissionless closes.
     const { revision } = decode<ChainRow>(effects.returnValue, "ResultRow");
@@ -265,6 +270,24 @@ export function testnetRpc(source: string | LedgerReader, deploymentPin: Deploym
     );
     return result;
   };
+  // The contract writes each row once and keeps it after the RPC drops the transaction. The row
+  // cannot name the hash or event that wrote it.
+  const matchRecord = async (r: Receipt, ledger: number) => {
+    const { id } = r.agreement;
+    const key = rowKey(id, r.revision);
+    const state = await snapshot(jobKey(id), key);
+    const row = decode<ChainRow>(state.read(key), "ResultRow");
+    const job = loadJob(id, state);
+    const { revision, paid, refunded: returned, closed, count, root } = row;
+    checkHead(job, { ...job, revision, paid, returned, closed, count, root });
+    compareReceipt(r, { row, job });
+    const written = state.modified(key);
+    // Extending a row's lifetime keeps this ledger. Restoring an evicted row replaces it, no sooner
+    // than the 180,000 ledgers for which the contract keeps a new row live.
+    requireMatch(written !== undefined && written < ledger + 180_000, "HISTORY_UNAVAILABLE");
+    requireMatch(written === ledger);
+    return job.revision;
+  };
   const settlement: SettlementCheck = async (input, expected) => {
     try {
       const r = parseReceipt(input);
@@ -278,9 +301,23 @@ export function testnetRpc(source: string | LedgerReader, deploymentPin: Deploym
         r.action === "close"
           ? { method: "close", id }
           : { method: "claim", id, prior: r.revision - 1, bundle: r.proof! };
-      const result = await confirmSettlement(r.confirmed.hash, action);
-      compareReceipt(r, result);
-      return { result: "confirmed", latest: result.job.revision };
+      const { hash, ledger, eventIndex, closedAt } = r.confirmed;
+      const tx = await lookup(hash);
+      if (tx.status === rpc.Api.GetTransactionStatus.NOT_FOUND) {
+        const latest = await matchRecord(r, ledger);
+        // An RPC that still covers this ledger should know the hash.
+        requireMatch(tx.oldestLedger > ledger, "HISTORY_UNAVAILABLE");
+        return { result: "recorded", latest };
+      }
+      const { confirmed, row, job } = await confirmTransaction(tx, action);
+      requireMatch(
+        hash === confirmed.hash &&
+          ledger === confirmed.ledger &&
+          eventIndex === confirmed.eventIndex &&
+          closedAt === confirmed.closedAt,
+      );
+      compareReceipt(r, { row, job });
+      return { result: "confirmed", latest: job.revision };
     } catch (error) {
       if (
         error instanceof LedgerError &&

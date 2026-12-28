@@ -53,13 +53,13 @@ bun examples/verify-receipt/index.ts check --file /tmp/steed-receipt.json \
 
 To retrieve a public archive and check it in one process, replace `--file /tmp/steed-receipt.json` with `--origin "$ORIGIN" --id "$PUBLIC_ID"`.
 
-Each linked revision is checked against its own stored row, successful transaction, settlement event, native token movement and operation-level balance changes. The latest job revision distinguishes an older valid receipt from the current one. [RPC transaction history is bounded](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getTransaction). Missing history and outages leave ledger confirmation unavailable. A conflicting transaction gives a mismatch.
+Each linked revision is checked against its own stored row, successful transaction, settlement event, native token movement and operation-level balance changes. The latest job revision distinguishes an older valid receipt from the current one. [RPC transaction history is bounded](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getTransaction). After a transaction leaves that history, the checker compares the receipt with the contract’s stored row and job. A match reports `ledger: recorded` and a `note` that the transaction hash and event were not checked. Outages and archived contract storage leave the ledger status unavailable. A conflicting transaction or stored record gives a mismatch.
 
 The observer’s signature attests to the payment records. The commitment only counts matching tickets. Public Stellar transfers can disclose destinations, amounts and times. Simulator signatures establish the source of simulated evidence. Neither type of proof validates physical hardware.
 
-| Exit | Meaning                                                                                             |
-| ---- | --------------------------------------------------------------------------------------------------- |
-| 0    | Requested checks passed, or the requested export succeeded. An offline check makes no ledger claim. |
-| 1    | Invalid file, release conflict, altered proof, accounting error or ledger mismatch.                 |
-| 2    | A required check could not finish, including missing history or an incomplete archive.              |
-| 64   | Invalid command options.                                                                            |
+| Exit | Meaning                                                                                                                                                |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0    | Requested checks passed, or the requested export succeeded. An offline check makes no ledger claim. Read `ledger` to tell `confirmed` from `recorded`. |
+| 1    | Invalid file, release conflict, altered proof, accounting error or ledger mismatch.                                                                    |
+| 2    | A required check could not finish, including an RPC outage, archived contract storage or an incomplete archive.                                        |
+| 64   | Invalid command options.                                                                                                                               |

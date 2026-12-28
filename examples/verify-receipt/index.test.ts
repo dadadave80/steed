@@ -14,7 +14,7 @@ import { agreementActions } from "@steed/sdk";
 import { archiveReceipt, checkArchive } from "@steed/sdk/check";
 import { testnetRpc } from "@steed/sdk/rpc";
 import { fixture, pin } from "../../packages/sdk/test/fixture";
-import { run } from "./index";
+import { exitCode, run } from "./index";
 import { proofAdapter } from "./proof";
 
 test("a fresh process verifies a real mission proof offline and refuses a changed amount or proof", async () => {
@@ -142,6 +142,24 @@ test("an unrelated observer payment changes the private record root, earns no fe
   expect(JSON.stringify(archive)).not.toContain("99".repeat(32));
   expect(JSON.stringify(archive)).not.toContain(examplePayments().policySalt);
 }, 30_000);
+
+test("a contract record passes on its own terms, and every weaker result keeps its exit code", () => {
+  const passed = {
+    source: "pinned",
+    proof: "valid",
+    economics: "valid",
+    ledger: "confirmed",
+    freshness: "latest",
+  } as const;
+  expect(exitCode(passed, true)).toBe(0);
+  expect(exitCode({ ...passed, ledger: "recorded" }, true)).toBe(0);
+  expect(exitCode({ ...passed, ledger: "recorded", freshness: "historical" }, true)).toBe(0);
+  expect(exitCode({ ...passed, ledger: "recorded", freshness: "unknown" }, true)).toBe(2);
+  expect(exitCode({ ...passed, ledger: "recorded", proof: "unavailable" }, true)).toBe(2);
+  expect(exitCode({ ...passed, ledger: "unavailable", freshness: "unknown" }, true)).toBe(2);
+  expect(exitCode({ ...passed, ledger: "mismatch", freshness: "unknown" }, true)).toBe(1);
+  expect(exitCode({ ...passed, ledger: "recorded", proof: "invalid" }, true)).toBe(1);
+});
 
 test("CLI rejects ambiguous modes, remote file paths and a receipt-provided trust root", async () => {
   for (const args of [

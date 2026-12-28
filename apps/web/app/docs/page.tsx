@@ -124,8 +124,9 @@ export default function Guide() {
             <Snippet label="Read the public Testnet ledger">{"bun run judge --network"}</Snippet>
             <p>
               The first check verifies six claim proofs, ten fee calculations and altered copies. The
-              second also inspects 29 transactions and runs unsigned simulations. Neither submits a
-              transaction. See the{" "}
+              second also inspects 29 transactions and runs unsigned simulations. Once Testnet’s public
+              history drops a transaction, it checks the contract’s own record and lists the hashes it
+              could not check. Neither submits a transaction. See the{" "}
               <a href="https://github.com/dadadave80/steed/actions/workflows/checks.yml">
                 build and test results
               </a>
@@ -191,7 +192,8 @@ export default function Guide() {
               claim. Compare the first claims for{" "}
               <Link href="/examples/partial-refund?revision=1">three stipends</Link> and the{" "}
               <Link href="/examples/unfiled-correction?revision=1">unfiled correction</Link>. Historic
-              Testnet data can expire. You can still verify the proofs offline.
+              transactions leave Testnet’s public history after about seven days. A receipt is then
+              checked against the contract’s own record. You can always verify the proofs offline.
             </p>
           </section>
           <section id="local">
@@ -523,8 +525,10 @@ console.log(before.balance, request.summary, request.hash);`}</Snippet>
               releases clears previous checks. You can also verify an example on its own page.
             </p>
             <p>
-              A saved proof does not establish finality. If the RPC is unavailable or its history has
-              expired, ledger status stays unconfirmed. If the release or amounts conflict, stop and
+              A saved proof does not establish finality. If the transaction has left Testnet’s public
+              history, the SDK compares the receipt with the contract’s stored record and reports{" "}
+              <code>recorded</code>. The transaction hash is not checked. If the RPC or that record is
+              unavailable, ledger status stays unconfirmed. If the release or amounts conflict, stop and
               obtain an independent copy.
             </p>
           </section>

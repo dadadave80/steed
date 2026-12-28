@@ -52,6 +52,7 @@ export function checkReferences(rows: Receipt[], { funding, seal, principal }: S
   match(next === principal.length);
 }
 
+/** Null only when the RPC's history now starts after this ledger. */
 async function confirmed(reader: LedgerReader, ref: SavedTransfer) {
   let tx: rpc.Api.GetTransactionResponse;
   try {
@@ -59,7 +60,10 @@ async function confirmed(reader: LedgerReader, ref: SavedTransfer) {
   } catch {
     throw new LedgerError("RPC_UNAVAILABLE");
   }
-  if (tx.status === rpc.Api.GetTransactionStatus.NOT_FOUND) throw new LedgerError("HISTORY_UNAVAILABLE");
+  if (tx.status === rpc.Api.GetTransactionStatus.NOT_FOUND) {
+    if (tx.oldestLedger > ref.ledger) return null;
+    throw new LedgerError("HISTORY_UNAVAILABLE");
+  }
   match(
     tx.status === rpc.Api.GetTransactionStatus.SUCCESS &&
       tx.txHash === ref.hash &&
@@ -109,6 +113,7 @@ function handoff(tx: rpc.Api.GetSuccessfulTransactionResponse, pin: Deployment, 
 // Reuse the same event, ledger-entry and native balance checks used after submission.
 // The only inputs here are a read-only RPC client and public references. Recipient and
 // salt are read from the committed invocation in memory and never saved or displayed.
+// The job's final state is always checked. Returns the references too old to look up.
 export async function verifyTransfers(
   reader: LedgerReader,
   pin: Deployment,
@@ -127,14 +132,22 @@ export async function verifyTransfers(
       plan.source === source,
   );
   match(!job.revoked && plan.owner === plan.sponsor && job.count === (seal ? 1 : principal.length));
+  const dropped: SavedTransfer[] = [];
   const funded = await confirmed(reader, funding);
-  await verifyOperation(funded, pin, id, { method: "fund", plan }, client, fundingRoute(funded));
+  if (funded)
+    await verifyOperation(funded, pin, id, { method: "fund", plan }, client, fundingRoute(funded));
+  else dropped.push(funding);
   if (seal) {
     const tx = await confirmed(reader, seal);
-    await verifyOperation(tx, pin, id, handoff(tx, pin, rows[0]!), client);
+    if (tx) await verifyOperation(tx, pin, id, handoff(tx, pin, rows[0]!), client);
+    else dropped.push(seal);
   }
   for (const [index, ref] of principal.entries()) {
     const tx = await confirmed(reader, ref);
+    if (!tx) {
+      dropped.push(ref);
+      continue;
+    }
     const { call } = confirmedInvocation(tx);
     const [, , recipient, opening] = call.args;
     match(
@@ -147,4 +160,5 @@ export async function verifyTransfers(
     match(typeof to === "string" && paymentTicket(id, index, to, salt) === plan.tickets[index]);
     await verifyOperation(tx, pin, id, { method: "pay_once", id, index, to, salt }, client);
   }
+  return dropped;
 }

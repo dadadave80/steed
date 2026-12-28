@@ -38,7 +38,7 @@ bun install --frozen-lockfile
 bun run judge
 ```
 
-Expect six agreements, ten receipt revisions, six valid claim proofs and rejected alterations. Four closes return unused reserves without a new claim proof. Add `bun run judge --network` for 29 transaction checks and twelve unsigned verifier simulations on Testnet. Neither command signs or submits a transaction. A missing RPC history or Testnet reset can prevent confirmation. Offline verification cannot determine which revision is current.
+Expect six agreements, ten receipt revisions, six valid claim proofs and rejected alterations. Four closes return unused reserves without a new claim proof. Add `bun run judge --network` for 29 transaction checks and twelve unsigned verifier simulations on Testnet. Neither command signs or submits a transaction. Testnet’s public RPC keeps transactions for about seven days. After that, the network check compares the receipts with the contract’s stored records. It still passes, and it names the transaction hashes and token movements it could not check. A Testnet reset or archived contract storage can prevent both checks. Offline verification cannot determine which revision is current.
 
 **To create a separate Testnet settlement from your terminal**, run the following command from that checkout.
 
