@@ -2,7 +2,7 @@
 import type { Deployment, Receipt } from "@steed/schema";
 import { trusted } from "@steed/sdk/check";
 import { ArrowRight, Check, CircleAlert, Clock3, Minus, RefreshCw, ShieldCheck } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type Review, review } from "../lib/receipts";
 import { mediumDate, Spinner } from "./parts";
 
@@ -102,6 +102,11 @@ export function ledgerStatus(
   return { value: "Unchecked", tone: "plain" };
 }
 
+/** A public page checks its own receipt. A file waits for its reader, who controls the network. */
+export function startsAlone(receipt: Receipt, pin: Deployment | null, imported: boolean) {
+  return !imported && !!pin && trusted(receipt, pin);
+}
+
 export function Checks({
   receipt: r,
   pin,
@@ -126,7 +131,7 @@ export function Checks({
   const [cancelled, setCancelled] = useState(false);
   useEffect(() => () => cancel.current?.abort(), []);
   const pinned = pin && trusted(r, pin);
-  const run = async () => {
+  const run = async (automatic = false) => {
     if (!pin || busy || !pinned) return;
     const controller = new AbortController();
     cancel.current = controller;
@@ -135,7 +140,8 @@ export function Checks({
     setCancelled(false);
     setBusy(true);
     try {
-      onRefresh?.();
+      // The page has just read the latest revision. Only a reader's request reads it again.
+      if (!automatic) onRefresh?.();
       const res = await review(r, pin, prior, controller.signal, online);
       if (!controller.signal.aborted) set(res);
     } catch {
@@ -147,6 +153,22 @@ export function Checks({
       }
     }
   };
+  const alone = startsAlone(r, pin, imported);
+  // A reader who has already started a check keeps it.
+  const begin = useEffectEvent(() => {
+    if (!cancel.current) void run(true);
+  });
+  useEffect(() => {
+    if (!alone) return;
+    // Waiting for a later task keeps the first paint free. Strict mode clears the first timer.
+    const start = () => begin();
+    if (local || navigator.onLine) {
+      const timer = setTimeout(start);
+      return () => clearTimeout(timer);
+    }
+    window.addEventListener("online", start, { once: true });
+    return () => window.removeEventListener("online", start);
+  }, [alone, local]);
   const result = checked?.result;
   const proof = result?.proof;
   const economics = result?.economics;
@@ -170,7 +192,7 @@ export function Checks({
   return (
     <section className="receipt-checks" id="check" aria-labelledby="check-heading">
       <h2 id="check-heading">Settlement checks</h2>
-      <div aria-live="polite" aria-atomic="true">
+      <div aria-live="polite" aria-atomic="true" aria-busy={busy}>
         <dl className="checklist">
           <Result
             label="Deployment"
@@ -267,7 +289,7 @@ export function Checks({
         ref={verifyButton}
         disabled={!pinned}
         aria-disabled={!pinned || busy}
-        onClick={run}
+        onClick={() => void run()}
       >
         {busy ? (
           <>

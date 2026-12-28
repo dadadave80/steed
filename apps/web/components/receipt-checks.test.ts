@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { example, samplePin } from "../lib/samples";
 import { Statement } from "./receipt";
-import { ledgerStatus, revisionStatus } from "./receipt-checks";
+import { ledgerStatus, revisionStatus, startsAlone } from "./receipt-checks";
 
 const { archive, head } = example("payments", "1")!;
 const first = archive.receipt;
@@ -82,6 +82,40 @@ test("a failed refresh cannot present a cached revision as current", () => {
   );
   expect(markup).toContain("The host could not confirm the latest revision");
   expect(markup).not.toContain("Latest in host");
+});
+
+test("public pages check themselves, but a file waits for its reader and an untrusted release never starts", () => {
+  const local = {
+    ...first,
+    agreement: { ...first.agreement, network: "local" as const },
+    confirmed: null,
+  };
+  const localPin = { ...samplePin, network: "local" as const };
+  const otherKey = { ...samplePin, payments: { ...samplePin.payments, keyHash: "a".repeat(64) } };
+  expect(startsAlone(first, samplePin, false)).toBeTrue();
+  expect(startsAlone(local, localPin, false)).toBeTrue();
+  expect(startsAlone(first, samplePin, true)).toBeFalse();
+  expect(startsAlone(first, null, false)).toBeFalse();
+  expect(startsAlone(first, otherKey, false)).toBeFalse();
+  expect(startsAlone(first, localPin, false)).toBeFalse();
+});
+
+test("the page paints a neutral state before its own check finishes", () => {
+  const html = render(
+    createElement(Statement, {
+      archive: example("payments")!.archive,
+      head,
+      pin: samplePin,
+      samplePath: "/examples/payments",
+      imported: true,
+    }),
+  );
+  const checks = html.slice(html.indexOf('id="check"'), html.indexOf("Download JSON"));
+  expect(checks).toContain('aria-live="polite"');
+  expect(checks).toContain('aria-busy="false"');
+  expect(checks).toContain("Verify independently");
+  expect(checks.match(/data-tone="(?!green|plain)\w+"/g)).toBeNull();
+  expect(checks).not.toMatch(/Confirmed|Valid|Latest|Verify again|class="(alert|warn)"/);
 });
 
 test("a match with the contract record is never shown as a confirmed transaction", () => {

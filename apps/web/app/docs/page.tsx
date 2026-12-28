@@ -164,9 +164,9 @@ export default function Guide() {
           <section id="examples">
             <h2>Testnet examples</h2>
             <p>
-              Open a saved run and choose <strong>Verify independently</strong>. Compare revisions to see
-              where the money went. These public examples require no account and use valueless Testnet
-              XLM.
+              Open a saved run. The page checks its proof and settlement, and{" "}
+              <strong>Verify again</strong> repeats the check. Compare revisions to see where the money
+              went. These public examples require no account and use valueless Testnet XLM.
             </p>
             <div className="guide-samples">
               {examples.map(([name, title, amount, detail]) => {

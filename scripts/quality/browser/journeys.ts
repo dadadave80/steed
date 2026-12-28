@@ -192,7 +192,11 @@ export async function receipts(page: Page, batch: Batch) {
   }
   const checks = page.getByRole("region", { name: "Settlement checks" });
   await expect(checks).toContainText("Matches release");
-  await button(checks, "Verify independently").click();
+  // A public receipt checks itself. The reader can still ask for a second check.
+  await expect(checks).toContainText("Proof valid · local rehearsal", proofTimeout);
+  const verifier = page.waitForRequest("**/proofs/worker.js");
+  await button(checks, "Verify again").click();
+  await verifier;
   await expect(checks).toContainText("Proof valid · local rehearsal", proofTimeout);
   await expect(checks).toContainText("Balanced");
   const download = page.waitForEvent("download");

@@ -21,7 +21,7 @@ Open the [live Testnet desk](https://usesteed.vercel.app/app), choose **Account*
 
 1. **[Dispatch a drone](https://usesteed.vercel.app/missions).** Select **Stay inside**, review the 100 XLM reserve and fund the flight. After the handoff, prove the route and open your receipt. Compare it with this [100 XLM receipt](https://usesteed.vercel.app/r/1499d88a0b2dd591f777b48bffebf63de4dbcc). The default **Off route at 11** scenario earns 75 XLM and holds 25 XLM until closing.
 2. **[Run the payment agent](https://usesteed.vercel.app/payments).** Keep x402 selected and review the 44 XLM mandate. The first invoice lists payment 03 twice. Prove the [three earned fees](https://usesteed.vercel.app/r/8621a5e1b6dfb83ebf826a1a62a791069d879a), complete payment 04, then prove the [last 1 XLM](https://usesteed.vercel.app/r/cae8c734c16264221244bf618950693205ccfe). The public app uses the deterministic fallback. The report costs 0.01 Testnet XLM separately.
-3. **Verify a receipt.** Select **Verify independently** on the public receipt. Check its proof, amounts, ledger transaction and revision. Save the public link or download JSON before the guest session ends.
+3. **Verify a receipt.** Open the public receipt. It checks its own proof, amounts, ledger record and revision. Select **Verify again** to repeat the check. Save the public link or download JSON before the guest session ends.
 
 A workspace can reserve **144 Testnet XLM per rolling hour**, enough for one flight and one stipend run. Shared [sponsorship limits](infra/README.md#sponsorship-limits) also apply. Reopen a pending job from the desk before starting another. The worker can sleep between requests. [Saved examples](https://usesteed.vercel.app/examples) remain available when new funding is paused.
 

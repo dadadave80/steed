@@ -77,7 +77,7 @@ export function LedgerRevision({ pin, receipt }: { pin: Deployment; receipt: Rec
           ? "Current state unknown. Check again when Stellar is available."
           : revision > receipt.revision
             ? `Stellar lists revision ${revision}. The amounts below are historical.`
-            : `Stellar lists revision ${revision}. Use the checks below to verify settlement.`}
+            : `Stellar lists revision ${revision}. See the settlement checks below.`}
     </span>
   );
 }
