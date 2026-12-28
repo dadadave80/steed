@@ -10,9 +10,9 @@ import {
 } from "@steed/schema";
 
 export type ProofCheck = (kind: Kind, proof: ProofBundle, expectedKeyHash: string) => Promise<boolean>;
-/** "recorded" means the transaction has left the RPC's history, but the contract still stores this
- * exact result. It covers the amounts, outcome, evidence, terms, ledger and close time. It cannot
- * cover the transaction hash or the event index. */
+/** "recorded" means the transaction has left the RPC's history, but the contract still stores the same
+ * result. It covers the amounts, outcome, evidence, terms, ledger and close time. It cannot cover the
+ * transaction hash, the event index or the submitted proof, so supply a `proof` check as well. */
 export type SettlementCheck = (
   r: Receipt,
   pin: Deployment,

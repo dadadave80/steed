@@ -193,7 +193,8 @@ export default function Guide() {
               <Link href="/examples/partial-refund?revision=1">three stipends</Link> and the{" "}
               <Link href="/examples/unfiled-correction?revision=1">unfiled correction</Link>. Historic
               transactions leave Testnet’s public history after about seven days. A receipt is then
-              checked against the contract’s own record. You can always verify the proofs offline.
+              checked against the contract’s own record, which also expires unless someone extends it.
+              You can always verify the proofs offline.
             </p>
           </section>
           <section id="local">
@@ -527,9 +528,9 @@ console.log(before.balance, request.summary, request.hash);`}</Snippet>
             <p>
               A saved proof does not establish finality. If the transaction has left Testnet’s public
               history, the SDK compares the receipt with the contract’s stored record and reports{" "}
-              <code>recorded</code>. The transaction hash is not checked. If the RPC or that record is
-              unavailable, ledger status stays unconfirmed. If the release or amounts conflict, stop and
-              obtain an independent copy.
+              <code>recorded</code>. That record cannot show the transaction hash or which proof was
+              submitted. If the RPC or the record is unavailable, ledger status stays unconfirmed. If the
+              release or amounts conflict, stop and obtain an independent copy.
             </p>
           </section>
           <section id="sdk">
@@ -544,7 +545,8 @@ console.log(before.balance, request.summary, request.hash);`}</Snippet>
             <p>
               A rehearsal reports a local ledger. A Testnet pin enables read-only RPC checks. Both paths
               report claim proofs as unavailable until you supply a <code>proof</code> callback. The CLI
-              in <code>examples/verify-receipt</code> includes that verifier.
+              in <code>examples/verify-receipt</code> includes that verifier. A <code>recorded</code>{" "}
+              ledger says nothing about the proof in the file, so supply the callback.
             </p>
             <h3>Integrate an executor</h3>
             <p>
