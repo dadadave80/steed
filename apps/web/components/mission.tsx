@@ -1,6 +1,6 @@
 "use client";
 import { BayScene } from "@steed/bay-scene";
-import type { DeskState } from "@steed/engine/desk";
+import { type DeskState, FLIGHT_WINDOWS } from "@steed/engine/desk";
 import {
   distanceTravelled,
   EXCEPTION_PROGRESS,
@@ -316,7 +316,7 @@ export function MissionFees({
         <span>The sponsor can recover unused funds after the claim deadline.</span>
       )}
       {stage === "held" && !expired && !settling && (
-        <span>After the deadline, reopen this case to check the refund.</span>
+        <span>Keep this page open. The sponsor gets this back when the countdown ends.</span>
       )}
       {reached && state.revoked && <span>Authority revoked after handoff</span>}
       {deviation && (
@@ -649,13 +649,16 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 ["Delivery with dock signature", "75 XLM"],
                 ["Route bonus", "25 XLM"],
                 ["Total reserve", "100 XLM"],
-                ["Work ends", "10 min after funding"],
-                ["Claims close", "15 min after funding"],
+                ["Work ends", `${FLIGHT_WINDOWS.work} seconds after funding`],
+                [
+                  "Claims close",
+                  `${(FLIGHT_WINDOWS.work + FLIGHT_WINDOWS.filing) / 60} minutes after funding`,
+                ],
               ]}
             />
             <p>
               The bonus requires all 16 scheduled samples to be within 50 m of the agreed positions. A
-              deviation cannot be erased. The sponsor can recover the unused reserve after the deadline.
+              deviation cannot be erased. Any unearned XLM returns to the sponsor after claims close.
             </p>
             {routeOption}
             <p className="muted">

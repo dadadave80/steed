@@ -1,3 +1,5 @@
+import { FLIGHT_WINDOWS } from "@steed/engine/desk";
+import { TERMS } from "@steed/schema";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { DownloadPin, GuideContents, Snippet } from "../../components/guide-tools";
@@ -294,11 +296,12 @@ export default function Guide() {
               <div>
                 <dt>Expiry</dt>
                 <dd>
-                  The standard rehearsal allows ten minutes to work and five more to file. The expiry
-                  examples use shorter deadlines, shown on each receipt. At or after the agreement’s
-                  claim deadline in ledger time, anyone can submit <code>close(id)</code> directly to the
-                  contract. The sponsor gets the unspent principal and unearned fee. Closing requires a
-                  transaction. Completed transfers stay paid.
+                  A flight allows {FLIGHT_WINDOWS.work} seconds to work and {FLIGHT_WINDOWS.filing} more
+                  to file. A payment run allows {TERMS.workSeconds / 60} minutes and{" "}
+                  {TERMS.filingSeconds / 60} more. Saved examples can use other deadlines, shown on each
+                  receipt. At or after the agreement’s claim deadline in ledger time, anyone can submit{" "}
+                  <code>close(id)</code> directly to the contract. The sponsor gets the unspent principal
+                  and unearned fee. Closing requires a transaction. Completed transfers stay paid.
                 </dd>
               </div>
             </dl>

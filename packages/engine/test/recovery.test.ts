@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { termsHash } from "@steed/chain";
 import {
   type Actor,
   type ExecutionInput,
@@ -6,6 +7,7 @@ import {
   openStore,
   type ReportExpiry,
   ServiceError,
+  type StartInput,
 } from "@steed/db";
 import { checkScope, runAgent } from "@steed/payment-agent";
 import { prove } from "@steed/prover/engine";
@@ -22,7 +24,8 @@ import {
   releaseDir,
   type SavedState,
 } from "../src";
-import type { Report } from "../src/desk";
+import { FLIGHT_WINDOWS, type Report } from "../src/desk";
+import { buildPlan } from "../src/jobs";
 
 const report: Report = {
   status: "confirmed",
@@ -42,6 +45,7 @@ const reportIntent = (caseId: string) => ({
 });
 const start = { kind: "start", input: { kind: "payments" } } as const;
 const finish = { kind: "finish", input: {} } as const;
+const earlierWindows = { work: TERMS.workSeconds, filing: TERMS.filingSeconds };
 const repair = { kind: "repair", input: {} } as const;
 
 async function harness(f: Fixture) {
@@ -59,6 +63,7 @@ async function harness(f: Fixture) {
     after: "",
     report: "" as "" | "prepared" | "broadcast" | "confirmed",
     disabled: false,
+    earlierWindows: false,
     chargeCount: 0,
     reads: 0,
     agentCount: 0,
@@ -68,7 +73,16 @@ async function harness(f: Fixture) {
   const ledger: Ledger = {
     ...f.ledger,
     async perform(request) {
-      const result = await f.ledger.perform(request);
+      // The release that funded this run built every flight with the longer windows.
+      const calls = !stops.earlierWindows
+        ? request.calls
+        : request.calls.map((call) => {
+            if (call.action.method !== "fund") return call;
+            const { work: workSeconds, filing: filingSeconds } = earlierWindows;
+            const plan = { ...call.action.plan, workSeconds, filingSeconds };
+            return { ...call, action: { ...call.action, plan } };
+          });
+      const result = await f.ledger.perform({ ...request, calls });
       const last = request.calls.at(-1)?.action;
       const step = last?.method === "pay_once" ? `ticket.${last.index}` : last?.method;
       if (step && stops.after === step) {
@@ -159,17 +173,23 @@ async function harness(f: Fixture) {
       input: { proof: proof.proof, publicSignals: proof.publicSignals, revision },
     });
   }
-  async function signedStart() {
+  async function signedStart(kind: StartInput["kind"] = "mission", windows?: typeof earlierWindows) {
     const owner = Keypair.random();
     actor = (await database.upgradeSession(actor, owner.publicKey())).actor;
-    const requested = { kind: "mission" } as const;
-    const { intent, nonce } = engine().draft(actor, requested);
+    const draft = engine().draft(actor, { kind });
+    const { nonce } = draft;
+    const intent = windows
+      ? {
+          ...draft.intent,
+          mandateHash: buildPlan(ledger, nonce, owner.publicKey(), { kind }, windows).hash,
+        }
+      : draft.intent;
     const { func, entry } = unsignedApproval(intent, f.controls.ledger);
     const signed = await authorizeEntry(entry, owner, f.controls.ledger + 50, TESTNET);
     const operation = await execute({
       kind: "start",
       input: {
-        kind: "mission",
+        kind,
         approval: {
           func: func.toXdr("base64"),
           auth: [signed.toXdr("base64")],
@@ -179,7 +199,7 @@ async function harness(f: Fixture) {
         },
       },
     });
-    return { operation, expires: intent.expires };
+    return { operation, expires: intent.expires, mandateHash: intent.mandateHash };
   }
   const resume = (operation: Operation) => process(operation.operationId);
   const at = (time: number) => {
@@ -234,6 +254,51 @@ recovery(
     expect(f.jobs.size).toBe(0);
   },
 );
+
+const agreedWindows = ({ agreement: a }: SavedState) => ({
+  work: a.workEnd - a.openedAt,
+  filing: a.claimEnd - a.workEnd,
+});
+for (const [kind, windows] of [
+  ["mission", FLIGHT_WINDOWS],
+  ["payments", earlierWindows],
+] as const)
+  recovery(`An owner approves the same ${kind} terms that the start funds`, async (h) => {
+    const { operation, mandateHash } = await h.signedStart(kind);
+    expect(operation.status).toBe("succeeded");
+    const state = await h.current();
+    expect(termsHash(state.agreement.id, state.internal.plan)).toBe(mandateHash);
+    expect(agreedWindows(state)).toEqual(windows);
+  });
+
+recovery("A guest flight funded with the longer windows keeps them when it resumes", async (h, f) => {
+  h.stops.earlierWindows = true;
+  h.stops.after = "fund";
+  const interrupted = await h.execute({ kind: "start", input: { kind: "mission" } });
+  expect(interrupted.status).toBe("pending");
+  h.stops.earlierWindows = false;
+  h.at(f.controls.now + 10);
+  expect((await h.resume(interrupted)).status).toBe("succeeded");
+  expect(agreedWindows(await h.current())).toEqual(earlierWindows);
+  expect(f.signed).toHaveLength(1);
+});
+
+for (const after of ["", "fund"])
+  recovery(
+    `An owner's flight keeps the longer windows it approved${after && ", even when it resumes"}`,
+    async (h, f) => {
+      h.stops.after = after;
+      let { operation } = await h.signedStart("mission", earlierWindows);
+      if (after) {
+        expect(operation.status).toBe("pending");
+        h.at(f.controls.now + 10);
+        operation = await h.resume(operation);
+      }
+      expect(operation.status).toBe("succeeded");
+      expect(agreedWindows(await h.current())).toEqual(earlierWindows);
+      expect(f.signed).toHaveLength(2);
+    },
+  );
 
 recovery(
   "T20 · post-funding crash preserves an authorized mission after the grant expires",

@@ -762,3 +762,7 @@ details[open] > summary {
   color: var(--muted);
   font-size: 0.89rem;
 }
+.cutoff[data-refund] {
+  color: var(--text);
+  font-weight: 640;
+}

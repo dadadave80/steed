@@ -51,19 +51,20 @@ async function finishWork(host: Host, group: Journey[], number: number, start: n
   if (trigger) succeeded(await trigger.device.command(trigger.id, "deviation"));
   host.clock.now = start + 12;
   failed(await flight.device.command(flight.id, "deviation"), "EXPIRED");
-  host.clock.now = start + 18;
   const active = group.filter(
     (g) => g.spec.name !== "revoke-flight" && g.spec.name !== "revoke-before-work",
   );
   let scheduled = active;
   if (number === 4) {
-    // Payment work was scheduled first. Replay the expired worker's lease after a real database reopen.
+    // Only payment work is due before the flights land. Replay the expired worker's lease after a
+    // real database reopen.
     const lease = await host.abandonFinish();
     const recovered = active.find((g) => g.id === lease.runId)!;
     assert.equal(recovered.spec.input.kind, "payments");
     succeeded(await recovered.device.operation(lease.operationId));
     scheduled = active.filter((g) => g !== recovered);
   }
+  host.clock.now = Math.max(host.clock.now, start + 18);
   await together(scheduled, async () => assert(await host.live.worker.runOnce()));
   assert.equal(await host.live.worker.runOnce(), false);
   host.clock.now++;
@@ -83,6 +84,19 @@ async function rejectedProof(g: Journey, input: ClaimInput) {
   const before = await g.state();
   failed(await g.device.claim(g.id, input), "INVALID_PROOF");
   assert.deepEqual(await g.state(), before);
+}
+
+async function expired(group: Journey[], input: (g: Journey) => ClaimInput) {
+  for (const g of group) {
+    if (g.spec.fee) continue;
+    failed(await g.device.claim(g.id, input(g)), "EXPIRED");
+    money(await g.state(), 0, g.spec.transfers);
+  }
+}
+
+async function refunded(host: Host, group: Journey[]) {
+  await together(group, async () => assert(await host.live.worker.runOnce()));
+  assert.equal(await host.live.worker.runOnce(), false);
 }
 
 async function exercise(host: Host, audit: ReceiptAudit, number: number) {
@@ -128,6 +142,37 @@ async function exercise(host: Host, audit: ReceiptAudit, number: number) {
     money(await revoked.state(), 3, 3);
   }
 
+  // Flights and payment runs close at different times. Take each kind to its own exact deadline.
+  const [flights, payments] = (["mission", "payments"] as const).map((kind) => ({
+    active: active.filter((g) => g.spec.input.kind === kind),
+    unpaid: group.filter((g) => g.spec.input.kind === kind && g.spec.fee !== 4 && g.spec.fee !== 100),
+  }));
+  phase = "flight filing window";
+  host.clock.now = start + 239;
+  assert.equal(await host.live.worker.runOnce(), false);
+  const filing = active.find((g) => g.spec.name === "filing-window");
+  if (filing) await filing.claim(input(filing));
+  failed(await deviated.device.command(deviated.id, "close"), "BAD_REQUEST");
+  host.clock.now++;
+  await expired(flights!.active, input);
+  phase = "flight refund at exact claim deadline";
+  // Race two different close commands. Other agreements still depend entirely on scheduled close.
+  const close = () => deviated.device.command(deviated.id, "close");
+  const results = await Promise.allSettled([close(), close()]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  for (const r of results) {
+    if (r.status === "fulfilled") succeeded(r.value);
+    else
+      assert(
+        r.reason instanceof ClientError &&
+          ["OPERATION_PENDING", "ALREADY_APPLIED"].includes(r.reason.detail.code),
+      );
+  }
+  await refunded(
+    host,
+    flights!.unpaid.filter((g) => g !== deviated),
+  );
+
   phase = "repair just before cutoff";
   host.clock.now = start + 599;
   const repaired = active.filter((g) => g.spec.transfers === 4);
@@ -148,36 +193,15 @@ async function exercise(host: Host, audit: ReceiptAudit, number: number) {
     failed(await late.device.command(late.id, "repair"), "EXPIRED");
     money(await late.state(), 3, 3);
   }
-  phase = "filing window";
+  phase = "payment filing window";
   host.clock.now = start + 899;
   assert.equal(await host.live.worker.runOnce(), false);
   await repair.claim(await repair.prepare(host));
   await denied(repair.device.command(repair.id, "repair"), "ALREADY_APPLIED");
-  const filing = active.find((g) => g.spec.name === "filing-window");
-  if (filing) await filing.claim(input(filing));
-  failed(await deviated.device.command(deviated.id, "close"), "BAD_REQUEST");
   host.clock.now++;
-  const expired = active.filter((g) => !g.spec.fee);
-  for (const g of expired) {
-    failed(await g.device.claim(g.id, input(g)), "EXPIRED");
-    money(await g.state(), 0, g.spec.transfers);
-  }
-  phase = "refund at exact claim deadline";
-  // Race two different close commands. Other agreements still depend entirely on scheduled close.
-  const close = () => deviated.device.command(deviated.id, "close");
-  const results = await Promise.allSettled([close(), close()]);
-  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
-  for (const r of results) {
-    if (r.status === "fulfilled") succeeded(r.value);
-    else
-      assert(
-        r.reason instanceof ClientError &&
-          ["OPERATION_PENDING", "ALREADY_APPLIED"].includes(r.reason.detail.code),
-      );
-  }
-  const refunds = group.filter((g) => g !== deviated && g.spec.fee !== 4 && g.spec.fee !== 100);
-  await together(refunds, async () => assert(await host.live.worker.runOnce()));
-  assert.equal(await host.live.worker.runOnce(), false);
+  await expired(payments!.active, input);
+  phase = "payment refund at exact claim deadline";
+  await refunded(host, payments!.unpaid);
   await host.live.store.setPaused(false);
   phase = "reopen store, replay balances, check event streams and offline archives";
   await host.restart();

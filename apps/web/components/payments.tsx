@@ -449,8 +449,11 @@ export function Payments({ id }: { id?: string }) {
                     local ? "Unpaid preview" : "Up to 0.01 XLM",
                   ],
                   ["Evidence", "Contract recorded"],
-                  ["Work window", "10 minutes"],
-                  ["Claim window", "15 minutes from funding"],
+                  ["Work window", `${TERMS.workSeconds / 60} minutes`],
+                  [
+                    "Claim window",
+                    `${(TERMS.workSeconds + TERMS.filingSeconds) / 60} minutes from funding`,
+                  ],
                 ]}
               />
               <p className="muted">

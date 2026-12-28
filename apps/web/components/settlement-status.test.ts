@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { allocation, feeCap, TERMS } from "@steed/schema";
 import { type ComponentProps, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { Deadline } from "./cases";
 import { flightStatus, MissionFees } from "./mission";
 import { PaymentFees } from "./payments";
 
@@ -85,13 +86,30 @@ for (const expired of [false, true]) {
   });
 }
 
+test("the countdown names a refund once nothing is left to claim", () => {
+  const agreement = { workEnd: 90, claimEnd: 240 };
+  const countdown = (state: object, now: number) =>
+    renderToStaticMarkup(
+      createElement(Deadline, { now, state: { agreement, ...state } } as ComponentProps<
+        typeof Deadline
+      >),
+    );
+  expect(countdown({ ...flight, stage: "executing", mission: {} }, 10)).toContain("Work ends in 01:20");
+  expect(countdown(flight, 40)).toContain("Claim deadline in 03:20");
+  expect(countdown({ ...flight, stage: "held" }, 45)).toContain("Refund in 03:15");
+  expect(countdown({ ...flight, stage: "revoked", revoked: true }, 45)).toContain("Refund in 03:15");
+  expect(countdown({ ...stipends, stage: "held" }, 45)).toContain("Work ends in 00:45");
+  expect(countdown({ ...stipends, stage: "held" }, 100)).toContain("Refund in 02:20");
+  expect(countdown({ ...flight, stage: "held" }, 240)).toContain("Refund due");
+});
+
 test("the last committed state governs payment and refund once confirmation ends", () => {
   const done = { expired: false, settling: undefined } as const;
   const paid = allocation(feeCap("mission"), TERMS.delivery);
   const held = mission({ ...done, state: { ...flight, fees: paid, stage: "held" } });
   expect(held).toContain("75 XLM paid for delivery");
   expect(held).toContain("Bonus held");
-  expect(held).toContain("reopen this case to check the refund");
+  expect(held).toContain("The sponsor gets this back when the countdown ends");
   expect(mission({ ...done, state: { ...flight, stage: "revoked", mission: null } })).toContain(
     "recover unused funds after the claim deadline",
   );

@@ -1,6 +1,6 @@
 # Short deadlines on Stellar Testnet
 
-This integration check uses the same settlement contract as the app. Only the local synthetic guest harness sets shorter windows. Flights allow 50 seconds for work and 90 more for filing. Payments allow 120 and 60 seconds. The app keeps its standard 600 and 300 seconds. The check uses actual Testnet time and valueless native XLM.
+This integration check uses the same settlement contract as the app. Only the local synthetic guest harness sets shorter windows. Flights allow 50 seconds for work and 90 more for filing. Payments allow 120 and 60 seconds. The app gives flights 90 and 150 seconds, and payments 600 and 300. The check uses actual Testnet time and valueless native XLM.
 
 | Case                                               | Principal delivered | Fees earned | Principal returned | Fees returned |
 | -------------------------------------------------- | ------------------: | ----------: | -----------------: | ------------: |

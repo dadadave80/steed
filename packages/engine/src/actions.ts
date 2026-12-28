@@ -133,7 +133,21 @@ export function createEngine(
         throw new ServiceError("EXPIRED");
       nonce = approval.nonce;
     }
-    const { plan, id, hash } = buildPlan(ledger, nonce, ctx.principalId ?? d.sponsor, input);
+    const owner = ctx.principalId ?? d.sponsor;
+    let job = buildPlan(ledger, nonce, owner, input);
+    const { id } = job;
+    // Flights once used the longer windows. One that was signed or sent on them keeps its terms.
+    const earlier =
+      input.kind === "mission" && (approval || ctx.resuming)
+        ? buildPlan(ledger, nonce, owner, input, {
+            work: TERMS.workSeconds,
+            filing: TERMS.filingSeconds,
+          })
+        : null;
+    if (earlier && approval) {
+      const signed = Buffer.from(approval.func, "base64");
+      if (signed.includes(Buffer.from(earlier.hash, "hex"))) job = earlier;
+    }
     const progress = d.network === "testnet" ? await priorWork(ctx) : undefined;
     const expired = approval && Math.max(ctx.now, clock()) >= approval.expires;
     const funded = progress?.live.has(`core.${id}.fund`);
@@ -146,16 +160,30 @@ export function createEngine(
       !options.payments?.rails.includes(input.rail ?? "x402")
     )
       throw new ServiceError("SERVICE_UNAVAILABLE");
-    const calls: Call[] = [];
-    if (approval)
-      calls.push({
-        action: { method: "approve", mandate: hash, owner: approval.owner, expires: approval.expires },
-        auth: { func: approval.func, auth: approval.auth },
-      });
-    calls.push({ action: { method: "fund", plan } });
     const context = expired && progress ? { ...ctx, effects: progress.effects } : ctx;
-    const r = await ledger.perform({ id, history: [], calls, context });
-    const s = initial(ledger, id, plan, input, r);
+    const send = () => {
+      const calls: Call[] = [];
+      if (approval)
+        calls.push({
+          action: {
+            method: "approve",
+            mandate: job.hash,
+            owner: approval.owner,
+            expires: approval.expires,
+          },
+          auth: { func: approval.func, auth: approval.auth },
+        });
+      calls.push({ action: { method: "fund", plan: job.plan } });
+      return ledger.perform({ id, history: [], calls, context });
+    };
+    const r = await send().catch((error) => {
+      // The journal refuses changed terms before anything is signed, so the original can be read back.
+      const changed = error instanceof ServiceError && error.code === "IDEMPOTENCY_CONFLICT";
+      if (!earlier || approval || !changed) throw error;
+      job = earlier;
+      return send();
+    });
+    const s = initial(ledger, id, job.plan, input, r);
     return {
       state: s,
       closeAt: s.agreement.claimEnd,

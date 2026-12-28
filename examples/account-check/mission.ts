@@ -2,7 +2,7 @@
 import { ClientError, type createServiceClient, type Operation, type Run } from "@steed/api/client";
 import { asHex, jobId } from "@steed/chain";
 import { errors, type FundingApproval, type OwnerAuthorization } from "@steed/db";
-import type { DeskState, Draft } from "@steed/engine/desk";
+import { type DeskState, type Draft, FLIGHT_WINDOWS } from "@steed/engine/desk";
 import {
   agreement,
   confirmation,
@@ -12,7 +12,6 @@ import {
   type Receipt,
   rawDigest,
   receipt,
-  TERMS,
 } from "@steed/schema";
 import { checkReceipt } from "@steed/sdk";
 import { confirmedInvocation, type LedgerReader, testnetRpc } from "@steed/sdk/rpc";
@@ -72,8 +71,8 @@ export function confirmed(run: Run<DeskState>, mission: Mission) {
       a.network === "testnet" &&
       a.verifier === d.mission.verifier &&
       a.asset === d.asset &&
-      a.workEnd - a.openedAt === TERMS.workSeconds &&
-      a.claimEnd - a.workEnd === TERMS.filingSeconds &&
+      a.workEnd - a.openedAt === FLIGHT_WINDOWS.work &&
+      a.claimEnd - a.workEnd === FLIGHT_WINDOWS.filing &&
       s.fees.funded === budget &&
       s.fees.paid === "0" &&
       !s.principal,

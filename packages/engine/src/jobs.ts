@@ -12,7 +12,7 @@ import { missionWitness } from "@steed/mission";
 import { missionPolicyRoot, type PaymentsWitness, paymentPolicyRoot } from "@steed/prover";
 import { agreement, allocation, feeCap, mandate, sourceTag, TERMS } from "@steed/schema";
 import type { DeskState, Draft } from "./desk";
-import { EXCEPTION_SECONDS, FLIGHT_SECONDS } from "./desk";
+import { EXCEPTION_SECONDS, FLIGHT_SECONDS, FLIGHT_WINDOWS } from "./desk";
 import type { History, Ledger, LedgerResult } from "./ledger";
 import { derive, passphrase } from "./releases";
 
@@ -62,7 +62,9 @@ export function buildPlan(
   nonce: string,
   owner: string,
   input: StartInput,
-  windows = { work: TERMS.workSeconds as number, filing: TERMS.filingSeconds as number },
+  windows: { work: number; filing: number } = input.kind === "mission"
+    ? FLIGHT_WINDOWS
+    : { work: TERMS.workSeconds, filing: TERMS.filingSeconds },
 ) {
   const d = ledger.deployment;
   const id = jobId(d.core, d.sponsor, nonce, passphrase(d.network));

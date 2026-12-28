@@ -94,10 +94,12 @@ export function Deadline({ state, now }: { state: DeskState; now: number }) {
     state.mission?.dockSignature ||
     (state.stage === "provable" && state.payment?.transfers.length === 4);
   const cutoff = stopWork ? a.claimEnd : a.workEnd;
-  const label = now >= a.claimEnd ? "Refund due" : stopWork ? "Claim deadline" : "Work ends";
+  const refund = stopWork && (state.stage === "held" || state.stage === "revoked");
+  const closing = refund ? "Refund" : "Claim deadline";
+  const label = now >= a.claimEnd ? "Refund due" : stopWork ? closing : "Work ends";
   const date = mediumDate(cutoff);
   return (
-    <span className="cutoff" title={date}>
+    <span className="cutoff" data-refund={refund || undefined} title={date}>
       <Clock3 size={15} />
       {label}
       {now && cutoff > now ? " in " + mmss(cutoff - now) : ""}
