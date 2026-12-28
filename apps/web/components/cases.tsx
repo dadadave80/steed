@@ -11,7 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 import { returnedAmount } from "../lib/receipts";
 import { type AccessMode, accessMode } from "./navigation";
 import { CopyValue, Details, Drawer, mediumDate, mmss, Spinner, Transaction } from "./parts";
@@ -105,6 +105,20 @@ export function Deadline({ state, now }: { state: DeskState; now: number }) {
       {now && cutoff > now ? " in " + mmss(cutoff - now) : ""}
       <span className="sr-only">. Deadline {date}.</span>
     </span>
+  );
+}
+/** Only the open case asks for a due refund, so following a link must not close it. */
+export function CaseLink({
+  state,
+  children,
+  ...link
+}: ComponentProps<typeof Link> & { state: Pick<DeskState, "stage"> }) {
+  const done = state.stage === "paid" || state.stage === "returned";
+  return (
+    <Link {...link} {...(!done && { target: "_blank", rel: "noreferrer" })}>
+      {children}
+      {!done && <span className="sr-only"> (opens a new tab)</span>}
+    </Link>
   );
 }
 export function CaseFooter({
@@ -237,13 +251,13 @@ export function CaseRecords({ s }: { s: DeskState }) {
         <>
           <h3>Public records</h3>
           {s.receipts.map((r) => (
-            <Link className="inline-link" key={r.publicId} href={"/r/" + r.publicId}>
+            <CaseLink state={s} className="inline-link" key={r.publicId} href={"/r/" + r.publicId}>
               Revision {r.revision} ·{" "}
               {r.action === "claim"
                 ? xlm(r.delta) + " XLM released"
                 : xlm(returnedAmount(r)) + " XLM returned"}
               <ExternalLink size={15} />
-            </Link>
+            </CaseLink>
           ))}
         </>
       )}

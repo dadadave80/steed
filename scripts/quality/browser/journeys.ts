@@ -79,12 +79,17 @@ export async function flight(page: Page, desk: Desk) {
   await desk.finish(18);
   await expect(button(page, "Point 11 outside corridor")).toBeVisible();
   await button(page, "Prove and settle 75 XLM").click();
-  await expect(link(page, "Open public receipt")).toBeVisible(proofTimeout);
+  const receipt = link(page, "Open public receipt (opens a new tab)");
+  await expect(receipt).toBeVisible(proofTimeout);
   const s = await state(page);
   money(s, 75, 0);
   assert.equal(s.fees.held, "250000000");
   await page.reload();
-  await expect(link(page, "Open public receipt")).toBeVisible();
+  // The case has to stay open to collect the refund.
+  const tab = page.waitForEvent("popup");
+  await receipt.click();
+  await expect(button(await tab, "Download JSON")).toBeEnabled();
+  await expect(page.getByText(/^Refund in/)).toBeVisible();
   assert.equal(starts(desk), 1);
 }
 

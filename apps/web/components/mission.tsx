@@ -24,7 +24,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { fundingIssue } from "../lib/funding";
 import { missionWindow, pendingLabel } from "../lib/progress";
-import { CaseRecords, Deadline, LoadingCase } from "./cases";
+import { CaseLink, CaseRecords, Deadline, LoadingCase } from "./cases";
 import { availableFrame, FlightReplay, lockFrame, replay } from "./flight-replay";
 import { FundingNotice } from "./funding-notice";
 import { CheckMark, CopyValue, Details, Drawer, feedback, mediumDate, mmss } from "./parts";
@@ -384,12 +384,13 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
     </fieldset>
   );
   const canStart = !!w.network && !fundingLimit && !w.offline && !a.busy;
-  const openReceipt = recent ? (
-    <Link className="btn primary" href={`/r/${recent.publicId}`}>
-      Open public receipt
-      <ArrowUpRight />
-    </Link>
-  ) : null;
+  const openReceipt =
+    s && recent ? (
+      <CaseLink state={s} className="btn primary" href={`/r/${recent.publicId}`}>
+        Open public receipt
+        <ArrowUpRight />
+      </CaseLink>
+    ) : null;
   return (
     <div className="flight-page" data-plan-only={planOnly}>
       {planOnly ? (
@@ -568,12 +569,13 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                   </button>
                 )}
                 {!live && (
-                  <Link
+                  <CaseLink
+                    state={s}
                     href={deviation && !planOnly ? "/missions?route=clean" : "/missions"}
                     className="text-btn"
                   >
                     {deviation && !planOnly ? "Try clean route" : "New mission"}
-                  </Link>
+                  </CaseLink>
                 )}
                 {live && (
                   <button
@@ -658,7 +660,8 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
             />
             <p>
               The bonus requires all 16 scheduled samples to be within 50 m of the agreed positions. A
-              deviation cannot be erased. Any unearned XLM returns to the sponsor after claims close.
+              deviation cannot be erased. After claims close, any unearned XLM can go back to the
+              sponsor. Keep the mission open to see it return.
             </p>
             {routeOption}
             <p className="muted">

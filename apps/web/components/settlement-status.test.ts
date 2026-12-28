@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { allocation, feeCap, TERMS } from "@steed/schema";
 import { type ComponentProps, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Deadline } from "./cases";
+import { CaseLink, Deadline } from "./cases";
 import { flightStatus, MissionFees } from "./mission";
 import { PaymentFees } from "./payments";
 
@@ -101,6 +101,19 @@ test("the countdown names a refund once nothing is left to claim", () => {
   expect(countdown({ ...stipends, stage: "held" }, 45)).toContain("Work ends in 00:45");
   expect(countdown({ ...stipends, stage: "held" }, 100)).toContain("Refund in 02:20");
   expect(countdown({ ...flight, stage: "held" }, 240)).toContain("Refund due");
+});
+
+test("links from an open case leave it open to collect the refund", () => {
+  const link = (stage: Flight["state"]["stage"]) =>
+    renderToStaticMarkup(createElement(CaseLink, { state: { stage }, href: "/r/1" }, "Receipt"));
+  for (const stage of ["provable", "held", "revoked"] as const) {
+    expect(link(stage)).toContain('target="_blank"');
+    expect(link(stage)).toContain("opens a new tab");
+  }
+  for (const stage of ["paid", "returned"] as const) {
+    expect(link(stage)).not.toContain("target");
+    expect(link(stage)).not.toContain("new tab");
+  }
 });
 
 test("the last committed state governs payment and refund once confirmation ends", () => {
