@@ -272,7 +272,11 @@ export function testnetRpc(source: string | LedgerReader, deploymentPin: Deploym
   };
   // The contract writes each row once and keeps it after the RPC drops the transaction. The row
   // cannot name the hash or event that wrote it.
-  const matchRecord = async (r: Receipt, ledger: number) => {
+  const matchRecord = async (
+    r: Receipt,
+    ledger: number,
+    history: rpc.Api.GetMissingTransactionResponse,
+  ) => {
     const { id } = r.agreement;
     const key = rowKey(id, r.revision);
     const state = await snapshot(jobKey(id), key);
@@ -283,8 +287,13 @@ export function testnetRpc(source: string | LedgerReader, deploymentPin: Deploym
     compareReceipt(r, { row, job });
     const written = state.modified(key);
     // Extending a row's lifetime keeps this ledger. Restoring an evicted row replaces it, no sooner
-    // than the 180,000 ledgers for which the contract keeps a new row live.
-    requireMatch(written !== undefined && written < ledger + 180_000, "HISTORY_UNAVAILABLE");
+    // than the 180,000 ledgers for which the contract keeps a new row live. The RPC's own pace dates
+    // the first write from row.at. A much later ledger is a restore, which cannot show the original.
+    const { latestLedger, oldestLedger } = history;
+    const end = Number(history.latestLedgerCloseTime);
+    const pace = (end - Number(history.oldestLedgerCloseTime)) / (latestLedger - oldestLedger);
+    const first = latestLedger - (end - Number(row.at)) / pace;
+    requireMatch(pace > 0 && written !== undefined && written < first + 90_000, "HISTORY_UNAVAILABLE");
     requireMatch(written === ledger);
     return job.revision;
   };
@@ -304,7 +313,7 @@ export function testnetRpc(source: string | LedgerReader, deploymentPin: Deploym
       const { hash, ledger, eventIndex, closedAt } = r.confirmed;
       const tx = await lookup(hash);
       if (tx.status === rpc.Api.GetTransactionStatus.NOT_FOUND) {
-        const latest = await matchRecord(r, ledger);
+        const latest = await matchRecord(r, ledger, tx);
         // An RPC that still covers this ledger should know the hash.
         requireMatch(tx.oldestLedger > ledger, "HISTORY_UNAVAILABLE");
         return { result: "recorded", latest };

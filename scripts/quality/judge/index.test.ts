@@ -223,7 +223,13 @@ test("dropped history never hides a conflicting row, and a gap in retained histo
 
   const gap = forgotten();
   const { getTransaction } = gap;
-  gap.getTransaction = async (hash) => ({ ...(await getTransaction(hash)), oldestLedger: 6_300_000 });
+  gap.getTransaction = async (hash) => {
+    const found = await getTransaction(hash);
+    const oldestLedger = 6_300_000;
+    const oldestLedgerCloseTime =
+      Number(found.latestLedgerCloseTime) - (found.latestLedger - oldestLedger) * 5;
+    return { ...found, oldestLedger, oldestLedgerCloseTime };
+  };
   const missing = await network(gap);
   expect(missing.code).toBe(2);
   expect(missing.text.match(/INCONCLUSIVE \S+ · HISTORY_UNAVAILABLE/g)).toHaveLength(6);

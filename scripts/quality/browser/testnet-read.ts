@@ -19,7 +19,7 @@ const forgotten = {
   latestLedger: snapshotLedger,
   latestLedgerCloseTime: saved.head.closeTime,
   oldestLedger: snapshotLedger - 1,
-  oldestLedgerCloseTime: saved.head.closeTime,
+  oldestLedgerCloseTime: String(Number(saved.head.closeTime) - 5),
 };
 
 type ReadRequest = {

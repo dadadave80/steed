@@ -194,6 +194,7 @@ export type FixtureOptions = {
     | "key"
     | "code"
     | "job"
+    | "payout"
     | "network"
     | "head"
     | "root";
@@ -305,15 +306,21 @@ export function releaseEntries(d: Deployment = pin, mutation?: FixtureOptions["m
   return asEntries(values, mutation);
 }
 
-/** An RPC whose history starts after the fixture's settlement at ledger 50. */
-export function forget(oldestLedger = 51): LedgerReader["getTransaction"] {
+/** An RPC whose history starts after the fixture's settlement. A ledger closes every five seconds. */
+export function forget(
+  oldestLedger = 51,
+  latestLedger = 55,
+  settled = 50,
+): LedgerReader["getTransaction"] {
+  // The SDK types close times as numbers but passes on the strings that Stellar's RPC sends.
+  const closeTime = (ledger: number) => String(300 + (ledger - settled) * 5) as unknown as number;
   return async (txHash) => ({
     status: rpc.Api.GetTransactionStatus.NOT_FOUND,
     txHash,
-    latestLedger: 55,
-    latestLedgerCloseTime: 1200,
+    latestLedger,
+    latestLedgerCloseTime: closeTime(latestLedger),
     oldestLedger,
-    oldestLedgerCloseTime: 305,
+    oldestLedgerCloseTime: closeTime(oldestLedger),
   });
 }
 
@@ -446,6 +453,7 @@ export function fixture({
   if (historical) Object.assign(head, { revision: 2, returned: cap - paid, closed: true });
   if (mutation === "head") head.paid += 1n;
   if (mutation === "job") head.terms = raw(45);
+  if (mutation === "payout") head.paid -= TERMS.commission;
   if (mutation === "root") head.root = raw(38);
   const rowValue = (r: ChainRow) => coreABI.nativeToScVal(r, typeDef("ResultRow"));
   const asJob = (j: ChainJob) => data(pin.core, jobKey(id), coreABI.nativeToScVal(j, typeDef("Job")));

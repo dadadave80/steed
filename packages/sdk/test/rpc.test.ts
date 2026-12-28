@@ -292,6 +292,9 @@ describe("receipts older than the RPC's transaction history", () => {
       const { client, bundle } = forgotten({ mutation });
       expect((await client.settlement(bundle, pin)).result, mutation).toBe("mismatch");
     }
+    // The row and the job are each valid alone, but the job has paid less than the row says.
+    const payout = forgotten({ source: "contract", mutation: "payout" });
+    expect(await payout.client.settlement(payout.bundle, pin)).toEqual({ result: "mismatch" });
   });
 
   test("the stored row cannot reveal a substituted hash or event index", async () => {
@@ -327,19 +330,49 @@ describe("receipts older than the RPC's transaction history", () => {
 
     const absent = forgotten({ mutation: "missing" });
     expect(await absent.client.settlement(absent.bundle, pin)).toEqual({ result: "unavailable" });
-    // Restoring an evicted row moves its modified ledger. That neither proves nor disproves the original.
-    for (const change of [
-      { liveUntilLedgerSeq: 400_009 },
-      { lastModifiedLedgerSeq: undefined },
-      { lastModifiedLedgerSeq: 400_000 },
-    ]) {
+    for (const change of [{ liveUntilLedgerSeq: 54 }, { lastModifiedLedgerSeq: undefined }]) {
       const f = forgotten();
       const entries = f.reader.getLedgerEntries;
       f.reader.getLedgerEntries = async (...keys) => ({
         entries: (await entries(...keys)).entries.map((e) => ({ ...e, ...change })),
-        latestLedger: 400_010,
+        latestLedger: 55,
       });
       expect(await f.client.settlement(f.bundle, pin)).toEqual({ result: "unavailable" });
     }
+    // One retained ledger gives no pace to date the row by.
+    const single = forgotten({}, 55);
+    expect(await single.client.settlement(single.bundle, pin)).toEqual({ result: "unavailable" });
+  });
+
+  test("a restored row proves no ledger, and an original row exposes any false one", async () => {
+    const check = (settled: number, written: number, window: object = {}) => {
+      const { reader, client, bundle, confirmed } = forgotten();
+      const entries = reader.getLedgerEntries;
+      reader.getLedgerEntries = async (...keys) => ({
+        entries: (await entries(...keys)).entries.map((e) => ({ ...e, lastModifiedLedgerSeq: written })),
+        latestLedger: 820_960,
+      });
+      const lookup = forget(700_001, 820_960, settled);
+      reader.getTransaction = async (hash) => ({ ...(await lookup(hash)), ...window });
+      return async (ledger: number) =>
+        (await client.settlement({ ...bundle, confirmed: { ...confirmed, ledger } }, pin)).result;
+    };
+    // The first ledger at which Stellar could evict and restore a row, then a much later one.
+    for (const written of [180_050, 600_000]) {
+      const restored = check(50, written);
+      // Neither the true ledger nor a copy rewritten to the restore can be confirmed.
+      for (const ledger of [50, 49, written]) expect(await restored(ledger)).toBe("unavailable");
+    }
+    // Without a usable clock, the RPC cannot tell a restore from the original write.
+    for (const window of [
+      { latestLedgerCloseTime: 0, oldestLedgerCloseTime: 0 },
+      { latestLedgerCloseTime: 300, oldestLedgerCloseTime: 900 },
+      { latestLedgerCloseTime: undefined },
+    ])
+      expect(await check(50, 600_000, window)(600_000)).toBe("unavailable");
+    const original = check(600_000, 600_000);
+    expect(await original(600_000)).toBe("recorded");
+    for (const ledger of [599_999, 600_001, 420_000, 50])
+      expect(await original(ledger)).toBe("mismatch");
   });
 });
