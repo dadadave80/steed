@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdtemp, rmdir, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +13,8 @@ import { exampleMission, examplePayments } from "@steed/prover/fixtures";
 import { agreementActions } from "@steed/sdk";
 import { archiveReceipt, checkArchive } from "@steed/sdk/check";
 import { testnetRpc } from "@steed/sdk/rpc";
-import { fixture, pin } from "../../packages/sdk/test/fixture";
+import { rpc } from "@stellar/stellar-sdk";
+import { fixture, forget, pin } from "../../packages/sdk/test/fixture";
 import { exitCode, run } from "./index";
 import { proofAdapter } from "./proof";
 
@@ -159,6 +160,43 @@ test("a contract record passes on its own terms, and every weaker result keeps i
   expect(exitCode({ ...passed, ledger: "unavailable", freshness: "unknown" }, true)).toBe(2);
   expect(exitCode({ ...passed, ledger: "mismatch", freshness: "unknown" }, true)).toBe(1);
   expect(exitCode({ ...passed, ledger: "recorded", proof: "invalid" }, true)).toBe(1);
+});
+
+test("a passing contract record prints that the hash was not checked", async () => {
+  const f = fixture({ close: true });
+  const dir = await mkdtemp(join(tmpdir(), "steed-record-"));
+  const json = join(dir, "bundle.json");
+  const deployment = join(dir, "pin.json");
+  let forgotten = false;
+  const spies = [
+    spyOn(rpc.Server.prototype, "getNetwork").mockImplementation(f.reader.getNetwork),
+    spyOn(rpc.Server.prototype, "getLedgerEntries").mockImplementation(f.reader.getLedgerEntries),
+    spyOn(rpc.Server.prototype, "getTransaction").mockImplementation(async (hash) =>
+      forgotten ? forget()(hash) : f.transaction,
+    ),
+  ];
+  const check = () =>
+    run(["check", "--file", json, "--pin", deployment, "--rpc", "https://offline.invalid"]);
+  try {
+    await Bun.write(json, JSON.stringify(f.bundle));
+    await Bun.write(deployment, JSON.stringify(pin));
+    const confirmed = await check();
+    expect(confirmed).toMatchObject({ code: 0, output: { checks: { ledger: "confirmed" } } });
+    expect(confirmed.output).not.toHaveProperty("note");
+    forgotten = true;
+    expect(await check()).toMatchObject({
+      code: 0,
+      output: {
+        checks: { ledger: "recorded", freshness: "latest" },
+        note: expect.stringContaining("its hash and event were not checked"),
+      },
+    });
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+    await unlink(deployment);
+    await unlink(json);
+    await rmdir(dir);
+  }
 });
 
 test("CLI rejects ambiguous modes, remote file paths and a receipt-provided trust root", async () => {
