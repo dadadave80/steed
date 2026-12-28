@@ -15,11 +15,13 @@ import { join } from "node:path";
 import { createApi } from "@steed/api";
 import { createAuthRouter } from "@steed/auth-service";
 import { openStore } from "@steed/db";
+import { FLIGHT_WINDOWS } from "@steed/engine/desk";
 import { assemble } from "@steed/runtime";
-import type { Deployment } from "@steed/schema";
+import { type Deployment, TERMS } from "@steed/schema";
 import { type rpc, xdr } from "@stellar/stellar-sdk";
 import { TESTNET } from "../../packages/accounts/src";
 import { simulatedRpc } from "../../packages/auth-service/test/simulated-rpc";
+import { buildPlan } from "../../packages/engine/src/jobs";
 import { deploymentPin, NETWORK_ID } from "../../packages/provision/src";
 import { codeKey } from "../../packages/provision/src/health";
 import { buildRelease } from "../../packages/provision/src/release";
@@ -156,12 +158,15 @@ test("rejects wrong network, stale deployment and missing SAK code before any PO
 
 const funded = [...flags, "--with-funded-case", "recovery"];
 const encode = (pin: typeof gateway) => [pin.address, pin.wasmHash, pin.policyHash].join(":");
-for (const { lost, pinned } of [
+for (const { lost, pinned, earlier } of [
   ...["none", "fund", "revoke", "retire", "close", "worker"].map((lost) => ({ lost, pinned: false })),
   { lost: "none", pinned: true },
   { lost: "fund", pinned: true },
-]) {
-  const recovery = lost === "worker" ? "worker closes first" : `lost reply: ${lost}`;
+  { lost: "worker", pinned: false, earlier: true },
+] as { lost: string; pinned: boolean; earlier?: boolean }[]) {
+  const recovery =
+    (lost === "worker" ? "worker closes first" : `lost reply: ${lost}`) +
+    (earlier ? ", signed on the longer windows" : "");
   const mode = pinned ? "gateway" : "direct";
   test.serial(`${mode} funded case survives owner replacement, ${recovery}`, async () => {
     await sandbox((directory) =>
@@ -250,6 +255,18 @@ for (const { lost, pinned } of [
                 dropped = true;
                 throw Error("Interrupted after commit");
               }
+              // An owner can sign just before a release that shortens the windows.
+              if (earlier && path === "/draft" && response.ok) {
+                const { intent, ...draft } = await response.json();
+                const { hash } = buildPlan(
+                  f.ledger,
+                  draft.nonce,
+                  intent.owner,
+                  { kind: "mission" },
+                  { work: TERMS.workSeconds, filing: TERMS.filingSeconds },
+                );
+                return Response.json({ ...draft, intent: { ...intent, mandateHash: hash } });
+              }
               return response;
             },
           };
@@ -331,6 +348,9 @@ for (const { lost, pinned } of [
           expect(job?.plan.owner).toBe(first.account);
           expect(job?.revoked).toBeTrue();
           expect(job?.paid).toBe(0n);
+          expect(job!.work_end - job!.opened).toBe(
+            BigInt(earlier ? TERMS.workSeconds : FLIGHT_WINDOWS.work),
+          );
           expect(f.signed).toHaveLength(3);
           if (sponsor) {
             const { fund, approve } = first.mission.transactions;

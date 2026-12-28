@@ -12,6 +12,7 @@ import {
   type Receipt,
   rawDigest,
   receipt,
+  TERMS,
 } from "@steed/schema";
 import { checkReceipt } from "@steed/sdk";
 import { confirmedInvocation, type LedgerReader, testnetRpc } from "@steed/sdk/rpc";
@@ -46,6 +47,8 @@ export type Server = LedgerReader & Pick<rpc.Server, "getLatestLedger">;
 type Options = { wait: (ms: number) => Promise<void>; log: (message: string) => void };
 
 const budget = feeCap("mission").toString();
+// A flight signed before the windows were shortened keeps the longer ones.
+const windows = [FLIGHT_WINDOWS, { work: TERMS.workSeconds, filing: TERMS.filingSeconds }];
 
 export function confirmed(run: Run<DeskState>, mission: Mission) {
   const { progress, deployment: d } = mission;
@@ -71,8 +74,9 @@ export function confirmed(run: Run<DeskState>, mission: Mission) {
       a.network === "testnet" &&
       a.verifier === d.mission.verifier &&
       a.asset === d.asset &&
-      a.workEnd - a.openedAt === FLIGHT_WINDOWS.work &&
-      a.claimEnd - a.workEnd === FLIGHT_WINDOWS.filing &&
+      windows.some(
+        ({ work, filing }) => a.workEnd - a.openedAt === work && a.claimEnd - a.workEnd === filing,
+      ) &&
       s.fees.funded === budget &&
       s.fees.paid === "0" &&
       !s.principal,
