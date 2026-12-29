@@ -560,7 +560,7 @@
       --map-shape-small: 2 / 1;
       grid-area: bay;
     }
-    & .bay-live :is(figcaption, .live-map-keys) {
+    & .bay-live :is(figcaption, fieldset.live-map-keys) {
       grid-area: credit;
       margin: 0;
     }
@@ -571,7 +571,7 @@
     & .bay-live[data-state="trying"] :is(figcaption, .live-map-keys) {
       display: none;
     }
-    & .stage:not(:has(.temp)) .bay-live :is(figcaption, .live-map-keys) {
+    & .stage:not(:has(.temp)) .bay-live :is(figcaption, fieldset.live-map-keys) {
       grid-area: temp;
     }
     & .bay .rider i {

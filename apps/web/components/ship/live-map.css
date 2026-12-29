@@ -95,7 +95,8 @@
   & .live-map-tag.plate:is([data-way="late"], [data-way="warm"]) :is(b, span) {
     color: var(--orange-ink);
   }
-  & .live-map-keys {
+  /* Named with its element, so a page's own rule for a fieldset does not space these buttons apart. */
+  & .live-map fieldset.live-map-keys {
     grid-area: view;
     place-self: end;
     position: relative;
@@ -166,7 +167,7 @@
     & .live-map-scene {
       grid-template: "view view" auto "said keys" auto / minmax(0, 1fr) auto;
     }
-    & .live-map-keys {
+    & .live-map fieldset.live-map-keys {
       grid-area: keys;
       place-self: start end;
       margin: 8px 0 0 10px;
