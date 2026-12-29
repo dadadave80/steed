@@ -724,6 +724,17 @@ export function TripScreen(props: TripScreenProps) {
       );
     heard.current = lies;
   }, [lies, action, play.shipment.trips, position, say]);
+  // On a phone the desk can lie over the second lie, so the page goes on to the newest refusal and to what it says.
+  const told = words.cheat?.moves.map((move) => move.ledger ?? "").join("|");
+  useEffect(() => {
+    if (!told || told === "|") return;
+    const lie = [...document.querySelectorAll(".moves > [data-stamped]")].at(-1);
+    const desk = document.querySelector(".desk");
+    if (!lie || !desk) return;
+    const under = lie.getBoundingClientRect().bottom - desk.getBoundingClientRect().top;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (under > 0) scrollBy({ top: under, behavior: still ? "auto" : "smooth" });
+  }, [told]);
   // The seal breaking is spoken once. Later readings are not.
   const opened = words.box?.opened ?? false;
   const was = useRef(opened);

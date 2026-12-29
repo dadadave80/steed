@@ -222,6 +222,20 @@ async function openCheat(v: Visitor) {
   await v.until("The link did not open the cheat", shown);
 }
 
+/** The newest refused lie stands above the desk, with its reason and its line about the ledger. */
+const lieInView = (v: Visitor, what: string) =>
+  v.check(`the refused lie is in view: ${what}`, () =>
+    v.until("The desk lies over it", () =>
+      v.page.evaluate(() => {
+        const lie = [...document.querySelectorAll(".moves > li[data-stamped]")].at(-1);
+        const desk = document.querySelector(".desk");
+        if (!lie || !desk) return false;
+        const { top, bottom } = lie.getBoundingClientRect();
+        return top >= 0 && bottom <= desk.getBoundingClientRect().top + 1;
+      }),
+    ),
+  );
+
 /** What the fake ledger holds, from the copy that outlives a reload. */
 async function fakeLedger(v: Visitor) {
   const words = await v.page.evaluate(() => sessionStorage.getItem("steed.ship.fake.1"));
@@ -292,6 +306,8 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
       await v.must(`press ${step.button} again`, pressed);
     }
     if (step.button.startsWith("or let the page")) await v.pass(40);
+    const lie = LIES.indexOf(step.button) + 1;
+    if (lie) await lieInView(v, step.button);
     if (v.way.reload) {
       await page.reload();
       if (v.fake && step.button !== "Open the receipt") await agrees(v, `after ${step.button}`);
@@ -300,9 +316,11 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
       await v.check(sealWords(true), () =>
         v.until("No opened seal", () => page.getByText(sealWords(true)).first().isVisible()),
       );
-    const lie = LIES.indexOf(step.button) + 1;
     if (lie) {
-      if (v.way.reload) await openCheat(v);
+      if (v.way.reload) {
+        await openCheat(v);
+        await lieInView(v, `${step.button}, after a reload`);
+      }
       await v.must(`${step.button} is refused with error 307`, async () => {
         await v.until("No stamp", async () => (await page.locator(".stamp").count()) === lie);
         assert.match(
