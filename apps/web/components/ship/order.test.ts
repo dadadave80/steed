@@ -133,3 +133,24 @@ test("an order is planned only when this browser kept its key and its text", asy
   expect(kept).toEqual([{ id, text: order.orderFile }]);
   expect(await count()).toBe(before + 1);
 });
+
+test("the goods a shipper reads are those of the order's own text", () => {
+  const order = readOrder(ORDER_FILE);
+  if (!order) throw Error("no order");
+  // The server lists 400 doses beside an order whose text, the part that is hashed, says 40.
+  const text = writeOrder({ ...order, goods: order.goods.map((g) => ({ ...g, quantity: 40 })) });
+  const lied = { goods: SHIPMENT.goods, orderFile: text };
+  expect(SHIPMENT.goods[0]?.quantity).toBe(400);
+  expect(orderLines(lied)[0]).toStartWith("40 doses of ");
+  expect(orderLines(lied).join(" ")).not.toContain("400");
+  // A carrier or a stop is given no order text, and reads the goods the server lists.
+  expect(orderLines({ goods: SHIPMENT.goods })).toEqual(["400 doses of vaccine, single-dose vials."]);
+  // A text that is no order shows no goods at all, least of all the server's.
+  for (const orderFile of [
+    "",
+    "{}",
+    "not an order",
+    JSON.stringify({ v: 1, goods: [{ name: "Vials" }] }),
+  ])
+    expect(orderLines({ goods: SHIPMENT.goods, orderFile }).join(" ")).not.toContain("400");
+});

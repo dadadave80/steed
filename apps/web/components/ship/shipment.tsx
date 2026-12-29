@@ -38,7 +38,7 @@ import type { Seat, SlipProps } from "../../lib/ship/types";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
 import { MoneyLine, Slip } from "./desk";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
-import { orderLines } from "./order-text";
+import { goodsOf, orderLines } from "./order-text";
 import { StripMap } from "./strip-map";
 import { Ticket } from "./ticket";
 
@@ -424,7 +424,7 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, stil
             Goods
           </h2>
           <ul className="list">
-            {shipment.goods.map((g) => (
+            {(goodsOf(shipment) ?? []).map((g) => (
               <li key={`${g.name}/${g.unit}`}>
                 <b>
                   {g.quantity.toLocaleString("en-GB")} {g.unit}
