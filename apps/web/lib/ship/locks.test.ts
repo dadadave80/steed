@@ -2,7 +2,7 @@
 // pressed after the other has locked.
 import { expect, test } from "bun:test";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
-import type { Act, Chain, Signer } from "@steed/sdk/waybill-types";
+import type { Act, Chain, Signer, Waybill } from "@steed/sdk/waybill-types";
 import {
   type Held,
   isOffset,
@@ -867,6 +867,69 @@ for (const first of PATHS)
       expect((await (await b.open(first)).press()).ok).toBe(true);
       expect([b.opens(), b.world.chain.held()]).toEqual([4, 235n * XLM]);
     });
+
+/**
+ * Trip 2 is locked and picked up, perhaps delivered, and refunded after its deadline. The shipper presses Replace.
+ * Then the server names that try's carrier as the one who hands the box to a new carrier.
+ */
+async function handedOn(b: Browser, delivered: boolean) {
+  await b.lockFrom("plan", 3);
+  const { id } = b.world;
+  const second = (s: Shipment) => s.trips.find((t) => t.live && t.position === 2) as Trip;
+  const shown = await b.honest.get(id);
+  const { carrier, giver, receiver } = second(shown);
+  const waybill = second(shown).waybillId as string;
+  const signer = (company: Trip["carrier"]) =>
+    (b.world.seats.find((seat) => seat.signer.address === company?.address) as Seat).signer;
+  const send = (kind: "pickup" | "deliver" | "refund", payer: Signer, signers: Signer[] = []) =>
+    b.world.chain.send({ kind, id: waybill }, { payer, signers });
+  expect((await send("pickup", signer(carrier), [signer(giver)])).kind).toBe("ok");
+  b.pass(20);
+  if (delivered) expect((await send("deliver", signer(receiver))).kind).toBe("ok");
+  // Nobody delivers, or nobody proves. After the deadline the money that is left goes back.
+  b.pass(delivered ? 400 : 3600);
+  expect((await send("refund", b.world.seats[0]?.signer as Signer)).kind).toBe("ok");
+  const row = b.world.chain.dump().rows.get(waybill) as Waybill;
+  expect([row.state, row.picked_at > 0, row.delivered_at > 0]).toEqual(["Refunded", true, delivered]);
+  const gone = await b.honest.get(id);
+  const terms = { ...second(gone).terms, pickupBy: 600, deliverBy: 1200 };
+  await planAgain(b.office, id, gone, second(gone), { ...terms, carrier: "same" });
+  /** The server plans the new try with this giver, for this browser's ninth company as carrier. */
+  const plans = async (from: "stop" | "carrier") => {
+    await b.honest.saveTrip(id, 2, { attempt: 1, terms, newCarrier: true, giver: from });
+    const ninth = b.world.seats[8] as Seat;
+    const [invite] = await b.honest.invite(id, [{ slot: "carrier:2", label: ninth.name }]);
+    await b.world.api.as(ninth.signer.address).accept(invite?.token as string);
+    return second(await b.honest.get(id));
+  };
+  expect((await plans("carrier")).giver?.address).toBe(carrier?.address as string);
+  const last = () => [...b.world.chain.dump().rows.values()].at(-1)?.terms;
+  return { old: carrier?.address as string, stop: giver?.address as string, plans, last };
+}
+for (const path of PATHS) {
+  test(`a carrier that picked trip 2 up and never delivered it hands the box to the next try, locked from the ${path} screen`, async () => {
+    const b = await browser();
+    const { old, last } = await handedOn(b, false);
+    const page = await b.open(path);
+    expect((await page.press()).ok).toBe(true);
+    expect([b.opens(), b.world.chain.dump().rows.size]).toEqual([4, 4]);
+    expect(last()).toMatchObject({ giver: old, carrier: (b.world.seats[8] as Seat).signer.address });
+    // A second press finds it locked.
+    expect((await page.press()).ok).toBe(true);
+    expect(b.opens()).toBe(4);
+  });
+  test(`a carrier that delivered trip 2 does not hold the box, and the ${path} screen locks no next try with it as giver`, async () => {
+    const b = await browser();
+    const { stop, plans, last } = await handedOn(b, true);
+    await b.refused(path, "giver");
+    expect([b.opens(), b.world.chain.dump().rows.size]).toEqual([3, 4 - 1]);
+    // The stop before the trip gives the box. That try is locked.
+    expect((await plans("stop")).giver?.address).toBe(stop);
+    expect((await (await b.open(path)).press()).ok).toBe(true);
+    expect([b.opens(), b.world.chain.dump().rows.size]).toEqual([4, 4]);
+    expect(last()).toMatchObject({ giver: stop });
+  });
+}
 
 test("a press on Replace saves nothing and notes nothing for a shipment that is not the one this browser sealed", async () => {
   const b = await browser();

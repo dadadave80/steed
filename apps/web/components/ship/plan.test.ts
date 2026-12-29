@@ -227,6 +227,43 @@ test("the plan names the order by the number in its own text", async () => {
   );
 });
 
+test("the plan says who hands the box over when it is not the stop before the trip", async () => {
+  const { read, w } = await world();
+  const shipment = await read();
+  // Every trip starts at the stop before it, and the stop's own line names that company.
+  expect(page(shipment)).not.toContain("hands the box over");
+  const [shipper, carrier] = [shipment.shipper, shipment.trips[1]?.carrier];
+  const from = (giver: Shipment["shipper"] | null | undefined): Shipment => ({
+    ...shipment,
+    trips: shipment.trips.map((t) =>
+      t.position === 2 ? { ...t, attempt: 1, giver: giver ?? null } : t,
+    ),
+  });
+  const short = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`;
+  expect(page(from(carrier))).toContain(
+    `${carrier?.name} ${short(carrier?.address as string)} hands the box over for trip 2, not Pier 9 Cold Store.`,
+  );
+  expect(page(from(shipper))).toContain(
+    `${shipper.name} ${short(shipper.address)} hands the box over for trip 2, not Pier 9 Cold Store.`,
+  );
+  // The whole address is there to check, as for every other company on the plan.
+  const titled = (plan: Shipment) =>
+    renderToStaticMarkup(
+      createElement(PlanView, {
+        shipment: plan,
+        me,
+        now: START,
+        at: still,
+        links: {},
+        onDraft: async () => true,
+        onInvite: async () => {},
+      }),
+    ).split(`title="${carrier?.address}"`).length - 1;
+  expect([titled(shipment), titled(from(carrier))]).toEqual([1, 2]);
+  expect(page(from(null))).not.toContain("hands the box over");
+  expect(w.chain.sent).toEqual([]);
+});
+
 test("a lock on its way counts down and never says a trip failed", async () => {
   const { read } = await world();
   const shipment = await read();

@@ -589,13 +589,19 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
       const [giver, receiver] = [trip.giver?.address, trip.receiver?.address];
       if (!receiver || receiver !== at(trip.position)) return stop("plan");
       // A later try may also start with the shipper, or with the carrier that still holds the box: the last earlier
-      // try that the ledger, and not the server, shows as picked up and Refunded.
+      // try that the ledger, and not the server, shows as picked up, never delivered and Refunded. After a delivery
+      // the box is with the receiver.
       const tried = Array.from({ length: trip.attempt }, (_, attempt) => nonceOf(attempt));
       const last = seen.ledger
         .flatMap((w) => (w && w.terms.sponsor === sponsor && w.picked_at > 0 ? w : []))
         .map((w) => ({ w, attempt: tried.indexOf(w.terms.nonce) }))
         .sort((a, b) => b.attempt - a.attempt)[0];
-      const holder = last && last.attempt >= 0 && last.w.state === "Refunded" && last.w.terms.carrier;
+      const holder =
+        last &&
+        last.attempt >= 0 &&
+        last.w.delivered_at === 0 &&
+        last.w.state === "Refunded" &&
+        last.w.terms.carrier;
       const givers = [at(trip.position - 1), ...(trip.attempt > 0 ? [sponsor, holder] : [])];
       if (!giver || !givers.includes(giver)) return stop("giver");
       // The same carrier, giver, receiver, fees, bonus and proof time, in a waybill this browser knows nothing of.

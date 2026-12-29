@@ -460,6 +460,12 @@ export function PlanView(props: PlanProps) {
                       busy={at.busy}
                       onInvite={onInvite}
                     />
+                    {trip.giver && trip.giver.address !== stop.company?.address && (
+                      <p className="holder">
+                        <Who company={trip.giver} /> hands the box over for trip {trip.position}, not{" "}
+                        {stop.name}.
+                      </p>
+                    )}
                     <p className="price">
                       <b>{xlm(BigInt(trip.terms.pickupFee))}</b> at pickup +{" "}
                       <b>{xlm(BigInt(trip.terms.deliveryFee))}</b> at delivery +{" "}

@@ -1,8 +1,22 @@
 import { expect, test } from "bun:test";
+import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import { waybillId } from "@steed/sdk/waybill";
 import type { Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
-import { agreed, type Held, isOffset, notesOf, numbered, planAgreed, sealedOf } from "./agreed";
-import { SHIPMENT, START } from "./sample";
+import {
+  agreed,
+  type Held,
+  isOffset,
+  lockable,
+  loggerKey,
+  notesOf,
+  numbered,
+  planAgreed,
+  type Seen,
+  sealedOf,
+  wholeId,
+} from "./agreed";
+import { ORDER_FILE, SHIPMENT, START } from "./sample";
 import { StoreFault } from "./store";
 
 const other = { address: `G${"Z".repeat(55)}`, name: "Someone else" };
@@ -266,4 +280,78 @@ test("a note of a press on Replace counts only when the browser kept it", () => 
   });
   keeps.keep({ id, next });
   expect(keeps.all()).toEqual([{ id, terms: undefined, landed: false, next }]);
+});
+
+// A new try's giver holds the box. Only the ledger says who that is: the stop before the trip, the shipper, or the
+// carrier of the last earlier try, while its waybill shows a pickup, no delivery and a refund.
+test("a later try's giver is the stop before it, the shipper, or a carrier the ledger shows holding the box", () => {
+  const sponsor = SHIPMENT.shipper.address;
+  const held: Held = { key: "4b".repeat(32), box: "b0".repeat(32), order: ORDER_FILE };
+  const id = wholeId(SHIPMENT, held.key, sponsor) as string;
+  const now = START + 40;
+  const second = SHIPMENT.trips[1] as Trip;
+  const [stop, old] = [second.giver?.address as string, second.carrier?.address as string];
+  const nonce = (attempt: number) => tripNonce(held.key, id, 2, attempt);
+  /** A waybill of trip 2's earlier try, as the ledger would hold it. */
+  const tried = (attempt: number, more: Partial<Waybill> = {}, by = nonce(attempt)): Waybill => {
+    const terms: WaybillTerms = {
+      nonce: by,
+      sponsor,
+      carrier: old,
+      giver: stop,
+      receiver: second.receiver?.address as string,
+      logger: loggerKey(loggerSeed(held.box, 2, attempt)),
+      pickup_fee: BigInt(second.terms.pickupFee),
+      delivery_fee: BigInt(second.terms.deliveryFee),
+      bonus: BigInt(second.terms.bonus),
+      pickup_by: BigInt(START + 600),
+      deliver_by: BigInt(START + 1200),
+      prove_secs: second.terms.proveSecs,
+    };
+    const w = { state: "Refunded", picked_at: 0, delivered_at: 0, closed_at: START + 30, root: null };
+    return { id: waybillId(terms), terms, ...w, ...more } as Waybill;
+  };
+  /** Whether trip 2 may be locked for its try with this giver, beside these waybills. */
+  const asks = (attempt: number, giver: string, ledger: Waybill[]) => {
+    const plan: Shipment = {
+      ...withTrip(SHIPMENT, 2, (t) => ({
+        ...t,
+        attempt,
+        carrier: other,
+        giver: { address: giver, name: "Whoever the server names" },
+      })),
+      shipmentId: id,
+    };
+    const seen: Seen = { sponsor, whole: true, ledger, signed: [], wanted: [nonce(attempt)], now };
+    const fixed = { ...held, sealed: id, stops: plan.stops.length };
+    const verdict = lockable(
+      { route: plan.id, saw: plan, answer: plan, sponsor, held: fixed, now },
+      seen,
+    );
+    return verdict.kind === "stop" ? verdict.with : verdict.kind;
+  };
+  const [picked, delivered] = [
+    { picked_at: START + 5 },
+    { picked_at: START + 5, delivered_at: START + 25 },
+  ];
+
+  // The stop before the trip gives the box, on any try.
+  expect(asks(0, stop, [])).toBe("go");
+  expect(asks(1, stop, [tried(0, delivered)])).toBe("go");
+  // Picked up, never delivered, refunded: that carrier still holds the box.
+  expect(asks(1, old, [tried(0, picked)])).toBe("go");
+  // Delivered: the box is with the receiver, whatever happened to the proof.
+  expect(asks(1, old, [tried(0, delivered)])).toBe("giver");
+  // Never picked up: the box never left the stop.
+  expect(asks(1, old, [tried(0)])).toBe("giver");
+  // A try that is still on the road is not over. Its carrier is no giver for a third try.
+  expect(asks(2, old, [tried(0, { ...picked, state: "Moving", closed_at: 0 }), tried(1)])).toBe("giver");
+  expect(asks(2, old, [tried(0, picked), tried(1)])).toBe("go");
+  // A carrier that holds the box of another waybill of this shipper does not hold this trip's.
+  expect(asks(1, old, [tried(0, picked, "77".repeat(32)), tried(0)])).toBe("giver");
+  // The shipper may start a later try, and never the first.
+  expect(asks(1, sponsor, [tried(0)])).toBe("go");
+  expect(asks(0, sponsor, [])).toBe("giver");
+  // Anyone else is no giver.
+  expect(asks(1, other.address, [tried(0, picked)])).toBe("giver");
 });
