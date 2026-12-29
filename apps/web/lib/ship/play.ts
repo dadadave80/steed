@@ -904,7 +904,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     }
   }
 
-  /** after: what a refused lie still has to do once the slip is given back. */
+  /** said: what the slip says, whatever the answer. after: what a refused lie still has to do once the slip is back. */
   type Step = { answer: Answer<unknown>; said?: string; after?: () => Promise<void> };
   /** One press, after a fresh read. release lets the slip move on while a send that needs no one is still on its way. */
   async function act(
@@ -958,19 +958,23 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const name = short(world.seats, t.carrier);
     const fee = (...parts: bigint[]) => xlm(parts.reduce((a, b) => a + b, 0n));
     const { pickup_fee: pickup, delivery_fee: delivery, bonus } = w.terms;
-    /** A step the ledger already has is done, whoever sent it. A lost answer is looked up before anything is said. */
+    /**
+     * A step the ledger already has is done, whoever sent it. A lost answer is looked up before anything is said.
+     * Answers whether this press sent it, or may have.
+     */
     const sendOnce = async (
       step: Act,
       by: { payer: Signer; signers: Signer[] },
       from: Waybill["state"],
       landed: (seen: Waybill) => boolean,
-    ): Promise<Answer<unknown>> => {
-      if (landed(w)) return ok(null);
+    ): Promise<Answer<boolean>> => {
+      if (landed(w)) return ok(false);
       if (w.state !== from) return failed("other");
       const sent = await chain.send(step, by);
       await sync();
       const after = waybills.get(wid);
-      return sent.kind !== "ok" && after && landed(after) ? ok(null) : sent;
+      if (sent.kind === "ok") return ok(true);
+      return after && landed(after) ? ok(sent.kind === "silent" && !!sent.hash) : sent;
     };
 
     if (p === "openBox") {
@@ -996,7 +1000,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       if (answer.kind === "ok") logger.warm?.();
       return {
         answer,
-        said: as([t.giver?.name, t.carrier?.name], `pickup signed. ${name} has ${fee(pickup)}.`),
+        said:
+          answer.kind === "ok"
+            ? as([t.giver?.name, t.carrier?.name], `pickup signed. ${name} has ${fee(pickup)}.`)
+            : undefined,
       };
     }
     if (p === "deliver") {
@@ -1010,7 +1017,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       );
       return {
         answer,
-        said: as([t.receiver?.name], `box signed for. ${name} has ${fee(pickup, delivery)}.`),
+        said:
+          answer.kind === "ok"
+            ? as([t.receiver?.name], `box signed for. ${name} has ${fee(pickup, delivery)}.`)
+            : undefined,
       };
     }
     if (p === "refund" || p === "withdraw") {
@@ -1018,6 +1028,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       const payer = shipperSeat() ?? carrier ?? world.seats[0];
       if (!payer) return { answer: failed("signature") };
       if (w.state === "Cold" || w.state === "Warm") return { answer: failed("other") };
+      // Loaded before anything is sent. office.ts loads this file, so it cannot be a plain import.
+      const { returnedWords } = await import("./office");
       const back =
         w.state === "Open" ? pickup + delivery + bonus : w.state === "Moving" ? delivery + bonus : bonus;
       const answer = await sendOnce(
@@ -1026,7 +1038,14 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         w.state,
         (x) => x.state === "Refunded",
       );
-      return { answer, said: as([payer.name], `${fee(back)} XLM went back to the shipper.`) };
+      if (answer.kind !== "ok") return { answer };
+      // Money that somebody else sent back is not this press's, and what this press read is not what came back.
+      return {
+        answer,
+        said: answer.value
+          ? as([payer.name], `${fee(back)} XLM went back to the shipper.`)
+          : returnedWords({ answer: { kind: "over", state: "Refunded" }, money: 0n }, t, payer.name),
+      };
     }
 
     // The proof and the two lies. All three need the logger's record, which only this browser holds.
@@ -1090,8 +1109,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       const state = waybills.get(wid)?.state;
       const settled = state === "Cold" || state === "Warm";
       if (!settled && late(sent)) return over;
+      if (!settled && sent.kind !== "ok") return { answer: sent };
       return {
-        answer: settled ? ok(null) : sent,
+        answer: ok(null),
         said: as(
           [liar.name],
           (settled ? state === "Cold" : filing.cold)

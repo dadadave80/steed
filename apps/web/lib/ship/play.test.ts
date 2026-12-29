@@ -665,6 +665,86 @@ test("every expired trip can be returned from this screen", async () => {
   expect(line(play.get())).toEqual(["0", "0", "0", "235"]);
 });
 
+test("a refund that somebody else sent is not this press's, and names no amount", async () => {
+  const { chain, tab, pass } = await browser();
+  const [here, there] = [tab(), tab()];
+  await Promise.all([here.ready, there.ready]);
+  expect(code(await here.get().press("lock", 1))).toBe("ok");
+  pass(3600);
+  await Promise.all([here.refresh(), there.refresh()]);
+  expect([here.get().next, there.get().next]).toMatchObject([
+    { press: "refund", position: 1 },
+    { press: "refund", position: 1 },
+  ]);
+  expect(code(await here.get().press("refund", 1))).toBe("ok");
+  expect(here.get().done).toBe("Done as Alder Vale Medical: 80 XLM went back to the shipper.");
+  expect(chain.held()).toBe(155n * XLM);
+  // The other tab has not read since. Its slip still offers the same refund.
+  expect(code(await there.get().press("refund", 1))).toBe("ok");
+  expect([there.get().done, there.get().wrong]).toEqual(["Somebody already returned it.", false]);
+  expect([count(chain, "refund"), chain.held()]).toEqual([1, 155n * XLM]);
+
+  // Somebody else's refund lands between this press's read and its own call. The contract answers State.
+  const race: Chain["send"] = async (act, by) => {
+    if (act.kind === "refund") await chain.send(act, by);
+    return chain.send(act, by);
+  };
+  const third = tab({ chain: { ...chain, send: race } });
+  await third.ready;
+  expect(third.get().next).toMatchObject({ press: "refund", position: 2 });
+  expect(code(await third.get().press("refund", 2))).toBe("ok");
+  expect(third.get().done).toBe("Somebody already returned it.");
+  expect(chain.held()).toBe(40n * XLM);
+});
+
+test("a refund whose answer was lost and that landed later is already back at the next press", async () => {
+  const { chain, tab, pass } = await browser();
+  // The network takes the refund and says nothing. The ledger shows it only a little later.
+  let late: (() => Promise<unknown>) | null = null;
+  const send: Chain["send"] = async (act, by) => {
+    if (act.kind !== "refund" || late) return chain.send(act, by);
+    late = () => chain.send(act, by);
+    return { kind: "silent", why: "timeout", hash: "ab".repeat(32) };
+  };
+  const play = tab({ chain: { ...chain, send } });
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  pass(3600);
+  await play.refresh();
+  expect(code(await play.get().press("refund", 1))).toBe("silent");
+  expect(play.get().done).toContain("It was sent and may have landed.");
+  await late!();
+  expect(chain.held()).toBe(155n * XLM);
+  expect(code(await play.get().press("refund", 1))).toBe("ok");
+  expect(play.get().done).toBe("Somebody already returned it.");
+  expect([count(chain, "refund"), chain.held()]).toEqual([1, 155n * XLM]);
+});
+
+for (const [why, words] of [
+  ["wallet", "You closed the wallet. Nothing was signed."],
+  ["funds", "This account does not hold enough XLM. Nothing moved."],
+] as const)
+  for (const kind of ["pickup", "deliver", "prove", "refund"] as const)
+    test(`a ${kind} that failed for ${why} is never called done`, async () => {
+      const { chain, tab, pass } = await browser();
+      const send: Chain["send"] = async (act, by) =>
+        act.kind === kind ? { kind: "failed", why } : chain.send(act, by);
+      const play = tab({ chain: { ...chain, send } });
+      await play.ready;
+      await play.get().press("lock", 1);
+      if (kind === "refund") pass(3600);
+      else
+        for (const step of ["pickup", "deliver"] as const) {
+          if (step === kind) break;
+          expect(code(await play.get().press(step, 1))).toBe("ok");
+          pass(20);
+        }
+      await play.refresh();
+      const held = chain.held();
+      expect(code(await play.get().press(kind, 1))).toBe("failed");
+      expect([play.get().done, play.get().wrong, chain.held()]).toEqual([words, true, held]);
+    });
+
 test("two_single_trips_opened_before_the_lock_lock_once", async () => {
   const { world, chain, tab, pass } = await browser();
   const hidden = { kept: { ...world.kept, runs: () => ({}) } };
