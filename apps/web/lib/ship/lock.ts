@@ -129,7 +129,10 @@ export async function lock(desk: Desk, route: string, shown: Shipment): Promise<
   let now = 0;
   const no = (verdict: Exclude<Verdict, { kind: "go" }>) =>
     stopped(
-      verdict.kind === "pending" ? { ...verdict, now } : { kind: "unmatched", with: verdict.with },
+      verdict.kind === "pending"
+        ? { ...verdict, now }
+        : // A plan that is still not sealed when it is to be signed for is not the plan on the page.
+          { kind: "unmatched", with: verdict.kind === "seal" ? "plan" : verdict.with },
     );
   // Before a key is looked up or the server is asked: the page's own plan, for the shipment it asked for.
   const plain = lockable({ route, saw, answer: saw, sponsor, now });
@@ -147,18 +150,14 @@ export async function lock(desk: Desk, route: string, shown: Shipment): Promise<
   let answer = await api.get(route);
   const judge = (seen?: Seen) => lockable({ route, saw, answer, sponsor, held, now }, seen);
   let verdict = judge();
-  if (verdict.kind === "go" && !answer.shipmentId) {
-    answer = await api.seal(route, held.key, verdict.id);
-    verdict = judge();
-  }
   if (verdict.kind !== "go") return no(verdict);
   const found = await known(desk, sponsor);
   if ("answer" in found) return stopped(found.answer);
   const { seen, notes } = found;
   verdict = judge(seen);
-  if (verdict.kind !== "go") return no(verdict);
-  // The shipment id and its number of stops are fixed in this browser, and read back, before anything is written or
-  // sent for a lock.
+  if (verdict.kind !== "go" && verdict.kind !== "seal") return no(verdict);
+  // The shipment id and its number of stops are fixed in this browser, and read back, before the server is asked to
+  // seal a new order and before anything is written or sent for a lock.
   if (held.sealed === undefined || held.stops === undefined)
     try {
       sealed.keep(route, verdict.id, saw.stops.length);
@@ -167,6 +166,11 @@ export async function lock(desk: Desk, route: string, shown: Shipment): Promise<
     } catch {
       return stopped({ kind: "unkept" });
     }
+  if (verdict.kind === "seal") {
+    answer = await api.seal(route, held.key, verdict.id);
+    verdict = judge(seen);
+    if (verdict.kind !== "go") return no(verdict);
+  }
 
   const already: number[] = [];
   for (const step of verdict.steps) {

@@ -503,6 +503,8 @@ export type Step = { trip: Trip } & (
 export type Verdict =
   /** id is the shipment's id on the ledger. steps is empty until seen is given. */
   | { kind: "go"; id: string; steps: Step[] }
+  /** The server has not sealed this plan. Its id may be kept in this browser, and the server asked to seal it. */
+  | { kind: "seal"; id: string }
   /**
    * Sign nothing. shipment: the answer is about another shipment. plan: it is not the plan on the screen. sealed: it
    * is not the shipment this browser sealed. ledger: it does not fit what the ledger holds. note: it does not fit
@@ -542,7 +544,7 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
     if (held.sealed !== undefined && held.sealed !== id) return stop("sealed");
     // The id does not cover the stops between its ends. One more stop would be one more trip to lock under it.
     if (held.stops !== undefined && held.stops !== saw.stops.length) return stop("sealed");
-    if (answer.shipmentId ? answer.shipmentId !== id : seen) return stop("plan");
+    if (answer.shipmentId && answer.shipmentId !== id) return stop("plan");
     if (!seen) return { kind: "go", id, steps: [] };
 
     if (seen.ledger.some((w) => w && !sound(w.id, w.terms))) return stop("ledger");
@@ -550,6 +552,7 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
     // loggers says it is not.
     const first = held.sealed === undefined || held.stops === undefined;
     if (first && loggedBefore(held.box, saw.stops.length, seen)) return stop("sealed");
+    if (!answer.shipmentId) return { kind: "seal", id };
     // A browser that fixed no id may be the shipper's second one, with a key that only the server gave it. Then all
     // its nonces are new. A waybill of this shipper that this browser never signed, under a nonce of no trip of
     // this shipment, may be the same deal locked already. Each waiting trip is compared with these.

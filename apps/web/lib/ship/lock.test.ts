@@ -216,6 +216,70 @@ test("one press seals a new order, registers its waybills and opens all three", 
   expect(office.sealed.of(id)).toBe(after.shipmentId as string);
 });
 
+test("the plan fixes a new order's shipment id in this browser before the server is asked to seal it", async () => {
+  const { w, api, office, another, signed, finds } = await ground();
+  const id = await another();
+  const shown = await api.get(id);
+  // Stellar gives half an answer about the shipper's waybills. Nothing is kept and the server is not asked.
+  const at: (string | number | undefined)[][] = [];
+  const lost: ShipApi = {
+    ...api,
+    seal: async (...given) => {
+      at.push([given[2], office.sealed.of(id), office.sealed.stops(id)]);
+      await api.seal(...given);
+      // The server sealed, and its answer never came.
+      throw Error("lost");
+    },
+  };
+  expect(await lockTrips({ ...office, api: lost, chain: finds([], false) }, shown)).toMatchObject({
+    answer: { kind: "partial" },
+  });
+  expect([at, office.sealed.of(id)]).toEqual([[], undefined]);
+  // With the ledger read, the id and the number of stops are kept first. Then the server is asked.
+  expect(await lockTrips({ ...office, api: lost }, shown)?.catch(() => "lost")).toBe("lost");
+  const fixed = (await api.get(id)).shipmentId as string;
+  expect(fixed).toMatch(/^[0-9a-f]{64}$/);
+  expect(at).toEqual([[fixed, fixed, 4]]);
+  expect([office.sealed.of(id), office.sealed.stops(id), signed(), w.chain.sent]).toEqual([
+    fixed,
+    4,
+    0,
+    [],
+  ]);
+  // The next press finds the shipment sealed under the id this browser kept, and locks it.
+  expect((await lockTrips({ ...office, api: lost }, await api.get(id)))?.locked).toEqual([1, 2, 3]);
+  expect(at.length).toBe(1);
+});
+
+test("a browser whose box has locked before keeps no new shipment id and asks for no seal", async () => {
+  const { w, api, office, forgetful, signed } = await ground();
+  const before = await api.get(w.id);
+  expect((await lockTrips(office, before))?.locked).toEqual([1, 2, 3]);
+  // The browser loses the id it fixed. The server forgets the locks and shows the order as new, with other text.
+  const lost = { ...office, sealed: fixed() };
+  let asked = 0;
+  const plan = { ...before, shipmentId: null, orderFile: `${before.orderFile} ` };
+  const server: ShipApi = {
+    ...forgetful(plan),
+    seal: async () => {
+      asked++;
+      return { ...plan, shipmentId: wholeId(plan, w.key, plan.shipper.address) };
+    },
+  };
+  const count = signed();
+  expect(await lockTrips({ ...lost, api: server }, await server.get(w.id))).toEqual({
+    answer: { kind: "unmatched", with: "sealed" },
+    locked: [],
+    already: [],
+  });
+  expect([asked, lost.sealed.of(w.id), signed() - count, w.chain.held()]).toEqual([
+    0,
+    undefined,
+    0,
+    2_350_000_000n,
+  ]);
+});
+
 test("a new order is sealed only with the text this browser kept", async () => {
   const { w, api, office, another, signed } = await ground();
   const id = await another();
