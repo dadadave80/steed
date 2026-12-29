@@ -1008,8 +1008,11 @@ export function PublicPage({ shipmentId }: { shipmentId: string }) {
         const { state, tries } = shown.check;
         // It reads again while a trip can still change, and never says that a moving shipment is done.
         const last = Math.max(0, ...tries.map((t) => t.index));
-        const done = tries.every((t) => t.waybill.closed_at) && (state !== "so-far" || last === 0);
-        if (!done) next = setTimeout(() => void copy.then((was) => read(shown, askSteed(was))), 5000);
+        const closed = tries.every((t) => t.waybill.closed_at);
+        if (closed && (state !== "so-far" || last === 0)) return;
+        // With every trip closed only a new one can change the page, and that is rare.
+        const wait = closed ? 60_000 : 5000;
+        next = setTimeout(() => void copy.then((was) => read(shown, askSteed(was))), wait);
       };
       void read(null, askSteed(null));
     }
