@@ -164,13 +164,14 @@ async function company(ground: Ground, seats: Seat[], tell: (row: SetupRow) => v
   const stale = () => new ShipFault(409, "STALE_REVISION", "This plan changed somewhere else.", true);
   // The order that is sealed is the one this browser kept. The server must show that very text.
   if (shipment.orderFile !== kept.order) throw stale();
-  // The two ends are this browser's own companies, whatever the server names.
-  const address = (at: number) => {
-    const place = places.find((p) => p.slot === `stop:${at}`);
-    const own = seats.find((s) => s.n === place?.seat)?.signer.address;
-    if (!own || holder(`stop:${at}`)?.address !== own) throw stale();
-    return own;
+  // Every stop and every carrier is this browser's own company, whatever the server names. The id covers only the two
+  // ends, and the trip screen shows names alone.
+  const own = (slot: string) => {
+    const place = places.find((p) => p.slot === slot);
+    return seats.find((s) => s.n === place?.seat)?.signer.address;
   };
+  for (const { slot } of places) if (!own(slot) || holder(slot)?.address !== own(slot)) throw stale();
+  const address = (at: number) => own(`stop:${at}`) as string;
   const id = shipmentId({
     key: kept.key,
     sponsor: shipper.signer.address,

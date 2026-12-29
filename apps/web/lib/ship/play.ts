@@ -29,6 +29,7 @@ import {
   type KeptTerms,
   LATE_PLAN,
   NO_ORDER_HERE,
+  NO_SEAT_HERE,
   NO_SUCH_GIVER,
   NOT_ALL_READ,
   NOT_KEPT,
@@ -788,12 +789,13 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     // plan, so that no order is locked for unseen.
     if (!held.order && desk.sealed.of(id) === undefined)
       return { answer: failed("other"), said: NO_ORDER_HERE };
+    const waits = (t: Trip) => t.live && (t.status === "planned" || t.status === "waiting");
+    // This screen shows names, and a server chooses them. It locks only for companies whose keys this browser holds.
+    // For any other the plan shows the address.
+    if (saw.trips.filter(waits).some((t) => ![t.carrier, t.giver, t.receiver].every(seatOf)))
+      return { answer: failed("other"), said: NO_SEAT_HERE };
     // A lock whose pickup time has passed is not sent. The contract would only answer Terms.
-    const late = (t: Trip) =>
-      t.live &&
-      (t.status === "planned" || t.status === "waiting") &&
-      !isOffset(t.terms.pickupBy) &&
-      now >= t.terms.pickupBy;
+    const late = (t: Trip) => waits(t) && !isOffset(t.terms.pickupBy) && now >= t.terms.pickupBy;
     if (base.trips.some(late)) return { answer: failed("other"), said: LATE_PLAN };
     // The screen follows the lock: each answer of the server is the plan it shows, and each send is read back.
     const api = world.api(shipper);

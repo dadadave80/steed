@@ -7,6 +7,7 @@ import {
   type Held,
   isOffset,
   NO_ORDER_HERE,
+  NO_SEAT_HERE,
   NO_SUCH_GIVER,
   NOT_ALL_READ,
   NOT_KEPT,
@@ -18,7 +19,7 @@ import {
   sealedOf,
   wholeId,
 } from "./agreed";
-import { fakeWorld, playWorld } from "./fake";
+import { fakeSigner, fakeWorld, playWorld } from "./fake";
 import { type Lock, lockTrips } from "./lock";
 import { giveBack, lockedWords, type Office, planAgain } from "./office";
 import { alone, makePlay } from "./play";
@@ -586,6 +587,53 @@ for (const path of PATHS)
           : NOT_KEPT,
       );
     });
+
+// The trip screen shows names, and a server chooses them. The plan shows every address. The shipment's id covers only
+// the two end stops, so a stranger in the middle or as a carrier keeps the id as it is.
+const strangers: [string, (answer: Shipment, stranger: string) => Shipment][] = [
+  [
+    "holds the second stop, under that stop's name",
+    (answer, address) => {
+      const put = <C extends { address: string } | null>(c: C) => (c ? { ...c, address } : c);
+      const plan = withTrip(
+        withTrip(answer, 1, (trip) => ({ ...trip, receiver: put(trip.receiver) })),
+        2,
+        (trip) => ({ ...trip, giver: put(trip.giver) }),
+      );
+      return {
+        ...plan,
+        stops: plan.stops.map((stop) =>
+          stop.position === 1 ? { ...stop, company: put(stop.company) } : stop,
+        ),
+      };
+    },
+  ],
+  [
+    "carries trip 2, under that carrier's name",
+    (answer, address) =>
+      withTrip(answer, 2, (trip) => ({
+        ...trip,
+        carrier: trip.carrier && { ...trip.carrier, address },
+      })),
+  ],
+];
+for (const [name, lie] of strangers)
+  test(`the trip screen locks nothing when a company that is not this browser's ${name}`, async () => {
+    const b = await browser();
+    const stranger = fakeSigner("5a".repeat(32)).address;
+    // The server says so from the first load, in every answer, so the screen shows it too.
+    b.told.lie = (answer) => lie(answer, stranger);
+    const page = await b.open("trip");
+    const { ok, said } = await page.press();
+    expect([ok, b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([false, 0, [], 0n]);
+    expect(said).toBe(NO_SEAT_HERE);
+    expect(b.world.kept.shipment(b.world.id)?.sealed).toBeUndefined();
+    // With this browser's own companies on every trip, the same screen locks.
+    b.mend();
+    await page.refresh();
+    expect((await page.press()).ok).toBe(true);
+    expect([b.opens(), b.world.chain.held()]).toEqual([3, 235n * XLM]);
+  });
 
 // The plan shows the order's text. The trip screen does not.
 for (const lies of [false, true])

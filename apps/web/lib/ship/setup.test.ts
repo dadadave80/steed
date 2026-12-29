@@ -339,10 +339,15 @@ test("a set-up that stops does not speak for money an older shipment has locked"
   }
 });
 
+// The shipment's id covers only the two ends. The trip screen shows names, which a server chooses.
 test.each([
-  ["first", 0],
-  ["last", DRAFT.stops.length - 1],
-])("a shipment is sealed only for this browser's own %s stop", async (_, end) => {
+  ["first stop", "stop", 0],
+  ["last stop", "stop", DRAFT.stops.length - 1],
+  ["second stop", "stop", 1],
+  ["third stop", "stop", 2],
+  ["first carrier", "carrier", 1],
+  ["second carrier", "carrier", 2],
+] as const)("a shipment is sealed only for this browser's own %s", async (_, kind, at) => {
   const { ground } = land();
   let sealed = 0;
   const stranger = fakeSigner("ab".repeat(32)).address;
@@ -355,7 +360,14 @@ test.each([
         return {
           ...shipment,
           stops: shipment.stops.map((s) =>
-            s.position === end && s.company ? { ...s, company: { ...s.company, address: stranger } } : s,
+            kind === "stop" && s.position === at && s.company
+              ? { ...s, company: { ...s.company, address: stranger } }
+              : s,
+          ),
+          trips: shipment.trips.map((t) =>
+            kind === "carrier" && t.position === at && t.carrier
+              ? { ...t, carrier: { ...t.carrier, address: stranger } }
+              : t,
           ),
         };
       },
