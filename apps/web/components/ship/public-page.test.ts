@@ -627,15 +627,20 @@ test("the shipment page hands on the proof of a receipt when this browser holds 
   const hashes = ["04".repeat(32)];
   const [mine, other] = [trip(1), trip(2)];
   const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const text = JSON.stringify({ receipts: { [mine.id]: { proof, hashes } } });
+  // No proof was accepted on trip 3, and this browser still holds the one it sent.
+  const late = trip(3, { state: "Refunded", root: null });
+  const text = JSON.stringify({
+    receipts: { [mine.id]: { proof, hashes }, [late.id]: { proof, hashes } },
+  });
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: { getItem: () => text },
   });
   try {
     const html = renderToStaticMarkup(
-      createElement(ShipmentPaper, { view: await view([mine, other, trip(3)]) }),
+      createElement(ShipmentPaper, { view: await view([mine, other, late]) }),
     );
+    expect(html).toContain(`href="/waybill/${late.id}#${encodeReceiptLink({ proof: null, hashes })}"`);
     expect(html).toContain(`href="/waybill/${mine.id}#${encodeReceiptLink({ proof, hashes })}"`);
     expect(html).toContain(`href="/waybill/${other.id}"`);
   } finally {
