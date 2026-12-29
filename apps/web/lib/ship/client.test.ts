@@ -441,6 +441,30 @@ test("no answer is not an answer", async () => {
   expect(faultWords(await caught(api.get("a")))[0]).toBe("Steed is not answering.");
 });
 
+test("a refused web address is not called a wrong account", async () => {
+  const no = () =>
+    Response.json({ error: { code: "NOT_AUTHORIZED", message: "", retryable: false } }, { status: 403 });
+  // Every company's sign-in starts with a guest session, and only the page's web address can refuse that.
+  site.first.set("/guest-sessions", [no()]);
+  const refused = await caught(client().signIn(shipper));
+  expect(fault("WRONG_SITE")(refused)).toBe(true);
+  expect(faultWords(refused)).toEqual([
+    "Steed does not take sign-ins from this web address.",
+    "The address of this page is the cause, not your account. If it starts with 127.0.0.1, open it at localhost.",
+  ]);
+  // The screens with words of their own show a message they do not know as it is.
+  expect((refused as ShipFault).message).toBe(faultWords(refused)[0]);
+  // After that, another tab took the seat, or the signature did not fit.
+  site.first.set("/auth/challenges", [no()]);
+  const taken = await caught(client().signIn(shipper));
+  site.first.set("/auth/verify", [Response.json({ code: "SIGN_IN" }, { status: 403 })]);
+  const unfit = await caught(client().signIn(shipper));
+  expect(faultWords(taken)[0]).toBe("This sign-in was replaced or has ended.");
+  expect(faultWords(unfit)[0]).toBe("Steed did not accept the signature.");
+  for (const error of [refused, taken, unfit])
+    expect(faultWords(error).join(" ")).not.toContain("This account cannot act as a company");
+});
+
 test("no secret or key is ever in a request", async () => {
   const live = client();
   await live.signIn(shipper);

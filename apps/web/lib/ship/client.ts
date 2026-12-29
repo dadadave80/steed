@@ -20,6 +20,11 @@ export type PublicApi = Pick<ShipApi, "shared" | "preview">;
 const noSession = () => new ShipFault(401, "NO_SESSION", "Your sign-in ran out after an hour.");
 const other = () =>
   new ShipFault(409, "OTHER_COMPANY", "This answer was for another company. Nothing is shown.", true);
+const atWrongSite = [
+  "Steed does not take sign-ins from this web address.",
+  "The address of this page is the cause, not your account. If it starts with 127.0.0.1, open it at localhost.",
+] as const;
+const wrongSite = () => new ShipFault(403, "WRONG_SITE", atWrongSite[0]);
 const part = encodeURIComponent;
 
 export function shipClient(net: Net) {
@@ -81,7 +86,12 @@ export function shipClient(net: Net) {
   async function enter(seat: Seat): Promise<Open> {
     stillOpen();
     const { address } = seat.signer;
-    const guest = await ask<Session>("/guest-sessions", { headers: seated(seat), body: {} });
+    const guest = await ask<Session>("/guest-sessions", { headers: seated(seat), body: {} }).catch(
+      (error: unknown) => {
+        // No company is named yet, so the server can only have refused the web address of this page.
+        throw error instanceof ShipFault && error.status === 403 ? wrongSite() : error;
+      },
+    );
     stillOpen();
     if (guest.principalId === address) return { address, csrf: guest.csrfToken };
     const headers = seated(seat, guest.csrfToken);
@@ -295,10 +305,11 @@ const said: Record<string, readonly [string, string]> = {
   SPONSOR_PAUSED: ["Steed is read-only right now.", "Nobody can sign in. Shared links still check."],
   NO_SESSION: ["Your sign-in ran out after an hour.", ""],
   OTHER_COMPANY: ["This answer was for another company. Nothing is shown.", ""],
-  NOT_AUTHORIZED: [
-    "This account cannot act as a company.",
-    "A company is a Stellar address that starts with G. Connect a wallet, or start without one.",
-  ],
+  WRONG_SITE: atWrongSite,
+  ORIGIN: atWrongSite,
+  // A seat only ever signs in with a G address, so what is left is a session that another tab replaced.
+  NOT_AUTHORIZED: ["This sign-in was replaced or has ended.", "Load the page again, then sign in."],
+  SIGN_IN: ["Steed did not accept the signature.", "Nobody was signed in. Try again."],
   STALE_REVISION: ["This plan changed somewhere else. Load it again.", ""],
   PENDING_CHAIN: ["Stellar did not answer, so nothing was changed.", ""],
 };
