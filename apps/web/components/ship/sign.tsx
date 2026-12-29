@@ -211,9 +211,9 @@ export function SignFor({ id, position }: { id: string; position: number }) {
     );
   const { seat, shipment, trip } = data;
   const { total, unit } = counted(shipment);
-  const filed = countFiled(shipment.reports, trip.waybillId, seat.signer.address);
+  const filed = countFiled(shipment.reports, trip, seat.signer.address);
   // Once the count is saved the form shows what was signed.
-  const signed = filed && trip.deliveredAt !== null ? parseReport(filed.text) : null;
+  const signed = filed ? parseReport(filed.text) : null;
   const form: Entry = signed
     ? { how: signed.condition, counted: signed.counted, note: filed?.note ?? "" }
     : (entry ?? { how: "intact", counted: total, note: "" });

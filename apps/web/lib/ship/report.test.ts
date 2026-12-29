@@ -106,7 +106,7 @@ test("when the second signature fails, the count is asked for again and nothing 
   };
   expect(await w.sign(2, depot, broken, { signer: closed })).toEqual({
     step: "unsaved",
-    words: "You closed the wallet. Nothing was signed.",
+    words: "You closed the wallet. Your count was not signed.",
   });
   const api = w.made.api.as(me.address);
   const trip = (await api.get(w.made.id)).trips.find((t) => t.position === 2)!;
@@ -186,14 +186,33 @@ test("what the server says about a report is said in words", () => {
   expect(unsavedWords(new TypeError("fetch"), "count")).toBe("Needs a connection");
 });
 
-test("a refusal filed before the delivery is not the count", async () => {
+test("only a count filed after the delivery is the stop's count", async () => {
   const w = await toTripTwo();
   const me = w.seat(depot).signer;
   const api = w.made.api.as(me.address);
-  const trip = (await api.get(w.made.id)).trips.find((t) => t.position === 2)!;
+  const view = async () => {
+    const shipment = await api.get(w.made.id);
+    return { shipment, trip: shipment.trips.find((t) => t.position === 2)! };
+  };
   const file = async (entry: Entry) =>
-    fileReport({ api, shipmentId: w.made.id, trip, signer: me, expected: 400, entry, time: w.now() });
-  const mine = async () => countFiled((await api.get(w.made.id)).reports, trip.waybillId, me.address);
+    fileReport({
+      api,
+      shipmentId: w.made.id,
+      trip: (await view()).trip,
+      signer: me,
+      expected: 400,
+      entry,
+      time: w.now(),
+    });
+  const mine = async () => {
+    const { shipment, trip } = await view();
+    return countFiled(shipment.reports, trip, me.address);
+  };
+  await file({ how: "damaged", counted: 400, note: "Filed while the box was on the road." });
+  expect(await mine()).toBeUndefined();
+  w.wait(5);
+  await w.press("deliver", 2);
+  expect(await mine()).toBeUndefined();
   await file({ how: "refused", counted: 0, note: "" });
   expect(await mine()).toBeUndefined();
   await file(broken);

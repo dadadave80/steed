@@ -108,7 +108,7 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
     const acts: Act[] = expired
       ? []
       : [{ label: `Hand over to ${carrier}`, ...(trip.status === "open" ? { href: page(trip) } : {}) }];
-    if (before && !countFiled(shipment.reports, before.waybillId, me))
+    if (before && !countFiled(shipment.reports, before, me))
       acts.push({ label: "Send your count", href: page(before, "/sign") });
     row("here", trip, lines, acts);
   }
@@ -116,7 +116,7 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
   // The last stop has no trip out. The box it signed for stays with it.
   for (const trip of incoming) {
     if (trip.deliveredAt === null || trip.position !== shipment.tripCount) continue;
-    const saved = countFiled(shipment.reports, trip.waybillId, me);
+    const saved = countFiled(shipment.reports, trip, me);
     row(
       "here",
       trip,

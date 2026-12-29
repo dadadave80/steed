@@ -37,14 +37,24 @@ export function draftReport({ trip, stop, expected, entry, time }: ReportInput):
   });
 }
 
-/** The count this company saved for a waybill. A refusal is a report, not a count. */
-export const countFiled = (reports: Report[], waybillId: string | null, address: string) =>
-  reports.findLast(
-    (r) =>
-      r.waybillId === waybillId &&
-      r.signer.address === address &&
-      parseReport(r.text)?.condition !== "refused",
-  );
+/**
+ * The count this company saved for a trip. A refusal is a report, not a count, and so is anything filed before the box
+ * was signed for.
+ */
+export const countFiled = (
+  reports: Report[],
+  { waybillId, deliveredAt }: Pick<Trip, "waybillId" | "deliveredAt">,
+  address: string,
+) =>
+  deliveredAt === null
+    ? undefined
+    : reports.findLast(
+        (r) =>
+          r.waybillId === waybillId &&
+          r.signer.address === address &&
+          r.createdAt >= deliveredAt &&
+          parseReport(r.text)?.condition !== "refused",
+      );
 
 class NotSigned extends Error {}
 
@@ -67,7 +77,11 @@ export async function fileReport({
 
 /** what: the sign screen calls it a count, the report screen a report. */
 export function unsavedWords(error: unknown, what: "count" | "report"): string {
-  if (error instanceof NotSigned) return answerWords({ kind: "failed", why: "wallet" });
+  // The delivery may already be signed, so the count does not get the words for "Nothing was signed."
+  if (error instanceof NotSigned)
+    return what === "count"
+      ? "You closed the wallet. Your count was not signed."
+      : answerWords({ kind: "failed", why: "wallet" });
   if (!(error instanceof ShipFault)) return "Needs a connection";
   if (error.status === 422)
     return what === "count"
