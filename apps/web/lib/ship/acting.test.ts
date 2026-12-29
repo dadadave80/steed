@@ -115,6 +115,13 @@ test("the name a wallet's company has just saved is kept", () => {
   keepActing(9, { address, name: "North Pier Foods" });
   expect(stored().wallet).toEqual({ address, name: "North Pier Foods" });
   expect(heldSeats(stored())).toEqual([{ n: 9, name: "North Pier Foods" }]);
+  // The same wallet signs in again, and its name is not known yet: the name it had stays.
+  keepActing(9, { address, name: null });
+  expect(stored().wallet?.name).toBe("North Pier Foods");
+  // Another wallet starts with no name.
+  const other = `G${"B".repeat(55)}`;
+  keepActing(9, { address: other, name: null });
+  expect(stored().wallet).toEqual({ address: other, name: null });
 });
 
 test("a wallet that acted and is signed out is told so, and a failed request is not a sign-in that ran out", () => {

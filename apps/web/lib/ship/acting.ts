@@ -37,9 +37,15 @@ export const whyNobody = (fault?: unknown): unknown =>
     ? new ShipFault(401, SIGN_IN_ENDED, "Your sign-in ran out after an hour.")
     : undefined);
 
-/** Remembers the acting seat for every screen and tab. null forgets it. A browser that keeps nothing is left alone. */
-export function keepActing(n: Seat["n"] | null, wallet?: Store["wallet"]) {
+/**
+ * Remembers the acting seat for every screen and tab. null forgets it. A browser that keeps nothing is left alone.
+ * wallet: the wallet that signed in, or null when none is. A name of null is a name not known yet, so the name this
+ * browser has for the same wallet stays until Steed says another.
+ */
+export function keepActing(n: Seat["n"] | null, given?: Store["wallet"]) {
   const now = stored();
+  const known = given && given.name === null && now.wallet?.address === given.address;
+  const wallet = known ? now.wallet : given;
   const same =
     wallet === undefined ||
     (now.wallet?.address === wallet?.address && now.wallet?.name === wallet?.name);
