@@ -73,8 +73,15 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
     row("coming", trip, lines, acts);
   }
 
+  /** The count of a box this company signed for and has not sent. */
+  const owed = (t?: Trip): Act[] =>
+    t && t.deliveredAt !== null && !countFiled(shipment.reports, t, me)
+      ? [{ label: "Send your count", href: page(t, "/sign") }]
+      : [];
+
   for (const trip of outgoing) {
     const carrier = carrierOf(trip);
+    const before = incoming.find((t) => t.position === trip.position - 1);
     if (trip.pickedAt !== null) {
       row(
         "gone",
@@ -83,11 +90,11 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
         [
           receipt(trip),
           { label: "Report a problem", href: reportHref(shipment.id, trip.position, "giver") },
+          ...owed(before),
         ],
       );
       continue;
     }
-    const before = incoming.find((t) => t.position === trip.position - 1);
     const since = before?.deliveredAt ?? null;
     if (trip.position > 1 && since === null) continue;
     const lines =
@@ -108,22 +115,19 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
     const acts: Act[] = expired
       ? []
       : [{ label: `Hand over to ${carrier}`, ...(trip.status === "open" ? { href: page(trip) } : {}) }];
-    if (before && !countFiled(shipment.reports, before, me))
-      acts.push({ label: "Send your count", href: page(before, "/sign") });
-    row("here", trip, lines, acts);
+    row("here", trip, lines, [...acts, ...owed(before)]);
   }
 
   // The last stop has no trip out. The box it signed for stays with it.
   for (const trip of incoming) {
     if (trip.deliveredAt === null || trip.position !== shipment.tripCount) continue;
-    const saved = countFiled(shipment.reports, trip, me);
     row(
       "here",
       trip,
       [
         `${order} Here since ${clock(trip.deliveredAt)}, ${Math.floor((now - trip.deliveredAt) / 60)} minutes.`,
       ],
-      [...(saved ? [] : [{ label: "Send your count", href: page(trip, "/sign") }]), receipt(trip)],
+      [...owed(trip), receipt(trip)],
     );
   }
   return rows;

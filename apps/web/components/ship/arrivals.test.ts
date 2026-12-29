@@ -107,3 +107,16 @@ test("a trip the shipper withdrew does not read as expired", async () => {
   expect(html).not.toContain("Nobody picked it up");
   expect(html).not.toContain("Hand over to Kestrel Freight");
 });
+
+test("a count still missing is offered after the box has left again", async () => {
+  const w = await world();
+  await w.press("lock", 1);
+  await w.press("pickup", 1);
+  w.wait(15);
+  await w.press("deliver", 1);
+  await w.press("pickup", 2);
+  const html = await w.page(hub);
+  expect(html).toContain("Left with Kestrel Freight");
+  expect(html).toContain('href="/shipments/fake-1/trips/1/sign"');
+  expect(html).toContain("Send your count");
+});
