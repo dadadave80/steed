@@ -813,7 +813,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       if (lock.locked.length || lock.already.length)
         return { ...step, said: lockedWords(lock, live.filter(waits), shipper.name, !quiet) };
       if (step.answer.kind !== "ok") return step;
-      // Every trip on the screen was locked before this press.
+      // Every trip on the screen was locked before this press, if the ledger that this page read holds them all.
+      if (liveTrips().some((t) => !t.waybillId || !waybills.has(t.waybillId))) return step;
       const already = live.map((t) => t.position);
       return { ...step, said: lockedWords({ ...lock, already }, live, shipper.name) };
     };

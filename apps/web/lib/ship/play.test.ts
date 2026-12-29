@@ -858,6 +858,33 @@ test("a lock stops at an answer that this page cannot read, wherever the bad amo
   expect([play.get().done, chain.sent, chain.held()]).toEqual([NOT_THE_PLAN, [], 0n]);
 });
 
+test("a server that calls every trip open does not make the slip say that they were locked", async () => {
+  const { world, chain, tab } = await browser();
+  let lie = false;
+  const api: PlayWorld["api"] = (seat) => {
+    const real = world.api.as(seat.signer.address);
+    return new Proxy(real, {
+      get: (from, name) =>
+        name !== "get"
+          ? Reflect.get(from, name)
+          : async (id: string) => {
+              const answer = await from.get(id);
+              const open = (t: Trip): Trip => ({
+                ...t,
+                status: "open",
+                waybillId: String(t.position).repeat(64),
+              });
+              return lie ? { ...answer, trips: answer.trips.map(open) } : answer;
+            },
+    });
+  };
+  const play = tab({ api });
+  await play.ready;
+  lie = true;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  expect([play.get().done, chain.sent, chain.held()]).toEqual([null, [], 0n]);
+});
+
 test("two_single_trips_opened_before_the_lock_lock_once", async () => {
   const { world, chain, tab, pass } = await browser();
   const hidden = { kept: { ...world.kept, runs: () => ({}) } };
