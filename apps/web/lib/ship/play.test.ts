@@ -929,6 +929,86 @@ test("a server that calls every trip open does not make the slip say that they w
   expect([play.get().done, chain.sent, chain.held()]).toEqual([null, [], 0n]);
 });
 
+for (const [what, held, setUp] of [
+  ["waybills of another shipment", 9n, "others"],
+  ["one waybill of another shipment for all three", 3n, "other"],
+  ["waybills with each trip's companies and money under another nonce", 235n, "twins"],
+  ["trip 1's own waybill for trips 2 and 3", 80n, "first"],
+  ["waybills that the ledger does not hold for trips 2 and 3", 80n, "none"],
+] as const)
+  test(`a server that names ${what} does not make the slip say that the trips were locked`, async () => {
+    const { world, chain, tab } = await browser();
+    const [shipper, second, , , carrier, , stop] = world.seats;
+    if (!shipper) throw Error("no shipper");
+    const plan = (await world.api.as(shipper.signer.address).get(world.id)).trips;
+    // A real waybill of the same shipper that is no trip of this shipment. twin: with that trip's companies and money.
+    const other = async (n: number, twin?: Trip) => {
+      const terms = {
+        nonce: String(n).repeat(64),
+        sponsor: shipper.signer.address,
+        carrier: twin?.carrier?.address ?? carrier?.signer.address ?? "",
+        giver: twin?.giver?.address ?? stop?.signer.address ?? "",
+        receiver: twin?.receiver?.address ?? second?.signer.address ?? "",
+        logger: "ab".repeat(32),
+        pickup_fee: twin ? BigInt(twin.terms.pickupFee) : XLM,
+        delivery_fee: twin ? BigInt(twin.terms.deliveryFee) : XLM,
+        bonus: twin ? BigInt(twin.terms.bonus) : XLM,
+        pickup_by: BigInt(START + 5000),
+        deliver_by: BigInt(START + 9000),
+        prove_secs: 300,
+      };
+      expect(
+        code(await chain.send({ kind: "open", terms }, { payer: shipper.signer, signers: [] })),
+      ).toBe("ok");
+      return chain.waybillId(terms);
+    };
+    const ids =
+      setUp === "others"
+        ? [await other(1), await other(2), await other(3)]
+        : setUp === "other"
+          ? [await other(4)]
+          : setUp === "twins"
+            ? [await other(5, plan[0]), await other(6, plan[1]), await other(7, plan[2])]
+            : [];
+    let opens = 0;
+    const send: Chain["send"] = async (act, by) =>
+      ids.length === 0 && act.kind === "open" && ++opens > 1
+        ? { kind: "silent", why: "down" }
+        : chain.send(act, by);
+    let lie = false;
+    const api: PlayWorld["api"] = (seat) => {
+      const real = world.api.as(seat.signer.address);
+      return new Proxy(real, {
+        get: (from, name) =>
+          name !== "get"
+            ? Reflect.get(from, name)
+            : async (id: string) => {
+                const answer = await from.get(id);
+                const first = answer.trips.find((t) => t.live && t.position === 1)?.waybillId ?? null;
+                const named = (t: Trip): Trip =>
+                  ids.length
+                    ? { ...t, status: "open", waybillId: ids[t.position - 1] ?? ids[0] ?? null }
+                    : t.position === 1
+                      ? t
+                      : {
+                          ...t,
+                          status: "open",
+                          waybillId: setUp === "first" ? first : String(t.position).repeat(64),
+                        };
+                return lie ? { ...answer, trips: answer.trips.map(named) } : answer;
+              },
+      });
+    };
+    const play = tab({ api, chain: { ...chain, send } });
+    await play.ready;
+    // Without foreign waybills, trip 1 is locked for real first and the two others get no answer.
+    if (!ids.length) expect(code(await play.get().press("lock", 1))).toBe("silent");
+    const [before, sent] = [play.get().done, chain.sent.length];
+    lie = true;
+    expect(code(await play.get().press("lock", 1))).toBe("ok");
+    expect([play.get().done, chain.sent.length - sent, chain.held()]).toEqual([before, 0, held * XLM]);
+  });
+
 test("two_single_trips_opened_before_the_lock_lock_once", async () => {
   const { world, chain, tab, pass } = await browser();
   const hidden = { kept: { ...world.kept, runs: () => ({}) } };
