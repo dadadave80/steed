@@ -25,6 +25,9 @@ export function spoken(before: Said, now: Said): string {
     .join(" ");
 }
 
+/** A new press wipes the last result, so the same words are spoken again when they are the answer again. */
+export const pressed = (last: Said): Said => ({ ...last, done: null });
+
 /** The small print while a press waits for the ledger. After ten seconds it says that the ledger is slow. */
 export function useWait(busy: boolean): string | null {
   const [slow, setSlow] = useState(false);
@@ -62,7 +65,9 @@ export function Slip({ who, action, small, done, busy, onPress, hot, more }: Sli
       });
   }, [done, who, action, busy, say]);
   useEffect(() => {
-    if (busy) say(`${action}.`);
+    if (!busy) return;
+    last.current = pressed(last.current);
+    say(`${action}.`);
   }, [busy, action, say]);
   return (
     <section className="slip" aria-label="What you can do" data-busy={busy || undefined} ref={root}>

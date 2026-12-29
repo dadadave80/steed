@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { ENDINGS, SHIPMENT, START } from "../../lib/ship/sample";
 import { statusWords, xlm } from "../../lib/ship/words";
-import { Desk, moneyLine, Slip, spoken } from "./desk";
+import { Desk, moneyLine, pressed, Slip, spoken } from "./desk";
 import { StripMap } from "./strip-map";
 import { Ticket } from "./ticket";
 
@@ -158,6 +158,19 @@ test("a press is spoken as what was done, who you are now and what is next", () 
     "Done as Alder Vale Medical: 235 XLM locked in 3 waybills. You are now Sorrel Biologics and Brine Line Marine. Next: sign the pickup.",
   );
   expect(spoken(after, after)).toBe("");
+});
+
+test("a second refusal in the same words is spoken again", () => {
+  const first = {
+    done: "Done as Brine Line Marine: refused. 20 XLM is still locked.",
+    who: "You are Brine Line Marine, the carrier.",
+    action: "Swap the readings",
+  };
+  const second = { ...first, action: "Settle with the real proof" };
+  expect(spoken(pressed(first), second)).toBe(
+    "Done as Brine Line Marine: refused. 20 XLM is still locked. Next: settle with the real proof.",
+  );
+  expect(spoken(pressed(second), second)).toBe(second.done);
 });
 
 const live = (position: number, state: Partial<Trip>) =>
