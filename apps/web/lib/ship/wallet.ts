@@ -106,16 +106,26 @@ const walletSaid: Record<string, readonly [string, string]> = {
     "No Stellar wallet was found in this browser.",
     "Install one, or start without a wallet.",
   ],
-  // A wallet's address starts with G. An account of the earlier demos starts with C.
   ACCOUNT_CHANGED: [
-    "Passkey accounts from the earlier demos cannot act as a company this time.",
-    "Use a wallet with an address that starts with G.",
+    "Your wallet is on another account.",
+    "Choose the account you connected, or connect again. Nothing was signed.",
   ],
   WRONG_NETWORK: [
     "Your wallet is on another network.",
     "Switch it to Stellar Testnet. Nothing was signed.",
   ],
 };
-/** The headline and the line under it when a wallet did not sign, or null when the wallet is not the cause. */
-export const walletWords = (error: unknown) =>
-  (error instanceof AccountError && walletSaid[error.code]) || null;
+// A wallet's address starts with G. An account of the earlier demos starts with C.
+const passkeySaid = [
+  "Passkey accounts from the earlier demos cannot act as a company this time.",
+  "Use a wallet with an address that starts with G.",
+] as const;
+/**
+ * The headline and the line under it when a wallet did not sign, or null when the wallet is not the cause.
+ * connecting: the wallet had not given its address yet.
+ */
+export function walletWords(error: unknown, connecting = false): readonly [string, string] | null {
+  if (!(error instanceof AccountError)) return null;
+  if (connecting && error.code === "ACCOUNT_CHANGED") return passkeySaid;
+  return walletSaid[error.code] ?? null;
+}

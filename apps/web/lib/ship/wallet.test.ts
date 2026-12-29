@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import { AccountError } from "@steed/accounts/protocol";
 import {
   Account,
   hash,
@@ -8,7 +9,8 @@ import {
   Transaction,
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
-import { connectWallet, walletSigner } from "./wallet";
+import { change } from "./store";
+import { connectWallet, madeHere, seatOf, walletSigner, walletWords } from "./wallet";
 
 const me = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7));
 const other = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 8));
@@ -80,4 +82,54 @@ test("a wallet that says no, or signs as somebody else, or is on another network
     await expect(signer.transaction(envelope)).rejects.toMatchObject(error);
   }
   await expect(connectWallet(wallet({ no: true }))).rejects.toMatchObject(no);
+});
+
+test("each way a wallet does not sign has its own words", () => {
+  const words = (code: AccountError["code"], connecting?: boolean) =>
+    walletWords(new AccountError(code), connecting);
+  expect(words("CANCELLED")).toEqual(["You closed the wallet.", "Nothing was signed."]);
+  expect(words("WALLET_UNAVAILABLE")).toEqual([
+    "No Stellar wallet was found in this browser.",
+    "Install one, or start without a wallet.",
+  ]);
+  expect(words("WRONG_NETWORK")).toEqual([
+    "Your wallet is on another network.",
+    "Switch it to Stellar Testnet. Nothing was signed.",
+  ]);
+  expect(words("ACCOUNT_CHANGED")).toEqual([
+    "Your wallet is on another account.",
+    "Choose the account you connected, or connect again. Nothing was signed.",
+  ]);
+  // Only an address the wallet gives while it connects can be an account of the earlier demos.
+  expect(words("ACCOUNT_CHANGED", true)?.[0]).toBe(
+    "Passkey accounts from the earlier demos cannot act as a company this time.",
+  );
+  expect(words("CANCELLED", true)?.[0]).toBe("You closed the wallet.");
+  expect(walletWords(Error("other"))).toBeNull();
+});
+
+const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+afterEach(() => {
+  if (before) Object.defineProperty(globalThis, "localStorage", before);
+  else Reflect.deleteProperty(globalThis, "localStorage");
+});
+test("a company this browser forgot is no longer its own, also when the seat has a new one", () => {
+  const held = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => held.get(key) ?? null,
+      setItem: (key: string, value: string) => void held.set(key, value),
+    },
+  });
+  const seat = seatOf(1, walletSigner(me.publicKey(), wallet()));
+  const keep = (byte: string) =>
+    change((s) => {
+      s.companies = [{ seat: 1, secret: byte.repeat(32) }];
+    });
+  expect(madeHere(seat)).toBe(false);
+  keep("07");
+  expect(madeHere(seat)).toBe(true);
+  keep("08");
+  expect(madeHere(seat)).toBe(false);
 });

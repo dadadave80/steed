@@ -24,6 +24,7 @@ export function Start() {
     if (busy.current || working) return;
     busy.current = true;
     setWallet({ at: "waiting" });
+    let connecting = true;
     try {
       const [{ connectWallet, walletSeat }, { onTestnet }, { shipApi, signIn }] = await Promise.all([
         import("../../lib/ship/wallet"),
@@ -31,6 +32,7 @@ export function Start() {
         import("../../lib/ship/client"),
       ]);
       const address = await connectWallet();
+      connecting = false;
       if (!(await onTestnet(address).catch(() => true))) {
         setWallet({
           at: "said",
@@ -49,7 +51,7 @@ export function Start() {
         import("../../lib/ship/wallet"),
         import("../../lib/ship/client"),
       ]);
-      const [title, more] = walletWords(error) ?? faultWords(error);
+      const [title, more] = walletWords(error, connecting) ?? faultWords(error);
       setWallet({ at: "said", title, more });
     } finally {
       busy.current = false;
