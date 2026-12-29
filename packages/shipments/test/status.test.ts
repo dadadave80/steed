@@ -159,6 +159,19 @@ test("the ledger's time comes from getHealth, never from this server's clock", a
   expect(w.chain.health()).toBe(clocks + 1);
 });
 
+test("a company named by a registered waybill stays until the waybill is seen or replaced", async () => {
+  await using w = await world();
+  const s = await planned(w);
+  const terms = termsOf(s, at(s));
+  await register(w, s, 1, w.chain.idOf(terms));
+  const remove = (slot: string) => w.post("shipper", `/shipments/${s.id}/invites/remove`, { slot });
+  for (const slot of ["carrier:1", "stop:1"]) expect(code(await remove(slot))).toEqual(applied);
+  expect((await remove("carrier:3")).status).toBe(200);
+  w.chain.open(terms);
+  w.wait(3);
+  expect(at(await see(w, s.id)).status).toBe("open");
+});
+
 test("12 · locked terms are shown as locked, with the plan beside them", async () => {
   await using w = await world();
   const s = await planned(w);

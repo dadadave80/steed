@@ -484,8 +484,8 @@ export function shipmentRoutes(ctx: Context, read: LedgerReader) {
       const named = row.trips.some(
         (t) =>
           t.live &&
-          t.state &&
-          t.state !== "refunded" &&
+          // A registered waybill may be on its way to the ledger, and its terms name these companies.
+          (t.state ? t.state !== "refunded" : t.waybillId !== null) &&
           out &&
           [t.carrier, t.giver, t.receiver].includes(out),
       );
