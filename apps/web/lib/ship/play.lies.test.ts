@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { tripNonce } from "@steed/sdk/shipment";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Answer, Chain, Signer } from "@steed/sdk/waybill-types";
 import { dated, NOT_ALL_READ, NOT_THE_LEDGER, NOT_THE_PLAN, NOT_THE_RECORD } from "./agreed";
 import { fakeWorld, playWorld } from "./fake";

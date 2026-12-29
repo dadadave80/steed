@@ -1447,6 +1447,16 @@ async function browserWorld(): Promise<PlayWorld> {
     clock: Date.now,
     wait: (ms) => new Promise((done) => setTimeout(done, ms)),
     alone,
+    // A recording whose answer was lost is looked up by its transaction, with the receipt's own reader.
+    async failedThere(waybill, hash) {
+      try {
+        const { lookUp } = await import("../../components/ship/receipt-link");
+        const [seen] = await lookUp(waybill, [hash]);
+        return seen ? seen.act === "prove" && !seen.landed : null;
+      } catch {
+        return null;
+      }
+    },
   };
 }
 function browser() {

@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain } from "@steed/sdk/waybill-types";
-import { type FakeChain, fakeWorld, playWorld, storedWorld } from "./fake";
 import { LATE_PLAN, NOT_ALL_READ } from "./agreed";
+import { type FakeChain, fakeWorld, playWorld, storedWorld } from "./fake";
 import { type LivePlay, makePlay, nextPress, type PlayWorld } from "./play";
 import { PLAY, SHIPMENT, START } from "./sample";
 import { SOLO } from "./store";
