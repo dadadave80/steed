@@ -234,6 +234,8 @@ test("a single mismatched pin offers recovery without a misleading manifest, loo
 });
 
 test("a shipment link or a waybill link leads to its own page", () => {
+  // The field asks in the signed words.
+  expect(form(active)).toContain("Paste a shipment link, a waybill link or a receipt.");
   const site = "https://steed.test";
   const id = "ab".repeat(32);
   expect(shipmentHref(` ${site}/shipment/${id}#s1.abc `, site)).toBe(`/shipment/${id}#s1.abc`);
