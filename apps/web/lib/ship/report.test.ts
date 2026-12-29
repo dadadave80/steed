@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { AccountError } from "@steed/accounts/protocol";
 import { parseReport } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Answer, Signer, WaybillTerms } from "@steed/sdk/waybill-types";
@@ -10,6 +11,7 @@ import {
   deliverBox,
   type Entry,
   fileReport,
+  NotTheLedger,
   type OnLedger,
   onLedger,
   signForBox,
@@ -221,6 +223,61 @@ test("what the server says about a report is said in words", () => {
   expect(say(429)).toBe("You have filed 4 reports on this trip. That is the limit.");
   expect(say(403)).toBe("Only the two stops on this trip can report on it.");
   expect(unsavedWords(new TypeError("fetch"), "count")).toBe("Needs a connection");
+  // The server's own words for these two are about the earlier demos.
+  expect(unsavedWords(new ShipFault(409, "SOURCE_MISMATCH", "Use the evidence source."), "count")).toBe(
+    "This trip changed. Load the page again. Nothing was saved.",
+  );
+  expect(unsavedWords(new ShipFault(503, "PENDING_CHAIN", "Checking."), "report")).toBe(
+    "Stellar did not answer, so nothing was saved. Try again.",
+  );
+});
+
+test("a wallet that did not sign says why", async () => {
+  const w = await toTripTwo();
+  const me = w.seat(depot).signer;
+  const api = w.made.api.as(me.address);
+  const ledger = await w.read(2, await api.get(w.made.id));
+  const said = async (cause: Error, what: "count" | "report") => {
+    const signer = { ...me, message: () => Promise.reject(cause) };
+    const error = await fileReport({
+      api,
+      shipmentId: w.made.id,
+      ledger,
+      signer,
+      expected: 400,
+      entry: clean,
+      time: w.now(),
+    }).catch((e: unknown) => e);
+    return unsavedWords(error, what);
+  };
+  expect(await said(new AccountError("ACCOUNT_CHANGED"), "report")).toBe(
+    "Your wallet is on another account. Choose the account you connected, or connect again. Nothing was sent.",
+  );
+  // The delivery was sent before the count, so the words are only about the count.
+  expect(await said(new AccountError("ACCOUNT_CHANGED"), "count")).toBe(
+    "Your wallet is on another account. Choose the account you connected, or connect again. Your count was not signed.",
+  );
+  expect(await said(new AccountError("WRONG_NETWORK"), "count")).toBe(
+    "Your wallet is on another network. Switch it to Stellar Testnet. Your count was not signed.",
+  );
+  for (const cause of [new AccountError("CANCELLED"), Error("x")]) {
+    expect(await said(cause, "count")).toBe("You closed the wallet. Your count was not signed.");
+    expect(await said(cause, "report")).toBe("You closed the wallet. Nothing was signed.");
+  }
+});
+
+test("only the receiver's key signs for a box, and only for a box on its way", async () => {
+  const w = await toTripTwo();
+  const { chain, api, id } = w.made;
+  const sent = chain.sent.length;
+  const view = await api.as(w.seat(depot).signer.address).get(id);
+  const giver = deliverBox(chain, await w.read(2, view), w.seat(hub).signer);
+  expect(await giver.catch((e: unknown) => e)).toBeInstanceOf(NotTheLedger);
+  // Trip 3 is locked and nobody has picked it up.
+  const open = await w.read(3, view);
+  expect(open.w.state).toBe("Open");
+  expect(await deliverBox(chain, open, w.seat(clinic).signer)).toEqual({ kind: "failed", why: "other" });
+  expect(chain.sent.length).toBe(sent);
 });
 
 test("only a count filed after the delivery is the stop's count", async () => {

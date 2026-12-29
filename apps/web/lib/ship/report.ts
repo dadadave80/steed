@@ -58,7 +58,12 @@ export const countFiled = (
           parseReport(r.text)?.condition !== "refused",
       );
 
-class NotSigned extends Error {}
+class NotSigned extends Error {
+  /** why: the wallet's two lines, when the wallet is the cause. */
+  constructor(readonly why: readonly [string, string] | null) {
+    super("Nothing was signed.");
+  }
+}
 /** The ledger's waybill is not the trip on the screen, so no key signs. */
 export class NotTheLedger extends Error {
   constructor() {
@@ -141,8 +146,10 @@ export async function fileReport({
   const { trip } = ledger;
   mustAgree(ledger, trip.receiver?.address === signer.address ? "receiver" : "giver", signer);
   const text = draftReport({ trip, stop: signer.address, expected, entry, time });
-  const signature = await signer.message(text).catch(() => {
-    throw new NotSigned();
+  const signature = await signer.message(text).catch(async (error: unknown) => {
+    // The wallet's code is large, so the page loads it only when a wallet has something to say.
+    const { walletWords } = await import("./wallet");
+    throw new NotSigned(walletWords(error));
   });
   return api.report(shipmentId, { text, signature, note: noteOf(expected, entry) });
 }
@@ -150,11 +157,13 @@ export async function fileReport({
 /** what: the sign screen calls it a count, the report screen a report. */
 export function unsavedWords(error: unknown, what: "count" | "report"): string {
   if (error instanceof NotTheLedger) return error.message;
-  // The delivery may already be signed, so the count does not get the words for "Nothing was signed."
-  if (error instanceof NotSigned)
+  if (error instanceof NotSigned) {
+    const words = error.why?.join(" ") ?? answerWords({ kind: "failed", why: "wallet" });
+    // The delivery may already have been sent, so only the count is said not to be signed.
     return what === "count"
-      ? "You closed the wallet. Your count was not signed."
-      : answerWords({ kind: "failed", why: "wallet" });
+      ? words.replace(/Nothing was (sent|signed)\./, "Your count was not signed.")
+      : words;
+  }
   if (!(error instanceof ShipFault)) return "Needs a connection";
   if (error.status === 422)
     return what === "count"
@@ -162,6 +171,9 @@ export function unsavedWords(error: unknown, what: "count" | "report"): string {
       : "The report did not check, so it was not saved. Nothing else changed.";
   if (error.status === 429) return "You have filed 4 reports on this trip. That is the limit.";
   if (error.status === 403) return "Only the two stops on this trip can report on it.";
+  if (error.code === "SOURCE_MISMATCH")
+    return "This trip changed. Load the page again. Nothing was saved.";
+  if (error.code === "PENDING_CHAIN") return "Stellar did not answer, so nothing was saved. Try again.";
   return error.message;
 }
 
