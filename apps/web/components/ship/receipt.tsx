@@ -671,11 +671,19 @@ export function Receipt({ id }: { id: string }) {
   useEffect(() => {
     let gone = false;
     let next: ReturnType<typeof setTimeout> | undefined;
-    const link = decodeReceiptLink(window.location.hash);
+    let later: ReturnType<typeof setTimeout> | undefined;
+    // A fake trip is not on Testnet and its proof is only a mark, so there is nothing real to check in its link.
+    const fake = process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1";
+    const link = decodeReceiptLink(fake ? "" : window.location.hash);
     const put = (part: Partial<ReceiptView>) => {
       if (!gone) set((was) => ({ ...was, ...part }));
     };
     set({ ...start(), link, place: placeOf(id) });
+    const look = async () => {
+      const seen = await within(lookUp(id, link.hashes), 10);
+      put({ seen });
+      if (!seen && !gone) later = setTimeout(() => void look(), 15_000);
+    };
     const read = async (kept: Reading | null) => {
       const reading = (await within(
         ledger().then((chain) => readReceipt(id, chain)),
@@ -692,7 +700,7 @@ export function Receipt({ id }: { id: string }) {
         void checkLinkedProof(waybill, link.proof).then((proof) => put({ proof }));
       if (kept) return;
       void checkLimit().then((limit) => put({ limit }));
-      if (link.hashes.length) void within(lookUp(id, link.hashes), 10).then((seen) => put({ seen }));
+      if (link.hashes.length) void look();
     };
     if (isId(id)) void read(null);
     const changed = () => again((n) => n + 1);
@@ -700,6 +708,7 @@ export function Receipt({ id }: { id: string }) {
     return () => {
       gone = true;
       clearTimeout(next);
+      clearTimeout(later);
       window.removeEventListener("hashchange", changed);
     };
   }, [id, start, turn]);
