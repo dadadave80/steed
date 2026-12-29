@@ -5,6 +5,7 @@ import { fakePlay, fakeWorld } from "../../lib/ship/fake";
 import { SHIPMENT } from "../../lib/ship/sample";
 import { ShipFault } from "../../lib/ship/types";
 import {
+  called,
   NoCompany,
   newestOnly,
   pace,
@@ -92,6 +93,13 @@ test("the desk shows what the page has just read over an older play", () => {
   const states = (id: string) => tripsNow({ ...SHIPMENT, id, trips: moving }, page).map((t) => t.status);
   expect(states(SHIPMENT.id)).toEqual(["moving", "delivered", "moving"]);
   expect(states("another")).toEqual(["delivered"]);
+});
+
+test("a company that gave no name is called by its short address", () => {
+  const address = `GABC${"D".repeat(48)}WXYZ`;
+  expect(called({ address, name: null }, "the carrier")).toBe("GABC…WXYZ");
+  expect(called({ address, name: "Swift" }, "the carrier")).toBe("Swift");
+  expect(called(null, "the carrier")).toBe("the carrier");
 });
 
 test("the links to a report carry the role", () => {

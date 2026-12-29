@@ -15,6 +15,7 @@ import {
 import { usePlay } from "../../lib/ship/types";
 import { answerWords, clock, xlm } from "../../lib/ship/words";
 import {
+  called,
   counted,
   Fault,
   Loading,
@@ -79,7 +80,7 @@ export function ReportView({
   const last = mine[mine.length - 1];
   const refused = last && trip.deliveredAt === null && parseReport(last.text)?.condition === "refused";
   const pickup = BigInt(trip.terms.pickupFee);
-  const fullName = trip.carrier?.name ?? carrier;
+  const fullName = called(trip.carrier, carrier);
   return (
     <div className="signfor">
       <div className="head">
@@ -221,7 +222,7 @@ export function ReportScreen({ id, position }: { id: string; position: number })
       <ReportView
         trip={trip}
         carrier={shortName(session, trip.carrier)}
-        shipper={shipment.shipper.name ?? "The shipper"}
+        shipper={called(shipment.shipper, "The shipper")}
         expected={total}
         unit={unit}
         entry={form}

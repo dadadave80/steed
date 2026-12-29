@@ -8,6 +8,7 @@ import { countFiled } from "../../lib/ship/report";
 import { clock } from "../../lib/ship/words";
 import {
   allShipments,
+  called,
   counted,
   Fault,
   Loading,
@@ -29,7 +30,7 @@ export type ArrivalRow = {
   acts: Act[];
 };
 
-const carrierOf = (trip: Trip) => trip.carrier?.name ?? "the carrier";
+const carrierOf = (trip: Trip) => called(trip.carrier, "the carrier");
 
 function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
   const now = shipment.ledger.at ?? 0;
@@ -111,7 +112,7 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
     const expired = trip.status === "refunded" || (trip.status === "open" && now >= pickupBy);
     if (withdrawn)
       lines.push(
-        `Withdrawn. ${shipment.shipper.name ?? "The shipper"} took the money back before pickup. The box is still with you.`,
+        `Withdrawn. ${called(shipment.shipper, "The shipper")} took the money back before pickup. The box is still with you.`,
       );
     else if (expired)
       lines.push(`Nobody picked it up by ${clock(pickupBy)}. The box is still with you.`);

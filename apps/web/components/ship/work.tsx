@@ -7,6 +7,7 @@ import { useCallback } from "react";
 import { clock, statusTone, statusWords, type Tone, xlm } from "../../lib/ship/words";
 import {
   allShipments,
+  called,
   counted,
   deadlines,
   Fault,
@@ -118,7 +119,7 @@ function workRow(shipment: Shipment, trip: Trip): WorkRow {
     return open("now", "File the proof", `${xlm(bonus)} XLM waits for a proof until ${clock(proofBy)}.`);
   if (status === "refunded" && trip.pickedAt === null && (trip.closedAt ?? 0) < terms.pickupBy)
     return done(
-      `Withdrawn. ${shipment.shipper.name ?? "The shipper"} took the money back before pickup.`,
+      `Withdrawn. ${called(shipment.shipper, "The shipper")} took the money back before pickup.`,
     );
   // After the refund the state says only "Expired.", so the line takes its place.
   if (status === "refunded" && trip.pickedAt === null) return { ...done(expired), state: expired };

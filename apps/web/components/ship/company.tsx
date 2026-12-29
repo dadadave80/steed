@@ -8,6 +8,7 @@ import { forget } from "../../lib/ship/store";
 import { type Seat, type ShipApi, ShipFault } from "../../lib/ship/types";
 import { clock } from "../../lib/ship/words";
 import { useShipHeader } from "./frame";
+import { nameOf } from "./ticket";
 
 export type { Session };
 
@@ -324,9 +325,11 @@ export function useOnline() {
   return online;
 }
 
+/** A company's own name, or its short address when it gave none. nobody: what to say when the place is empty. */
+export const called = (company: Company | null, nobody: string) => (company ? nameOf(company) : nobody);
+
 /** The slip's two lines for who is acting, and the carrier's short name where this browser knows it. */
 export const whoYouAre = (seat: Seat) => `You are ${seat.name}, the ${seat.what.toLowerCase()}.`;
 export const shortName = (session: Session, carrier: Company | null) =>
   session.seats.find((seat) => seat.signer.address === carrier?.address)?.short ??
-  carrier?.name ??
-  "the carrier";
+  called(carrier, "the carrier");

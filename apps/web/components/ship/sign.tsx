@@ -22,6 +22,7 @@ import {
 import { usePlay } from "../../lib/ship/types";
 import { answerWords, clock, xlm } from "../../lib/ship/words";
 import {
+  called,
   counted,
   Fault,
   Loading,
@@ -164,7 +165,7 @@ export function signSlip({
       ? {
           kind: "done",
           action: "Go to your arrivals",
-          small: `Signed. ${trip.carrier?.name ?? "The carrier"} has its ${paid}.`,
+          small: `Signed. ${called(trip.carrier, "The carrier")} has its ${paid}.`,
         }
       : { kind: "resend", action: "Send the count again", small: `${carrier} already has its ${paid}.` };
   if (trip.pickedAt === null) return wait(`Nothing to sign yet. ${carrier} has not picked up the box.`);
@@ -227,7 +228,7 @@ export function SignFor({ id, position }: { id: string; position: number }) {
     ? { how: signed.condition, counted: signed.counted, note: filed?.note ?? "" }
     : (entry ?? { how: "intact", counted: total, note: "" });
   const now = shipment.ledger.at ?? Math.floor(Date.now() / 1000);
-  const name = trip.carrier?.name ?? "The carrier";
+  const name = called(trip.carrier, "The carrier");
   const short = shortName(session, trip.carrier);
   const slip = signSlip({ shipment, trip, entry: form, now, carrier: short, reported: !!filed });
   const [pickup, delivery, bonus] = [trip.terms.pickupFee, trip.terms.deliveryFee, trip.terms.bonus].map(
@@ -319,7 +320,7 @@ export function SignFor({ id, position }: { id: string; position: number }) {
               <Link href={reportHref(id, position, "receiver", true)}>Refuse the box</Link>
               You sign a report, not a delivery. {short} keeps its {xlm(pickup)} for the pickup. The
               other {xlm(delivery + bonus)} stays locked until {clock(trip.terms.deliverBy)}, then can go
-              back to {shipment.shipper.name ?? "the shipper"}.
+              back to {called(shipment.shipper, "the shipper")}.
             </p>
           )}
         </div>
