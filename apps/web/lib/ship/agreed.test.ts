@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
-import { agreed, dated, planAgreed } from "./agreed";
+import { agreed, dated, type Held, planAgreed, sealedOf } from "./agreed";
 import { SHIPMENT, START } from "./sample";
+import { StoreFault } from "./store";
 
 const other = { address: `G${"Z".repeat(55)}`, name: "Someone else" };
 const withTrip = (shipment: Shipment, position: number, change: (trip: Trip) => Trip): Shipment => ({
@@ -170,4 +171,22 @@ test("a server's answer must be the plan the shipper saw", () => {
   ).toBe("trip 2 deliverBy");
   // Once they are times, they do not change again.
   expect(planAgreed(plan(now, offsets), plan(now - 20, offsets), now)).toBe("trip 1 pickupBy");
+});
+
+test("the sealed shipment id is kept once: the same id again is fine, and another is not taken", () => {
+  const held: { [id: string]: Held } = { one: { key: "4b", box: "b0", order: "Order 204" } };
+  const sealed = sealedOf({
+    shipment: (id) => held[id],
+    saveShipment(id, to) {
+      held[id] = to;
+    },
+  });
+  sealed.keep("one", "aa");
+  sealed.keep("one", "aa");
+  expect(() => sealed.keep("one", "bb")).toThrow(StoreFault);
+  expect(sealed.of("one")).toBe("aa");
+  expect(held.one).toEqual({ key: "4b", box: "b0", order: "Order 204", sealed: "aa" });
+  // A shipment this browser holds no key for gets no id either.
+  expect(() => sealed.keep("two", "aa")).toThrow(StoreFault);
+  expect(sealed.of("two")).toBeUndefined();
 });

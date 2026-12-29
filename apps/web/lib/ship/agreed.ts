@@ -232,7 +232,7 @@ export type Notes = {
 export type Sealed = {
   /** id is the shipment the page asked for. */
   of(id: string): string | undefined;
-  /** Throws StoreFault when the browser did not keep it. */
+  /** Throws StoreFault when the browser did not keep it, or keeps another id for this shipment already. */
   keep(id: string, shipmentId: string): void;
 };
 
@@ -301,8 +301,9 @@ export const sealedOf = (book: Pick<Book, "shipment" | "saveShipment">): Sealed 
   },
   keep(id, sealed) {
     const held = book.shipment(id);
-    if (!held) throw new StoreFault();
-    book.saveShipment(id, { order: "", ...held, sealed });
+    // The id is fixed once. Another one is never put in its place.
+    if (!held || (held.sealed !== undefined && held.sealed !== sealed)) throw new StoreFault();
+    if (held.sealed === undefined) book.saveShipment(id, { order: "", ...held, sealed });
   },
 });
 
