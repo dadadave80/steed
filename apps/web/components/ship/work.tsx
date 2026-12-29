@@ -13,6 +13,7 @@ import {
   Loading,
   pace,
   SignedOut,
+  Standing,
   useRead,
   useSession,
 } from "./company";
@@ -140,11 +141,7 @@ export function WorkView({ shipments, me }: { shipments: Shipment[]; me: string 
   return (
     <div className="stops lists">
       <h1>Your work</h1>
-      {stale && (
-        <p className="stale">
-          Stellar is slow to answer. This is what we saw at {clock(stale.ledger.at ?? 0)}.
-        </p>
-      )}
+      {stale && <Standing online ledger={stale.ledger} />}
       {!rows.length && (
         <div className="empty">
           <h2>No trips yet.</h2>

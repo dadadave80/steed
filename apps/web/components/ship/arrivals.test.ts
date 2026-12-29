@@ -16,9 +16,12 @@ async function world() {
     },
     press: async (press: Parameters<ReturnType<typeof play.get>["press"]>[0], position: number) =>
       expect((await play.get().press(press, position)).kind).toBe("ok"),
-    async page(n: number) {
+    /** silent: the server has had no ledger time. */
+    async page(n: number, silent = false) {
       const me = made.seats[n - 1]!.signer.address;
-      const shipments = await allShipments(made.api.as(me));
+      const read = await allShipments(made.api.as(me));
+      const ledger = { at: null, stale: true, reason: null, ledger: null };
+      const shipments = silent ? read.map((s) => ({ ...s, ledger })) : read;
       return render(createElement(ArrivalsView, { shipments, me }));
     },
   };
@@ -119,4 +122,17 @@ test("a count still missing is offered after the box has left again", async () =
   expect(html).toContain("Left with Kestrel Freight");
   expect(html).toContain('href="/shipments/fake-1/trips/1/sign"');
   expect(html).toContain("Send your count");
+});
+
+test("with no ledger time the arrivals name none and count no minutes", async () => {
+  const w = await world();
+  await w.press("lock", 1);
+  await w.press("pickup", 1);
+  w.wait(6 * 60);
+  await w.press("deliver", 1);
+  const html = await w.page(hub, true);
+  expect(html).toContain('<p class="stale">Stellar is slow to answer.</p>');
+  expect(html).toContain("Here since 08:06.");
+  expect(html).not.toContain("00:00");
+  expect(html).not.toContain("minutes.");
 });

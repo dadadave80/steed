@@ -14,6 +14,7 @@ import {
   pace,
   reportHref,
   SignedOut,
+  Standing,
   useRead,
   useSession,
 } from "./company";
@@ -35,6 +36,11 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
   const order = `Order ${shipment.number}, ${total} ${unit}.`;
   const live = shipment.trips.filter((t) => t.live);
   const page = (t: Trip, more = "") => `/shipments/${shipment.id}/trips/${t.position}${more}`;
+  /** Without a ledger time there is nothing to count the minutes to. */
+  const here = (since: number) =>
+    `Here since ${clock(since)}${
+      shipment.ledger.at === null ? "" : `, ${Math.floor((now - since) / 60)} minutes`
+    }.`;
   const receipt = (t: Trip) => ({ label: "Open the receipt", href: `/waybill/${t.waybillId}` });
   const incoming = live.filter((t) => t.receiver?.address === me);
   const outgoing = live.filter((t) => t.giver?.address === me);
@@ -98,10 +104,7 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
     }
     const since = before?.deliveredAt ?? null;
     if (trip.position > 1 && since === null) continue;
-    const lines =
-      since === null
-        ? [`${order} Ready for ${carrier}.`]
-        : [`${order} Here since ${clock(since)}, ${Math.floor((now - since) / 60)} minutes.`];
+    const lines = since === null ? [`${order} Ready for ${carrier}.`] : [`${order} ${here(since)}`];
     const { pickupBy } = trip.terms;
     const withdrawn = trip.status === "refunded" && (trip.closedAt ?? 0) < pickupBy;
     const expired = trip.status === "refunded" || (trip.status === "open" && now >= pickupBy);
@@ -122,14 +125,7 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
   // The last stop has no trip out. The box it signed for stays with it.
   for (const trip of incoming) {
     if (trip.deliveredAt === null || trip.position !== shipment.tripCount) continue;
-    row(
-      "here",
-      trip,
-      [
-        `${order} Here since ${clock(trip.deliveredAt)}, ${Math.floor((now - trip.deliveredAt) / 60)} minutes.`,
-      ],
-      [...owed(trip), receipt(trip)],
-    );
+    row("here", trip, [`${order} ${here(trip.deliveredAt)}`], [...owed(trip), receipt(trip)]);
   }
   return rows;
 }
@@ -151,11 +147,7 @@ export function ArrivalsView({ shipments, me }: { shipments: Shipment[]; me: str
   return (
     <div className="stops lists">
       <h1>Your arrivals</h1>
-      {stale && (
-        <p className="stale">
-          Stellar is slow to answer. This is what we saw at {clock(stale.ledger.at ?? 0)}.
-        </p>
-      )}
+      {stale && <Standing online ledger={stale.ledger} />}
       {!rows.length && (
         <div className="empty">
           <h2>Nothing is coming.</h2>

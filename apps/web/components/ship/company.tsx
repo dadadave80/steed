@@ -275,12 +275,13 @@ export function single() {
 /** What a page with a send button says when what it shows may be old. */
 export function Standing({ online, ledger }: { online: boolean; ledger: Ledger }) {
   if (online && !ledger.stale) return null;
-  const at = clock(ledger.at ?? 0);
+  // No ledger time: Stellar has said nothing yet, so there is no time to name.
+  const at = ledger.at === null ? null : clock(ledger.at);
   return (
     <p className="stale">
       {online
-        ? `Stellar is slow to answer. This is what we saw at ${at}.`
-        : `You are offline. Nothing is sent while you are. This is what the page had at ${at}.`}
+        ? `Stellar is slow to answer.${at ? ` This is what we saw at ${at}.` : ""}`
+        : `You are offline. Nothing is sent while you are.${at ? ` This is what the page had at ${at}.` : ""}`}
     </p>
   );
 }

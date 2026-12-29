@@ -73,6 +73,13 @@ test("a page that is offline, or behind a slow Stellar, says what it is showing"
   expect(said(true, false)).toBe("");
 });
 
+test("with no ledger time the page names none", () => {
+  const ledger = { at: null, stale: true, reason: null, ledger: null };
+  const said = (online: boolean) => render(createElement(Standing, { online, ledger }));
+  expect(said(true)).toBe('<p class="stale">Stellar is slow to answer.</p>');
+  expect(said(false)).toBe('<p class="stale">You are offline. Nothing is sent while you are.</p>');
+});
+
 test("an older read that ends after a newer one is dropped", () => {
   const reads = newestOnly();
   const [first, second] = [reads.ask(), reads.ask()];

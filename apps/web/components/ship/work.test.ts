@@ -128,3 +128,15 @@ test("after the refund an expired trip still says why", async () => {
   const line = "Expired. Nobody signed the pickup by 08:25.";
   expect(row).toMatchObject({ group: "done", line, state: line });
 });
+
+test("with no ledger time the work list names none", async () => {
+  const w = await world();
+  const { shipments, me } = await w.read(2);
+  const silent = shipments.map((s) => ({
+    ...s,
+    ledger: { at: null, stale: true, reason: null, ledger: null },
+  }));
+  const html = render(createElement(WorkView, { shipments: silent, me }));
+  expect(html).toContain('<p class="stale">Stellar is slow to answer.</p>');
+  expect(html).not.toContain("00:00");
+});
