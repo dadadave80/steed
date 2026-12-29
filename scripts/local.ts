@@ -86,6 +86,8 @@ for (const name of [
 // Only this local launcher can opt the build into browser measurements.
 if (localDiagnostics(env)) webEnv.STEED_LOCAL_DIAGNOSTICS = "1";
 webEnv.NEXT_PUBLIC_STEED_LOCAL_DIAGNOSTICS = webEnv.STEED_LOCAL_DIAGNOSTICS ?? "0";
+// A fake build is asked for by name. next.config.ts never honours it for a hosted or archive build.
+if (env.STEED_SHIP_FAKE === "1") webEnv.STEED_SHIP_FAKE = "1";
 const next = [bun, "--no-env-file", "--bun", "next"];
 const build = () => launch([...next, "build"], web, webEnv);
 try {

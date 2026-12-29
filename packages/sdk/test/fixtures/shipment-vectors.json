@@ -1,0 +1,884 @@
+{
+  "about": "Test vectors for the shipment layer over the frozen Waybill contract. Throwaway keys: every seed is 32 equal bytes. Made by vectors.ts, which first reproduces the judged fixtures.",
+  "self_check": {
+    "network_id": "cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472",
+    "fixture_terms_xdr_reproduced": true,
+    "fixture_waybill_id_reproduced": "ba86ed2d5f1f03bacb299dd27b56d750bd304a7ffbc8c9af6a3b84b8404fdbdd"
+  },
+  "encoding": {
+    "integers": "big-endian, fixed width",
+    "text_tags": "ASCII, no terminator",
+    "shipment_id": "SHA-256(\"steed/shipment/id/1\" (19) | key (32) | sponsor (32) | origin (32) | destination (32) | order_hash (32)), 179 bytes in",
+    "nonce": "SHA-256(\"steed/shipment/trip/1\" (21) | key (32) | shipment_id (32) | index u32 | attempt u32), 93 bytes in",
+    "read_token": "SHA-256(\"steed/shipment/read/1\" (21) | key (32)), 53 bytes in",
+    "logger_seed_simulated_only": "SHA-256(\"steed/shipment/logger/1\" (23) | box_secret (32) | index u32 | attempt u32), 63 bytes in. The ed25519 seed of the simulated logger for one trip",
+    "order_hash": "SHA-256 of the order file's bytes exactly as stored",
+    "addresses_in_hashes": "the raw 32-byte ed25519 public key of a G account"
+  },
+  "network": {
+    "passphrase": "Test SDF Network ; September 2015",
+    "id": "cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472"
+  },
+  "contract": {
+    "address": "CAVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCVLQ3",
+    "id": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a"
+  },
+  "parties": {
+    "shipper": {
+      "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+      "address": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+      "raw": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+    },
+    "factory": {
+      "seed": "0303030303030303030303030303030303030303030303030303030303030303",
+      "address": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
+      "raw": "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1"
+    },
+    "hub": {
+      "seed": "0404040404040404040404040404040404040404040404040404040404040404",
+      "address": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+      "raw": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c"
+    },
+    "depot": {
+      "seed": "0505050505050505050505050505050505050505050505050505050505050505",
+      "address": "GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN",
+      "raw": "6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf1"
+    },
+    "clinic": {
+      "seed": "0606060606060606060606060606060606060606060606060606060606060606",
+      "address": "GCFIOX77D2ZYIUKXPLGVV7XEAVCWK2G5PSE6BEEGHICVPPD26SPRPPVB",
+      "raw": "8a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f17"
+    },
+    "carrier1": {
+      "seed": "0202020202020202020202020202020202020202020202020202020202020202",
+      "address": "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U",
+      "raw": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394"
+    },
+    "carrier2": {
+      "seed": "1212121212121212121212121212121212121212121212121212121212121212",
+      "address": "GAQEAQHDMTAQ6K7MTQP6KAFBZVGCI7EJ2ZIKAHWX5AWKXKDHQ56CCLKH",
+      "raw": "204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21"
+    },
+    "carrier3": {
+      "seed": "2222222222222222222222222222222222222222222222222222222222222222",
+      "address": "GCQJVJPUPJTVTABP7FK7RXBNFIKKLSM5EO7JP6DECJ77SOBUKWSPB64N",
+      "raw": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0"
+    },
+    "carrier2b": {
+      "seed": "3232323232323232323232323232323232323232323232323232323232323232",
+      "address": "GBPCCLAJQDSLHH6AS4QRGSVAEEETOTW72JQMBU6QHS2QDSGWKRL2TXDY",
+      "raw": "5e212c0980e4b39fc09721134aa02109374edfd260c0d3d03cb501c8d65457a9"
+    }
+  },
+  "shipment": {
+    "key": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+    "order_utf8": "Order 204\n400 vaccine doses\nKeep between 2 and 8 C\n",
+    "order_hex": "4f72646572203230340a3430302076616363696e6520646f7365730a4b656570206265747765656e203220616e64203820430a",
+    "order_hash": "a9a461dc2d70ad6746a58164d33b898db690662439ef6f040b592bdf999e0373",
+    "sponsor": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+    "origin": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
+    "destination": "GCFIOX77D2ZYIUKXPLGVV7XEAVCWK2G5PSE6BEEGHICVPPD26SPRPPVB",
+    "id_preimage": "73746565642f736869706d656e742f69642f314b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5ced4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d18a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f17a9a461dc2d70ad6746a58164d33b898db690662439ef6f040b592bdf999e0373",
+    "shipment_id": "0543b8a0339bf75f61b437c55add3dd288f1df49d310208599099e347f26c518",
+    "read_token": "850cfba5e14986f9e608552f68bc8ea2fb17b7a1e593cdefd76a71211347d32e",
+    "box_secret_simulated_logger": "0707070707070707070707070707070707070707070707070707070707070707"
+  },
+  "trips": [
+    {
+      "index": 1,
+      "attempt": 0,
+      "nonce_preimage": "73746565642f736869706d656e742f747269702f314b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b0543b8a0339bf75f61b437c55add3dd288f1df49d310208599099e347f26c5180000000100000000",
+      "nonce": "ce5b8c1f803112256b94ede9365a911a3c4a7f2e9a9b212de0a277c542ca7696",
+      "logger_seed": "b0cbf2cb8407ee5f30336d853c9f137c355210f26f95db67f592bd8b99c06295",
+      "logger": "a16b5d13f609736f1498e6b495ccae6fbe4a1938abfd3b202424be4c3f1734f2",
+      "terms": {
+        "nonce": "ce5b8c1f803112256b94ede9365a911a3c4a7f2e9a9b212de0a277c542ca7696",
+        "sponsor": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+        "carrier": "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U",
+        "giver": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
+        "receiver": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+        "logger": "a16b5d13f609736f1498e6b495ccae6fbe4a1938abfd3b202424be4c3f1734f2",
+        "pickup_fee": "100000000",
+        "delivery_fee": "500000000",
+        "bonus": "200000000",
+        "pickup_by": 1800000600,
+        "deliver_by": 1800001200,
+        "prove_secs": 300
+      },
+      "terms_xdr": "00000011000000010000000c0000000f00000005626f6e757300000000000005000000000bebc2000000000f0000000763617272696572000000001200000000000000008139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b3940000000f0000000a64656c697665725f6279000000000005000000006b49d6b00000000f0000000c64656c69766572795f66656500000005000000001dcd65000000000f000000056769766572000000000000120000000000000000ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d10000000f000000066c6f6767657200000000000d00000020a16b5d13f609736f1498e6b495ccae6fbe4a1938abfd3b202424be4c3f1734f20000000f000000056e6f6e63650000000000000d00000020ce5b8c1f803112256b94ede9365a911a3c4a7f2e9a9b212de0a277c542ca76960000000f000000097069636b75705f627900000000000005000000006b49d4580000000f0000000a7069636b75705f6665650000000000050000000005f5e1000000000f0000000a70726f76655f736563730000000000030000012c0000000f000000087265636569766572000000120000000000000000ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c0000000f0000000773706f6e736f72000000001200000000000000008a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "waybill_id": "d2b72a875aaa724dbebf07ef2e918cba89c7c8746255f48c9f37898d7a215fa8"
+    },
+    {
+      "index": 2,
+      "attempt": 0,
+      "nonce_preimage": "73746565642f736869706d656e742f747269702f314b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b0543b8a0339bf75f61b437c55add3dd288f1df49d310208599099e347f26c5180000000200000000",
+      "nonce": "ca596cad074bc3d8430c1ad99f1dcf0d6fa69965623e7367d94e5fcae5c9b661",
+      "logger_seed": "b5c72e94eda826e6188f1eb5418d35495ead7cf8cf43ac574bff157de07d28c7",
+      "logger": "f0629d7ac4d04dd414c72ff34a5a141b5c22385640593b1731d1529e08a7d334",
+      "terms": {
+        "nonce": "ca596cad074bc3d8430c1ad99f1dcf0d6fa69965623e7367d94e5fcae5c9b661",
+        "sponsor": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+        "carrier": "GAQEAQHDMTAQ6K7MTQP6KAFBZVGCI7EJ2ZIKAHWX5AWKXKDHQ56CCLKH",
+        "giver": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+        "receiver": "GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN",
+        "logger": "f0629d7ac4d04dd414c72ff34a5a141b5c22385640593b1731d1529e08a7d334",
+        "pickup_fee": "150000000",
+        "delivery_fee": "700000000",
+        "bonus": "300000000",
+        "pickup_by": 1800001500,
+        "deliver_by": 1800002100,
+        "prove_secs": 300
+      },
+      "terms_xdr": "00000011000000010000000c0000000f00000005626f6e7573000000000000050000000011e1a3000000000f000000076361727269657200000000120000000000000000204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c210000000f0000000a64656c697665725f6279000000000005000000006b49da340000000f0000000c64656c69766572795f666565000000050000000029b927000000000f000000056769766572000000000000120000000000000000ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c0000000f000000066c6f6767657200000000000d00000020f0629d7ac4d04dd414c72ff34a5a141b5c22385640593b1731d1529e08a7d3340000000f000000056e6f6e63650000000000000d00000020ca596cad074bc3d8430c1ad99f1dcf0d6fa69965623e7367d94e5fcae5c9b6610000000f000000097069636b75705f627900000000000005000000006b49d7dc0000000f0000000a7069636b75705f6665650000000000050000000008f0d1800000000f0000000a70726f76655f736563730000000000030000012c0000000f0000000872656365697665720000001200000000000000006e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf10000000f0000000773706f6e736f72000000001200000000000000008a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "waybill_id": "0b242019a2c0ae84630ab5b51ae3effed438a8bac5cf4851529ffb3391cd0002"
+    },
+    {
+      "index": 3,
+      "attempt": 0,
+      "nonce_preimage": "73746565642f736869706d656e742f747269702f314b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b0543b8a0339bf75f61b437c55add3dd288f1df49d310208599099e347f26c5180000000300000000",
+      "nonce": "10aacc48d90cfd96d41d9486b8c083289e620fb685bf64794b6f83440ddc4381",
+      "logger_seed": "675c99dc670c7e0bb5ea5b6be65218bca792311d7a7f1ca41d5cab9027e38505",
+      "logger": "fe87e72f9b10724357bec081f5917f5de2e068949e67fece2410208a30ccd5f0",
+      "terms": {
+        "nonce": "10aacc48d90cfd96d41d9486b8c083289e620fb685bf64794b6f83440ddc4381",
+        "sponsor": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+        "carrier": "GCQJVJPUPJTVTABP7FK7RXBNFIKKLSM5EO7JP6DECJ77SOBUKWSPB64N",
+        "giver": "GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN",
+        "receiver": "GCFIOX77D2ZYIUKXPLGVV7XEAVCWK2G5PSE6BEEGHICVPPD26SPRPPVB",
+        "logger": "fe87e72f9b10724357bec081f5917f5de2e068949e67fece2410208a30ccd5f0",
+        "pickup_fee": "50000000",
+        "delivery_fee": "250000000",
+        "bonus": "100000000",
+        "pickup_by": 1800002400,
+        "deliver_by": 1800003000,
+        "prove_secs": 300
+      },
+      "terms_xdr": "00000011000000010000000c0000000f00000005626f6e7573000000000000050000000005f5e1000000000f000000076361727269657200000000120000000000000000a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f00000000f0000000a64656c697665725f6279000000000005000000006b49ddb80000000f0000000c64656c69766572795f66656500000005000000000ee6b2800000000f0000000567697665720000000000001200000000000000006e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf10000000f000000066c6f6767657200000000000d00000020fe87e72f9b10724357bec081f5917f5de2e068949e67fece2410208a30ccd5f00000000f000000056e6f6e63650000000000000d0000002010aacc48d90cfd96d41d9486b8c083289e620fb685bf64794b6f83440ddc43810000000f000000097069636b75705f627900000000000005000000006b49db600000000f0000000a7069636b75705f6665650000000000050000000002faf0800000000f0000000a70726f76655f736563730000000000030000012c0000000f0000000872656365697665720000001200000000000000008a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f170000000f0000000773706f6e736f72000000001200000000000000008a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "waybill_id": "b37a1dc28f439259e5031049f61b2ade787e9af834e5be9ac0d43848cec43597"
+    },
+    {
+      "index": 2,
+      "attempt": 1,
+      "nonce_preimage": "73746565642f736869706d656e742f747269702f314b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b0543b8a0339bf75f61b437c55add3dd288f1df49d310208599099e347f26c5180000000200000001",
+      "nonce": "40e313e7414c7d8ee30bb7b6e9a5fd604e59762dee3aa79555f71921bc2680a0",
+      "logger_seed": "ffb51f077284458966238f13c6cf869ddb6ee9f9a0487f495f7d84e402ce115f",
+      "logger": "4f83ff00fee46a9bc910af440daf36ee5c1d5677f7d182d794eb2632c6c99522",
+      "terms": {
+        "nonce": "40e313e7414c7d8ee30bb7b6e9a5fd604e59762dee3aa79555f71921bc2680a0",
+        "sponsor": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+        "carrier": "GBPCCLAJQDSLHH6AS4QRGSVAEEETOTW72JQMBU6QHS2QDSGWKRL2TXDY",
+        "giver": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+        "receiver": "GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN",
+        "logger": "4f83ff00fee46a9bc910af440daf36ee5c1d5677f7d182d794eb2632c6c99522",
+        "pickup_fee": "150000000",
+        "delivery_fee": "750000000",
+        "bonus": "300000000",
+        "pickup_by": 1800001800,
+        "deliver_by": 1800002400,
+        "prove_secs": 300
+      },
+      "terms_xdr": "00000011000000010000000c0000000f00000005626f6e7573000000000000050000000011e1a3000000000f0000000763617272696572000000001200000000000000005e212c0980e4b39fc09721134aa02109374edfd260c0d3d03cb501c8d65457a90000000f0000000a64656c697665725f6279000000000005000000006b49db600000000f0000000c64656c69766572795f66656500000005000000002cb417800000000f000000056769766572000000000000120000000000000000ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c0000000f000000066c6f6767657200000000000d000000204f83ff00fee46a9bc910af440daf36ee5c1d5677f7d182d794eb2632c6c995220000000f000000056e6f6e63650000000000000d0000002040e313e7414c7d8ee30bb7b6e9a5fd604e59762dee3aa79555f71921bc2680a00000000f000000097069636b75705f627900000000000005000000006b49d9080000000f0000000a7069636b75705f6665650000000000050000000008f0d1800000000f0000000a70726f76655f736563730000000000030000012c0000000f0000000872656365697665720000001200000000000000006e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf10000000f0000000773706f6e736f72000000001200000000000000008a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "waybill_id": "6dd108c5fd197f05db67b08fb6450890e222fca63ed747bcbf88bb60dce0c706"
+    }
+  ],
+  "twin": {
+    "note": "Same nonce as trip 2, attempt 0, with another carrier. The contract accepts both, because Exists is checked on the id. A reader must flag it.",
+    "nonce": "ca596cad074bc3d8430c1ad99f1dcf0d6fa69965623e7367d94e5fcae5c9b661",
+    "terms_xdr": "00000011000000010000000c0000000f00000005626f6e7573000000000000050000000011e1a3000000000f0000000763617272696572000000001200000000000000005e212c0980e4b39fc09721134aa02109374edfd260c0d3d03cb501c8d65457a90000000f0000000a64656c697665725f6279000000000005000000006b49da340000000f0000000c64656c69766572795f666565000000050000000029b927000000000f000000056769766572000000000000120000000000000000ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c0000000f000000066c6f6767657200000000000d00000020f0629d7ac4d04dd414c72ff34a5a141b5c22385640593b1731d1529e08a7d3340000000f000000056e6f6e63650000000000000d00000020ca596cad074bc3d8430c1ad99f1dcf0d6fa69965623e7367d94e5fcae5c9b6610000000f000000097069636b75705f627900000000000005000000006b49d7dc0000000f0000000a7069636b75705f6665650000000000050000000008f0d1800000000f0000000a70726f76655f736563730000000000030000012c0000000f0000000872656365697665720000001200000000000000006e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf10000000f0000000773706f6e736f72000000001200000000000000008a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+    "waybill_id": "d19f17244825cbda3f087456f6dc7dd13cf7f1acf401e765fc9fc8c7e3b94155"
+  },
+  "negatives": {
+    "wrong_key": {
+      "key": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+      "nonce_trip_1": "335a0622905dd24a192978fe99b9bbae424f4f7daa496e479624d6df84f9fccf"
+    },
+    "right_key_wrong_shipment_id": {
+      "nonce_trip_1": "d3a07395e593aeaac81a64d4f62b018bbf2d87c7e839cd0af96bf7985b03ee0b"
+    },
+    "changed_order": {
+      "order_hash": "8b13de5dc90a73af26b8df19ab5e4f9c0d54489cbb1787bac9979f7d97f2c116",
+      "shipment_id": "ebdbe0b564a27462e1f8d30a5af7d1819385e16997e9da1f0179884ca0df44b0"
+    },
+    "other_sponsor": {
+      "shipment_id": "358e5133c11444c76e79a24626161d7882b1fd3473373185e256e71cc306c1df"
+    },
+    "brief_formula_first_trip": {
+      "note": "The brief's proposal, with fixed widths (index u32, previous id 32 zero bytes). Not used. Here so nobody ships it by mistake.",
+      "nonce": "473f0dde5970dd8a6cd740ea0b13338fe89fed02a272990ce4f93fa73cfa85c2"
+    }
+  },
+  "stop_report": {
+    "scheme": "SEP-53: ed25519 over SHA-256(\"Stellar Signed Message:\\n\" | UTF-8 text). Keypair.signMessage and Keypair.verifyMessage in @stellar/stellar-sdk 17.5.0",
+    "signer_seed": "0505050505050505050505050505050505050505050505050505050505050505",
+    "signer": "GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN",
+    "fields": {
+      "waybill": "0b242019a2c0ae84630ab5b51ae3effed438a8bac5cf4851529ffb3391cd0002",
+      "stop": "GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN",
+      "role": "receiver",
+      "expected": 400,
+      "counted": 380,
+      "condition": "damaged",
+      "note": "ff5b34946d8baa7b40a30fe655fbd6784a3ac7517b9248ed6743369576510315",
+      "time": 1800001700
+    },
+    "note_utf8": "20 vials cracked. Carton 3 is wet.",
+    "text": "Steed stop report 1\nThis message moves no money.\nWaybill 0b242019a2c0ae84630ab5b51ae3effed438a8bac5cf4851529ffb3391cd0002\nStop GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN\nRole receiver\nExpected 400\nCounted 380\nCondition damaged\nNote ff5b34946d8baa7b40a30fe655fbd6784a3ac7517b9248ed6743369576510315\nTime 2027-01-15T08:28:20Z",
+    "text_hex": "53746565642073746f70207265706f727420310a54686973206d657373616765206d6f766573206e6f206d6f6e65792e0a57617962696c6c20306232343230313961326330616538343633306162356235316165336566666564343338613862616335636634383531353239666662333339316364303030320a53746f702047425848554847354647594c50443652484c324d4b574d503537324f364b5558435a58445a4a5853345435375a544d414b424e374457584e0a526f6c652072656365697665720a4578706563746564203430300a436f756e746564203338300a436f6e646974696f6e2064616d616765640a4e6f746520666635623334393436643862616137623430613330666536353566626436373834613361633735313762393234386564363734333336393537363531303331350a54696d6520323032372d30312d31355430383a32383a32305a",
+    "text_bytes": 336,
+    "signed_hash": "c2b50b74da2de59afe5c47205caad1b8b009a43319e0e3032363bcfae88ba78d",
+    "signature_hex": "9559b1988f60e82b5702cbfa8237be457a298a622362ff47dcf02dd07e0a1389a66d54e60c1cc0509b89a6972e108ce742fe87b4976a38533e46a4aab2f09e08",
+    "signature_base64": "lVmxmI9g6CtXAsv6gje+RXopimIjYv9H3PAt0H4KE4mmbVTmDBzAUJuJppcuEIznQv6HtJdqOFM+RqSqsvCeCA==",
+    "checks": {
+      "genuine": true,
+      "replayed_on_trip_3": false,
+      "count_edited": false,
+      "claimed_by_the_hub": false
+    },
+    "replayed_text": "Steed stop report 1\nThis message moves no money.\nWaybill b37a1dc28f439259e5031049f61b2ade787e9af834e5be9ac0d43848cec43597\nStop GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN\nRole receiver\nExpected 400\nCounted 380\nCondition damaged\nNote ff5b34946d8baa7b40a30fe655fbd6784a3ac7517b9248ed6743369576510315\nTime 2027-01-15T08:28:20Z",
+    "edited_text": "Steed stop report 1\nThis message moves no money.\nWaybill 0b242019a2c0ae84630ab5b51ae3effed438a8bac5cf4851529ffb3391cd0002\nStop GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN\nRole receiver\nExpected 400\nCounted 400\nCondition intact\nNote ff5b34946d8baa7b40a30fe655fbd6784a3ac7517b9248ed6743369576510315\nTime 2027-01-15T08:28:20Z",
+    "clean_example": {
+      "fields": {
+        "waybill": "d2b72a875aaa724dbebf07ef2e918cba89c7c8746255f48c9f37898d7a215fa8",
+        "stop": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+        "role": "receiver",
+        "expected": 400,
+        "counted": 400,
+        "condition": "intact",
+        "note": "0000000000000000000000000000000000000000000000000000000000000000",
+        "time": 1800000400
+      },
+      "text": "Steed stop report 1\nThis message moves no money.\nWaybill d2b72a875aaa724dbebf07ef2e918cba89c7c8746255f48c9f37898d7a215fa8\nStop GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP\nRole receiver\nExpected 400\nCounted 400\nCondition intact\nNote 0000000000000000000000000000000000000000000000000000000000000000\nTime 2027-01-15T08:06:40Z",
+      "signer": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+      "signature_base64": "vC9opeHJxXIp6w1tWpY5QR1GqKTF69NK6sO270z5pJSBQ6JoEtoSmqpfkh/vgTSjo18VGLcwiTeNiQUApW3UAQ=="
+    }
+  },
+  "link": {
+    "layout": "version 0x01 (1) | contract id (32) | key (32) | sponsor (32) | origin (32) | destination (32) | order_hash (32) | count (1) | count waybill ids (32 each)",
+    "waybill_ids": [
+      "d2b72a875aaa724dbebf07ef2e918cba89c7c8746255f48c9f37898d7a215fa8",
+      "0b242019a2c0ae84630ab5b51ae3effed438a8bac5cf4851529ffb3391cd0002",
+      "b37a1dc28f439259e5031049f61b2ade787e9af834e5be9ac0d43848cec43597"
+    ],
+    "payload_hex": "012a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5ced4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d18a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f17a9a461dc2d70ad6746a58164d33b898db690662439ef6f040b592bdf999e037303d2b72a875aaa724dbebf07ef2e918cba89c7c8746255f48c9f37898d7a215fa80b242019a2c0ae84630ab5b51ae3effed438a8bac5cf4851529ffb3391cd0002b37a1dc28f439259e5031049f61b2ade787e9af834e5be9ac0d43848cec43597",
+    "payload_bytes": 290,
+    "fragment": "s1.ASoqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0uKiOPddAnxlf1S2y08ul1yymcJvx2UEhvzdIgBtA9vXO1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRiodf_x6zhFFXes1a_uQFRWVo3XyJ4JCGOgVXvHr0nxeppGHcLXCtZ0algWTTO4mNtpBmJDnvbwQLWSvfmZ4DcwPStyqHWqpyTb6_B-8ukYy6icfIdGJV9IyfN4mNeiFfqAskIBmiwK6EYwq1tRrj7_7UOKi6xc9IUVKf-zORzQACs3odwo9DklnlAxBJ9hsq3nh-mvg05b6awNQ4SM7ENZc",
+    "example": "https://example.invalid/shipment/0543b8a0339bf75f61b437c55add3dd288f1df49d310208599099e347f26c518#s1.ASoqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0uKiOPddAnxlf1S2y08ul1yymcJvx2UEhvzdIgBtA9vXO1JKMYo0cLG6ukDOJBZlWEpWSc6XGP5NjbBRhSshzfRiodf_x6zhFFXes1a_uQFRWVo3XyJ4JCGOgVXvHr0nxeppGHcLXCtZ0algWTTO4mNtpBmJDnvbwQLWSvfmZ4DcwPStyqHWqpyTb6_B-8ukYy6icfIdGJV9IyfN4mNeiFfqAskIBmiwK6EYwq1tRrj7_7UOKi6xc9IUVKf-zORzQACs3odwo9DklnlAxBJ9hsq3nh-mvg05b6awNQ4SM7ENZc"
+  },
+  "money_three_trips": {
+    "unit": "stroops, 1 XLM = 10,000,000",
+    "plan": {
+      "t1": {
+        "name": "1",
+        "carrier": "A",
+        "p": 100000000,
+        "d": 500000000,
+        "b": 200000000
+      },
+      "t2": {
+        "name": "2",
+        "carrier": "B",
+        "p": 150000000,
+        "d": 700000000,
+        "b": 300000000
+      },
+      "t3": {
+        "name": "3",
+        "carrier": "C",
+        "p": 50000000,
+        "d": 250000000,
+        "b": 100000000
+      }
+    },
+    "endings": [
+      {
+        "ending": "1. As planned: cold, warm, cold",
+        "waybills": [
+          {
+            "trip": "1",
+            "carrier": "A",
+            "end": "cold",
+            "pickup_fee": 100000000,
+            "delivery_fee": 500000000,
+            "bonus": 200000000,
+            "locked": 800000000,
+            "to_carrier": 800000000,
+            "to_shipper": 0
+          },
+          {
+            "trip": "2",
+            "carrier": "B",
+            "end": "warm",
+            "pickup_fee": 150000000,
+            "delivery_fee": 700000000,
+            "bonus": 300000000,
+            "locked": 1150000000,
+            "to_carrier": 850000000,
+            "to_shipper": 300000000
+          },
+          {
+            "trip": "3",
+            "carrier": "C",
+            "end": "cold",
+            "pickup_fee": 50000000,
+            "delivery_fee": 250000000,
+            "bonus": 100000000,
+            "locked": 400000000,
+            "to_carrier": 400000000,
+            "to_shipper": 0
+          }
+        ],
+        "locked": 2350000000,
+        "carriers": {
+          "A": 800000000,
+          "B": 850000000,
+          "C": 400000000,
+          "D": 0
+        },
+        "back_to_shipper": 300000000,
+        "shipper_cost": 2050000000,
+        "left_in_contract": 0
+      },
+      {
+        "ending": "2. Trip 2 files no proof",
+        "waybills": [
+          {
+            "trip": "1",
+            "carrier": "A",
+            "end": "cold",
+            "pickup_fee": 100000000,
+            "delivery_fee": 500000000,
+            "bonus": 200000000,
+            "locked": 800000000,
+            "to_carrier": 800000000,
+            "to_shipper": 0
+          },
+          {
+            "trip": "2",
+            "carrier": "B",
+            "end": "noproof",
+            "pickup_fee": 150000000,
+            "delivery_fee": 700000000,
+            "bonus": 300000000,
+            "locked": 1150000000,
+            "to_carrier": 850000000,
+            "to_shipper": 300000000
+          },
+          {
+            "trip": "3",
+            "carrier": "C",
+            "end": "cold",
+            "pickup_fee": 50000000,
+            "delivery_fee": 250000000,
+            "bonus": 100000000,
+            "locked": 400000000,
+            "to_carrier": 400000000,
+            "to_shipper": 0
+          }
+        ],
+        "locked": 2350000000,
+        "carriers": {
+          "A": 800000000,
+          "B": 850000000,
+          "C": 400000000,
+          "D": 0
+        },
+        "back_to_shipper": 300000000,
+        "shipper_cost": 2050000000,
+        "left_in_contract": 0
+      },
+      {
+        "ending": "3. Every trip cold",
+        "waybills": [
+          {
+            "trip": "1",
+            "carrier": "A",
+            "end": "cold",
+            "pickup_fee": 100000000,
+            "delivery_fee": 500000000,
+            "bonus": 200000000,
+            "locked": 800000000,
+            "to_carrier": 800000000,
+            "to_shipper": 0
+          },
+          {
+            "trip": "2",
+            "carrier": "B",
+            "end": "cold",
+            "pickup_fee": 150000000,
+            "delivery_fee": 700000000,
+            "bonus": 300000000,
+            "locked": 1150000000,
+            "to_carrier": 1150000000,
+            "to_shipper": 0
+          },
+          {
+            "trip": "3",
+            "carrier": "C",
+            "end": "cold",
+            "pickup_fee": 50000000,
+            "delivery_fee": 250000000,
+            "bonus": 100000000,
+            "locked": 400000000,
+            "to_carrier": 400000000,
+            "to_shipper": 0
+          }
+        ],
+        "locked": 2350000000,
+        "carriers": {
+          "A": 800000000,
+          "B": 1150000000,
+          "C": 400000000,
+          "D": 0
+        },
+        "back_to_shipper": 0,
+        "shipper_cost": 2350000000,
+        "left_in_contract": 0
+      },
+      {
+        "ending": "4. Trip 2 never picked up. Replaced by carrier D at 15 + 75 + 30",
+        "waybills": [
+          {
+            "trip": "1",
+            "carrier": "A",
+            "end": "cold",
+            "pickup_fee": 100000000,
+            "delivery_fee": 500000000,
+            "bonus": 200000000,
+            "locked": 800000000,
+            "to_carrier": 800000000,
+            "to_shipper": 0
+          },
+          {
+            "trip": "2",
+            "carrier": "B",
+            "end": "unstarted",
+            "pickup_fee": 150000000,
+            "delivery_fee": 700000000,
+            "bonus": 300000000,
+            "locked": 1150000000,
+            "to_carrier": 0,
+            "to_shipper": 1150000000
+          },
+          {
+            "trip": "2, second try",
+            "carrier": "D",
+            "end": "cold",
+            "pickup_fee": 150000000,
+            "delivery_fee": 750000000,
+            "bonus": 300000000,
+            "locked": 1200000000,
+            "to_carrier": 1200000000,
+            "to_shipper": 0
+          },
+          {
+            "trip": "3",
+            "carrier": "C",
+            "end": "cold",
+            "pickup_fee": 50000000,
+            "delivery_fee": 250000000,
+            "bonus": 100000000,
+            "locked": 400000000,
+            "to_carrier": 400000000,
+            "to_shipper": 0
+          }
+        ],
+        "locked": 3550000000,
+        "carriers": {
+          "A": 800000000,
+          "B": 0,
+          "C": 400000000,
+          "D": 1200000000
+        },
+        "back_to_shipper": 1150000000,
+        "shipper_cost": 2400000000,
+        "left_in_contract": 0
+      },
+      {
+        "ending": "5. Trip 2 picked up, arrives after its deadline. Make-up waybill at 0 + 70 + one stroop. Trip 3 reopened",
+        "waybills": [
+          {
+            "trip": "1",
+            "carrier": "A",
+            "end": "cold",
+            "pickup_fee": 100000000,
+            "delivery_fee": 500000000,
+            "bonus": 200000000,
+            "locked": 800000000,
+            "to_carrier": 800000000,
+            "to_shipper": 0
+          },
+          {
+            "trip": "2",
+            "carrier": "B",
+            "end": "undelivered",
+            "pickup_fee": 150000000,
+            "delivery_fee": 700000000,
+            "bonus": 300000000,
+            "locked": 1150000000,
+            "to_carrier": 150000000,
+            "to_shipper": 1000000000
+          },
+          {
+            "trip": "2, make-up",
+            "carrier": "B",
+            "end": "noproof",
+            "pickup_fee": 0,
+            "delivery_fee": 700000000,
+            "bonus": 1,
+            "locked": 700000001,
+            "to_carrier": 700000000,
+            "to_shipper": 1
+          },
+          {
+            "trip": "3",
+            "carrier": "C",
+            "end": "unstarted",
+            "pickup_fee": 50000000,
+            "delivery_fee": 250000000,
+            "bonus": 100000000,
+            "locked": 400000000,
+            "to_carrier": 0,
+            "to_shipper": 400000000
+          },
+          {
+            "trip": "3, second try",
+            "carrier": "C",
+            "end": "cold",
+            "pickup_fee": 50000000,
+            "delivery_fee": 250000000,
+            "bonus": 100000000,
+            "locked": 400000000,
+            "to_carrier": 400000000,
+            "to_shipper": 0
+          }
+        ],
+        "locked": 3450000001,
+        "carriers": {
+          "A": 800000000,
+          "B": 850000000,
+          "C": 400000000,
+          "D": 0
+        },
+        "back_to_shipper": 1400000001,
+        "shipper_cost": 2050000000,
+        "left_in_contract": 0
+      },
+      {
+        "ending": "6. Trip 2 picked up, carrier B gives up. Carrier D takes the box from B at 15 + 70 + 30",
+        "waybills": [
+          {
+            "trip": "1",
+            "carrier": "A",
+            "end": "cold",
+            "pickup_fee": 100000000,
+            "delivery_fee": 500000000,
+            "bonus": 200000000,
+            "locked": 800000000,
+            "to_carrier": 800000000,
+            "to_shipper": 0
+          },
+          {
+            "trip": "2",
+            "carrier": "B",
+            "end": "undelivered",
+            "pickup_fee": 150000000,
+            "delivery_fee": 700000000,
+            "bonus": 300000000,
+            "locked": 1150000000,
+            "to_carrier": 150000000,
+            "to_shipper": 1000000000
+          },
+          {
+            "trip": "2, second try",
+            "carrier": "D",
+            "end": "cold",
+            "pickup_fee": 150000000,
+            "delivery_fee": 700000000,
+            "bonus": 300000000,
+            "locked": 1150000000,
+            "to_carrier": 1150000000,
+            "to_shipper": 0
+          },
+          {
+            "trip": "3",
+            "carrier": "C",
+            "end": "cold",
+            "pickup_fee": 50000000,
+            "delivery_fee": 250000000,
+            "bonus": 100000000,
+            "locked": 400000000,
+            "to_carrier": 400000000,
+            "to_shipper": 0
+          }
+        ],
+        "locked": 3500000000,
+        "carriers": {
+          "A": 800000000,
+          "B": 150000000,
+          "C": 400000000,
+          "D": 1150000000
+        },
+        "back_to_shipper": 1000000000,
+        "shipper_cost": 2500000000,
+        "left_in_contract": 0
+      },
+      {
+        "ending": "7. Trip 3 refused at the dock",
+        "waybills": [
+          {
+            "trip": "1",
+            "carrier": "A",
+            "end": "cold",
+            "pickup_fee": 100000000,
+            "delivery_fee": 500000000,
+            "bonus": 200000000,
+            "locked": 800000000,
+            "to_carrier": 800000000,
+            "to_shipper": 0
+          },
+          {
+            "trip": "2",
+            "carrier": "B",
+            "end": "warm",
+            "pickup_fee": 150000000,
+            "delivery_fee": 700000000,
+            "bonus": 300000000,
+            "locked": 1150000000,
+            "to_carrier": 850000000,
+            "to_shipper": 300000000
+          },
+          {
+            "trip": "3",
+            "carrier": "C",
+            "end": "undelivered",
+            "pickup_fee": 50000000,
+            "delivery_fee": 250000000,
+            "bonus": 100000000,
+            "locked": 400000000,
+            "to_carrier": 50000000,
+            "to_shipper": 350000000
+          }
+        ],
+        "locked": 2350000000,
+        "carriers": {
+          "A": 800000000,
+          "B": 850000000,
+          "C": 50000000,
+          "D": 0
+        },
+        "back_to_shipper": 650000000,
+        "shipper_cost": 1700000000,
+        "left_in_contract": 0
+      },
+      {
+        "ending": "8. Shipper withdraws all three before any pickup",
+        "waybills": [
+          {
+            "trip": "1",
+            "carrier": "A",
+            "end": "unstarted",
+            "pickup_fee": 100000000,
+            "delivery_fee": 500000000,
+            "bonus": 200000000,
+            "locked": 800000000,
+            "to_carrier": 0,
+            "to_shipper": 800000000
+          },
+          {
+            "trip": "2",
+            "carrier": "B",
+            "end": "unstarted",
+            "pickup_fee": 150000000,
+            "delivery_fee": 700000000,
+            "bonus": 300000000,
+            "locked": 1150000000,
+            "to_carrier": 0,
+            "to_shipper": 1150000000
+          },
+          {
+            "trip": "3",
+            "carrier": "C",
+            "end": "unstarted",
+            "pickup_fee": 50000000,
+            "delivery_fee": 250000000,
+            "bonus": 100000000,
+            "locked": 400000000,
+            "to_carrier": 0,
+            "to_shipper": 400000000
+          }
+        ],
+        "locked": 2350000000,
+        "carriers": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        },
+        "back_to_shipper": 2350000000,
+        "shipper_cost": 0,
+        "left_in_contract": 0
+      }
+    ]
+  },
+  "seal_records": {
+    "note": "The same 16 temperatures twice. x is the temperature: sign(c - 500) * ceil(|c - 500| / 6), c in hundredths of a degree. y is the seal: 0 closed, 100 opened, nothing else. A reading passes when x*x + y*y <= 2500. The salt is public here so that anyone can test. A real record has a fresh secret one.",
+    "evidence_salt": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    "policy_salt": "e151e88bde0f9663932e28dea1893c8bcd635fcd3959fc3941268a45fe9b6712",
+    "policy_root": "29867e7714265ac1ab152884e91e161ae227c88cf0157b6b34650378afeb79cb",
+    "temperatures_hundredths": [
+      480,
+      455,
+      520,
+      600,
+      480,
+      455,
+      520,
+      600,
+      480,
+      455,
+      520,
+      600,
+      480,
+      455,
+      520,
+      600
+    ],
+    "closed": {
+      "opened_at_reading": null,
+      "x": [
+        -4,
+        -8,
+        4,
+        17,
+        -4,
+        -8,
+        4,
+        17,
+        -4,
+        -8,
+        4,
+        17,
+        -4,
+        -8,
+        4,
+        17
+      ],
+      "y": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "fingerprint_decimal": "20574489470658285481301553957095304666484911870958907438451567346096937238085",
+      "fingerprint_hex": "2d7cbf94eb0eb27a72d53b06069418f63378d955a2e83eb533cd2510d291fe45",
+      "outcome": 1
+    },
+    "opened": {
+      "opened_at_reading": 9,
+      "x": [
+        -4,
+        -8,
+        4,
+        17,
+        -4,
+        -8,
+        4,
+        17,
+        -4,
+        -8,
+        4,
+        17,
+        -4,
+        -8,
+        4,
+        17
+      ],
+      "y": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "fingerprint_decimal": "21358633705604569877593749357058972175862284570517183904666912492053621607170",
+      "fingerprint_hex": "2f388eeb1c6fd4ea84258f100e41ab13461eeaa0cf35fd5288efa1b4eaa38b02",
+      "outcome": 0
+    }
+  },
+  "sample_stop_reports": {
+    "note": "Same scheme and same ten lines as stop_report. These two are the reports of the sample shipment. trip_2_opened is Bayline Depot, which found the seal broken. trip_3_missing is the last stop, which counts what the depot passed on. edited_text is a changed copy that does not verify.",
+    "trip_2_opened": {
+      "signer": "GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN",
+      "fields": {
+        "waybill": "0b242019a2c0ae84630ab5b51ae3effed438a8bac5cf4851529ffb3391cd0002",
+        "stop": "GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN",
+        "role": "receiver",
+        "expected": 400,
+        "counted": 380,
+        "condition": "opened",
+        "note": "ad48af330312491cdfed19357402362be56a8f1995eb3c39b2425a44b507eb1e",
+        "time": 1800001700
+      },
+      "note_utf8": "The seal was broken. 20 vials cracked.",
+      "text": "Steed stop report 1\nThis message moves no money.\nWaybill 0b242019a2c0ae84630ab5b51ae3effed438a8bac5cf4851529ffb3391cd0002\nStop GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN\nRole receiver\nExpected 400\nCounted 380\nCondition opened\nNote ad48af330312491cdfed19357402362be56a8f1995eb3c39b2425a44b507eb1e\nTime 2027-01-15T08:28:20Z",
+      "text_bytes": 335,
+      "signed_hash": "452284cbf6b6917a43389ed2d91d1f2ebb29ba325d70e3aa0529e5f6704707f1",
+      "signature_hex": "132136f91d43c7651eff4082d62468b2890386109c3ef3ce4d63a7c636760ee6eac92c1622661108e1fb6ec048c13ea8d66e43bc547726199d964194a6ccaa0a",
+      "signature_base64": "EyE2+R1Dx2Ue/0CC1iRosokDhhCcPvPOTWOnxjZ2DubqySwWImYRCOH7bsBIwT6o1m5DvFR3JhmdlkGUpsyqCg==",
+      "checks": {
+        "genuine": true,
+        "edited": false,
+        "claimed_by_the_hub": false
+      },
+      "edited_text": "Steed stop report 1\nThis message moves no money.\nWaybill 0b242019a2c0ae84630ab5b51ae3effed438a8bac5cf4851529ffb3391cd0002\nStop GBXHUHG5FGYLPD6RHL2MKWMP572O6KUXCZXDZJXS4T57ZTMAKBN7DWXN\nRole receiver\nExpected 400\nCounted 400\nCondition intact\nNote ad48af330312491cdfed19357402362be56a8f1995eb3c39b2425a44b507eb1e\nTime 2027-01-15T08:28:20Z"
+    },
+    "trip_3_missing": {
+      "signer": "GCFIOX77D2ZYIUKXPLGVV7XEAVCWK2G5PSE6BEEGHICVPPD26SPRPPVB",
+      "fields": {
+        "waybill": "b37a1dc28f439259e5031049f61b2ade787e9af834e5be9ac0d43848cec43597",
+        "stop": "GCFIOX77D2ZYIUKXPLGVV7XEAVCWK2G5PSE6BEEGHICVPPD26SPRPPVB",
+        "role": "receiver",
+        "expected": 400,
+        "counted": 380,
+        "condition": "missing",
+        "note": "ad82568524ce9f81ab4b7b71896ea2a682c8a900ce7ffb6d1ef1814d92dfcabf",
+        "time": 1800002485
+      },
+      "note_utf8": "20 doses short. The depot kept 20 cracked vials.",
+      "text": "Steed stop report 1\nThis message moves no money.\nWaybill b37a1dc28f439259e5031049f61b2ade787e9af834e5be9ac0d43848cec43597\nStop GCFIOX77D2ZYIUKXPLGVV7XEAVCWK2G5PSE6BEEGHICVPPD26SPRPPVB\nRole receiver\nExpected 400\nCounted 380\nCondition missing\nNote ad82568524ce9f81ab4b7b71896ea2a682c8a900ce7ffb6d1ef1814d92dfcabf\nTime 2027-01-15T08:41:25Z",
+      "text_bytes": 336,
+      "signed_hash": "54bb82bf625c87ae2e223c07975c74d97e0c8b0bac234e81bd67f9d6b8ef5d33",
+      "signature_hex": "b37826aa57b0c773e5acb9e137f9aaabb638106aef324b709e5db404548382eaf02d24c94a735a0d7361b5beea02e10a6d31000104e4789ca273ca607ec1ef0d",
+      "signature_base64": "s3gmqlewx3PlrLnhN/mqq7Y4EGrvMktwnl20BFSDgurwLSTJSnNaDXNhtb7qAuEKbTEAAQTkeJyic8pgfsHvDQ==",
+      "checks": {
+        "genuine": true,
+        "edited": false,
+        "claimed_by_the_hub": false
+      },
+      "edited_text": "Steed stop report 1\nThis message moves no money.\nWaybill b37a1dc28f439259e5031049f61b2ade787e9af834e5be9ac0d43848cec43597\nStop GCFIOX77D2ZYIUKXPLGVV7XEAVCWK2G5PSE6BEEGHICVPPD26SPRPPVB\nRole receiver\nExpected 400\nCounted 400\nCondition intact\nNote ad82568524ce9f81ab4b7b71896ea2a682c8a900ce7ffb6d1ef1814d92dfcabf\nTime 2027-01-15T08:41:25Z"
+    }
+  }
+}

@@ -28,6 +28,9 @@ test("public SDK ESM exports build for browsers using one Stellar SDK and no GPL
     "@steed/sdk/direct-close",
     "@steed/sdk/dispatch",
     "@steed/sdk/dispatch-work",
+    "@steed/sdk/waybill-types",
+    "@steed/sdk/shipment",
+    "@steed/sdk/shipment-wire",
   ]);
   expect(files.join("\n")).not.toMatch(
     /apps\/|packages\/(?:prover|engine)|snarkjs|ffjavascript|poseidon-lite|node_modules\/(?:react|next)\//,

@@ -1,5 +1,8 @@
+import { notFound } from "next/navigation";
 import { Board } from "../../../components/ship/board";
+import { RELEASE } from "../../../lib/ship/release";
 
 export default function Page() {
+  if (RELEASE === "trip") notFound();
   return <Board />;
 }
