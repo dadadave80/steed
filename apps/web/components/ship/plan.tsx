@@ -769,11 +769,7 @@ export function Plan({ id }: { id: string }) {
         onLocked={async (lock, trips) => {
           const all = lock.answer.kind === "ok";
           // Locks that all landed are there for sure, so an old copy is waited for longer.
-          const read = await locksSeen(
-            () => office.api.get(id),
-            lock.locked,
-            all ? 20 : undefined,
-          );
+          const read = await locksSeen(() => office.api.get(id), lock.locked, all ? 20 : undefined);
           const { words, wrong, sorry } = afterLock(lock, trips, who, read);
           setWrong(wrong);
           if (sorry) setSorry(words);
