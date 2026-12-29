@@ -16,6 +16,9 @@ export const NOT_ALL_READ =
 /** What the page says when a server answer would lock a trip that this browser has already signed a lock for. */
 export const NOT_THE_RECORD =
   "Steed's answer does not match the lock this browser signed before. Nothing was signed and nothing was sent.";
+/** What the page says when an answer describes another shipment than the one this browser fixed at its first lock. */
+export const NOT_THE_SEALED =
+  "This shipment does not match the one this browser sealed. Nothing was signed and nothing was sent.";
 /** What the page says when this browser will not keep a note of a lock. Without the note it could lock twice. */
 export const NOT_KEPT =
   "This browser did not keep a note of the lock. Nothing was signed and nothing was sent.";

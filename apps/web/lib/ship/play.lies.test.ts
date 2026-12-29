@@ -1,8 +1,16 @@
 import { expect, test } from "bun:test";
-import { tripNonce } from "@steed/sdk/shipment";
+import { orderHash, shipmentId, tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain, Signer } from "@steed/sdk/waybill-types";
-import { dated, NOT_ALL_READ, NOT_THE_LEDGER, NOT_THE_PLAN, NOT_THE_RECORD } from "./agreed";
+import {
+  dated,
+  NOT_ALL_READ,
+  NOT_KEPT,
+  NOT_THE_LEDGER,
+  NOT_THE_PLAN,
+  NOT_THE_RECORD,
+  NOT_THE_SEALED,
+} from "./agreed";
 import { fakeWorld, playWorld } from "./fake";
 import { makePlay, type PlayWorld } from "./play";
 import { START } from "./sample";
@@ -451,4 +459,77 @@ test("a lock that fails for sure keeps the note of an earlier send that may stil
   await honest.ready;
   expect(code(await honest.get().press("lock", 1))).toBe("ok");
   expect([opens(chain), chain.held()]).toEqual([3, 235n * XLM]);
+});
+
+/** The id of the same shipment with another order or another end stop, as a server that changed them would give it. */
+const resealed = (world: { key: string }, answer: Shipment): Shipment => ({
+  ...answer,
+  shipmentId: shipmentId({
+    key: world.key,
+    sponsor: answer.shipper.address,
+    origin: answer.stops[0]?.company?.address as string,
+    destination: answer.stops.at(-1)?.company?.address as string,
+    orderHash: orderHash(new TextEncoder().encode(answer.orderFile)),
+  }),
+});
+const changes: [string, (answer: Shipment, seats: Seat[]) => Shipment][] = [
+  ["the order", (answer) => ({ ...answer, orderFile: `${answer.orderFile} ` })],
+  [
+    "an end stop",
+    (answer, seats) => {
+      const other = { address: (seats[8] as Seat).signer.address, name: (seats[8] as Seat).name };
+      const last = answer.stops.length - 1;
+      return {
+        ...withTrip(answer, last, (trip) => ({ ...trip, receiver: other })),
+        stops: answer.stops.map((stop) => (stop.position === last ? { ...stop, company: other } : stop)),
+      };
+    },
+  ],
+];
+for (const [name, change] of changes)
+  for (const landed of [3, 1])
+    test(`a server that changes ${name} everywhere after ${landed} of the locks gets no signature`, async () => {
+      const { world, chain, seats, told, tab, pass } = await browser();
+      const before = await world.api.as((seats[0] as Seat).signer.address).get(world.id);
+      expect(resealed(world, before).shipmentId).toBe(before.shipmentId);
+      let sends = 0;
+      const send: Chain["send"] = async (act, by) =>
+        ++sends > landed ? { kind: "silent", why: "down" } : chain.send(act, by);
+      const play = tab(false, { chain: { ...chain, send } });
+      await play.ready;
+      expect(code(await play.get().press("lock", 1))).toBe(landed === 3 ? "ok" : "silent");
+      const held = landed === 3 ? 235n * XLM : 80n * XLM;
+      expect([opens(chain), chain.held()]).toEqual([landed, held]);
+      // The shipment id this browser signed for is kept beside its key.
+      expect(world.kept.shipment(world.id)?.sealed).toBe(before.shipmentId as string);
+
+      // The server forgets the locks and changes the shipment, with an id that fits. Every nonce would be new.
+      pass(30);
+      const changed = resealed(world, change(before, seats));
+      expect(changed.shipmentId).not.toBe(before.shipmentId);
+      for (const kept of [{}, noNotes(world)]) {
+        const again = tab(false, { api: () => forgetful(changed), ...kept });
+        await again.ready;
+        expect(again.get().next).toEqual({ press: "lock", position: 1, seat: 1 });
+        const signed = told.signed;
+        expect(code(await again.get().press("lock", 1))).toBe("failed");
+        expect([opens(chain), told.signed, chain.held()]).toEqual([landed, signed, held]);
+        expect(again.get().done).toBe(NOT_THE_SEALED);
+        expect(again.get().done).not.toMatch(/refused/i);
+      }
+    });
+
+test("a browser that will not keep the shipment id it seals locks nothing", async () => {
+  const { world, chain, told, tab } = await browser();
+  const play = tab(false, {
+    kept: {
+      ...world.kept,
+      saveShipment() {
+        throw Error("This browser keeps nothing.");
+      },
+    },
+  });
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("failed");
+  expect([told.signed, chain.sent, play.get().done]).toEqual([0, [], NOT_KEPT]);
 });

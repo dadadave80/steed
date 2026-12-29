@@ -33,6 +33,7 @@ import {
   NOT_THE_LEDGER,
   NOT_THE_PLAN,
   NOT_THE_RECORD,
+  NOT_THE_SEALED,
   planAgreed,
   TRIES,
 } from "./agreed";
@@ -69,7 +70,10 @@ export type Run = Stored["runs"][string] & {
   /** Lies whose recording was sent and got no answer: the transaction of each. */
   lost?: { [press in Lie]?: string };
 };
-export type Secrets = Stored["shipments"][string];
+export type Secrets = Stored["shipments"][string] & {
+  /** The shipment id this browser fixed before its first lock. Every nonce it signs comes from that id. */
+  sealed?: string;
+};
 export type { Slot };
 /** What survives a reload. Only the store behind it touches the browser's storage. */
 export type Kept = {
@@ -857,9 +861,14 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const sponsor = shipper.signer.address;
     if (saw.shipper.address !== sponsor) return no("signature");
     const api = world.api(shipper);
-    const key = secrets()?.key ?? saw.key;
+    const held = secrets();
+    const key = held?.key ?? saw.key;
     const whole = key ? wholeId(saw, key, sponsor, saw.orderFile) : null;
     if (!key || !whole || !base.shipmentId) return no();
+    // Every nonce comes from the shipment's id, and that from an order and end stops which the server returns. The id
+    // this browser fixed before its first lock is the only one it signs for.
+    if (held?.sealed !== undefined && held.sealed !== whole)
+      return { answer: failed("other"), said: NOT_THE_SEALED };
     let plan = saw;
     const wrong = (answer: Shipment) =>
       planAgreed(plan, answer, now) !== null ||
@@ -957,6 +966,15 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         if (wrong(base)) return off;
       }
       plans.push(terms);
+    }
+    // The shipment id is fixed in this browser before its first lock. Without that, nothing is sent.
+    if (plans.length && held?.sealed === undefined) {
+      try {
+        if (held) kept.saveShipment(id, { ...held, sealed: whole });
+      } catch {
+        // Not kept. The read below says so.
+      }
+      if (secrets()?.sealed !== whole) return { answer: failed("other"), said: NOT_KEPT };
     }
     await sync();
     for (const terms of plans) {
