@@ -340,6 +340,10 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
       if (v.way.reload) {
         await openCheat(v);
         await lieInView(v, `${step.button}, after a reload`);
+        await v.check(`${step.button} is not spoken again after a reload`, async () => {
+          const spoken = await page.locator(".vh[role=status]").allTextContents();
+          assert(!/Refused\.|Seal opened\./.test(spoken.join(" ")), spoken.join(" "));
+        });
       }
       await v.must(`${step.button} is refused with error 307`, async () => {
         await v.until("No stamp", async () => (await page.locator(".stamp").count()) === lie);

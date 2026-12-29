@@ -716,16 +716,18 @@ export function TripScreen(props: TripScreenProps) {
   }, [sign, router]);
   // A refusal is spoken in full, once, after the slip has said its own line.
   const lies = play.lies[position]?.length ?? 0;
-  const heard = useRef(lies);
+  const heard = useRef<number | null>(null);
   const { action } = words.slip;
   useEffect(() => {
+    // What the play finds when it is first read was refused, and spoken, before a reload.
+    if (!play.ready) return;
     const bonus = play.shipment.trips.find((t) => t.live && t.position === position)?.terms.bonus;
-    if (lies > heard.current && bonus)
+    if (heard.current !== null && lies > heard.current && bonus)
       say(
         `Refused. Proof, error 307. ${xlm(BigInt(bonus))} XLM is still locked. Next: ${action.charAt(0).toLowerCase()}${action.slice(1)}.`,
       );
     heard.current = lies;
-  }, [lies, action, play.shipment.trips, position, say]);
+  }, [lies, action, play.ready, play.shipment.trips, position, say]);
   // On a phone the desk can lie over the second lie, so the page goes on to the newest refusal and to what it says.
   const told = words.cheat?.moves.map((move) => move.ledger ?? "").join("|");
   useEffect(() => {
@@ -739,11 +741,12 @@ export function TripScreen(props: TripScreenProps) {
   }, [told]);
   // The seal breaking is spoken once. Later readings are not.
   const opened = words.box?.opened ?? false;
-  const was = useRef(opened);
+  const was = useRef<boolean | null>(null);
   useEffect(() => {
-    if (opened && !was.current) say("Seal opened.");
+    if (!play.ready) return;
+    if (opened && was.current === false) say("Seal opened.");
     was.current = opened;
-  }, [opened, say]);
+  }, [opened, play.ready, say]);
 
   function go(what: Does) {
     if ("press" in what) void play.press(what.press, what.position);
