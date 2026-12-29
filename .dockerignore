@@ -38,6 +38,7 @@
 !examples/dispatch-budget/report.json
 !apps/web/public/exhibits/*.glb
 !apps/web/public/exhibits/*.webp
+!apps/web/public/ship/*.webp
 !packages/*/package.json
 !packages/*/tsconfig.json
 !packages/*/src/**/*.ts

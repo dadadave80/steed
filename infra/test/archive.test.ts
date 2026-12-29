@@ -147,6 +147,58 @@ test("archive packet allows reviewed files and dynamic page directories only", a
   }
 }, 30000);
 
+function packet() {
+  const dir = mkdtempSync(join(tmpdir(), "steed-archive-home-"));
+  for (const path of previewFiles) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    copyFileSync(join(root, path), join(dir, path));
+  }
+  return { dir, list: preparePacket(dir) };
+}
+
+test("the archive keeps v1's home page", () => {
+  expect(previewFiles).toContain("apps/web/archive/home.tsx");
+  expect(previewFiles).not.toContain("apps/web/app/page.tsx");
+  const { dir, list } = packet();
+  try {
+    const home = readFileSync(join(dir, "apps/web/app/page.tsx"), "utf8");
+    expect(home).toContain("<Exhibits />");
+    expect(home).toContain('from "../components/exhibits"');
+    expect(list).toContain("apps/web/app/page.tsx");
+    expect(list).not.toContain("apps/web/archive/home.tsx");
+    expect(list).toContain("apps/web/components/shell.tsx");
+    expect(list).toContain("apps/web/lib/ship-paths.ts");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("no shipment screen enters the archive", () => {
+  for (const path of previewFiles) expect(path).not.toMatch(/components\/ship\/|lib\/ship\/|\(ship\)/);
+  const { dir, list } = packet();
+  try {
+    for (const path of list)
+      expect(path).not.toMatch(/components\/ship\/|lib\/ship\/|\(ship\)|shipment|waybill/);
+    const sdk = JSON.parse(read("packages/sdk/package.json")).exports;
+    const mission = JSON.parse(read("packages/mission/package.json")).exports;
+    const packed = (path: string) => JSON.parse(readFileSync(join(dir, path), "utf8")).exports;
+    for (const name of [
+      "./waybill",
+      "./waybill-types",
+      "./shipment",
+      "./shipment-wire",
+      "./shipment-check",
+    ]) {
+      expect(sdk[name], name).toBe(`./src/${name.slice(2)}.ts`);
+      expect(packed("packages/sdk/package.json")[name], name).toBeUndefined();
+    }
+    expect(mission).toEqual({ ".": "./src/index.ts", "./waybill": "./src/waybill.ts" });
+    expect(packed("packages/mission/package.json")).toEqual({ ".": "./src/index.ts" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("diagnostics stay disabled on hosted and archive pages even when requested", () => {
   expect(previewFiles).toContain("apps/web/components/diagnostics.tsx");
   expect(previewFiles).toContain("apps/web/lib/diagnostics.ts");

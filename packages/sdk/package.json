@@ -10,7 +10,12 @@
     "./direct-close": "./src/direct-close.ts",
     "./dispatch": "./src/dispatch.ts",
     "./dispatch-work": "./src/dispatch-work.ts",
-    "./rpc": "./src/rpc.ts"
+    "./rpc": "./src/rpc.ts",
+    "./waybill": "./src/waybill.ts",
+    "./waybill-types": "./src/waybill-types.ts",
+    "./shipment": "./src/shipment.ts",
+    "./shipment-wire": "./src/shipment-wire.ts",
+    "./shipment-check": "./src/shipment-check.ts"
   },
   "dependencies": {
     "@steed/chain": "workspace:*",

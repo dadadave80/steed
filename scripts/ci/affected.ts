@@ -20,6 +20,7 @@ const groups: Record<string, string> = {
   "packages/accounts": "Accounts",
   "packages/auth-service": "Accounts",
   "packages/db": "Storage",
+  "packages/shipments": "Storage",
   "packages/engine": "Execution",
   "packages/mission": "Execution",
   "packages/telemetry": "Execution",

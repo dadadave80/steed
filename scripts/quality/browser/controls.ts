@@ -90,7 +90,7 @@ export async function layout(page: Page, desk: Desk) {
   await page.setViewportSize({ width: 390, height: 844 });
   const account = accountMenu(page);
   const menu = button(page, "Open navigation");
-  await openWithDelayedScripts(page, "/", account, menu);
+  await openWithDelayedScripts(page, "/app", account, menu);
   await menu.tap();
   await expect(panel(page, "Navigate")).toBeVisible();
   await dismiss(page);
@@ -119,7 +119,7 @@ export async function layout(page: Page, desk: Desk) {
   await pinned(page, button(terms, "Fund and dispatch"));
   await fits(button(terms, "Fund and dispatch"));
   await dismiss(page);
-  await page.goto("/");
+  await page.goto("/app");
   await expect(page.getByText("Local rehearsal", { exact: true })).toBeVisible();
   await pay.tap();
   await widths(page, button(page, "Review mandate"), button(page, "List"));

@@ -56,6 +56,7 @@
         "@steed/provision": "workspace:*",
         "@steed/relay": "workspace:*",
         "@steed/schema": "workspace:*",
+        "@steed/shipments": "workspace:*",
         "@steed/testnet": "workspace:*",
         "@steed/worker": "workspace:*",
         "@stellar/stellar-sdk": "17.5.0",
@@ -79,6 +80,7 @@
         "@steed/prover-worker": "workspace:*",
         "@steed/schema": "workspace:*",
         "@steed/sdk": "workspace:*",
+        "@stellar/stellar-sdk": "17.5.0",
         "@tailwindcss/postcss": "4.3.5",
         "@tanstack/react-query": "5.108.9",
         "lucide-react": "1.95.0",
@@ -183,6 +185,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@steed/prover": "workspace:*",
+        "@steed/sdk": "workspace:*",
         "@steed/telemetry": "workspace:*",
       },
     },
@@ -285,6 +288,18 @@
         "@steed/chain": "workspace:*",
         "@steed/schema": "workspace:*",
         "@stellar/stellar-sdk": "17.5.0",
+      },
+    },
+    "packages/shipments": {
+      "name": "@steed/shipments",
+      "version": "0.1.0",
+      "dependencies": {
+        "@steed/db": "workspace:*",
+        "@steed/sdk": "workspace:*",
+        "@stellar/stellar-sdk": "17.5.0",
+        "drizzle-orm": "0.45.4",
+        "hono": "4.13.28",
+        "zod": "4.6.7",
       },
     },
     "packages/telemetry": {
@@ -578,6 +593,8 @@
     "@steed/schema": ["@steed/schema@workspace:packages/schema"],
 
     "@steed/sdk": ["@steed/sdk@workspace:packages/sdk"],
+
+    "@steed/shipments": ["@steed/shipments@workspace:packages/shipments"],
 
     "@steed/telemetry": ["@steed/telemetry@workspace:packages/telemetry"],
 

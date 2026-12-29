@@ -34,7 +34,7 @@ const proofTimeout = { timeout: 120_000 };
 
 export async function guestReturn(page: Page, desk: Desk) {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/app");
   await expect(page.getByText("Local rehearsal", { exact: true })).toBeVisible();
   const account = accountMenu(page);
   const access = panel(page, "Account access");

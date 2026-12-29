@@ -27,6 +27,7 @@ const config: NextConfig = {
     NEXT_PUBLIC_STEED_ARCHIVE: archive ? "1" : "0",
     NEXT_PUBLIC_PROOFS_HASH: pin,
     NEXT_PUBLIC_SPLIT_PROOFS: hosted ? "1" : "0",
+    NEXT_PUBLIC_STEED_SHIP_FAKE: !hosted && !archive && process.env.STEED_SHIP_FAKE === "1" ? "1" : "0",
   },
   async rewrites() {
     if (hosted || archive) return [];

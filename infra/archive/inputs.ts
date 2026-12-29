@@ -21,6 +21,7 @@ const workspaces = [
   ),
 ];
 const relocate = new Map<string, string>([
+  ["apps/web/archive/home.tsx", "apps/web/app/page.tsx"],
   ["infra/archive/source-route.ts", "apps/web/app/licenses/steed-source.tar.gz/route.ts"],
   ...["Dockerfile", "vercel.json", "web.sh", "README.md"].map(
     (name) => [`infra/archive/${name}`, name] as const,
@@ -43,14 +44,14 @@ export const previewFiles = [
   ...relocate.keys(),
   ...workspaces.map((dir) => `${dir}/package.json`),
   ...names("apps/web/", "tsconfig.json next.config.ts postcss.config.mjs"),
-  ...names("apps/web/app/", "icon.svg layout.tsx styles.css not-found.tsx page.tsx docs/guide.css"),
+  ...names("apps/web/app/", "icon.svg layout.tsx styles.css not-found.tsx docs/guide.css"),
   ...names(
     "apps/web/app/",
     "app budgets docs examples examples/[name] lab missions missions/[id] payments payments/[id] r/[id] recover receipts receipts/compare verify",
   ).map((page) => `${page}/page.tsx`),
   ...names(
     "apps/web/components/",
-    "cases diagnostics dispatch-timeline exhibit-viewer exhibits fee-example flight-replay fresh-import funding-notice guide-tools proof-lab ledger-evidence mission navigation pair-picker parts payment-graph payments receipt-checks receipt-index receipt recovery settlement-story start-recovery verify wallet-review workspace",
+    "cases diagnostics dispatch-timeline exhibit-viewer exhibits fee-example flight-replay fresh-import funding-notice guide-tools proof-lab ledger-evidence mission navigation pair-picker parts payment-graph payments receipt-checks receipt-index receipt recovery settlement-story shell start-recovery verify wallet-review workspace",
   ).map((name) => `${name}.tsx`),
   ...names(
     "apps/web/components/",
@@ -58,7 +59,7 @@ export const previewFiles = [
   ).map((name) => `${name}.css`),
   ...names(
     "apps/web/lib/",
-    "access.ts budget-story.ts copied-fee.ts diagnostics.ts fresh-import.ts funding.ts mode.ts progress.ts proof-lab.ts receipts.ts release.ts sample-transfers.ts samples.ts settlement-story.ts start-recovery.ts wallet-review.ts",
+    "access.ts budget-story.ts copied-fee.ts diagnostics.ts fresh-import.ts funding.ts mode.ts progress.ts proof-lab.ts receipts.ts release.ts sample-transfers.ts samples.ts settlement-story.ts ship-paths.ts start-recovery.ts wallet-review.ts",
   ),
   ...Object.keys(sampleHashes).map((name) => `apps/web/lib/samples/${name}.json`),
   ...names("apps/web/public/exhibits/", "dispatch.glb dispatch.webp disbursement.glb disbursement.webp"),
@@ -132,9 +133,12 @@ export function preparePacket(root: string) {
       delete pkg.exports["./fixtures"];
     }
     if (dir === "packages/sdk") {
+      for (const name of ["waybill", "waybill-types", "shipment", "shipment-wire", "shipment-check"])
+        delete pkg.exports[`./${name}`];
       delete pkg.exports["."];
       delete pkg.exports["./dispatch-work"];
     }
+    if (dir === "packages/mission") delete pkg.exports["./waybill"];
     writeFileSync(path, `${JSON.stringify(pkg, null, 2)}\n`);
   }
   // The packet is freshly produced. A later Docker build still gets an explicit context.

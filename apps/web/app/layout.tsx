@@ -6,8 +6,7 @@ import "@fontsource-variable/newsreader/standard.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
 import "./styles.css";
 import { Diagnostics } from "../components/diagnostics";
-import { Navigation } from "../components/navigation";
-import { Workspace } from "../components/workspace";
+import { Shell } from "../components/shell";
 import { localDiagnostics } from "../lib/diagnostics";
 import { archiveOnly } from "../lib/mode";
 
@@ -26,14 +25,7 @@ export default async function Layout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" data-steed-preview={preview ? "1" : undefined}>
       <body>
-        <Workspace>
-          <a className="skip" href="#main">
-            Skip to content
-          </a>
-          <Navigation />
-          <main id="main">{children}</main>
-          {localDiagnostics(process.env) && <Diagnostics />}
-        </Workspace>
+        <Shell after={localDiagnostics(process.env) && <Diagnostics />}>{children}</Shell>
       </body>
     </html>
   );
