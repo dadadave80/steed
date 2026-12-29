@@ -82,7 +82,7 @@ function open(
     },
   };
 
-  const carrier = { n: 2 as const, signer: { address: trip.carrier?.address } };
+  const carrier = { n: 2 as const, short: "Brine Line", signer: { address: trip.carrier?.address } };
   const steps: string[] = [];
   const session = {
     seats: over.guided ? [carrier, seat] : [seat],
@@ -114,6 +114,7 @@ function open(
     spyOn(playing, "usePlay").mockReturnValue({
       shipment,
       refresh: async () => void steps.push("the trip screen reads the ledger"),
+      told: (words: string) => void steps.push(words),
     } as unknown as ReturnType<typeof playing.usePlay>),
     spyOn(desk, "Desk").mockImplementation((props) => {
       slip = props.slip;
@@ -182,7 +183,12 @@ test("in a browser that plays the carrier too, the seat moves on to the trip by 
   expect(sent).toMatchObject({ deliveries: 1, reports: 1 });
   // The trip screen knows of the delivery first, or it would send the visitor straight back here.
   const trip = `/shipments/${shipment.id}/trips/1`;
-  expect(steps).toEqual(["the trip screen reads the ledger", trip]);
+  // Its slip says what this press did, and not what an older press on that screen did.
+  expect(steps).toEqual([
+    "the trip screen reads the ledger",
+    "Done as The hub: box signed for. Brine Line has 60.",
+    trip,
+  ]);
 
   // Opened again later, the page stays, and its button leads to the same place.
   const now = Math.floor(Date.now() / 1000);
@@ -196,6 +202,14 @@ test("in a browser that plays the carrier too, the seat moves on to the trip by 
   again.slip.onPress();
   await settle();
   expect(again.went).toEqual([trip]);
+});
+
+test("a signing that failed stays on the sign page, also in a browser that plays the carrier", async () => {
+  const { slip, went, sent } = open(SignFor, false, { guided: true });
+  slip.onPress();
+  await settle();
+  expect(went).toEqual([]);
+  expect(sent).toMatchObject({ deliveries: 1, reports: 0 });
 });
 
 test("a real stop's own browser stays on its page after it signs", async () => {

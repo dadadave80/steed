@@ -187,7 +187,10 @@ async function arrive(v: Visitor, step: Step, id: string, before?: string) {
   const here = () => at(step.screen).test(v.path());
   if (step.screen.endsWith("/sign")) await v.pass(16);
   // After the last trip the slip leads to the shipment page.
-  const ways = [NEXT, ...(step.screen === "/shipments/[id]" ? ["Open the shipment page"] : [])];
+  // After a stop signs, the seat moves by itself, so no button counts.
+  const ways = before?.startsWith("Sign for")
+    ? []
+    : [NEXT, ...(step.screen === "/shipments/[id]" ? ["Open the shipment page"] : [])];
   const way = async () => {
     for (const name of ways) if (await v.button(name).count()) return v.button(name);
     return null;
@@ -277,6 +280,12 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
   for (const [n, step] of steps.entries()) {
     if (step.screen !== "/waybill" && n > 0 && !at(step.screen).test(v.path()))
       await arrive(v, step, id, steps[n - 1]?.button);
+    if (steps[n - 1]?.button === "Sign for the box" && step.screen !== "/waybill" && !v.way.reload)
+      await v.check("the slip says that the box was signed for", () =>
+        v.until("It says something else", async () =>
+          /Done as .+: box signed for\. .+ has \d+\./.test(await v.slip().innerText()),
+        ),
+      );
     if (step.button === "Sign for the box") await v.pass(16);
     await v.must(`${step.button}, with ${Object.values(step.money).join(" + ")}`, async () => {
       await v.until("The money line is wrong", () => v.holds(step.money));

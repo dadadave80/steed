@@ -196,6 +196,8 @@ export type LivePlay = Play & {
   /** The page signs this trip's steps with its companies' own keys. */
   playItself(position: number): Promise<void>;
   refresh(): Promise<void>;
+  /** Puts on the slip what another screen of this play has just done. */
+  told(words: string): void;
 };
 type Own = {
   seats?: readonly { n: Seat["n"]; address: string }[];
@@ -391,6 +393,7 @@ function still(solo: boolean): LivePlay {
     cheatOn: () => {},
     playItself: idle,
     refresh: idle,
+    told: () => {},
   };
 }
 
@@ -778,6 +781,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       refresh,
     };
     for (const hear of heard) hear(play);
+      told,
   }
   /** Reads, lets the logger catch up and tells the screens. One at a time, so an older read never lands on a newer one. */
   function sync(server = false): Promise<Answer<unknown>> {
@@ -795,6 +799,11 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   const refresh = async () => void (await sync(true));
   const trip = (position: number) => play.shipment.trips.find((t) => t.live && t.position === position);
 
+  function told(words: string) {
+    done = words;
+    wrong = false;
+    emit();
+  }
   /** One trip's terms. whole and sponsor are this browser's own: the id worked out here and the address that signs. */
   function termsOf(
     t: Trip,

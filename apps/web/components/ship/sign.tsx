@@ -298,6 +298,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
       if (over && guided) {
         // The trip screen shares this play. It has to know of the delivery, or it would send the visitor back here.
         await play.refresh();
+        play.told(`Done as ${seat.name}: box signed for. ${short} has ${xlm(pickup + delivery)}.`);
         say(`Signed. ${name} has its ${xlm(delivery)}.`);
         router.push(tripScreen);
       } else {
