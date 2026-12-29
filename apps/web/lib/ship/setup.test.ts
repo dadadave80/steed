@@ -2,12 +2,15 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { moneyOf } from "@steed/sdk/shipment";
 import type { Held } from "./agreed";
 import {
+  FAKE_RUNS,
   type FakeChain,
   fakeApi,
   fakeChain,
   fakeLogger,
   fakeSigner,
   fakeWorld,
+  pagePlay,
+  pageWorld,
   playWorld,
   silence,
   withCompanies,
@@ -695,4 +698,55 @@ test("the fake build plays the companies and the shipment that Home made", async
   // Another tab has another fake ledger. It has never seen these companies, so the sample's play there.
   const other = withCompanies(await fakeWorld(() => 1_800_000_000));
   expect(other.seats.map((seat) => seat.signer.address)).toEqual(sample);
+});
+
+test("the fake build's page plays the companies that Home made, also where it was open before, and keeps the notes of its locks in the tab", async () => {
+  const tab = new Map<string, string>();
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => tab.get(key) ?? null,
+      setItem: (key: string, value: string) => void tab.set(key, value),
+    },
+  });
+  try {
+    const world = await pageWorld();
+    const { chain } = world;
+    const sample = world.seats.map((seat) => seat.signer.address);
+    // The sample's own shipment has its secrets where both screens look for them.
+    expect(stored().shipments[world.id]).toEqual({
+      key: world.key,
+      box: world.box,
+      order: DRAFT.orderFile,
+    });
+    // The single trip is open before Home has made a company.
+    const early = await pagePlay("", true);
+    await early.ready;
+    expect(early.get().shipment.shipper.address).toBe(sample[0] as string);
+    const { ground } = land();
+    const { id } = await all(
+      setUp(false, async () => ({
+        ...ground,
+        chain,
+        api: (seat) => world.api.as(seat.signer.address),
+        faucet: async (address) => chain.fund(address, 10_000n * XLM),
+        exist: async (addresses) => new Set(addresses.filter((a) => chain.balance(a) > 0n)),
+      })),
+    );
+    const own = stored().companies.map((company) => fakeSigner(company.secret).address);
+    await early.refresh();
+    expect(early.get().shipment.shipper.address).toBe(own[0] as string);
+    const play = await pagePlay(id);
+    await play.ready;
+    expect(play.get().me.signer.address).toBe(own[0] as string);
+    expect((await play.get().press("lock", 1)).kind).toBe("ok");
+    expect(chain.held()).toBe(235n * XLM);
+    // The fake ledger ends with the tab, and so do the notes of what was locked on it.
+    expect(Object.keys(JSON.parse(tab.get(FAKE_RUNS) ?? "{}")).sort()).toEqual(
+      [...chain.dump().rows.keys()].sort(),
+    );
+    expect(stored().runs).toEqual({});
+  } finally {
+    Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
 });
