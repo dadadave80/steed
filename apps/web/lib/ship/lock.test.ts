@@ -769,6 +769,27 @@ test("an answer under another shipment id gets no key of its own and nothing is 
   expect(asked).toEqual([w.id]);
 });
 
+test("a trip the ledger holds for another carrier or price is not called already locked", async () => {
+  for (const [name, lie] of lies.slice(0, 2)) {
+    const { w, api, office, forgetful, signed, wait } = await ground();
+    const planned = await api.get(w.id);
+    expect((await lockTrips(office, planned))?.locked).toEqual([1, 2, 3]);
+    wait(30);
+    // The server forgot the locks, and its plan now pays somebody else or more for trip 1.
+    const shown = structuredClone(planned);
+    lie(shown);
+    const [count, sent] = [signed(), w.chain.sent.length];
+    const lock = await lockTrips({ ...office, api: forgetful(shown) }, shown);
+    expect([name, lock]).toEqual([
+      name,
+      { answer: { kind: "unmatched", with: "ledger" }, locked: [], already: [] },
+    ]);
+    expect(signed()).toBe(count);
+    expect(w.chain.sent).toHaveLength(sent);
+    expect(w.chain.held()).toBe(2_350_000_000n);
+  }
+});
+
 test("a lock the ledger once showed is never free again, even when a node no longer returns it", async () => {
   const { w, api, office, forgetful, finds, signed, wait } = await ground();
   const planned = await api.get(w.id);
