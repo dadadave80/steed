@@ -116,9 +116,22 @@ const refused = (code: Code) => ({ kind: "refused", code }) as const;
 const failed = (why: "wallet" | "signature" | "funds" | "other") => ({ kind: "failed", why }) as const;
 const ok = <T>(value: T) => ({ kind: "ok", value }) as const;
 
+/** Everything a fake chain remembers. */
+export type ChainState = {
+  rows: Map<string, Waybill>;
+  truths: Map<string, Filing>;
+  balances: Map<string, bigint>;
+  sent: Act[];
+  count: number;
+};
+/** state: what an earlier chain remembered. changed: called after anything it remembers changes. */
+type Keep<State> = { state?: State; changed?: () => void };
+
 export type FakeChain = Chain & {
   /** Every act given to send or recordRefusal, in order, whether it landed or not. */
   sent: Act[];
+  /** What this chain remembers, to start another one from. */
+  dump(): ChainState;
   now(): number;
   /** Stroops the contract holds. */
   held(): bigint;
@@ -131,11 +144,18 @@ export type FakeChain = Chain & {
 };
 
 /** The contract's state table in memory, with its codes 301 to 307 and its 15 second rule. One ledger closes every 5 seconds. */
-export function fakeChain(clock: Clock, contract: string = WAYBILL_PIN.contract): FakeChain {
-  const rows = new Map<string, Waybill>();
-  const truths = new Map<string, Filing>();
-  const balances = new Map<string, bigint>();
-  const sent: Act[] = [];
+export function fakeChain(
+  clock: Clock,
+  contract: string = WAYBILL_PIN.contract,
+  keep: Keep<ChainState> = {},
+): FakeChain {
+  const { rows, truths, balances, sent } = keep.state ?? {
+    rows: new Map<string, Waybill>(),
+    truths: new Map<string, Filing>(),
+    balances: new Map<string, bigint>(),
+    sent: [] as Act[],
+  };
+  const changed = keep.changed ?? (() => {});
   const network = rawDigest(hashParts(WAYBILL_PIN.passphrase));
   const place = cat(u32(18), u32(1), StrKey.decodeContract(contract));
   const waybillId = (t: WaybillTerms) => hashParts("steed/waybill/1", network, place, termsBytes(t));
@@ -144,7 +164,7 @@ export function fakeChain(clock: Clock, contract: string = WAYBILL_PIN.contract)
     balances.set(from, balance(from) - stroops);
     balances.set(to, balance(to) + stroops);
   };
-  let count = 0;
+  let count = keep.state?.count ?? 0;
   const stamp = (): Landed => {
     const at = clock();
     return {
@@ -253,6 +273,13 @@ export function fakeChain(clock: Clock, contract: string = WAYBILL_PIN.contract)
 
   /** record: put the call on the ledger even when the contract refuses it, as a failed transaction. */
   async function land(act: Act, signers: Signer[], record: boolean): Promise<Answer<Landed>> {
+    try {
+      return await judged(act, signers, record);
+    } finally {
+      changed();
+    }
+  }
+  async function judged(act: Act, signers: Signer[], record: boolean): Promise<Answer<Landed>> {
     sent.push(act);
     const q = hush();
     if (q && !q.lands) return lost(q);
@@ -279,11 +306,18 @@ export function fakeChain(clock: Clock, contract: string = WAYBILL_PIN.contract)
 
   return {
     sent,
+    dump: () => ({ rows, truths, balances, sent, count }),
     now: clock,
     held: () => balance(contract),
     balance,
-    fund: (address, stroops) => void balances.set(address, balance(address) + stroops),
-    truth: (id, filing) => void truths.set(id, filing),
+    fund(address, stroops) {
+      balances.set(address, balance(address) + stroops);
+      changed();
+    },
+    truth(id, filing) {
+      truths.set(id, filing);
+      changed();
+    },
     waybillId,
     async time() {
       const q = hush();
@@ -321,6 +355,7 @@ export function fakeChain(clock: Clock, contract: string = WAYBILL_PIN.contract)
       if (balance(payer.address) < each * BigInt(addresses.length)) return q ? lost(q) : failed("funds");
       for (const address of addresses) move(payer.address, address, each);
       const landed = stamp();
+      changed();
       return q ? lost(q, landed.hash) : ok(landed);
     },
   };
@@ -386,13 +421,26 @@ function checked(draft: Draft) {
   return order as { number: string; goods: Shipment["goods"] };
 }
 
+/** Everything a fake server remembers. */
+export type ApiState = {
+  rows: Row[];
+  names: Map<string, string>;
+  seen: Map<string, Waybill>;
+  last: { ledger: number | null; at: number | null };
+  made: number;
+};
+export type FakeApi = { as(address: string): ShipApi; dump(): ApiState };
+
 /** Shipments in memory, with the server's membership rule: a company sees a shipment it made, and the trips it is on. */
-export function fakeApi(chain: FakeChain): { as(address: string): ShipApi } {
-  const rows: Row[] = [];
-  const names = new Map<string, string>();
-  const seen = new Map<string, Waybill>();
-  let last = { ledger: null as number | null, at: null as number | null };
-  let made = 0;
+export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}): FakeApi {
+  const { rows, names, seen } = keep.state ?? {
+    rows: [] as Row[],
+    names: new Map<string, string>(),
+    seen: new Map<string, Waybill>(),
+  };
+  const changed = keep.changed ?? (() => {});
+  let last = keep.state?.last ?? { ledger: null as number | null, at: null as number | null };
+  let made = keep.state?.made ?? 0;
 
   const company = (address: string | null): Company | null =>
     address ? { address, name: names.get(address) ?? null } : null;
@@ -546,7 +594,21 @@ export function fakeApi(chain: FakeChain): { as(address: string): ShipApi } {
       return w && [w.terms.carrier, w.terms.giver, w.terms.receiver].includes(address);
     });
 
+  /** Every route tells the keeper afterwards, whether it changed anything or not. */
   function as(me: string): ShipApi {
+    const routes = Object.entries(routesOf(me)).map(([route, call]) => [
+      route,
+      async (...given: unknown[]) => {
+        try {
+          return await (call as (...given: unknown[]) => Promise<unknown>)(...given);
+        } finally {
+          changed();
+        }
+      },
+    ]);
+    return Object.fromEntries(routes) as ShipApi;
+  }
+  function routesOf(me: string): ShipApi {
     const isCompany = () => {
       if (!StrKey.isValidEd25519PublicKey(me))
         throw fault(403, "NOT_AUTHORIZED", "This account cannot act as a company.");
@@ -871,7 +933,7 @@ export function fakeApi(chain: FakeChain): { as(address: string): ShipApi } {
       },
     };
   }
-  return { as };
+  return { as, dump: () => ({ rows, names, seen, last, made }) };
 }
 
 const XLM = 10_000_000n;
@@ -897,20 +959,37 @@ export function fakeSeats(): Seat[] {
   }));
 }
 
+/** What one fake play keeps between presses: the single trip's waybill, the opened boxes and the terms it is locking. */
+type Memory = { own: string | null; opened: number[]; pending: [number, WaybillTerms][] };
 export type World = {
   chain: FakeChain;
-  api: { as(address: string): ShipApi };
+  api: FakeApi;
   seats: Seat[];
   /** The sample shipment: every company has accepted, it is sealed, and nothing is locked. */
   id: string;
   key: string;
   box: string;
+  plays: { [play: string]: Memory };
+  /** Tells the keeper that a play's memory changed. */
+  changed(): void;
 };
+type WorldState = Pick<World, "id" | "key" | "box" | "plays"> & { chain: ChainState; api: ApiState };
+
 /** A new world with the sample shipment ready to lock. The shipper holds 10,000 XLM, as from the faucet. */
-export async function fakeWorld(clock: Clock = () => Math.floor(Date.now() / 1000)): Promise<World> {
-  const chain = fakeChain(clock);
-  const api = fakeApi(chain);
+export async function fakeWorld(
+  clock: Clock = () => Math.floor(Date.now() / 1000),
+  keep: Keep<WorldState> = {},
+): Promise<World> {
+  const changed = keep.changed ?? (() => {});
   const seats = fakeSeats();
+  if (keep.state) {
+    const { id, key, box, plays } = keep.state;
+    const chain = fakeChain(clock, undefined, { state: keep.state.chain, changed });
+    const api = fakeApi(chain, { state: keep.state.api, changed });
+    return { chain, api, seats, id, key, box, plays, changed };
+  }
+  const chain = fakeChain(clock, undefined, { changed });
+  const api = fakeApi(chain, { changed });
   const of = (key: string) => seats[SEATS.findIndex((s) => s.key === key)] as Seat;
   const shipper = of("shipper").signer.address;
   chain.fund(shipper, 10_000n * XLM);
@@ -935,12 +1014,58 @@ export async function fakeWorld(clock: Clock = () => Math.floor(Date.now() / 100
     orderHash: orderHash(text(DRAFT.orderFile)),
   });
   await api.as(shipper).seal(id, key, sealed);
-  return { chain, api, seats, id, key, box };
+  return { chain, api, seats, id, key, box, plays: {}, changed };
+}
+
+/** Session storage has this one key, and only a fake build writes it. */
+export const FAKE_KEY = "steed.ship.fake.1";
+// JSON has no bigint and no Map, so each is written as an object with one marked name.
+const pack = (value: unknown) =>
+  JSON.stringify(value, (_, part) =>
+    typeof part === "bigint" ? { $big: String(part) } : part instanceof Map ? { $map: [...part] } : part,
+  );
+const unpack = (words: string): unknown =>
+  JSON.parse(words, (_, part) =>
+    typeof part?.$big === "string"
+      ? BigInt(part.$big)
+      : Array.isArray(part?.$map)
+        ? new Map(part.$map)
+        : part,
+  );
+/**
+ * A world that writes itself to storage after every change and starts again from what is there.
+ * Storage that is empty, blocked or unreadable gives a new world.
+ */
+export async function storedWorld(
+  storage: Pick<Storage, "getItem" | "setItem">,
+  clock?: Clock,
+): Promise<World> {
+  let world: World | undefined;
+  const changed = () => {
+    if (!world) return;
+    const { chain, api, id, key, box, plays } = world;
+    try {
+      storage.setItem(FAKE_KEY, pack({ id, key, box, plays, chain: chain.dump(), api: api.dump() }));
+    } catch {
+      // A full or blocked storage only costs the reload.
+    }
+  };
+  const state = (() => {
+    try {
+      const words = storage.getItem(FAKE_KEY);
+      return words ? (unpack(words) as WorldState) : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  world = await fakeWorld(clock, { state, changed });
+  changed();
+  return world;
 }
 let page: Promise<World> | undefined;
-/** The fake build's one world. Every screen plays the same shipment, and a reload starts it again. */
+/** The fake build's one world. Every screen plays the same shipment, and it lasts as long as the tab, reloads included. */
 export function pageWorld() {
-  page ??= fakeWorld();
+  page ??= storedWorld(sessionStorage);
   return page;
 }
 
@@ -958,7 +1083,7 @@ const did: Record<Press, string> = {
 
 /**
  * Plays a shipment in a fake world, one trip after another. solo plays the sample's trip 1 alone and calls no server.
- * An id the world does not know plays the world's own shipment. The opened boxes are kept in memory only.
+ * An id the world does not know plays the world's own shipment.
  */
 export function fakePlay(world: World, id: string, solo = false) {
   const { chain, api, seats } = world;
@@ -966,9 +1091,14 @@ export function fakePlay(world: World, id: string, solo = false) {
   const shipper = shipperSeat.signer.address;
   const seat = (c: Company | null) => seats.find((s) => s.signer.address === c?.address) ?? shipperSeat;
   const heard = new Set<(play: Play) => void>();
-  const opened = new Set<number>();
-  const pending = new Map<number, WaybillTerms>();
-  let own: string | null = null;
+  const memory = world.plays[solo ? "one trip" : id];
+  const opened = new Set(memory?.opened);
+  const pending = new Map(memory?.pending);
+  let own = memory?.own ?? null;
+  const remember = () => {
+    world.plays[solo ? "one trip" : id] = { own, opened: [...opened], pending: [...pending] };
+    world.changed();
+  };
   let busy: Press | null = null;
   let done: string | null = null;
   let play: Play;
@@ -1167,6 +1297,7 @@ export function fakePlay(world: World, id: string, solo = false) {
             ? t.terms.deliverBy
             : (t.deliveredAt ?? 0) + t.terms.proveSecs;
     const answer = await act(p, position);
+    remember();
     busy = null;
     done = answer.kind === "ok" ? did[p] : answerWords(answer, due);
     await refresh();

@@ -14,7 +14,7 @@ import type { Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Filing, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import { Glob } from "bun";
-import { fakeApi, fakeChain, fakePlay, fakeSigner, fakeWorld, silence } from "./fake";
+import { fakeApi, fakeChain, fakePlay, fakeSigner, fakeWorld, silence, storedWorld } from "./fake";
 import { EXAMPLE_LINK, FIRST_ROUTE, RELEASE } from "./release";
 import {
   DRAFT,
@@ -844,6 +844,67 @@ test("the fake play runs one trip with no server", async () => {
   expect(seen()).toEqual([now, Math.floor(now / 5), "No proof filed. Refund waiting."]);
   expect((await play.get().press("refund", 1)).kind).toBe("ok");
   expect(play.get().money).toEqual({ toLock: 0n, locked: 0n, carriers: 60n * XLM, back: 20n * XLM });
+});
+
+test("the fake world survives a hard reload", async () => {
+  let now = START;
+  const kept = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+  };
+  const before = await storedWorld(storage, () => now);
+  const one = fakePlay(before, "", true);
+  await one.ready;
+  await one.get().press("lock", 1);
+  const play = fakePlay(before, before.id);
+  await play.ready;
+  await play.get().press("lock", 1);
+  now += 5;
+  await play.get().press("pickup", 1);
+  await play.get().press("openBox", 1);
+  expect(before.chain.held()).toBe(305n * XLM);
+
+  // A hard reload leaves nothing but the storage.
+  const after = await storedWorld(storage, () => now);
+  expect(after).not.toBe(before);
+  expect([after.id, after.key, after.box]).toEqual([before.id, before.key, before.box]);
+  expect(after.chain.held()).toBe(305n * XLM);
+  expect(after.chain.sent).toEqual(before.chain.sent);
+  expect(after.chain.balance(after.seats[1]!.signer.address)).toBe(10n * XLM);
+  const again = fakePlay(after, after.id);
+  await again.ready;
+  expect(again.get().shipment.trips.map((t) => t.status)).toEqual(["moving", "open", "open"]);
+  expect(again.get().shipment).toEqual(play.get().shipment);
+  now += 15;
+  expect(code(await again.get().press("deliver", 1))).toBe("ok");
+  expect(code(await again.get().press("prove", 1))).toBe("ok");
+  // The box opened before the reload is still an opened box.
+  expect(again.get().shipment.trips[0]!.status).toBe("warm");
+  const alone = fakePlay(after, "", true);
+  await alone.ready;
+  expect(alone.get().shipment.trips[0]!.status).toBe("open");
+  expect(after.chain.sent.filter((a) => a.kind === "open").length).toBe(4);
+
+  // A second reload carries what the first one did.
+  const third = await storedWorld(storage, () => now);
+  expect(third.chain.held()).toBe(after.chain.held());
+  // Storage that cannot be read starts a new world and does not throw.
+  kept.set([...kept.keys()][0]!, "{ not json");
+  const fresh = await storedWorld(storage, () => now);
+  expect(fresh.chain.held()).toBe(0n);
+  const blocked = await storedWorld(
+    {
+      getItem: () => {
+        throw Error("blocked");
+      },
+      setItem: () => {
+        throw Error("blocked");
+      },
+    },
+    () => now,
+  );
+  expect(blocked.chain.held()).toBe(0n);
 });
 
 const pages = [
