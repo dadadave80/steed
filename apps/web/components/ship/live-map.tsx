@@ -695,10 +695,7 @@ async function start(stage: Stage): Promise<Handle> {
 
   size();
   apply(stage.facts, true);
-  // The shaders are made ready off the main thread where the browser can, so the first frame holds nothing up.
-  await renderer.compileAsync(scene, camera).catch(() => {});
-  tab();
-  return {
+  const handle: Handle = {
     set(next) {
       const focus = facts.focus;
       apply(next, false);
@@ -736,9 +733,19 @@ async function start(stage: Stage): Promise<Handle> {
       canvas.removeEventListener("wheel", wheel);
       canvas.removeEventListener("webglcontextlost", lost);
       for (const thing of waste) thing.dispose();
+      // The browser keeps a context until its canvas is collected, and allows only a few at once.
+      renderer.forceContextLoss();
       tags.replaceChildren();
     },
   };
+  // The shaders are made ready off the main thread where the browser can, so the first frame holds nothing up.
+  await renderer.compileAsync(scene, camera).catch(() => {});
+  if (signal.aborted) {
+    handle.dispose();
+    throw Error("The page was left before the map was ready");
+  }
+  tab();
+  return handle;
 }
 
 /** True when this browser should not be given the map: no WebGL 2, or the visitor asked to save data. */
@@ -782,6 +789,7 @@ export function LiveMap({
   const tags = useRef<HTMLDivElement>(null);
   const map = useRef<Handle | null>(null);
   const mine = useRef<(() => void) | null>(null);
+  const ending = useRef<AbortController | null>(null);
   const latest = useRef(facts);
   latest.current = facts;
   const can = facts !== null;
@@ -791,16 +799,22 @@ export function LiveMap({
   useEffect(() => {
     if (!can) return;
     setState(spared() ? "off" : "trying");
-    return () => setState("still");
+    return () => {
+      // The page was left, or its stops are no longer the sample's. A map that is still loading must not finish.
+      ending.current?.abort();
+      setState("still");
+    };
   }, [can]);
 
   useEffect(() => {
     if (state !== "trying") return;
     const stop = new AbortController();
+    ending.current = stop;
     const back = () => {
       stop.abort();
       if (alive === back) alive = null;
-      setState("off");
+      // A try that was ended for a newer one must not switch the newer one off.
+      if (ending.current === stop) setState("off");
     };
     let slow = 0;
     let idle = 0;
@@ -819,8 +833,8 @@ export function LiveMap({
         .getContext("webgl2", { failIfMajorPerformanceCaveat: true });
       const names = probe?.getExtension("WEBGL_debug_renderer_info");
       const drawer = probe && names ? String(probe.getParameter(names.UNMASKED_RENDERER_WEBGL)) : "";
+      probe?.getExtension("WEBGL_lose_context")?.loseContext();
       if (!probe || /swiftshader|llvmpipe|softpipe|software|basic render/i.test(drawer)) return back();
-      probe.getExtension("WEBGL_lose_context")?.loseContext();
       if (alive !== back) alive?.();
       alive = back;
       mine.current = back;
@@ -870,6 +884,7 @@ export function LiveMap({
   }, [state]);
   useEffect(
     () => () => {
+      ending.current?.abort();
       if (alive === mine.current) alive = null;
       map.current?.dispose();
       map.current = null;
