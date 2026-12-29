@@ -6,7 +6,7 @@ import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
 import type { Ledger, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Answer, Chain, Landed, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { carrierName, listed, plural, tripTotal } from "./board";
+import { carrierName, day, listed, plural, tripTotal } from "./board";
 import { shipApi, signedIn, signIn } from "./client";
 import type { Lock } from "./lock";
 import { isThisTrip, sealedId } from "./matches";
@@ -494,8 +494,10 @@ export function lockedWords(
   if (answer.kind === "partial") return NOT_THE_WHOLE_LEDGER;
   if (answer.kind === "pending") {
     // The form counts a trip's deadlines from the lock, so the first ones cannot be put back. They can only run out.
-    const free = clock(Math.ceil(answer.until / 60) * 60);
-    return `This browser already signed trip ${answer.position} with other terms, and that lock may still land. Nothing was signed and nothing was sent. Trip ${answer.position} can be locked with new terms from ${free}, when the first pickup time has passed.`;
+    // An hour alone comes round again before a pickup time on a later day has passed.
+    const free = Math.ceil(answer.until / 60) * 60;
+    const from = day(free) === day(answer.now) ? clock(free) : `${clock(free)} on ${day(free)}`;
+    return `This browser already signed trip ${answer.position} with other terms, and that lock may still land. Nothing was signed and nothing was sent. Trip ${answer.position} can be locked with new terms from ${from}, when the first pickup time has passed.`;
   }
   if (answer.kind === "elsewhere")
     return "Another tab is locking this shipment. Nothing was sent from this one.";

@@ -504,7 +504,7 @@ test("a lock that may still land is sent again with the terms this browser signe
   const count = signed();
   const lock = (await lockTrips({ ...office, api: forgetful(planned) }, planned)) as Lock;
   expect(lock).toEqual({
-    answer: { kind: "pending", position: 1, until: START + 600 },
+    answer: { kind: "pending", position: 1, until: START + 600, now: START + 30 },
     locked: [],
     already: [],
   });
@@ -512,8 +512,15 @@ test("a lock that may still land is sent again with the terms this browser signe
   expect(lockedWords(lock, planned.trips, "A")).toBe(
     "This browser already signed trip 1 with other terms, and that lock may still land. Nothing was signed and nothing was sent. Trip 1 can be locked with new terms from 08:10, when the first pickup time has passed.",
   );
-  const late = { ...lock, answer: { kind: "pending", position: 1, until: START + 601 } } as const;
-  expect(lockedWords(late, planned.trips, "A")).toContain("from 08:11, when");
+  const at = (until: number, now = START + 30) =>
+    lockedWords({ ...lock, answer: { kind: "pending", position: 1, until, now } }, planned.trips, "A");
+  expect(at(START + 601)).toContain("from 08:11, when");
+  // A plan may run for days. An hour alone would come round before the trip is free.
+  expect(at(START + 2 * 86_400 + 600)).toContain("from 08:10 on 17 January, when");
+  expect(at(START + 86_400 - 600)).toContain("from 07:50 on 16 January, when");
+  expect(at(START + 16 * 3600 - 1)).toContain("from 00:00 on 16 January, when");
+  expect(at(START + 16 * 3600 - 60)).toContain("from 23:59, when");
+  expect(at(START + 16 * 3600 + 600, START + 16 * 3600)).toContain("from 00:10, when");
   expect(signed()).toBe(count);
   expect(w.chain.sent).toHaveLength(1);
 
@@ -606,7 +613,7 @@ test("a press that fails for certain keeps the note of an earlier silent lock of
   const [count, sent] = [signed(), w.chain.sent.length];
   const lock = await lockTrips({ ...office, api: forgetful(planned) }, planned);
   expect(lock).toEqual({
-    answer: { kind: "pending", position: 1, until: START + 600 },
+    answer: { kind: "pending", position: 1, until: START + 600, now: START + 30 },
     locked: [],
     already: [],
   });

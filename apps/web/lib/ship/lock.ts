@@ -20,8 +20,8 @@ export type Lock = {
     | { kind: "unmatched"; with: "plan" | "ledger" | "shipment" | "sealed" }
     /** Stellar gave only part of the shipper's waybills. */
     | { kind: "partial" }
-    /** This browser signed other terms for this trip, and they may still land. */
-    | { kind: "pending"; position: number; until: number }
+    /** This browser signed other terms for this trip, and they may still land until their pickup time. */
+    | { kind: "pending"; position: number; until: number; now: number }
     /** This browser did not keep its note of a lock, so the lock was not sent. */
     | { kind: "unkept" }
     /** Another tab is locking. */
@@ -136,6 +136,7 @@ async function lock(
         kind: "pending",
         position: t.position,
         until: Number(next.signed.terms.pickup_by),
+        now: time.value.at,
       });
     todo.push(t);
   }
