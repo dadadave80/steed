@@ -14,7 +14,7 @@ import {
   Wallet,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSelectedLayoutSegments } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { passkeyRecovery } from "../lib/access";
 import { archiveOnly, protectedPreview } from "../lib/mode";
@@ -50,21 +50,32 @@ const earlier = [
 const earlierPage = (path: string) =>
   path.startsWith("/r/") || earlier.some((root) => path === root || path.startsWith(`${root}/`));
 // Every other address outside the shipment screens is the product's: its docs, its link check, and an address that
-// is no page at all.
-const sharedPage = (path: string, archive: boolean) => !archive && !earlierPage(path);
+// is no page at all. lost: this is the page for an address that is no page, whatever that address is under.
+const sharedPage = (path: string, archive: boolean, lost = false) =>
+  !archive && (lost || !earlierPage(path));
 /** The menu of a page outside the shipment screens. The archive holds the earlier demos alone. */
-export const menuFor = (path: string, archive: boolean): readonly (readonly [string, string])[] =>
-  sharedPage(path, archive) ? product : destinations;
+export const menuFor = (
+  path: string,
+  archive: boolean,
+  lost = false,
+): readonly (readonly [string, string])[] => (sharedPage(path, archive, lost) ? product : destinations);
 /** Whether a page says under its header that it is one of the earlier demos. The desk says it on its own page. */
-export const earlierLine = (path: string, archive: boolean) =>
-  !archive && earlierPage(path) && path !== "/app";
+export const earlierLine = (path: string, archive: boolean, lost = false) =>
+  !archive && !lost && earlierPage(path) && path !== "/app";
+/**
+ * Whether this is the page for an address that is no page. It is built once for all of them, so the server builds it
+ * without the address and the browser has it. Both know that it is this page. What the header shows on it comes from
+ * this alone and never from the address, so both show the same.
+ */
+export const useLost = () => useSelectedLayoutSegments()[0] === "/_not-found";
 
 export function Navigation() {
   const path = usePathname();
-  const shared = sharedPage(path, archiveOnly);
+  const lost = useLost();
+  const shared = sharedPage(path, archiveOnly, lost);
   const interactive = useInteractive();
   const [show, setShow] = useState(false);
-  const example = path === "/examples" || path.startsWith("/examples/");
+  const example = !lost && (path === "/examples" || path.startsWith("/examples/"));
   const sample = archiveOnly || example;
   const w = useWorkspace();
   const who = w.account?.address ?? w.session?.principalId;
@@ -78,13 +89,14 @@ export function Navigation() {
           ? "Guest"
           : "Account";
   const accessLabel = w.accessNotice ? "Review access" : w.walletIssue ? "Check wallet" : identity;
-  const links = menuFor(path, archiveOnly).map(([to, label]) => {
+  const links = menuFor(path, archiveOnly, lost).map(([to, label]) => {
     const current =
-      path === to ||
-      (path === "/recover" && to === "/budgets") ||
-      (example && to === "/receipts") ||
-      path.startsWith(to + "/") ||
-      (to === "/receipts" && (path.startsWith("/r/") || path === "/verify"));
+      !lost &&
+      (path === to ||
+        (path === "/recover" && to === "/budgets") ||
+        (example && to === "/receipts") ||
+        path.startsWith(to + "/") ||
+        (to === "/receipts" && (path.startsWith("/r/") || path === "/verify")));
     return (
       <Link
         href={to}
@@ -168,7 +180,7 @@ export function Navigation() {
           )}
         </nav>
       </Drawer>
-      {earlierLine(path, archiveOnly) && (
+      {earlierLine(path, archiveOnly, lost) && (
         <p className="px-(--pad) pt-4 text-(--muted)">
           These are Steed’s earlier demos. They still run.{" "}
           <Link className="font-semibold text-(--text) underline" href="/">
