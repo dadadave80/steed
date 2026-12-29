@@ -1012,6 +1012,13 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const name = short(world.seats, t.carrier);
     const fee = (...parts: bigint[]) => xlm(parts.reduce((a, b) => a + b, 0n));
     const { pickup_fee: pickup, delivery_fee: delivery, bonus } = w.terms;
+    /** What this trip's carrier was paid for its other tries, added up as its money line adds it. */
+    const others = () =>
+      moneyOf(
+        withLedger(base, [...waybills.values()], now, ledger).filter(
+          (x) => x.waybillId !== wid && x.carrier?.address === w.terms.carrier,
+        ),
+      ).carriers;
     /**
      * A step the ledger already has is done, whoever sent it. A lost answer is looked up before anything is said.
      * Answers whether this press sent it, or may have.
@@ -1056,7 +1063,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         answer,
         said:
           answer.kind === "ok"
-            ? as([t.giver?.name, t.carrier?.name], `pickup signed. ${name} has ${fee(pickup)}.`)
+            ? as(
+                [t.giver?.name, t.carrier?.name],
+                `pickup signed. ${name} has ${fee(others(), pickup)}.`,
+              )
             : undefined,
       };
     }
@@ -1073,7 +1083,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         answer,
         said:
           answer.kind === "ok"
-            ? as([t.receiver?.name], `box signed for. ${name} has ${fee(pickup, delivery)}.`)
+            ? as([t.receiver?.name], `box signed for. ${name} has ${fee(others(), pickup, delivery)}.`)
             : undefined,
       };
     }
@@ -1169,7 +1179,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         said: as(
           [liar.name],
           (settled ? state === "Cold" : filing.cold)
-            ? `proof filed. ${name} has all ${fee(pickup, delivery, bonus)}.`
+            ? `proof filed. ${name} has ${others() ? "" : "all "}${fee(others(), pickup, delivery, bonus)}.`
             : `proof filed. ${fee(bonus)} XLM went back to the shipper.`,
         ),
       };

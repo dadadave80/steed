@@ -482,6 +482,38 @@ test("an_opened_box_stays_opened_after_a_reload", async () => {
   expect(again.get().shipment.trips.map((t) => t.status)).toEqual(["warm", "cold", "open"]);
 });
 
+test("the slip counts all that a carrier of two trips has", async () => {
+  const { world, chain, tab, pass } = await browser();
+  const [shipper, brine] = world.seats.map((seat) => seat.signer.address) as [string, string];
+  // Brine Line Marine takes trip 2 as well as trip 1.
+  const api = world.api.as(shipper);
+  const { terms } = (await api.get(world.id)).trips[1] as Trip;
+  await api.saveTrip(world.id, 2, { attempt: 0, terms, newCarrier: true, giver: "stop" });
+  const [invite] = await api.invite(world.id, [{ slot: "carrier:2", label: "Brine Line Marine" }]);
+  await world.api.as(brine).accept(invite!.token);
+  const play = tab();
+  await play.ready;
+  const press = async (p: Press, position: number) => {
+    expect(code(await play.get().press(p, position))).toBe("ok");
+    return play.get().done;
+  };
+  await press("lock", 1);
+  await press("pickup", 1);
+  pass(20);
+  await press("deliver", 1);
+  // With one trip paid so far, the words are the sample's.
+  expect(await press("prove", 1)).toEndWith("Brine Line has all 80.");
+  for (const [p, has] of [
+    ["pickup", 95],
+    ["deliver", 165],
+    ["prove", 195],
+  ] as const) {
+    if (p === "deliver") pass(20);
+    expect(await press(p, 2)).toEndWith(` Brine Line has ${has}.`);
+    expect(chain.balance(brine)).toBe(BigInt(has) * XLM);
+  }
+});
+
 test("a refund before its time says when the money can come back", async () => {
   const { chain, tab, pass } = await browser();
   const play = tab();
