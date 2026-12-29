@@ -846,7 +846,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         try {
           take(answer);
         } catch {
-          // It is not shown. The lock compares it with the plan on the screen, and stops.
+          // It is not shown, and no lock goes on from an answer that this page cannot read.
+          throw new ShipFault(502, "BAD_ANSWER", NOT_THE_PLAN);
         }
         return answer;
       };

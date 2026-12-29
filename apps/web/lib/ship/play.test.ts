@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { Trip } from "@steed/sdk/shipment-wire";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain } from "@steed/sdk/waybill-types";
 import { LATE_PLAN, NOT_ALL_READ, NOT_THE_PLAN } from "./agreed";
 import { type FakeChain, fakeWorld, playWorld, storedWorld } from "./fake";
@@ -829,6 +829,34 @@ for (const [why, words] of [
       expect(code(await play.get().press(kind, 1))).toBe("failed");
       expect([play.get().done, play.get().wrong, chain.held()]).toEqual([words, true, held]);
     });
+
+test("a lock stops at an answer that this page cannot read, wherever the bad amount sits", async () => {
+  const { world, chain, tab } = await browser();
+  // After the press's own read, every answer carries a dead row with an amount that is no whole number.
+  let on = false;
+  let gets = 0;
+  const api: PlayWorld["api"] = (seat) => {
+    const real = world.api.as(seat.signer.address);
+    return new Proxy(real, {
+      get: (from, name) => {
+        const ask = Reflect.get(from, name);
+        if (!["get", "seal", "link", "saveTrip"].includes(String(name))) return ask;
+        return async (...given: unknown[]) => {
+          const answer = await (ask as (...all: unknown[]) => Promise<Shipment>).apply(from, given);
+          const [one] = answer.trips;
+          if (!on || !one || (name === "get" && gets++ === 0)) return answer;
+          const dead = { ...one, live: false, terms: { ...one.terms, bonus: "30.5" } };
+          return { ...answer, trips: [...answer.trips, dead] };
+        };
+      },
+    });
+  };
+  const play = tab({ api });
+  await play.ready;
+  on = true;
+  expect(code(await play.get().press("lock", 1))).toBe("failed");
+  expect([play.get().done, chain.sent, chain.held()]).toEqual([NOT_THE_PLAN, [], 0n]);
+});
 
 test("two_single_trips_opened_before_the_lock_lock_once", async () => {
   const { world, chain, tab, pass } = await browser();
