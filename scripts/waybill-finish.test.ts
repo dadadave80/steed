@@ -26,6 +26,7 @@ import {
   type Options,
   PLAN,
   recheck,
+  recheckAll,
 } from "./waybill-finish";
 
 // The contract's rules over a small ledger in memory. No request leaves this file.
@@ -65,12 +66,15 @@ function world(make = quick) {
   const signals = new Map<string, ProofBundle["publicSignals"]>();
 
   /** What the contract answers, and what it does when commit is set. */
-  function execute(act: Act, commit: boolean): { code?: number; paid?: { to: string; amount: string } } {
+  function execute(
+    act: Act,
+    commit: boolean,
+  ): { code?: number; paid?: { id: string; to: string; amount: string } } {
     const id = act.kind === "open" ? waybillId(act.terms) : act.id;
     const w = waybills.get(id);
     const pay = (next: Waybill, to: string, amount: bigint) => {
       if (commit) waybills.set(id, next);
-      return { paid: { to, amount: String(amount) } };
+      return { paid: { id, to, amount: String(amount) } };
     };
     if (act.kind === "open") {
       if (w) return { code: 302 };
@@ -121,12 +125,14 @@ function world(make = quick) {
               c: bytes(act.proof.slice(384)),
             },
           ]
-        : [],
+        : act.kind === "open"
+          ? [{ ...act.terms, nonce: bytes(act.terms.nonce), logger: bytes(act.terms.logger) }]
+          : [bytes(act.id)],
   });
   async function land(
     name: string,
     payer: Signer,
-    run: () => { code?: number; paid?: { to: string; amount: string } },
+    run: () => { code?: number; paid?: { id: string; to: string; amount: string } },
     call?: ReturnType<typeof callOf>,
   ): Promise<Answer<Landed>> {
     if (!accounts.has(payer.address)) return { kind: "failed", why: "funds" };
@@ -232,8 +238,14 @@ function world(make = quick) {
     });
   const job = (kind: Kind = "opened") => JSON.parse(files.get(`${kind}.json`) ?? "{}") as Job;
   const saved = (kind: Kind) => JSON.parse(published.get(kind)!) as Evidence;
-  const again = (e: Evidence) => recheck(e, { chain, lookup, vk: assets.vk });
-  return { state, files, published, ledger, waybills, chain, lookup, run, job, saved, again };
+  const checks = { chain, lookup, vk: assets.vk };
+  const again = (e: Evidence, kind: Kind = e.kind) => recheck(kind, e, checks);
+  const together = (change: Partial<Record<Kind, Evidence>> = {}) =>
+    recheckAll(
+      { ...(Object.fromEntries(ALL.map((k) => [k, saved(k)])) as Record<Kind, Evidence>), ...change },
+      checks,
+    );
+  return { state, files, published, ledger, waybills, chain, lookup, run, job, saved, again, together };
 }
 const steps = (job: Job) => job.sent.map((s) => `${s.step} ${s.state}`);
 const ALL = Object.keys(PLAN) as Kind[];
@@ -263,6 +275,7 @@ test("finish · four waybills end as planned, each after two refused lies", asyn
     expect(await verifyProof(e.proofs.invented, assets.vk)).toBeTrue();
   }
   // The opened box stayed cold, and the warm one stayed closed.
+  expect(await w.together()).toEqual([]);
   const inRange = (e: Evidence) => e.record.readings.every((r) => r.centi >= 200 && r.centi <= 800);
   const closed = (e: Evidence) => e.record.readings.every((r) => !r.opened);
   expect(ALL.map((k) => [inRange(w.saved(k)), closed(w.saved(k))])).toEqual([
@@ -469,6 +482,16 @@ test("evidence · a changed file does not hold up", async () => {
     ["the saved amounts differ", (e) => (e.paid.carrier = "800000000")],
     ["not the expected transactions", (e) => e.transactions.splice(3, 1)],
     ["ended Cold, not Warm", (e) => (e.state = "Cold")],
+    ["the saved claims are not", (e) => (e.lies[0]!.filing.cold = !e.lies[0]!.filing.cold)],
+    ["did not make the saved payment", (e) => (e.transactions[1]!.paid!.amount = "1")],
+    ["has 17 items, not 16", (e) => e.record.readings.push(e.record.readings[15]!)],
+    ["has 17 items, not 16", (e) => e.invented.readings.push(e.invented.readings[15]!)],
+    // Closed again after it was opened. The logger's rules would put this right without a word.
+    ["the saved readings are not a logger's", (e) => (e.record.readings[15]!.opened = false)],
+    ["has an unknown field at", (e) => Object.assign(e.record.readings[0]!, { at: 1 })],
+    ["has an unknown field note", (e) => Object.assign(e, { note: "" })],
+    ["has no closedAt", (e) => Reflect.deleteProperty(e, "closedAt")],
+    ["has no code", (e) => Reflect.deleteProperty(e.transactions[3]!, "code")],
   ];
   for (const [fault, change] of cases) {
     const e = structuredClone(good);
@@ -479,6 +502,34 @@ test("evidence · a changed file does not hold up", async () => {
   const lie = good.transactions.find((t) => t.step === `lie: ${LIES[0]}`)!;
   w.ledger.set(lie.hash, { ...(w.ledger.get(lie.hash) as object), code: 305 } as Found);
   expect((await w.again(good)).join("\n")).toContain("did not refuse the changed answer with 307");
+}, 120_000);
+
+test("evidence · each file and each transaction belongs to its own waybill", async () => {
+  const w = world((request) => prove(request, assets));
+  await w.run(ALL);
+  expect(await w.together()).toEqual([]);
+  const said = async (change: Partial<Record<Kind, Evidence>>) => (await w.together(change)).join("\n");
+  // A file under another kind's name, also when it says it is that kind.
+  const warm = w.saved("out-of-range");
+  expect(await said({ opened: warm })).toContain("opened: the file.kind is not as expected");
+  expect(await said({ opened: warm })).toContain("two files show the same waybill");
+  expect(await said({ opened: { ...warm, kind: "opened" } })).toContain(
+    "two files show the same waybill",
+  );
+  // Another waybill's transaction in the place of each of this one's.
+  for (const i of [0, 1, 2, 3, 4, 5]) {
+    const e = w.saved("opened");
+    e.transactions[i] = warm.transactions[i]!;
+    expect((await w.again(e)).join("\n")).toContain("is about another waybill");
+  }
+  // The right call, but its payment event names another waybill.
+  const e = w.saved("opened");
+  const pickup = e.transactions[1]!.hash;
+  const found = w.ledger.get(pickup) as Extract<Found, { status: "SUCCESS" | "FAILED" }>;
+  w.ledger.set(pickup, { ...found, paid: { ...found.paid!, id: warm.waybill } });
+  const faults = (await w.again(e)).join("\n");
+  expect(faults).toContain("did not make the saved payment for this waybill");
+  expect(faults).toContain("the money did not go where the state says");
 }, 120_000);
 
 test("lookup · reads a refusal's code from the ledger's own record", async () => {

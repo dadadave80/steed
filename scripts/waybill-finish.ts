@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { root } from "@steed/engine";
 import { policyRoot, proofRequest, type Raw, sealRecord, toFiling } from "@steed/mission/waybill";
 import type { ProofBundle, ProofRequest } from "@steed/prover";
@@ -116,7 +116,8 @@ export type Found =
       payer: string;
       call?: Call;
       code?: number;
-      paid?: Paid;
+      /** The contract's payment event, with the waybill it names. */
+      paid?: Paid & { id: string };
     }
   | { status: "NOT_FOUND"; latest: number; oldest: number };
 export type Lookup = (hash: string) => Promise<Found>;
@@ -145,14 +146,18 @@ export async function lookUp(server: Pick<rpc.Server, "getTransaction">, id: str
         ? error.error.contractCode
         : undefined;
   }
-  let paid: Paid | undefined;
+  let paid: (Paid & { id: string }) | undefined;
   for (const event of got.status === "SUCCESS" ? got.events.contractEventsXdr.flat() : []) {
     const { topics, data } = event.body.v0;
     if (!event.contractId || Address.contract(event.contractId.toBytes()).toString() !== PIN.contract)
       continue;
     if (topics[0]?.type !== "scvSymbol" || String(topics[0].sym) !== "paid") continue;
     const { amount } = scValToNative(data) as { amount: bigint };
-    paid = { to: scValToNative(topics[2]!) as string, amount: String(amount) };
+    paid = {
+      id: hex(scValToNative(topics[1]!) as Uint8Array),
+      to: scValToNative(topics[2]!) as string,
+      amount: String(amount),
+    };
   }
   return {
     status: got.status,
@@ -320,35 +325,176 @@ function filed(call: Call | undefined): (Filing & { id: string }) | undefined {
 }
 const word = (decimal: string) => BigInt(decimal).toString(16).padStart(64, "0");
 
+/** The waybill a call is about, as the ledger holds the call. An open is about the id its terms give. */
+function subject(call: Call | undefined): string | undefined {
+  const [about] = call?.args ?? [];
+  if (about instanceof Uint8Array) return hex(about);
+  if (call?.name !== "open" || !about) return;
+  const t = about as Omit<WaybillTerms, "nonce" | "logger"> & Record<"nonce" | "logger", Uint8Array>;
+  return waybillId({ ...t, nonce: hex(t.nonce), logger: hex(t.logger) });
+}
+
+// A shape is a pattern for text, a type's name, a list with one shape for each item, or an object with
+// exactly these fields.
+type Shape = RegExp | "whole" | "boolean" | readonly Shape[] | { readonly [field: string]: Shape };
+function misfit(value: unknown, shape: Shape, at: string): string | undefined {
+  if (shape instanceof RegExp)
+    return typeof value === "string" && shape.test(value) ? undefined : `${at} is not as expected`;
+  if (shape === "whole") return Number.isSafeInteger(value) ? undefined : `${at} is not a whole number`;
+  if (shape === "boolean") return typeof value === "boolean" ? undefined : `${at} is not true or false`;
+  if (typeof value !== "object" || value === null || Array.isArray(value) !== Array.isArray(shape))
+    return `${at} is not as expected`;
+  if (Array.isArray(shape) && (value as unknown[]).length !== shape.length)
+    return `${at} has ${(value as unknown[]).length} items, not ${shape.length}`;
+  const fields = shape as { readonly [field: string]: Shape };
+  const unknown = Object.keys(value).find((field) => !Object.hasOwn(fields, field));
+  if (unknown !== undefined) return `${at} has an unknown field ${unknown}`;
+  for (const [field, inner] of Object.entries(fields)) {
+    if (!Object.hasOwn(value, field)) return `${at} has no ${field}`;
+    const fault = misfit((value as Record<string, unknown>)[field], inner, `${at}.${field}`);
+    if (fault) return fault;
+  }
+  return undefined;
+}
+const DIGEST = /^[0-9a-f]{64}$/;
+const LONG = /^[0-9a-f]{128}$/;
+const DECIMAL = /^\d{1,78}$/;
+const ACCOUNT = /^G[A-Z2-7]{55}$/;
+const exactly = (text: string) => new RegExp(`^${text.replace(/[^\w ]/g, "\\$&")}$`);
+const SIXTEEN: Shape = Array.from(
+  { length: 16 },
+  () => ({ centi: "whole", opened: "boolean" }) as const,
+);
+const BUNDLE: Shape = {
+  policy: /^mission$/,
+  proof: {
+    pi_a: [DECIMAL, DECIMAL, DECIMAL],
+    pi_b: [
+      [DECIMAL, DECIMAL],
+      [DECIMAL, DECIMAL],
+      [DECIMAL, DECIMAL],
+    ],
+    pi_c: [DECIMAL, DECIMAL, DECIMAL],
+    protocol: /^groth16$/,
+    curve: /^bn128$/,
+  },
+  publicSignals: [DECIMAL, DECIMAL, DECIMAL, DECIMAL, DECIMAL, DECIMAL],
+};
+const FILING: Shape = {
+  root: DIGEST,
+  signature: LONG,
+  cold: "boolean",
+  binding: DIGEST,
+  proof: /^[0-9a-f]{512}$/,
+};
+/** The fields one saved transaction must have. They depend on its step and on how it ended. */
+function sentShape(sent: Partial<Sent> | null): Shape {
+  const ended = sent?.state !== "expired";
+  return {
+    step: /^(open|pickup|deliver|prove|refund|lie: (changed answer|swapped readings))$/,
+    hash: DIGEST,
+    payer: ACCOUNT,
+    deadline: "whole",
+    state: /^(landed|refused|expired)$/,
+    // What the SDK said is missing when the run stopped before its answer.
+    ...(sent && Object.hasOwn(sent, "sdk") ? { sdk: /^[\w ]+$/ } : {}),
+    ...(ended ? { ledger: "whole", at: "whole", fee: DECIMAL } : {}),
+    ...(sent?.state === "refused" ? { code: "whole" } : {}),
+    ...(sent?.state === "landed" && sent.step !== "open"
+      ? { paid: { to: ACCOUNT, amount: DECIMAL } }
+      : {}),
+  };
+}
+function evidenceShape(kind: Kind, saved: unknown): Shape {
+  const sent = (saved as Partial<Evidence> | null)?.transactions;
+  return {
+    label: exactly(LABEL),
+    kind: exactly(kind),
+    network: exactly(PIN.passphrase),
+    contract: exactly(PIN.contract),
+    waybill: DIGEST,
+    state: /^(Cold|Warm|Refunded)$/,
+    terms: {
+      nonce: DIGEST,
+      sponsor: ACCOUNT,
+      carrier: ACCOUNT,
+      giver: ACCOUNT,
+      receiver: ACCOUNT,
+      logger: DIGEST,
+      pickup_fee: DECIMAL,
+      delivery_fee: DECIMAL,
+      bonus: DECIMAL,
+      pickup_by: DECIMAL,
+      deliver_by: DECIMAL,
+      prove_secs: "whole",
+    },
+    pickedAt: "whole",
+    deliveredAt: "whole",
+    closedAt: "whole",
+    paid: { carrier: DECIMAL, backToSponsor: DECIMAL },
+    record: {
+      first: "whole",
+      step: "whole",
+      readings: SIXTEEN,
+      salt: DIGEST,
+      fingerprint: DIGEST,
+      context: DIGEST,
+      signature: LONG,
+    },
+    invented: { readings: SIXTEEN, salt: DIGEST, fingerprint: DIGEST },
+    proofs: { real: BUNDLE, invented: BUNDLE },
+    honest: { filing: FILING, sent: "boolean" },
+    lies: LIES.map((name) => ({ name: exactly(name), filing: FILING })),
+    transactions: Array.isArray(sent) ? sent.map(sentShape) : [],
+  };
+}
+
+type Checks = { chain: Pick<Chain, "read">; lookup: Lookup; vk: unknown };
+/** Checks the four files together: each one is its own kind, and no waybill is shown twice. */
+export async function recheckAll(saved: Record<Kind, unknown>, checks: Checks): Promise<string[]> {
+  const faults = (await Promise.all(KINDS.map((kind) => recheck(kind, saved[kind], checks)))).flat();
+  const ids = KINDS.map((kind) => (saved[kind] as Partial<Evidence> | null)?.waybill);
+  if (new Set(ids).size !== KINDS.length) faults.push("two files show the same waybill");
+  return faults;
+}
+
 /**
  * Checks one saved file from the start: both fingerprints from the readings and salts, both proofs, and
- * every transaction and the final state on the ledger. Answers what is wrong, in words.
+ * every transaction and the final state on the ledger. Answers what is wrong, in words. kind is what the
+ * file's name says.
  */
 export async function recheck(
-  e: Evidence,
-  { chain, lookup, vk }: { chain: Pick<Chain, "read">; lookup: Lookup; vk: unknown },
+  kind: Kind,
+  saved: unknown,
+  { chain, lookup, vk }: Checks,
 ): Promise<string[]> {
+  const bad = misfit(saved, evidenceShape(kind, saved), "the file");
+  if (bad) return [`${kind}: ${bad}`];
+  const e = saved as Evidence;
   const faults: string[] = [];
   const check = (ok: unknown, fault: string) => {
-    if (!ok) faults.push(`${e.kind}: ${fault}`);
+    if (!ok) faults.push(`${kind}: ${fault}`);
   };
-  const plan = PLAN[e.kind];
+  const plan = PLAN[kind];
   const terms = termsOf(e.terms);
-  check(e.contract === PIN.contract && e.network === PIN.passphrase, "another contract or network");
   check(waybillId(terms) === e.waybill, "the terms do not give the waybill's id");
   check(e.state === plan.ends, `ended ${e.state}, not ${plan.ends}`);
 
   const { first, step } = grid(e.pickedAt, e.deliveredAt);
   check(first === e.record.first && step === e.record.step, "the reading times are not the trip's");
-  const rebuild = (saved: { readings: Evidence["record"]["readings"]; salt: string }) =>
-    sealRecord({
+  const rebuild = (part: { readings: Evidence["record"]["readings"]; salt: string }) => {
+    const again = sealRecord({
       id: e.waybill,
       loggerSeed: "00".repeat(32),
-      raw: saved.readings.map((r, i) => ({ at: first * 1000 + i * step, ...r })),
+      raw: part.readings.map((r, i) => ({ at: first * 1000 + i * step, ...r })),
       pickedAt: e.pickedAt,
       deliveredAt: e.deliveredAt,
-      salt: saved.salt,
-    }).root;
+      salt: part.salt,
+    });
+    // The logger's rules may not change a saved reading on the way to the fingerprint.
+    check(isDeepStrictEqual(again.readings, part.readings), "the saved readings are not a logger's");
+    return again.root;
+  };
   const [real, made] = [rebuild(e.record), rebuild(e.invented)];
   check(real === e.record.fingerprint, "the readings and salt do not give the record's fingerprint");
   check(made === e.invented.fingerprint, "the readings and salt do not give the invented fingerprint");
@@ -378,6 +524,11 @@ export async function recheck(
   }
   const record = { ...e.record, id: e.waybill, root: e.record.fingerprint };
   const { honest, lies } = filings(record, e.proofs);
+  check(
+    isDeepStrictEqual(e.honest, { filing: honest, sent: plan.ends !== "Refunded" }) &&
+      e.lies.every((l) => isDeepStrictEqual(l.filing, lies[l.name])),
+    "the saved claims are not the ones the record and the proofs give",
+  );
 
   const same = (a: Filing | undefined, b: Filing) =>
     a !== undefined &&
@@ -398,9 +549,12 @@ export async function recheck(
     check(
       found.payer === sent.payer &&
         found.ledger === sent.ledger &&
+        found.at === sent.at &&
+        found.fee === sent.fee &&
         found.call?.contract === PIN.contract,
       `${sent.step} ${sent.hash} differs on the ledger`,
     );
+    check(subject(found.call) === e.waybill, `${sent.step} ${sent.hash} is about another waybill`);
     if (lie) {
       const call = filed(found.call);
       liars.add(found.payer);
@@ -419,7 +573,15 @@ export async function recheck(
       const call = filed(found.call);
       check(call?.id === e.waybill && same(call, honest), "the ledger holds another proof");
     }
-    if (found.paid) paid.set(found.paid.to, (paid.get(found.paid.to) ?? 0n) + BigInt(found.paid.amount));
+    if (sent.step !== "open")
+      check(
+        found.paid?.id === e.waybill &&
+          found.paid.to === sent.paid?.to &&
+          found.paid.amount === sent.paid?.amount,
+        `${sent.step} ${sent.hash} did not make the saved payment for this waybill`,
+      );
+    if (found.paid?.id === e.waybill)
+      paid.set(found.paid.to, (paid.get(found.paid.to) ?? 0n) + BigInt(found.paid.amount));
   }
   const parties = [terms.sponsor, terms.carrier, terms.giver, terms.receiver];
   check(
@@ -534,7 +696,13 @@ export async function finish(o: Options): Promise<Evidence[]> {
         sent.state = "expired";
       } else {
         const { ledger, at, fee, code, paid } = found;
-        Object.assign(sent, { ledger, at, fee, code, paid });
+        Object.assign(sent, {
+          ledger,
+          at,
+          fee,
+          code,
+          paid: paid && { to: paid.to, amount: paid.amount },
+        });
         sent.state = found.status === "SUCCESS" ? "landed" : code === 307 ? "refused" : "failed";
       }
       save();
@@ -811,10 +979,8 @@ async function main(args: string[]) {
   const assets = await loadProver();
   const make: Prove = (request) => prove(request, assets);
   const lookup: Lookup = (id) => lookUp(server, id);
-  const verified = async (files: Evidence[]) => {
-    const faults = (
-      await Promise.all(files.map((e) => recheck(e, { chain, lookup, vk: assets.vk })))
-    ).flat();
+  const verified = async (files: Record<Kind, unknown>) => {
+    const faults = await recheckAll(files, { chain, lookup, vk: assets.vk });
     must(!faults.length, `The saved files do not hold up:\n${faults.join("\n")}`);
     return "Every fingerprint, proof, refusal and payment was checked again from the saved files.";
   };
@@ -826,7 +992,9 @@ async function main(args: string[]) {
     ].join("\n");
   }
   const read = (folder: string) =>
-    KINDS.map((kind) => JSON.parse(readFileSync(join(folder, `${kind}.json`), "utf8")) as Evidence);
+    Object.fromEntries(
+      KINDS.map((kind) => [kind, JSON.parse(readFileSync(join(folder, `${kind}.json`), "utf8"))]),
+    ) as Record<Kind, unknown>;
   if (verify) return verified(read(resolve(verify)));
 
   const folder = evidenceFolder(evidence!, dir!);
