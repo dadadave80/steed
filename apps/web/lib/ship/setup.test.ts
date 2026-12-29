@@ -5,17 +5,21 @@ import {
   type FakeChain,
   fakeApi,
   fakeChain,
+  fakeLogger,
   fakeSigner,
   fakeWorld,
   playWorld,
   silence,
   withCompanies,
 } from "./fake";
+import { type Lock, lockTrips } from "./lock";
+import { keep, storeNotes, storeSealed } from "./office";
 import { makePlay, storeKept } from "./play";
 import { DRAFT, SEATS } from "./sample";
 import { type Ground, SetupFault, type SetupRow, setUp, setupWords } from "./setup";
 import { StoreFault, stored } from "./store";
 import { type Seat, ShipFault } from "./types";
+import { browserSeats } from "./wallet";
 
 const XLM = 10_000_000n;
 let held: Map<string, string>;
@@ -338,6 +342,52 @@ test("a set-up that stops does not speak for money an older shipment has locked"
     expect(more).not.toContain("No money is locked");
   }
 });
+
+test.each(["trip screen", "plan"] as const)(
+  "the shipment that set-up made is locked from the %s, with this browser's own companies and store",
+  async (screen) => {
+    const { chain, api, ground } = land();
+    const { id } = await all(setUp(false, async () => ground));
+    const seats = browserSeats(fakeSigner);
+    const shipper = seats[0] as Seat;
+    if (screen === "plan") {
+      const office = {
+        me: shipper,
+        api: api.as(shipper.signer.address),
+        chain,
+        secrets: keep,
+        signed: storeNotes,
+        sealed: storeSealed,
+      };
+      const lock = (await lockTrips(office, id, await office.api.get(id))) as Lock;
+      expect(lock).toEqual({ answer: { kind: "ok", value: null }, locked: [1, 2, 3], already: [] });
+    } else {
+      const play = makePlay(
+        {
+          chain,
+          seats,
+          api: (seat) => api.as(seat.signer.address),
+          kept: storeKept,
+          logger: fakeLogger,
+          waybillId: chain.waybillId,
+          clock: () => chain.now() * 1000,
+          wait: async () => {},
+          alone: async (_, work) => work(),
+        },
+        id,
+      );
+      await play.ready;
+      expect((await play.get().press("lock", 1)).kind).toBe("ok");
+    }
+    expect([chain.dump().rows.size, chain.held()]).toEqual([3, 235n * XLM]);
+    const shipment = await api.as(shipper.signer.address).get(id);
+    expect(stored().shipments[id] as Held).toMatchObject({
+      order: DRAFT.orderFile,
+      sealed: shipment.shipmentId as string,
+      stops: 4,
+    });
+  },
+);
 
 // The shipment's id covers only the two ends. The trip screen shows names, which a server chooses.
 test.each([
