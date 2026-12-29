@@ -42,7 +42,7 @@
     gap: clamp(14px, 2.6vw, 44px);
     padding: 0 var(--pad);
   }
-  & .home {
+  & a.home {
     display: inline-flex;
     align-items: center;
     gap: 9px;
@@ -824,7 +824,7 @@ body:has(.ship .on-paper) {
 .ship:has(.on-paper) {
   color-scheme: light;
 
-  & .home svg {
+  & a.home svg {
     color: var(--ink);
   }
   & .network i {
@@ -933,10 +933,10 @@ body:has(.ship .on-paper) {
     & .menu {
       margin-right: -9px;
     }
-    & .home {
+    & a.home {
       font-size: 1.375rem;
     }
-    & .home svg {
+    & a.home svg {
       width: 28px;
     }
     & .seat {
@@ -1146,11 +1146,11 @@ body:has(.ship .on-paper) {
 /* The mark stands without its word, so that the chip keeps "Playing" and the company. */
 @media (max-width: 379px) {
   .ship {
-    & .home {
+    & a.home {
       width: 28px;
       overflow: hidden;
     }
-    & .home svg {
+    & a.home svg {
       flex: none;
     }
   }

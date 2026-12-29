@@ -465,7 +465,17 @@ async function journey(made: Promise<Visitor>, work: (v: Visitor) => Promise<voi
 async function setUp(v: Visitor): Promise<Map<string, string>> {
   const solo = RELEASE === "trip";
   await v.page.goto("/");
-  await v.press(v.page.getByRole("button", { name: solo ? "Move the box" : "Ship Order 204" }));
+  const go = v.page.getByRole("button", { name: solo ? "Move the box" : "Ship Order 204" });
+  await v.check("the home page fits the screen and shows its button", async () => {
+    await v.layout();
+    const { bottom, tall } = await go.evaluate((one) => ({
+      bottom: one.getBoundingClientRect().bottom,
+      tall: innerHeight,
+    }));
+    assert(bottom <= tall, `The button ends ${Math.round(bottom - tall)} px below the first screen`);
+  });
+  await v.picture("home");
+  await v.press(go);
   const made = new Map<string, string>();
   await v.until("The page did not go on from the home page", async () => {
     const rows = await v.page
@@ -824,7 +834,11 @@ async function fake(site: Site) {
     journey(open("own hands, desktop, reload", { reload: true }), whole("trip1Warm")),
     journey(open("brief route, phone, reload", phone), whole("pagePlaysTrip1")),
     journey(
-      open("own hands, box shut, keyboard, no motion", { keyboard: true, still: true }),
+      open("own hands, box shut, keyboard, no motion", {
+        keyboard: true,
+        still: true,
+        size: [1280, 720],
+      }),
       whole("shut"),
     ),
     oneTrip(),

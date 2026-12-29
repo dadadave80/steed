@@ -1,5 +1,5 @@
 /* Home and Start. The look is the signed mockup's. Every name starts with home-, start- or companies. */
-.ship .home {
+.ship div.home {
   font-size: var(--t-body);
   line-height: 1.45;
   font-weight: 460;
