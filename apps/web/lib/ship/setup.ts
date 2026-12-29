@@ -4,6 +4,7 @@ import { TESTNET } from "@steed/accounts/protocol";
 import { orderHash, shipmentId } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import type { Chain, Signer } from "@steed/sdk/waybill-types";
+import { sealedOf } from "./agreed";
 import { faultWords, shipApi, signIn } from "./client";
 import { RELEASE } from "./release";
 import { DRAFT, SEATS, STOPS, TRIPS } from "./sample";
@@ -161,6 +162,9 @@ async function company(ground: Ground, seats: Seat[], tell: (row: SetupRow) => v
   if (!shipment.shipmentId) {
     const kept = stored().shipments[shipment.id];
     if (!kept) throw new StoreFault();
+    // The order that is sealed is the one this browser kept. The server must show that very text.
+    if (shipment.orderFile !== kept.order)
+      throw new ShipFault(409, "STALE_REVISION", "This plan changed somewhere else.", true);
     // The two ends are this browser's own companies, whatever the server names.
     const address = (at: number) => {
       const place = places.find((p) => p.slot === `stop:${at}`);
@@ -177,6 +181,16 @@ async function company(ground: Ground, seats: Seat[], tell: (row: SetupRow) => v
       orderHash: orderHash(new TextEncoder().encode(kept.order)),
     });
     await api.seal(shipment.id, kept.key, id);
+    // Every lock's nonce comes from this id. It is kept from now on, so no later answer can put another in its place.
+    const sealed = sealedOf({
+      shipment: (at) => stored().shipments[at],
+      saveShipment: (at, held) =>
+        void change((s) => {
+          s.shipments[at] = held;
+        }),
+    });
+    sealed.keep(shipment.id, id);
+    if (sealed.of(shipment.id) !== id) throw new StoreFault();
   }
   return shipment.id;
 }

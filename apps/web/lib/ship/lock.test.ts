@@ -211,6 +211,32 @@ test("one press seals a new order, registers its waybills and opens all three", 
   expect(office.sealed.of(id)).toBe(after.shipmentId as string);
 });
 
+test("a new order is sealed only with the text this browser kept", async () => {
+  const { w, api, office, another, signed } = await ground();
+  const id = await another();
+  const typed = DRAFT.orderFile.replace("204", "205");
+  // The server shows the order with one figure changed, on the page and in every answer after it.
+  let sealed = 0;
+  const other = (s: Shipment) => ({ ...s, orderFile: s.orderFile?.replace("400", "401") });
+  const rewrites: ShipApi = {
+    ...api,
+    get: async (at) => other(await api.get(at)),
+    seal: async (...given) => {
+      sealed++;
+      return other(await api.seal(...given));
+    },
+  };
+  const shown = await rewrites.get(id);
+  expect(shown.orderFile).not.toBe(typed);
+  const at = { ...office, secrets: () => ({ key: w.key, box: w.box, order: typed }) };
+  const lock = (await lockTrips({ ...at, api: rewrites }, shown)) as Lock;
+  expect(lock).toEqual({ answer: { kind: "unmatched", with: "sealed" }, locked: [], already: [] });
+  expect([sealed, signed(), w.chain.sent]).toEqual([0, 0, []]);
+  expect((await api.get(id)).shipmentId).toBeNull();
+  // The honest server shows the text as it was typed. It is sealed and locked.
+  expect((await lockTrips(at, await api.get(id)))?.locked).toEqual([1, 2, 3]);
+});
+
 test("two presses on the lock send three opens", async () => {
   const { w, api, office } = await ground();
   const shown = await api.get(w.id);

@@ -354,7 +354,7 @@ const turns: Turn[] = [
   },
   {
     name: "forgets the locks and changes the order",
-    locked: [1, 3],
+    locked: [0, 1, 3],
     turn: (b, before) => {
       b.told.api = forgetful(resealed(b, otherOrder(before)));
     },

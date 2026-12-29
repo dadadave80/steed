@@ -229,7 +229,13 @@ export function OrderForm() {
     setSaving(true);
     setSorry(undefined);
     try {
-      const { id } = await office.api.create(draft, last.current.key);
+      const { id, key } = await office.api.create(draft, last.current.key);
+      try {
+        // The order as it was typed here is what this browser seals and locks for, whatever the server shows later.
+        office.secrets(id, { key, orderFile: draft.orderFile });
+      } catch {
+        // A browser that keeps nothing is stopped at the lock, where it is told so.
+      }
       router.push(`/shipments/${id}/plan`);
     } catch (fault) {
       const { head, line } = sorryWords(fault, office.me.name, navigator.onLine);

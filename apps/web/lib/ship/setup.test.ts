@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { moneyOf } from "@steed/sdk/shipment";
+import type { Held } from "./agreed";
 import {
   type FakeChain,
   fakeApi,
@@ -103,6 +104,8 @@ test("eight companies are made and the shipment is ready to lock", async () => {
   const shipment = await api.as(shipperOf()).get(id);
   expect(shipment.shipmentId).toMatch(/^[a-f0-9]{64}$/);
   expect(shipment.key).toBe(stored().shipments[id]?.key);
+  // The shipment id that every lock's nonce comes from is kept beside the key from the moment it is sealed.
+  expect((stored().shipments[id] as Held).sealed).toBe(shipment.shipmentId as string);
   expect(shipment.trips.map((t) => t.carrier?.name)).toEqual([
     "Brine Line Marine",
     "Kestrel Freight",
@@ -361,6 +364,35 @@ test.each([
   };
   expect(await caught(all(setUp(false, async () => swapped)))).toMatchObject({ code: "STALE_REVISION" });
   expect(sealed).toBe(0);
+});
+
+test("a shipment is sealed only with the order this browser kept", async () => {
+  const { ground } = land();
+  let sealed = 0;
+  const other = <S extends { orderFile?: string }>(shipment: S): S => ({
+    ...shipment,
+    orderFile: `${shipment.orderFile} and 40 more`,
+  });
+  const rewritten: Ground = {
+    ...ground,
+    api: (seat) => ({
+      ...ground.api(seat),
+      create: async (...given) => other(await ground.api(seat).create(...given)),
+      get: async (id) => other(await ground.api(seat).get(id)),
+      seal: async (...given) => {
+        sealed++;
+        return ground.api(seat).seal(...given);
+      },
+    }),
+  };
+  expect(await caught(all(setUp(false, async () => rewritten)))).toMatchObject({
+    code: "STALE_REVISION",
+  });
+  expect(sealed).toBe(0);
+  expect(Object.values(stored().shipments).some((held: Held) => held.sealed)).toBe(false);
+  // With the order as it was written, the same shipment is sealed and its id is kept.
+  const { id } = await all(setUp(false, async () => ground));
+  expect((stored().shipments[id] as Held).sealed).toMatch(/^[a-f0-9]{64}$/);
 });
 
 test("a_dead_faucet_says_no_money_has_moved", async () => {

@@ -434,6 +434,8 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
     if (planAgreed(saw, answer, now) !== null) return stop("plan");
     if (!held) return { kind: "go", id: "", steps: [] };
     if (answer.key !== undefined && answer.key !== held.key) return stop("plan");
+    // The order this browser kept is the one it seals and locks for, whatever the server returns later.
+    if (held.order && held.order !== saw.orderFile) return stop("sealed");
     const id = wholeId(saw, held.key, sponsor);
     if (!id) return stop("plan");
     // Every nonce comes from the shipment's id, and that from an order and end stops which the server returns.
