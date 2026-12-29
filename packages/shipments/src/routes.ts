@@ -258,6 +258,17 @@ export function shipmentRoutes(ctx: Context, read: LedgerReader) {
   /** carrier:1 is trip 1, and stop:0 is where trip 1 starts, so both kinds end at the same number. */
   const hasPlace = (row: ShipmentRow, name: string) =>
     Number(name.split(":")[1]) < row.order.stops.length;
+  /** Would a company in this place be on a trip? A try the ledger has keeps the companies it was locked with. */
+  const isOpen = (row: ShipmentRow, name: string) => {
+    const [kind, place] = name.split(":");
+    const n = Number(place);
+    return row.trips.some(
+      (t) =>
+        t.live &&
+        !t.state &&
+        (t.position === n || (kind === "stop" && t.position === n + 1 && t.box.from === "stop")),
+    );
+  };
 
   /** Deletes a little of what ran out. New rows only come in while people use the site, so this keeps up. */
   async function sweep() {
@@ -458,7 +469,7 @@ export function shipmentRoutes(ctx: Context, read: LedgerReader) {
       const made: { slot: string; token: string; expiresAt: number }[] = [];
       for (const { slot, label } of wanted) {
         if (!hasPlace(row, slot)) throw new ServiceError("BAD_REQUEST");
-        if (holder(held, slot)) throw new ServiceError("ALREADY_APPLIED");
+        if (holder(held, slot) || !isOpen(row, slot)) throw new ServiceError("ALREADY_APPLIED");
         const token = secret();
         const expiresAt = now() + INVITE;
         await q(sql`DELETE FROM steed_ship_invite

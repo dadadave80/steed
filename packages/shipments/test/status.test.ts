@@ -172,6 +172,37 @@ test("a company named by a registered waybill stays until the waybill is seen or
   expect(at(await see(w, s.id)).status).toBe("open");
 });
 
+test("a company is invited only to a place that a trip still has open", async () => {
+  await using w = await world();
+  const s = await planned(w);
+  const invites = (slot: string) =>
+    w.post("shipper", `/shipments/${s.id}/invites`, { invites: [{ slot, label: "new" }] });
+  const plan = (position: number, giver: string) =>
+    w.post("shipper", `/shipments/${s.id}/trips/${position}/plan`, {
+      attempt: 1,
+      terms: at(s, position - 1).terms,
+      newCarrier: false,
+      giver,
+    });
+  for (const n of [0, 1]) {
+    const id = await lock(w, s, n);
+    w.chain.set(id, { state: "refunded", picked: START + 1, closed: START + 50 });
+  }
+  w.wait(3);
+  for (const slot of ["carrier:2", "stop:1"])
+    expect((await w.post("shipper", `/shipments/${s.id}/invites/remove`, { slot })).status).toBe(200);
+  // Both trips next to stop 1 are over, so a company that took a place now would be on no trip.
+  for (const slot of ["carrier:2", "stop:1"]) expect(code(await invites(slot))).toEqual(applied);
+  // The shipper itself hands over the new try of trip 2, so that try has no use for stop 1.
+  expect((await plan(2, "shipper")).status).toBe(200);
+  expect(code(await invites("stop:1"))).toEqual(applied);
+  await fill(w, s.id, [["carrier:2", "carrier2b"]]);
+  expect((await see(w, s.id, "carrier2b")).trips.map((t) => [t.position, t.attempt])).toEqual([[2, 1]]);
+  expect((await plan(1, "stop")).status).toBe(200);
+  await fill(w, s.id, [["stop:1", "hub"]]);
+  expect((await see(w, s.id, "hub")).trips.map((t) => [t.position, t.attempt])).toContainEqual([1, 1]);
+});
+
 test("a company that left does not learn who took its stop", async () => {
   await using w = await world();
   const s = await planned(w);
