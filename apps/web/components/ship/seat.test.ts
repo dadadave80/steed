@@ -144,7 +144,8 @@ test("the chip names the company, how it is played and its part", () => {
   expect(html).toContain("<span>Demo</span>");
   expect(html).toContain("The demo: eight companies, one browser");
   expect(html).not.toContain("Your wallet");
-  expect(html).toContain("Sign in with your wallet");
+  // The one-trip release has no page to sign in on.
+  expect(html.includes("Sign in with your wallet")).toBe(RELEASE === "shipments");
   expect(html).toContain("You are here");
   expect(html).toContain('aria-current="true"');
   const wallet: Seat = { ...seat, n: 9, name: "", short: "", what: "" };
