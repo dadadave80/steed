@@ -595,6 +595,13 @@ test("the next press is a pure reading of the shipment and the ledger", () => {
     position: 2,
     seat: 6,
   });
+  // A trip whose carrier said nothing holds nobody back. It is the next step again only when no other is left.
+  const unsaid = { unsaid: new Set([1]) };
+  expect(at(delivered, START + 31, unsaid)).toEqual({ press: "pickup", position: 2, seat: 6 });
+  expect(at(delivered, START + 330, unsaid)).toEqual({ press: "refund", position: 1, seat: 1 });
+  const ended = { status: "cold" as const, pickedAt: START, deliveredAt: START + 20 };
+  const alone = { ...SHIPMENT, trips: trips.map((t, n) => ({ ...t, ...(n ? ended : delivered) })) };
+  expect(nextPress(alone, [], START + 31, unsaid)).toEqual({ press: "prove", position: 1, seat: 2 });
   const cheat = (opened: boolean, done: Press[]) => ({
     cheat: { position: 1, opened, lies: done.map((press) => ({ press, hash: "" })) as never },
   });

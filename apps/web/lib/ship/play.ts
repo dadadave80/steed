@@ -57,7 +57,7 @@ import {
   ShipFault,
   type Stored,
 } from "./types";
-import { answerWords, xlm } from "./words";
+import { answerWords, clock, xlm } from "./words";
 
 type Lie = "changeAnswer" | "swapReadings";
 /**
@@ -80,6 +80,8 @@ export type Run = Omit<Stored["runs"][string], "refusals"> & {
   byPage?: boolean;
   /** The visitor put this trip's cheat on the slip. */
   cheat?: boolean;
+  /** The carrier chose to file no proof. Nothing is signed for that, and a proof can still come before its deadline. */
+  unsaid?: boolean;
   /** Lies whose recording was sent and got no answer: the transaction of each. */
   lost?: { [press in Lie]?: string };
 };
@@ -185,6 +187,8 @@ export type LivePlay = Play & {
   cheat: number;
   /** Trips whose proof is on its way while the next trip goes ahead. */
   proving: number[];
+  /** Delivered trips whose carrier chose to say nothing. The next trip does not wait for them. */
+  unsaid: number[];
   /** The trip the page is playing by itself, because the visitor asked. */
   pagePlays: number | null;
   pagePlayed: number[];
@@ -193,6 +197,8 @@ export type LivePlay = Play & {
   closeBox(position: number): void;
   /** Puts the cheat of this trip on the slip. */
   cheatOn(position: number): void;
+  /** Leaves this trip without a proof and goes on. Sends and signs nothing. Answers the next press. */
+  sayNothing(position: number): Next | null;
   /** The page signs this trip's steps with its companies' own keys. */
   playItself(position: number): Promise<void>;
   refresh(): Promise<void>;
@@ -203,6 +209,8 @@ type Own = {
   seats?: readonly { n: Seat["n"]; address: string }[];
   /** Trips whose proof is on its way. The next trip does not wait for them. */
   proving?: ReadonlySet<number>;
+  /** Trips left without a proof. They come last, while a proof can still be filed. */
+  unsaid?: ReadonlySet<number>;
   cheat?: { position: number; opened: boolean; lies: Run["refusals"] };
 };
 
@@ -292,6 +300,7 @@ export function nextPress(
   // A plan whose pickup time has passed cannot be locked. The contract takes no such terms.
   if (unlocked && (isOffset(unlocked.terms.pickupBy) || now < unlocked.terms.pickupBy))
     return by("lock", unlocked.position, 1, shipment.shipper);
+  let left: Trip | undefined;
   for (const trip of trips) {
     const { position, status } = trip;
     if (status === "open") return by("pickup", position, position + 4, trip.giver, trip.carrier);
@@ -301,6 +310,10 @@ export function nextPress(
         : by("deliver", position, position + 5, trip.receiver);
     if (status === "delivered") {
       if (own.proving?.has(position)) continue;
+      if (own.unsaid?.has(position)) {
+        left ??= trip;
+        continue;
+      }
       const cheat = own.cheat?.position === position ? own.cheat : null;
       if (!cheat) return anyone("prove", position, position + 1, trip.carrier);
       const lied = (press: Press) => cheat.lies.some((lie) => lie.press === press);
@@ -312,9 +325,9 @@ export function nextPress(
       );
     }
     // A trip that was refunded before the box arrived has to be replaced before anything else can happen.
-    if (status === "refunded" && trip.deliveredAt === null) return null;
+    if (status === "refunded" && trip.deliveredAt === null) break;
   }
-  return null;
+  return left ? anyone("prove", left.position, left.position + 1, left.carrier) : null;
 }
 
 const none = () => Promise.reject(Error("This build holds no keys."));
@@ -368,11 +381,13 @@ function still(solo: boolean): LivePlay {
     making: false,
     cheat: 1,
     proving: [],
+    unsaid: [],
     pagePlays: null,
     pagePlayed: [],
     stopped: false,
     closeBox: () => {},
     cheatOn: () => {},
+    sayNothing: () => null,
     playItself: idle,
     refresh: idle,
     told: () => {},
@@ -401,6 +416,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   const lids = new Set<number>();
   const proving = new Set<number>();
   const pagePlayed = new Set<number>();
+  /** Waybills left without a proof, also when the browser would not keep the note. */
+  const unsaid = new Set<string>();
   const sending = new Set<string>();
   const filings = new Map<string, Promise<Filing>>();
   const limits = new Map<string, string>();
@@ -642,6 +659,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const boxes: LivePlay["boxes"] = {};
     const lies: LivePlay["lies"] = {};
     const recording: LivePlay["recording"] = {};
+    const silent = new Set<number>();
     let chosen: number | null = null;
     for (const trip of trips.filter((t) => t.live)) {
       const box = boxOf(trip);
@@ -650,6 +668,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       if (run?.refusals.length) lies[trip.position] = run.refusals;
       if (run?.byPage) pagePlayed.add(trip.position);
       if (run?.cheat) chosen = trip.position;
+      if (trip.status === "delivered" && trip.waybillId && (run?.unsaid || unsaid.has(trip.waybillId)))
+        silent.add(trip.position);
       const going = LIES.filter((lie) => sending.has(`${trip.waybillId}/${lie}`));
       if (going.length) recording[trip.position] = going;
     }
@@ -662,6 +682,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         : nextPress(base, [...waybills.values()], now, {
             seats: world.seats.map((s) => ({ n: s.n, address: s.signer.address })),
             proving,
+            unsaid: silent,
             cheat: hasRecord(record)
               ? { position: cheat, opened: record.opened, lies: lies[cheat] ?? [] }
               : undefined,
@@ -694,11 +715,13 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       making,
       cheat,
       proving: [...proving],
+      unsaid: [...silent],
       pagePlays,
       pagePlayed: [...pagePlayed],
       stopped,
       closeBox,
       cheatOn,
+      sayNothing,
       playItself,
       refresh,
       told,
@@ -1267,7 +1290,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     emit();
   }
   /** Notes a choice of the visitor beside the trip's readings, so that it outlives a reload. */
-  function note(position: number, choice: Pick<Run, "byPage" | "cheat">) {
+  function note(position: number, choice: Pick<Run, "byPage" | "cheat" | "unsaid">) {
     const wid = trip(position)?.waybillId;
     try {
       if (wid) kept.saveRun(wid, { ...(kept.run(wid) ?? fresh()), ...choice });
@@ -1279,6 +1302,18 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     cheating = position;
     note(position, { cheat: true });
     emit();
+  }
+  function sayNothing(position: number): Next | null {
+    const t = trip(position);
+    if (busy || stopped || pagePlays !== null || t?.status !== "delivered" || !t.waybillId)
+      return play.next;
+    unsaid.add(t.waybillId);
+    note(position, { unsaid: true });
+    const due = (t.deliveredAt ?? 0) + t.terms.proveSecs;
+    told(
+      `Nothing was signed or sent. Trip ${position} has no proof. Its ${xlm(BigInt(t.terms.bonus))} XLM can go back to the shipper after ${clock(due)} UTC.`,
+    );
+    return play.next;
   }
   async function playItself(position: number) {
     if (pagePlays !== null || busy) return;

@@ -3,7 +3,7 @@
 import { type Money, moneyOf } from "@steed/sdk/shipment";
 import type { Company, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
-import { type CSSProperties, useEffect, useRef } from "react";
+import { type CSSProperties, Fragment, useEffect, useRef } from "react";
 import { isOffset } from "../../lib/ship/agreed";
 import { type LivePlay, usePlay } from "../../lib/ship/play";
 import { proven, receiptHref } from "../../lib/ship/sent";
@@ -23,10 +23,13 @@ export type Does =
   | { close: number }
   | { cheat: number }
   | { itself: number }
+  /** The carrier files no proof, and the page goes on. */
+  | { nothing: number }
   /** Another trip of this shipment. */
   | { show: number }
   /** Another screen. */
   | { go: string };
+type Way = { label: string; does: Does };
 type Slip = {
   who: string;
   action: string;
@@ -35,7 +38,9 @@ type Slip = {
   hot: boolean;
   does: Does | null;
   /** A second, smaller way out beside the small print. */
-  link: { label: string; does: Does } | null;
+  link: Way | null;
+  /** The quietest way out, after the link: to say nothing. */
+  quiet: Way | null;
 };
 type Dot = { x: number; y: number; bad: boolean };
 export type TripWords = {
@@ -143,7 +148,7 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
   const own = is(shipment.shipper) ? [] : shipment.trips.filter((t) => is(t.carrier));
   const as = is(shipment.shipper) ? "shipper" : own.length ? "carrier" : undefined;
   const money = own.length ? moneyOf(own) : play.money;
-  const none: Slip = { who: "", action: "", small: "", hot: false, does: null, link: null };
+  const none: Slip = { who: "", action: "", small: "", hot: false, does: null, link: null, quiet: null };
   const plain = { silent: play.quiet, box: null, cheat: null, as, money, bay: null } as const;
   // Until the ledger has answered, the page says nothing about any trip or any money. Silence has its own words.
   if (!play.ready)
@@ -427,7 +432,8 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
         "The proof is on its way to the ledger.",
         onward(`Nothing for ${carrier} yet.`),
       );
-    if (!mine)
+    const unsaid = play.unsaid.includes(position);
+    if (!mine && !unsaid)
       return screen(
         signed,
         "The logger signed 16 readings. The ledger has not seen them.",
@@ -446,6 +452,38 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
     const settles = fails
       ? `It sends ${amount(bonus)} XLM back to the shipper now, not after ${clock(due)} UTC.`
       : `It pays ${amount(bonus)} XLM to the carrier.`;
+    if (unsaid) {
+      // The last step that is left. Until then the next step is another trip's.
+      const last = mine || !next;
+      return screen(
+        `Trip ${position} has no proof.`,
+        `${carrier} said nothing, and nothing was signed for it. After ${clock(due)} the ${amount(bonus)} XLM can go back to the shipper, and the trip then reads No proof filed.`,
+        making || busy === "prove" || last
+          ? {
+              ...none,
+              who: `You are ${carrier}, the carrier.`,
+              action: making
+                ? "Making the proof"
+                : busy === "prove"
+                  ? "Sending the proof"
+                  : "File the proof",
+              small: making ? MAKES : `You can still file it before ${clock(due)} UTC. ${settles}`,
+              does: press("prove"),
+              link:
+                busy || solo
+                  ? null
+                  : { label: "or open the shipment page", does: { go: `/shipments/${shipment.id}` } },
+            }
+          : {
+              ...onward(`Trip ${position} is left without a proof.`),
+              link: busy ? null : { label: "or file the proof after all", does: press("prove") },
+            },
+      );
+    }
+    const goesBack = `Say nothing, and the ${amount(bonus)} XLM can go back after ${clock(due)} UTC.`;
+    // Only a record that fails gives a reason to say nothing.
+    const quiet: Slip["quiet"] =
+      fails && !busy ? { label: "or say nothing", does: { nothing: position } } : null;
     if (play.cheat === position) {
       const opened = box.opened;
       const lie = next?.press === "changeAnswer" || next?.press === "swapReadings";
@@ -474,10 +512,19 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
               : busy
                 ? "Asking the contract"
                 : (name ?? "Settle with the real proof"),
-          small: making ? MAKES : busy && busy !== "prove" ? ASKED : lie ? "" : settles,
+          small: making
+            ? MAKES
+            : busy && busy !== "prove"
+              ? ASKED
+              : lie
+                ? quiet
+                  ? goesBack
+                  : ""
+                : settles,
           hot: lie && !busy,
           does: next ? press(next.press) : null,
           link: lie && !busy ? { label: "Or settle with the real proof.", does: press("prove") } : null,
+          quiet: quiet && { ...quiet, label: "Or say nothing." },
         },
         { cheat: words },
       );
@@ -485,7 +532,7 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
     return screen(
       fails ? (box.opened ? "The seal was broken on this trip." : "A reading is out of range.") : signed,
       fails
-        ? `A proof of it sends ${amount(bonus)} XLM back to the shipper now. Saying nothing sends it back after ${clock(due)}, and the trip then reads No proof filed.`
+        ? `A proof of it sends ${amount(bonus)} XLM back to the shipper now. Say nothing, and it can go back after ${clock(due)}. The trip then reads No proof filed.`
         : "The logger signed 16 readings. The ledger has not seen them.",
       {
         ...none,
@@ -498,6 +545,7 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
             : `It pays you ${amount(bonus)} XLM if the seal stayed closed and all 16 readings were inside 2 to 8 °C.`,
         does: press("prove"),
         link: busy ? null : { label: "or try to cheat first", does: { cheat: position } },
+        quiet,
       },
       { box: boxWords(box) },
     );
@@ -576,7 +624,7 @@ export function TripView({
   const { slip, box, bay } = words;
   const busy = play.busy !== null;
   const wait = useWait(busy && slip.small !== ASKED && slip.small !== MAKES);
-  const link = slip.link;
+  const ways = [slip.link, slip.quiet].filter((way) => way !== null);
   const at = bay
     ? {
         x: route.x1 + (route.x2 - route.x1) * bay.at,
@@ -682,11 +730,16 @@ export function TripView({
             busy,
             hot: slip.hot,
             onPress: () => slip.does && go(slip.does),
-            more: link && (
-              <button type="button" className="or-link" onClick={() => go(link.does)}>
-                {link.label}
-              </button>
-            ),
+            more:
+              ways.length > 0 &&
+              ways.map((way, n) => (
+                <Fragment key={way.label}>
+                  {n > 0 && " "}
+                  <button type="button" className="or-link" onClick={() => go(way.does)}>
+                    {way.label}
+                  </button>
+                </Fragment>
+              )),
           }}
         />
       ) : (
@@ -768,7 +821,12 @@ export function TripScreen(props: TripScreenProps) {
     else if ("close" in what) play.closeBox(what.close);
     else if ("cheat" in what) play.cheatOn(what.cheat);
     else if ("itself" in what) void play.playItself(what.itself);
-    else if ("show" in what) router.push(`/shipments/${play.shipment.id}/trips/${what.show}`);
+    else if ("nothing" in what) {
+      const next = play.sayNothing(what.nothing);
+      // Another trip that said nothing is not a step to be sent to. This one says how both can still be proven.
+      if (next && next.position !== position && !play.unsaid.includes(next.position))
+        router.push(`/shipments/${play.shipment.id}/trips/${next.position}`);
+    } else if ("show" in what) router.push(`/shipments/${play.shipment.id}/trips/${what.show}`);
     else router.push(what.go);
   }
   return <TripView play={play} position={position} solo={solo} go={go} />;

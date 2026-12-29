@@ -826,6 +826,35 @@ async function toCheat(v: Visitor) {
   await v.press(v.page.getByRole("link", { name: "File the proof" }));
   await v.must("the cheat of trip 1 opens", () => openCheat(v));
 }
+/** The carrier of an opened box files nothing. The shipment goes on, and the bonus goes back after the deadline. */
+async function sayNothing(v: Visitor) {
+  await firstPickup(v);
+  await v.must("the pickup is signed", async () => {
+    await v.press(v.button("Sign the pickup"));
+    await v.until("The pickup is not on the page", () => v.button("Open the box").isVisible());
+  });
+  await toCheat(v);
+  await v.picture("or-say-nothing");
+  await v.must("the carrier can say nothing, and trip 2 goes on", async () => {
+    await v.press(v.button("Or say nothing."));
+    await v.until("Trip 2 did not open", async () => at("/shipments/[id]/trips/2").test(v.path()));
+    await v.until("No pickup", () => v.button("Sign the pickup").isVisible());
+    await v.until("The money line is wrong", () => v.holds(money(175, 60)));
+  });
+  await v.picture("said-nothing");
+  await v.must("the trip without a proof can still be proven, also after a reload", async () => {
+    await v.page.goto(`/shipments/${await fakeId(v)}/trips/1`);
+    await v.until("No way back", () => v.button("or file the proof after all").isVisible());
+  });
+  await v.picture("trip-without-a-proof");
+  await v.must("the bonus goes back after the deadline", async () => {
+    await v.pass(301);
+    await v.press(v.button("Return the 20 XLM"));
+    await v.until("The money line is wrong", () => v.holds(money(155, 60, 20)));
+    await v.until("The state is wrong", () => v.page.getByText(STATE_WORDS.noProof).first().isVisible());
+  });
+  await v.picture("returned");
+}
 /** A ledger that takes its time to record a refused lie, as Testnet does. No press may be lost meanwhile. */
 async function slowLedger(v: Visitor) {
   await firstPickup(v);
@@ -969,6 +998,8 @@ async function fake(site: Site) {
     journey(open("faucet down", {}), faucetDown),
     journey(open("Stellar down", {}), stellarDown),
     journey(open("a slow ledger", {}), slowLedger),
+    journey(open("the carrier says nothing", {}), sayNothing),
+    journey(open("the carrier says nothing, phone", { size: [390, 844], touch: true }), sayNothing),
     journey(open("Steed down", {}), steedDown),
   ]);
 }

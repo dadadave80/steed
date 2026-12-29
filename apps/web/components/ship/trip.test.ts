@@ -731,3 +731,87 @@ test("a replaced carrier and a carrier with two trips read their own tries, and 
   };
   expect(tally(as(4, [one, gone, other]), 2)).toEqual(["Back to shipper 0", "Locked 30", "You have 85"]);
 });
+
+test("a carrier with a broken seal can say nothing, and the shipment goes on", async () => {
+  const b = await browser();
+  const { play, pass, chain, world, carrier } = b;
+  await delivered(b, 4);
+  // The cheat of trip 1 is open by itself, and the way out is there too, with what follows from it.
+  const cheat = tripWords(play.get(), 1).slip;
+  expect(cheat).toMatchObject({
+    action: "Change the answer",
+    small: "Say nothing, and the 20 XLM can go back after 08:05 UTC.",
+    quiet: { label: "Or say nothing.", does: { nothing: 1 } },
+  });
+  // The screen of the plain proof has it beside File the proof.
+  play.get().cheatOn(2);
+  const plain = tripWords(play.get(), 1);
+  expect(plain.lead).toContain("Say nothing, and it can go back after 08:05.");
+  expect(plain.slip).toMatchObject({ action: "File the proof", quiet: { label: "or say nothing" } });
+  expect(page(play.get())).toContain("or try to cheat first or say nothing");
+
+  const sent = chain.sent.length;
+  expect(play.get().sayNothing(1)).toMatchObject({ press: "pickup", position: 2 });
+  expect([chain.sent.length, chain.balance(carrier)]).toEqual([sent, 60n * XLM]);
+  expect(play.get().done).toBe(
+    "Nothing was signed or sent. Trip 1 has no proof. Its 20 XLM can go back to the shipper after 08:05 UTC.",
+  );
+  expect(tripWords(play.get(), 2).slip.action).toBe("Sign the pickup");
+  // The choice outlives a reload.
+  const again = makePlay({ ...playWorld(world) }, world.id);
+  await again.ready;
+  expect([again.get().unsaid, again.get().next?.position]).toEqual([[1], 2]);
+
+  // While the deadline has not passed the trip can still be proven, and trip 2 does not wait for that.
+  const back = tripWords(play.get(), 1);
+  expect(back.title).toBe("Trip 1 has no proof.");
+  expect(back.cheat).toBeNull();
+  expect(back.slip).toMatchObject({
+    action: "Go to the next step",
+    link: { label: "or file the proof after all", does: { press: "prove", position: 1 } },
+    quiet: null,
+  });
+  await play.get().press("pickup", 2);
+  await pass(20);
+  await play.get().press("deliver", 2);
+  expect(code(await play.get().press("prove", 1))).toBe("ok");
+  expect(play.get().shipment.trips[0]!.status).toBe("warm");
+  expect(play.get().unsaid).toEqual([]);
+});
+
+test("the bonus of a trip that said nothing is offered back after its deadline", async () => {
+  const b = await browser();
+  const { play, pass, chain, carrier } = b;
+  await delivered(b, 4);
+  play.get().sayNothing(1);
+  await pass(301);
+  expect(play.get().next).toMatchObject({ press: "refund", position: 1 });
+  expect(tripWords(play.get(), 1).slip.action).toBe("Return the 20 XLM");
+  expect(code(await play.get().press("refund", 1))).toBe("ok");
+  expect([play.get().shipment.trips[0]!.status, chain.balance(carrier)]).toEqual([
+    "refunded",
+    60n * XLM,
+  ]);
+  expect(page(play.get())).toContain("No proof filed");
+  expect(play.get().next).toMatchObject({ press: "pickup", position: 2 });
+});
+
+test("a trip alone that said nothing waits on its own screen, and can still be proven", async () => {
+  const b = await browser(() => ({}), true);
+  const { play } = b;
+  await delivered(b, 4);
+  expect(play.get().sayNothing(1)).toMatchObject({ press: "prove", position: 1 });
+  const words = tripWords(play.get(), 1, true);
+  expect(words.title).toBe("Trip 1 has no proof.");
+  expect(words.slip).toMatchObject({ action: "File the proof", link: null, quiet: null });
+  expect(words.slip.small).toStartWith("You can still file it before 08:05 UTC.");
+  expect(code(await play.get().press("prove", 1))).toBe("ok");
+});
+
+test("a sealed and cold trip is not asked to say nothing", async () => {
+  const b = await browser();
+  await delivered(b, null);
+  expect(tripWords(b.play.get(), 1).slip.quiet).toBeNull();
+  b.play.get().cheatOn(2);
+  expect(tripWords(b.play.get(), 1).slip).toMatchObject({ action: "File the proof", quiet: null });
+});
