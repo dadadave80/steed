@@ -77,7 +77,9 @@ export type OnLedger = Pick<Session, "waybillId"> & {
 /** Reads a trip's waybill. The server only says which one it is. Throws NotTheLedger when there is none. */
 export async function onLedger(
   { chain, waybillId, own }: Pick<Session, "chain" | "waybillId" | "own">,
-  shipment: Pick<Shipment, "id" | "shipmentId" | "goods" | "shipper">,
+  /** The shipment that the page asked for. */
+  id: string,
+  shipment: Pick<Shipment, "shipmentId" | "goods" | "shipper">,
   trip: Trip,
 ): Promise<Answer<OnLedger>> {
   if (!trip.waybillId) throw new NotTheLedger();
@@ -89,7 +91,7 @@ export async function onLedger(
     trip,
     sponsor: shipment.shipper.address,
     waybillId,
-    own: own(shipment, trip),
+    own: own(id, shipment, trip),
     w,
   };
   return { kind: "ok", value };

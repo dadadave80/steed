@@ -35,12 +35,14 @@ async function world() {
   const session = {
     chain: made.chain,
     waybillId: made.chain.waybillId,
-    own: (shipment: Shipment, trip: Trip) =>
+    own: (id: string, shipment: Shipment, trip: Trip) =>
       ownOf(
         {
           shipments: { [made.id]: { key: made.key, box: made.box, order: ORDER_FILE } },
           loggers: {},
+          made: [],
         },
+        id,
         shipment,
         trip,
       ),
@@ -49,6 +51,7 @@ async function world() {
   async function read(position: number, shipment: Shipment): Promise<OnLedger> {
     const found = await onLedger(
       session,
+      made.id,
       shipment,
       shipment.trips.find((t) => t.position === position)!,
     );
@@ -353,6 +356,21 @@ const nothing = { words: [NOT_THE_LEDGER, NOT_THE_LEDGER], asked: 0, filed: 0, m
 const second = (shipment: Shipment) => shipment.trips.find((t) => t.position === 2)!;
 
 test("a server that lies about a trip gets no delivery and no signed count", async () => {
+  // The same companies, fees and times. Only the nonce of this browser's key tells the two apart.
+  const swapWaybill = async (s: Shipment, w: Awaited<ReturnType<typeof toTripTwo>>) => {
+    const { chain } = w.made;
+    const read = await chain.read([second(s).waybillId!]);
+    const real = read.kind === "ok" ? read.value[0]!.terms : null;
+    const terms: WaybillTerms = {
+      ...real!,
+      nonce: "77".repeat(32),
+      pickup_by: BigInt(w.now() + 600),
+      deliver_by: BigInt(w.now() + 1200),
+    };
+    const sent = await chain.send({ kind: "open", terms }, { payer: w.seat(1).signer, signers: [] });
+    expect(sent.kind).toBe("ok");
+    second(s).waybillId = chain.waybillId(terms);
+  };
   const lies: Record<string, Parameters<typeof lied>[0]> = {
     "another carrier address": (s, w) => {
       second(s).carrier!.address = w.seat(carrier3).signer.address;
@@ -377,20 +395,11 @@ test("a server that lies about a trip gets no delivery and no signed count", asy
     "a waybill that is not there": (s) => {
       second(s).waybillId = "ab".repeat(32);
     },
-    // The same companies, fees and times. Only the nonce of this browser's key tells the two apart.
-    "a waybill id of another real shipment": async (s, w) => {
-      const { chain } = w.made;
-      const read = await chain.read([second(s).waybillId!]);
-      const real = read.kind === "ok" ? read.value[0]!.terms : null;
-      const terms: WaybillTerms = {
-        ...real!,
-        nonce: "77".repeat(32),
-        pickup_by: BigInt(w.now() + 600),
-        deliver_by: BigInt(w.now() + 1200),
-      };
-      const sent = await chain.send({ kind: "open", terms }, { payer: w.seat(1).signer, signers: [] });
-      expect(sent.kind).toBe("ok");
-      second(s).waybillId = chain.waybillId(terms);
+    "a waybill id of another real shipment": swapWaybill,
+    // The id in the answer must not choose which of this browser's keys the waybill is held against.
+    "another shipment id together with the waybill id": async (s, w) => {
+      await swapWaybill(s, w);
+      s.id = "another";
     },
   };
   for (const [name, lie] of Object.entries(lies))

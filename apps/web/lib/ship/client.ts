@@ -3,6 +3,7 @@
 import { type Session, walletMessage } from "@steed/accounts/protocol";
 import type { AuthRequest, Ceremony, ChallengeResponse } from "@steed/accounts/wire";
 import type { Company, Report, ShipError, Shipment } from "@steed/sdk/shipment-wire";
+import { about, OTHER_SHIPMENT } from "./asked";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 
 type Net = {
@@ -164,6 +165,9 @@ export function shipClient(net: Net) {
   function shipApi(seat: Seat): ShipApi {
     const shipment = (path: string, body?: unknown, key?: string) =>
       mine(seat, call<Shipment>(seat, path, body, key), (s) => s?.me);
+    /** Every answer about one shipment is about the one that was asked for. */
+    const one = async (id: string, path = "", body?: unknown) =>
+      about(id, await shipment(`${at(id)}${path}`, body));
     const company = (body?: unknown) =>
       mine(seat, call<Company>(seat, "/company", body), (c) => c?.address);
     const at = (id: string) => `/shipments/${part(id)}`;
@@ -173,8 +177,8 @@ export function shipClient(net: Net) {
       nameCompany: (name) => company({ name }),
       list: (before) => call(seat, `/shipments${before ? `?before=${part(before)}` : ""}`),
       create: (draft, key) => shipment("/shipments", draft, key),
-      get: (id) => shipment(at(id)),
-      savePlan: (id, revision, draft) => shipment(`${at(id)}/plan`, { revision, ...draft }),
+      get: (id) => one(id),
+      savePlan: (id, revision, draft) => one(id, "/plan", { revision, ...draft }),
       remove: async (id) => void (await call(seat, `${at(id)}/delete`, {})),
       invite: async (id, invites) =>
         (
@@ -182,12 +186,12 @@ export function shipClient(net: Net) {
             invites,
           })
         ).invites,
-      removeInvite: (id, slot) => shipment(`${at(id)}/invites/remove`, { slot }),
+      removeInvite: (id, slot) => one(id, "/invites/remove", { slot }),
       accept: (token) => call(seat, "/invites/accept", { token }),
-      seal: (id, key, shipmentId) => shipment(`${at(id)}/seal`, { key, shipmentId }),
+      seal: (id, key, shipmentId) => one(id, "/seal", { key, shipmentId }),
       link: (id, position, attempt, waybillId) =>
-        shipment(`${at(id)}/trips/${position}/waybill`, { attempt, waybillId }),
-      saveTrip: (id, position, plan) => shipment(`${at(id)}/trips/${position}/plan`, plan),
+        one(id, `/trips/${position}/waybill`, { attempt, waybillId }),
+      saveTrip: (id, position, plan) => one(id, `/trips/${position}/plan`, plan),
       report: (id, report) =>
         mine(seat, call<Report>(seat, `${at(id)}/reports`, report), (r) => r?.signer?.address),
     };
@@ -249,6 +253,7 @@ const said: Record<string, readonly [string, string]> = {
   SPONSOR_PAUSED: ["Steed is read-only right now.", "Nobody can sign in. Shared links still check."],
   NO_SESSION: ["Your sign-in ran out after an hour.", ""],
   OTHER_COMPANY: ["This answer was for another company. Nothing is shown.", ""],
+  OTHER_SHIPMENT: [OTHER_SHIPMENT, ""],
   NOT_AUTHORIZED: [
     "This account cannot act as a company.",
     "A company is a Stellar address that starts with G. Connect a wallet, or start without one.",

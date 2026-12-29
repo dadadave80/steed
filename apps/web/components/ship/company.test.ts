@@ -5,7 +5,9 @@ import { fakePlay, fakeWorld } from "../../lib/ship/fake";
 import { SHIPMENT } from "../../lib/ship/sample";
 import { ShipFault } from "../../lib/ship/types";
 import {
+  allShipments,
   called,
+  Fault,
   NoCompany,
   newestOnly,
   pace,
@@ -63,6 +65,27 @@ test("the company that was on the trip is asked first the next time", async () =
   asked.length = 0;
   await tripFor(watched, "fake-1", 3, ["receiver"], found.seat);
   expect(asked).toEqual([8]);
+});
+
+test("an answer about another shipment is not read, on a page or in a list", async () => {
+  const held = await session(depot);
+  // The server answers for one shipment and calls it another.
+  const lying: Session = {
+    ...held,
+    api: (seat) => ({
+      ...held.api(seat),
+      get: async (id) => ({ ...(await held.api(seat).get(id)), id: "fake-2" }),
+    }),
+  };
+  const words = "This answer was about another shipment. Nothing is shown.";
+  for (const read of [
+    tripFor(lying, "fake-1", 2, ["receiver"]),
+    allShipments(lying.api(lying.me!)),
+  ] as Promise<unknown>[]) {
+    const error = await read.catch((e: unknown) => e);
+    expect(error).toMatchObject({ status: 409, code: "OTHER_SHIPMENT", message: words });
+    expect(render(createElement(Fault, { fault: error, name: "you", onRetry() {} }))).toContain(words);
+  }
 });
 
 test("with no company the page asks for a sign-in, or says why it cannot tell", async () => {

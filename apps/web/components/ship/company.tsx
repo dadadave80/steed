@@ -3,6 +3,7 @@
 import type { Company, Ledger, Shipment, Terms, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { about } from "../../lib/ship/asked";
 import type { Kind, Session } from "../../lib/ship/session";
 import { forget } from "../../lib/ship/store";
 import { type Seat, type ShipApi, ShipFault } from "../../lib/ship/types";
@@ -148,7 +149,7 @@ export function useRead<T>(
 /** Every shipment this company is part of, each as it may see it. */
 export async function allShipments(api: ShipApi): Promise<Shipment[]> {
   const { shipments } = await api.list();
-  return Promise.all(shipments.map(({ id }) => api.get(id)));
+  return Promise.all(shipments.map(async ({ id }) => about(id, await api.get(id))));
 }
 
 export function Loading() {
@@ -184,6 +185,8 @@ function faultWords(fault: unknown, name: string): [string, string, [string, str
     ];
   if (fault instanceof ShipFault && fault.code === "PENDING_CHAIN")
     return ["Stellar did not answer, so nothing was changed.", ""];
+  if (fault instanceof ShipFault && ["OTHER_SHIPMENT", "OTHER_COMPANY"].includes(fault.code))
+    return [fault.message, ""];
   return [
     "Steed is not answering.",
     "Money and proofs are on Stellar and are not affected. A shared link still checks.",
@@ -243,6 +246,7 @@ export async function tripFor(
     const shipment = await session
       .api(seat)
       .get(id)
+      .then((answer) => about(id, answer))
       .catch((error: unknown) => {
         if (error instanceof ShipFault && error.status === 404) return null;
         throw error;

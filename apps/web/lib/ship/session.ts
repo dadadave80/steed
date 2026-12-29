@@ -13,7 +13,14 @@ import { ORDER_FILE, SEATS } from "./sample";
 import { mySeats, onTestnet } from "./setup";
 import { change, StoreFault, stored } from "./store";
 import { type Seat, type ShipApi, ShipFault, type Stored } from "./types";
-import { connectWallet, seatOf, shortAddress, walletSeat, walletWords } from "./wallet";
+import {
+  browserAddresses,
+  connectWallet,
+  seatOf,
+  shortAddress,
+  walletSeat,
+  walletWords,
+} from "./wallet";
 
 export type Kind = "carrier" | "stop";
 /** What only this browser can know of a trip's waybill. */
@@ -33,8 +40,10 @@ export type Session = {
   chain: Pick<Chain, "time" | "read" | "send">;
   /** The contract's own hash of the terms. */
   waybillId(terms: WaybillTerms): string;
+  /** id is the shipment that the page asked for, never the one that an answer names. */
   own(
-    shipment: Pick<Shipment, "id" | "shipmentId" | "goods">,
+    id: string,
+    shipment: Pick<Shipment, "shipmentId" | "goods" | "shipper">,
     trip: Pick<Trip, "position" | "attempt">,
   ): Own;
   /** A company to accept an invitation with, signed in. Throws JoinFault or StoreFault. */
@@ -62,17 +71,27 @@ const marlow = SEATS[SPARE - 1]?.name;
 
 /** The nonce and the logger key that a trip's waybill must have, where this browser holds what makes them. */
 export function ownOf(
-  { shipments, loggers }: { shipments: Stored["shipments"]; loggers: { [place: string]: string } },
-  shipment: Parameters<Session["own"]>[0],
-  { position, attempt }: Parameters<Session["own"]>[1],
+  {
+    shipments,
+    loggers,
+    made,
+  }: {
+    shipments: Stored["shipments"];
+    loggers: { [place: string]: string };
+    /** The addresses of the companies this browser made. */
+    made: string[];
+  },
+  ...[id, shipment, { position, attempt }]: Parameters<Session["own"]>
 ): Own {
-  const held = shipments[shipment.id];
+  const held = shipments[id];
   // An invitation's seed says nothing of its attempt, so it is only good for the first one.
   const seed = held
     ? loggerSeed(held.box, position, attempt)
     : attempt === 0
-      ? loggers[`${shipment.id}/${position}`]
+      ? loggers[`${id}/${position}`]
       : undefined;
+  // The shipper's own browser holds its key. Without it nothing tells this shipment from another of the same shipper.
+  if (!held && made.includes(shipment.shipper.address)) return { nonce: "" };
   return {
     // No waybill has an empty nonce. So a server that forgets or changes the order agrees with nothing.
     ...(held && {
@@ -208,7 +227,7 @@ export async function openSession(ground: Ground, kind: Kind, asked: number): Pr
     preview: ground.preview,
     chain: ground.chain,
     waybillId: ground.waybillId,
-    own: (shipment, trip) => ownOf(stored(), shipment, trip),
+    own: (...asked) => ownOf({ ...stored(), made: [...browserAddresses().values()] }, ...asked),
     join: (how) => (how === "wallet" ? wallet() : key()),
   };
 }
@@ -278,15 +297,17 @@ export async function fakeSession(
     preview: (token) => world.api.as("").preview(token),
     chain: world.chain,
     waybillId: world.chain.waybillId,
-    own: (shipment, trip) =>
-      shipment.id === world.id
+    own: (id, shipment, trip) =>
+      id === world.id
         ? ownOf(
             {
               shipments: {
                 [world.id]: { key: world.key, box: world.box, order: ORDER_FILE },
               },
               loggers: {},
+              made: [],
             },
+            id,
             shipment,
             trip,
           )

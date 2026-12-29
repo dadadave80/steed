@@ -197,7 +197,7 @@ export function ReportScreen({ id, position }: { id: string; position: number })
     try {
       const off = await clockFault(session.chain.time, time, "report");
       if (off) return setMessage(off);
-      const found = await onLedger(session, shipment, trip);
+      const found = await onLedger(session, id, shipment, trip);
       if (found.kind !== "ok") return setMessage(answerWords(found));
       await fileReport({
         api: session.api(seat),

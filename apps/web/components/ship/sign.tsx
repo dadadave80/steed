@@ -254,7 +254,7 @@ export function SignFor({ id, position }: { id: string; position: number }) {
         time: Math.floor(Date.now() / 1000),
       });
     try {
-      const found = await onLedger(session, shipment, trip);
+      const found = await onLedger(session, id, shipment, trip);
       if (found.kind !== "ok") return setMessage(answerWords(found));
       const ledger = found.value;
       if (slip.kind === "resend") {

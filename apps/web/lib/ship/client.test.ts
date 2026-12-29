@@ -32,6 +32,7 @@ function server() {
     first: new Map<string, (Response | Error)[]>(),
     answer: (seat: Asked): unknown => ({
       ...SHIPMENT,
+      id: seat.path.split("/")[2] ?? SHIPMENT.id,
       me: cookies.get(seat.seat ?? "")?.principalId,
     }),
     most: () => most,
@@ -140,6 +141,31 @@ test("an_answer_for_another_company_is_refused", async () => {
   const before = site.asked.filter((a) => a.path === "/shipments/a").length;
   expect((await api.get("a")).me).toBe(shipper.signer.address);
   expect(site.asked.filter((a) => a.path === "/shipments/a")).toHaveLength(before + 1);
+});
+
+test("an answer about another shipment is refused", async () => {
+  const api = client().shipApi(shipper);
+  const calls = {
+    get: () => api.get("a"),
+    savePlan: () => api.savePlan("a", 1, DRAFT),
+    seal: () => api.seal("a", "00", "11"),
+    link: () => api.link("a", 1, 0, "22"),
+    saveTrip: () =>
+      api.saveTrip("a", 1, {
+        attempt: 0,
+        terms: SHIPMENT.trips[0]!.terms,
+        newCarrier: false,
+        giver: "stop",
+      }),
+    removeInvite: () => api.removeInvite("a", "stop:0"),
+  };
+  for (const call of Object.values(calls)) expect((await call()).id).toBe("a");
+  site.answer = () => ({ ...SHIPMENT, id: "b", me: shipper.signer.address });
+  for (const [name, call] of Object.entries(calls)) {
+    const error = await caught(call());
+    expect([name, fault("OTHER_SHIPMENT")(error)]).toEqual([name, true]);
+    expect(faultWords(error)[0]).toBe("This answer was about another shipment. Nothing is shown.");
+  }
 });
 
 test("every_request_names_its_seat", async () => {

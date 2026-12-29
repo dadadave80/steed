@@ -156,20 +156,34 @@ test("what stops a company says so, and nobody is signed in", async () => {
 
 test("this browser's own key and logger are asked of a trip only where it holds them", () => {
   const shipment = { ...SHIPMENT, shipmentId: "5a".repeat(32) };
+  const { id } = shipment;
   const trip = { position: 2, attempt: 1 };
   const [key, box] = ["4b".repeat(32), "b0".repeat(32)];
-  const shipments = { [shipment.id]: { key, box, order: ORDER_FILE } };
-  expect(ownOf({ shipments: {}, loggers: {} }, shipment, trip)).toEqual({});
-  const own = ownOf({ shipments, loggers: {} }, shipment, trip);
+  const none = { shipments: {}, loggers: {}, made: [] };
+  const held = { ...none, shipments: { [id]: { key, box, order: ORDER_FILE } } };
+  expect(ownOf(none, id, shipment, trip)).toEqual({});
+  const own = ownOf(held, id, shipment, trip);
   expect(own.nonce).toBe(tripNonce(key, shipment.shipmentId, 2, 1));
   expect(own.logger).toHaveLength(64);
+  // The id asked for finds the key, whatever the answer calls itself.
+  expect(ownOf(held, id, { ...shipment, id: "another" } as typeof shipment, trip)).toEqual(own);
   // A shipment with no id, or with another order, agrees with no waybill.
-  expect(ownOf({ shipments, loggers: {} }, { ...shipment, shipmentId: null }, trip).nonce).toBe("");
-  expect(ownOf({ shipments, loggers: {} }, { ...shipment, goods: [] }, trip).nonce).toBe("");
+  expect(ownOf(held, id, { ...shipment, shipmentId: null }, trip).nonce).toBe("");
+  expect(ownOf(held, id, { ...shipment, goods: [] }, trip).nonce).toBe("");
   // An invitation's seed is for the first attempt.
-  const loggers = { [`${shipment.id}/2`]: loggerSeed(box, 2, 0) };
-  expect(ownOf({ shipments: {}, loggers }, shipment, { position: 2, attempt: 0 })).toEqual({
-    logger: ownOf({ shipments, loggers: {} }, shipment, { position: 2, attempt: 0 }).logger,
+  const loggers = { [`${id}/2`]: loggerSeed(box, 2, 0) };
+  expect(ownOf({ ...none, loggers }, id, shipment, { position: 2, attempt: 0 })).toEqual({
+    logger: ownOf(held, id, shipment, { position: 2, attempt: 0 }).logger,
   });
-  expect(ownOf({ shipments: {}, loggers }, shipment, trip)).toEqual({});
+  expect(ownOf({ ...none, loggers }, id, shipment, trip)).toEqual({});
+});
+
+test("a shipment of this browser's own shipper with no key here agrees with no waybill", async () => {
+  hold(1);
+  const session = await open();
+  const shipment = { ...SHIPMENT, shipmentId: "5a".repeat(32) };
+  const mine = { ...shipment, shipper: { address: session.me!.signer.address, name: null } };
+  const trip = { position: 1, attempt: 0 };
+  expect(session.own(shipment.id, mine, trip)).toEqual({ nonce: "" });
+  expect(session.own(shipment.id, shipment, trip)).toEqual({});
 });
