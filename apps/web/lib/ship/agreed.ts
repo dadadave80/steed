@@ -29,9 +29,9 @@ export const NOT_THE_SEALED =
 /** What the page says when this browser will not keep a note of a lock. Without the note it could lock twice. */
 export const NOT_KEPT =
   "This browser did not keep a note of the lock. Nothing was signed and nothing was sent.";
-/** What the trip screen says when this browser kept neither the order nor a shipment id for it. It does not show the order. */
+/** What both screens say when this browser kept no order for the shipment. Only the browser that wrote an order locks it. */
 export const NO_ORDER_HERE =
-  "This browser does not have this shipment's order. Lock from the plan, where the order is shown. Nothing was signed and nothing was sent.";
+  "This order was written in another browser. Lock it there. Nothing was signed and nothing was sent.";
 /** What the trip screen says when a company on a waiting trip is not one this browser holds. It shows names only. */
 export const NO_SEAT_HERE =
   "This browser does not hold every company on these trips. Lock from the plan, where each address is shown. Nothing was signed and nothing was sent.";
@@ -251,7 +251,7 @@ export type KeptTerms = {
 export type Noted = { signed?: KeptTerms; landed?: boolean; next?: string };
 /**
  * What a browser keeps for one shipment. sealed: the shipment id it fixed. stops: how many stops the plan had then.
- * order: its own copy of the order.
+ * order: the order's text, kept only when the order was typed or made in this browser. Without it nothing is locked.
  */
 export type Held = { key: string; box: string; order?: string; sealed?: string; stops?: number };
 type Run = Stored["runs"][string] & Noted;
@@ -492,7 +492,7 @@ export type Asked = {
   answer: Shipment;
   /** The address of the key that signs. */
   sponsor: string;
-  /** What this browser kept for the shipment when the press began. Without it only the plan itself is judged. */
+  /** What this browser kept for the shipment when the press began. Left out, only the plan itself is judged. */
   held?: Held;
   /** The close time of the last ledger. */
   now: number;
@@ -510,9 +510,10 @@ export type Verdict =
   /**
    * Sign nothing. shipment: the answer is about another shipment. plan: it is not the plan on the screen. sealed: it
    * is not the shipment this browser sealed. ledger: it does not fit what the ledger holds. note: it does not fit
-   * what this browser signed before. giver: a trip's giver is not one that may hold its box.
+   * what this browser signed before. giver: a trip's giver is not one that may hold its box. order: this browser did
+   * not write the order.
    */
-  | { kind: "stop"; with: "shipment" | "plan" | "sealed" | "ledger" | "note" | "giver" }
+  | { kind: "stop"; with: "shipment" | "plan" | "sealed" | "ledger" | "note" | "giver" | "order" }
   /** This browser signed other terms for this trip, and they may still land until their pickup time. */
   | { kind: "pending"; position: number; until: number };
 
@@ -520,9 +521,9 @@ export type Verdict =
  * Whether the shipper's key may lock, and what for. It is asked again after every server answer on the way to a lock,
  * and nothing is signed unless the last answer still gives go. In order: the answer is about the shipment the page
  * asked for. Its trips and stops are numbered as a plan is. Its order's text is an order, with the number and the
- * goods the page shows. It is the plan on the screen. Its id, worked out here, is the one this browser sealed, with as
- * many stops. With seen, each waiting trip gets the one try that the ledger and this browser's notes allow, for the
- * companies of the stops on the screen.
+ * goods the page shows. It is the plan on the screen. This browser wrote the order, and the page shows that very text.
+ * Its id, worked out here, is the one this browser sealed, with as many stops. With seen, each waiting trip gets the
+ * one try that the ledger and this browser's notes allow, for the companies of the stops on the screen.
  */
 export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen?: Seen): Verdict {
   const stop = (what: Extract<Verdict, { kind: "stop" }>["with"]): Verdict => ({
@@ -537,9 +538,12 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
     if (!sameOrder(saw) || !sameOrder(answer)) return stop("plan");
     if (planAgreed(saw, answer, now) !== null) return stop("plan");
     if (!held) return { kind: "go", id: "", steps: [] };
+    // Only the browser that wrote an order locks it. A text that a server shows is never taken for this browser's
+    // own, so a second or cleared browser, or the same order under a new id and key, stops here.
+    if (!held.order) return stop("order");
     if (answer.key !== undefined && answer.key !== held.key) return stop("plan");
     // The order this browser kept is the one it seals and locks for, whatever the server returns later.
-    if (held.order && held.order !== saw.orderFile) return stop("sealed");
+    if (held.order !== saw.orderFile) return stop("sealed");
     const id = wholeId(saw, held.key, sponsor);
     if (!id) return stop("plan");
     // Every nonce comes from the shipment's id, and that from an order and end stops which the server returns.
@@ -555,20 +559,6 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
     const first = held.sealed === undefined || held.stops === undefined;
     if (first && loggedBefore(held.box, saw.stops.length, seen)) return stop("sealed");
     if (!answer.shipmentId) return { kind: "seal", id };
-    // A browser that fixed no id may be the shipper's second one, with a key that only the server gave it. Then all
-    // its nonces are new. A waybill of this shipper that this browser never signed, under a nonce of no trip of
-    // this shipment, may be the same deal locked already. Each waiting trip is compared with these.
-    const others: Waybill[] = [];
-    if (held.sealed === undefined) {
-      const mine = new Set(seen.signed.map((s) => s.id));
-      const ours = new Set<string>();
-      for (let position = 1; position < saw.stops.length; position++)
-        for (let attempt = 0; attempt < TRIES; attempt++)
-          ours.add(tripNonce(held.key, id, position, attempt));
-      for (const w of seen.ledger)
-        if (w && w.terms.sponsor === sponsor && !mine.has(w.id) && !ours.has(w.terms.nonce))
-          others.push(w);
-    }
     const steps: Step[] = [];
     const waiting = answer.trips
       .filter((t) => t.live && waits(t))
@@ -604,9 +594,6 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
         last.w.terms.carrier;
       const givers = [at(trip.position - 1), ...(trip.attempt > 0 ? [sponsor, holder] : [])];
       if (!giver || !givers.includes(giver)) return stop("giver");
-      // The same carrier, giver, receiver, fees, bonus and proof time, in a waybill this browser knows nothing of.
-      if (others.some((w) => agreed({ ...trip, waybillId: null }, sponsor, w, waybillId) === null))
-        return stop("ledger");
       const terms = termsOf(trip, sponsor, held, id);
       const waybill = terms && waybillId(terms);
       // Other deadlines under the same nonce would be a second lock, if the first one still lands.

@@ -3,7 +3,7 @@ import { decodeLink, moneyOf, readToken } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { notesOf, sealedOf } from "../../lib/ship/agreed";
+import { type Held, notesOf, sealedOf } from "../../lib/ship/agreed";
 import { liveTrips } from "../../lib/ship/board";
 import { fakePlay, fakeWorld, silence } from "../../lib/ship/fake";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
@@ -42,9 +42,9 @@ async function locked() {
     api,
     chain: w.chain,
     spare: null,
-    secrets: () => w,
+    secrets: () => w.kept.shipment(w.id) as Held,
     sealed: sealedOf(w.kept),
-    held: () => w,
+    held: (id) => w.kept.shipment(id),
     signed: notesOf(w.kept),
   };
   const lock = async () => (await lockTrips(office, w.id, await read())) as Lock;

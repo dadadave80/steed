@@ -6,7 +6,6 @@ import type { Act, Chain, Signer, Waybill } from "@steed/sdk/waybill-types";
 import {
   type Held,
   isOffset,
-  NO_ORDER_HERE,
   NO_SEAT_HERE,
   NO_SUCH_GIVER,
   NOT_ALL_READ,
@@ -28,9 +27,12 @@ import { StoreFault } from "./store";
 import type { Seat, ShipApi } from "./types";
 
 const XLM = 10_000_000n;
+/** The one sentence of both screens for a browser that did not write the order. */
+const WRITTEN_ELSEWHERE =
+  "This order was written in another browser. Lock it there. Nothing was signed and nothing was sent.";
 const PATHS = ["plan", "trip"] as const;
 type Path = (typeof PATHS)[number];
-type Why = "plan" | "ledger" | "note" | "sealed" | "giver" | "partial" | "pending";
+type Why = "plan" | "ledger" | "note" | "sealed" | "giver" | "order" | "partial" | "pending";
 /** What each screen says for each reason to sign nothing. */
 const SAID: Record<Path, Record<Why, string | RegExp>> = {
   plan: {
@@ -40,6 +42,7 @@ const SAID: Record<Path, Record<Why, string | RegExp>> = {
     note: "The server's answer does not match the ledger. Nothing was signed and nothing was sent. Load the page again.",
     sealed: NOT_THE_SEALED,
     giver: NO_SUCH_GIVER,
+    order: WRITTEN_ELSEWHERE,
     partial:
       "Stellar did not give the whole answer. Nothing was signed and nothing was sent. Try again in a minute.",
     pending:
@@ -51,6 +54,7 @@ const SAID: Record<Path, Record<Why, string | RegExp>> = {
     note: NOT_THE_RECORD,
     sealed: NOT_THE_SEALED,
     giver: NO_SUCH_GIVER,
+    order: WRITTEN_ELSEWHERE,
     partial: NOT_ALL_READ,
     pending: NOT_THE_RECORD,
   },
@@ -105,21 +109,21 @@ async function browser() {
     signed: notesOf(world.kept),
     sealed: sealedOf(world.kept),
   };
-  /** Opens the shipment on one of the two screens that can lock it. */
-  async function open(path: Path, over: { alone?: typeof alone } = {}) {
+  /** Opens a shipment on one of the two screens that can lock it: the world's own, or the one the address names. */
+  async function open(path: Path, over: { alone?: typeof alone } = {}, id = world.id) {
     if (path === "plan") {
-      let shown = await api.get(world.id);
+      let shown = await api.get(id);
       return {
         async refresh() {
-          shown = await api.get(world.id);
+          shown = await api.get(id);
         },
         async press() {
-          const lock = (await lockTrips(office, world.id, shown)) as Lock;
+          const lock = (await lockTrips(office, id, shown)) as Lock;
           return { ok: lock.answer.kind === "ok", said: lockedWords(lock, shown.trips, shipper.name) };
         },
       };
     }
-    const play = makePlay({ ...playWorld(world), seats, api: () => api, chain, ...over }, world.id);
+    const play = makePlay({ ...playWorld(world), seats, api: () => api, chain, ...over }, id);
     await play.ready;
     return {
       refresh: play.refresh,
@@ -147,8 +151,8 @@ async function browser() {
     });
   }
   /** A press that must sign nothing, send nothing and say why in this screen's own words. */
-  async function refused(path: Path, why: Why) {
-    const page = await open(path);
+  async function refused(path: Path, why: Why, id = world.id) {
+    const page = await open(path, {}, id);
     const [signed, sent, held] = [told.signed, world.chain.sent.length, world.chain.held()];
     const { ok, said } = await page.press();
     expect([ok, told.signed, world.chain.sent.length, world.chain.held()]).toEqual([
@@ -173,6 +177,11 @@ async function browser() {
     lockFrom,
     refused,
     opens: () => world.chain.sent.filter((act) => act.kind === "open").length,
+    /** The browser's storage is cleared: no key, no order, no shipment id and no note of any lock. */
+    clear() {
+      const { shipments, runs } = world.dump().kept;
+      for (const held of [shipments, runs]) for (const name of Object.keys(held)) delete held[name];
+    },
     pass(seconds: number) {
       now += seconds;
     },
@@ -589,39 +598,133 @@ for (const first of PATHS)
       }
     });
 
-// A browser that holds no key for a shipment takes the server's. Then every nonce is new, and its own box is too.
+// Only the browser that wrote an order locks it. A cleared or second browser holds no order, and what a server shows
+// it makes none its own. The server here has forgotten every lock and names a key of its own.
+const [NEW_KEY, NEW_BOX] = ["5e".repeat(32), "c1".repeat(32)];
+const shows: [string, (plan: Shipment) => Shipment][] = [
+  ["calls the shipment sealed", (plan) => plan],
+  ["calls the shipment not sealed", (plan) => ({ ...plan, shipmentId: null })],
+  [
+    "raises each pickup fee by one stroop",
+    (plan) => ({
+      ...plan,
+      trips: plan.trips.map((trip) => ({
+        ...trip,
+        terms: { ...trip.terms, pickupFee: String(BigInt(trip.terms.pickupFee) + 1n) },
+      })),
+    }),
+  ],
+];
+/** A forgetful server for this plan that counts what it is asked to seal, write or link. */
+function counting(plan: Shipment) {
+  const server = forgetful(plan);
+  const asked: string[] = [];
+  const counted = (name: "seal" | "saveTrip" | "link") =>
+    ((...given: never[]) => {
+      asked.push(name);
+      return (server[name] as (...given: never[]) => Promise<Shipment>)(...given);
+    }) as never;
+  const api: ShipApi = {
+    ...server,
+    seal: counted("seal"),
+    saveTrip: counted("saveTrip"),
+    link: counted("link"),
+  };
+  return { api, asked };
+}
 for (const first of PATHS)
   for (const then of PATHS)
-    test(`a second browser of the shipper, given another key by a server that forgot three locks from the ${first} screen, locks nothing from the ${then} screen`, async () => {
-      const b = await browser();
-      const before = await b.honest.get(b.world.id);
-      await b.lockFrom(first, 3);
-      b.pass(30);
-      // The second browser: no note of any lock, no sealed id, a box of its own, and the key the server names.
-      const { kept } = b.world;
-      const runs = kept.runs();
-      for (const id of Object.keys(runs)) delete runs[id];
-      const [key, box] = ["5e".repeat(32), "c1".repeat(32)];
-      kept.saveShipment(b.world.id, { key, box, order: before.orderFile as string });
-      const again = { ...before, key, shipmentId: wholeId(before, key, before.shipper.address) };
-      expect(again.shipmentId).not.toBe(before.shipmentId);
-      b.told.api = forgetful(again);
-      await b.refused(then, "ledger");
-      expect([b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([3, 235n * XLM]);
-      expect(kept.shipment(b.world.id)?.sealed).toBeUndefined();
-
-      // The same second browser, for a shipment that was never locked, locks it once.
-      const fresh = await browser();
-      const plan = await fresh.honest.get(fresh.world.id);
-      fresh.world.kept.saveShipment(fresh.world.id, { key, box, order: plan.orderFile as string });
-      fresh.told.api = forgetful({
-        ...plan,
-        key,
-        shipmentId: wholeId(plan, key, plan.shipper.address),
+    for (const [name, show] of shows) {
+      test(`after three locks from the ${first} screen, a cleared browser locks nothing from the ${then} screen when the server gives another key and ${name}`, async () => {
+        const b = await browser();
+        const before = await b.honest.get(b.world.id);
+        await b.lockFrom(first, 3);
+        b.pass(30);
+        b.clear();
+        const again = { ...before, key: NEW_KEY };
+        const { api, asked } = counting(
+          show({ ...again, shipmentId: wholeId(again, NEW_KEY, again.shipper.address) }),
+        );
+        b.told.api = api;
+        // The first press is not the only one that is stopped.
+        for (let press = 0; press < 2; press++) {
+          await b.refused(then, "order");
+          expect([b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([3, 235n * XLM]);
+        }
+        expect([asked, b.world.kept.shipment(b.world.id)]).toEqual([[], undefined]);
       });
-      expect((await (await fresh.open(then)).press()).ok).toBe(true);
-      expect([fresh.opens(), fresh.world.chain.held()]).toEqual([3, 235n * XLM]);
-    });
+      test(`after three locks from the ${first} screen, a second browser that made only an invitation locks nothing from the ${then} screen when the server gives another key and ${name}`, async () => {
+        const b = await browser();
+        const before = await b.honest.get(b.world.id);
+        await b.lockFrom(first, 3);
+        b.pass(30);
+        b.clear();
+        // An invitation's link needs a box, so the plan made one there, beside the key the server named. No order.
+        const invited = { key: NEW_KEY, box: NEW_BOX, order: "" };
+        b.world.kept.saveShipment(b.world.id, invited);
+        const again = { ...before, key: NEW_KEY };
+        const { api, asked } = counting(
+          show({ ...again, shipmentId: wholeId(again, NEW_KEY, again.shipper.address) }),
+        );
+        b.told.api = api;
+        for (let press = 0; press < 2; press++) {
+          await b.refused(then, "order");
+          expect([b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([3, 235n * XLM]);
+        }
+        expect([asked, b.world.kept.shipment(b.world.id)]).toEqual([[], invited]);
+      });
+    }
+for (const first of PATHS)
+  for (const then of PATHS)
+    for (const [name, show] of shows.slice(0, 2))
+      test(`the browser that locked from the ${first} screen signs nothing from the ${then} screen for the same order under a new shipment id and key, when the server ${name}`, async () => {
+        const b = await browser();
+        const before = await b.honest.get(b.world.id);
+        await b.lockFrom(first, 3);
+        b.pass(30);
+        const kept = structuredClone(b.world.dump().kept);
+        const moved = { ...before, id: "another-id", key: NEW_KEY };
+        const { api, asked } = counting(
+          show({ ...moved, shipmentId: wholeId(moved, NEW_KEY, moved.shipper.address) }),
+        );
+        b.told.api = api;
+        for (let press = 0; press < 2; press++) {
+          await b.refused(then, "order", "another-id");
+          expect([b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([3, 235n * XLM]);
+        }
+        // Nothing was asked of the server, and nothing was kept under the new id or changed under the old one.
+        expect([asked, b.world.dump().kept]).toEqual([[], kept]);
+      });
+for (const path of PATHS)
+  test(`the browser that wrote the order locks from the ${path} screen after a reload, resumes after one lock and locks a replacement`, async () => {
+    const b = await browser();
+    const { id, key, box } = b.world;
+    // What a browser keeps when an order is written in it: the key, the box and the order's own text.
+    const order = (await b.honest.get(id)).orderFile as string;
+    expect(b.world.kept.shipment(id)).toEqual({ key, box, order });
+    // The wallet closes after the first lock. Every press after it is on a page that was loaded again.
+    await b.lockFrom(path, 1);
+    expect((await (await b.open(path)).press()).ok).toBe(true);
+    expect([b.opens(), b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([
+      3,
+      3,
+      235n * XLM,
+    ]);
+    const second = (s: Shipment) => s.trips.find((t) => t.live && t.position === 2) as Trip;
+    const shown = await b.honest.get(id);
+    expect((await giveBack(b.office, id, shown, second(shown)))?.back).toBe(true);
+    b.pass(30);
+    const gone = await b.honest.get(id);
+    const to = { ...second(gone).terms, pickupBy: 600, deliverBy: 1200, carrier: "same" } as const;
+    await planAgain(b.office, id, gone, second(gone), to);
+    expect((await (await b.open(path)).press()).ok).toBe(true);
+    expect([b.opens(), b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([
+      4,
+      4,
+      235n * XLM,
+    ]);
+    expect(b.world.kept.shipment(id)).toMatchObject({ key, box, order, stops: 4 });
+  });
 
 const refuses = () => {
   throw new StoreFault();
@@ -737,50 +840,32 @@ for (const path of PATHS)
       expect([b.opens(), b.world.chain.held()]).toEqual([3, 235n * XLM]);
     });
 
-// The plan shows the order's text. The trip screen does not.
-for (const lies of [false, true])
-  test(`a browser that kept no order does not lock from the trip screen${lies ? ", whatever order the server names" : ""}`, async () => {
-    const b = await browser();
-    const before = await b.honest.get(b.world.id);
-    const { key, box } = b.world;
-    b.world.kept.saveShipment(b.world.id, { key, box, order: "" });
-    if (lies) b.told.api = forgetful(resealed(b, otherOrder(before)));
-    const page = await b.open("trip");
-    const { ok, said } = await page.press();
-    expect([ok, b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([false, 0, [], 0n]);
-    expect(said).toBe(NO_ORDER_HERE);
-    // The server's text was not taken for this browser's own, and no shipment id was fixed for it.
-    expect(b.world.kept.shipment(b.world.id)).toEqual({ key, box, order: "" });
-    // The plan shows the order. Once it locked there, the trip screen goes on with the id that was fixed.
-    b.mend();
-    await b.lockFrom("plan", 1);
-    expect((await (await b.open("trip")).press()).ok).toBe(true);
-    expect([b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([3, 235n * XLM]);
-  });
-test("a browser that kept no order locks from the plan only for the order on the page", async () => {
-  const b = await browser();
-  const before = await b.honest.get(b.world.id);
-  const { key, box } = b.world;
-  b.world.kept.saveShipment(b.world.id, { key, box, order: "" });
-  const page = await b.open("plan");
-  // After the page was shown, the server names another order, with an id that fits it.
-  b.told.api = forgetful(resealed(b, otherOrder(before)));
-  const { ok, said } = await page.press();
-  expect([ok, b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([false, 0, [], 0n]);
-  expect(said).toBe(SAID.plan.plan as string);
-  expect(b.world.kept.shipment(b.world.id)).toEqual({ key, box, order: "" });
-  b.mend();
-  expect((await page.press()).ok).toBe(true);
-  expect(b.world.kept.shipment(b.world.id)?.sealed).toBe(before.shipmentId as string);
-  expect(b.world.chain.held()).toBe(235n * XLM);
-  // The browser loses the id too, and the server shows another order from the start, with the locks forgotten. The
-  // loggers of this box on the ledger say that this is no first lock.
-  b.pass(30);
-  b.world.kept.saveShipment(b.world.id, { key, box, order: "" });
-  b.told.api = forgetful(resealed(b, otherOrder(before)));
-  await b.refused("plan", "sealed");
-  expect(b.world.kept.shipment(b.world.id)).toEqual({ key, box, order: "" });
-});
+// A browser holds an order only when it was typed or made there. One that holds the key, or even a shipment id, and no
+// order did not write it.
+for (const path of PATHS)
+  for (const fixed of [false, true])
+    for (const lies of [false, true])
+      test(`a browser that kept ${fixed ? "a shipment id and " : ""}no order does not lock from the ${path} screen${lies ? ", whatever order the server names" : ""}`, async () => {
+        const b = await browser();
+        const before = await b.honest.get(b.world.id);
+        const { key, box } = b.world;
+        const held = {
+          key,
+          box,
+          order: "",
+          ...(fixed ? { sealed: before.shipmentId as string, stops: 4 } : {}),
+        };
+        b.world.kept.saveShipment(b.world.id, held);
+        const { api, asked } = counting(lies ? resealed(b, otherOrder(before)) : before);
+        b.told.api = api;
+        await b.refused(path, "order");
+        // The server's text was not taken for this browser's own, and nothing was asked of the server.
+        expect([asked, b.world.kept.shipment(b.world.id)]).toEqual([[], held]);
+        // The honest server changes nothing about that.
+        b.mend();
+        await b.refused(path, "order");
+        expect(b.world.kept.shipment(b.world.id)).toEqual(held);
+      });
 
 /** A send that is signed and gets no answer. It did not land, and what was sent is kept so that it can land later. */
 function unanswered() {

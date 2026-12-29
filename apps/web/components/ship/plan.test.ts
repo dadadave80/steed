@@ -59,9 +59,8 @@ async function world() {
     me: w.seats[0] as Seat,
     api,
     chain: w.chain,
-    secrets: () => w,
     sealed: sealedOf(w.kept),
-    held: () => w,
+    held: (id: string) => w.kept.shipment(id),
     signed: notesOf(w.kept),
   };
   const lock = async () => (await lockTrips(office, w.id, await read())) as Lock;

@@ -11,6 +11,7 @@ import {
   agreed,
   type Held,
   loggerKey,
+  NO_ORDER_HERE,
   NO_SUCH_GIVER,
   NOT_THE_SEALED,
   type Notes,
@@ -51,8 +52,8 @@ export type Office = {
   spare: Spare | null;
   /**
    * The secrets this browser keeps for a shipment, made now if there are none. The simulated loggers come from box.
-   * id is the shipment the page asked for, never the id inside an answer. order: the order's text as typed here or as
-   * the plan showed it at a press on Lock, kept if none is.
+   * id is the shipment the page asked for, never the id inside an answer. order: the order's text as typed here, kept
+   * if none is.
    */
   secrets(id: string, shipment: Pick<Shipment, "key">, order?: string): Held;
   /** The same secrets, only if this browser holds them already. */
@@ -70,17 +71,15 @@ const random = () =>
 /**
  * Keeps the first secrets made for a shipment, so an invitation and the lock use the same ones. id is the shipment the
  * page asked for: an answer under another id never gets a key of its own. order is this browser's own copy of the
- * order: the text typed here, or the text the plan showed when the shipper pressed Lock. It is written once. What a
- * server returns is never kept as the order.
+ * order: the text typed here. It is written once, with the first secrets and never beside ones that are there
+ * already. What a server returns or a page shows is never kept as the order, and a browser without one locks nothing.
  */
 export function keep(id: string, shipment: Pick<Shipment, "key">, order = "") {
   const held = stored().shipments[id];
-  if (held && (held.order || !order)) return held;
+  if (held) return held;
   const made = { key: shipment.key ?? random(), box: random(), order };
   change((store) => {
-    const kept = store.shipments[id];
-    if (kept) kept.order ||= order;
-    else store.shipments[id] = made;
+    store.shipments[id] ??= made;
   });
   return stored().shipments[id] ?? made;
 }
@@ -417,6 +416,7 @@ export function lockedWords(
     if (answer.with === "shipment") return NOT_THE_SHIPMENT;
     if (answer.with === "sealed") return NOT_THE_SEALED;
     if (answer.with === "giver") return NO_SUCH_GIVER;
+    if (answer.with === "order") return NO_ORDER_HERE;
     return "The server's answer does not match the plan on this page. Nothing was signed and nothing was sent. Load the page again.";
   }
   if (answer.kind === "partial") return NOT_THE_WHOLE_LEDGER;

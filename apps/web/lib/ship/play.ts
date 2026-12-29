@@ -785,11 +785,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     if (!loaded || fault) return no();
     if (saw.shipper.address !== shipper.signer.address) return no("signature");
     const held = secrets();
-    if (!held || !base.shipmentId) return no();
-    // This screen does not show the order. A browser that kept neither it nor the id sealed from it locks from the
-    // plan, so that no order is locked for unseen.
-    if (!held.order && desk.sealed.of(id) === undefined)
-      return { answer: failed("other"), said: NO_ORDER_HERE };
+    // Only the browser that wrote the order locks it, from this screen as from the plan.
+    if (!held?.order) return { answer: failed("other"), said: NO_ORDER_HERE };
+    if (!base.shipmentId) return no();
     // This screen shows names, and a server chooses them. It locks only while every company on every live trip is one
     // whose key this browser holds, whatever the server calls the trip's status. For any other the plan shows the
     // address.
@@ -825,7 +823,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
           link: shows((...given) => api.link(...given)),
           saveTrip: shows((...given) => api.saveTrip(...given)),
         },
-        secrets: () => held,
+        held: () => held,
       },
       id,
       saw,

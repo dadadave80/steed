@@ -13,9 +13,9 @@ export type Lock = {
     /**
      * The server's answer was not the plan on the page, not what the ledger holds, not what this browser signed
      * before, not about the shipment the page asked for, or not the shipment this browser sealed. giver: the trip's
-     * giver is none that a server can be asked for.
+     * giver is none that a server can be asked for. order: the order was not written in this browser.
      */
-    | { kind: "unmatched"; with: "plan" | "ledger" | "note" | "shipment" | "sealed" | "giver" }
+    | { kind: "unmatched"; with: "plan" | "ledger" | "note" | "shipment" | "sealed" | "giver" | "order" }
     /** Stellar gave only part of the shipper's waybills. */
     | { kind: "partial" }
     /** This browser signed other terms for this trip, and they may still land until their pickup time. */
@@ -30,7 +30,7 @@ export type Lock = {
 };
 const stopped = (answer: Lock["answer"]): Lock => ({ answer, locked: [], already: [] });
 
-export type Desk = Pick<Office, "me" | "chain" | "secrets" | "signed" | "sealed"> & {
+export type Desk = Pick<Office, "me" | "chain" | "held" | "signed" | "sealed"> & {
   api: Pick<ShipApi, "get" | "seal" | "link" | "saveTrip">;
 };
 type Reader = Pick<Desk, "chain" | "signed">;
@@ -122,7 +122,7 @@ export async function send(
  * decision is lockable's. The caller holds the browser's lock for this shipment.
  */
 export async function lock(desk: Desk, route: string, shown: Shipment): Promise<Lock> {
-  const { api, chain, secrets, sealed } = desk;
+  const { api, chain, sealed } = desk;
   const { signer } = desk.me;
   const sponsor = signer.address;
   let saw = shown;
@@ -137,12 +137,11 @@ export async function lock(desk: Desk, route: string, shown: Shipment): Promise<
   // Before a key is looked up or the server is asked: the page's own plan, for the shipment it asked for.
   const plain = lockable({ route, saw, answer: saw, sponsor, now });
   if (plain.kind !== "go") return no(plain);
-  // The plan showed this order and the shipper pressed Lock. A browser with no copy of its own keeps this one.
-  const held = {
-    ...secrets(route, saw, saw.orderFile),
-    sealed: sealed.of(route),
-    stops: sealed.stops(route),
-  };
+  // Only the browser that wrote the order locks it. Showing a server's text and pressing Lock makes no order this
+  // browser's own, and without one the server is not asked for anything.
+  const kept = desk.held(route);
+  if (!kept?.order) return stopped({ kind: "unmatched", with: "order" });
+  const held = { ...kept, sealed: sealed.of(route), stops: sealed.stops(route) };
   const time = await chain.time();
   if (time.kind !== "ok") return stopped(time);
   now = time.value.at;

@@ -13,7 +13,7 @@ import {
   withCompanies,
 } from "./fake";
 import { type Lock, lockTrips } from "./lock";
-import { keep, storeNotes, storeSealed } from "./office";
+import { storeNotes, storeSealed } from "./office";
 import { makePlay, storeKept } from "./play";
 import { DRAFT, SEATS } from "./sample";
 import { type Ground, SetupFault, type SetupRow, setUp, setupWords } from "./setup";
@@ -355,7 +355,7 @@ test.each(["trip screen", "plan"] as const)(
         me: shipper,
         api: api.as(shipper.signer.address),
         chain,
-        secrets: keep,
+        held: (at: string) => stored().shipments[at],
         signed: storeNotes,
         sealed: storeSealed,
       };

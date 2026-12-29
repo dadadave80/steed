@@ -355,3 +355,19 @@ test("a later try's giver is the stop before it, the shipper, or a carrier the l
   // Anyone else is no giver.
   expect(asks(1, other.address, [tried(0, picked)])).toBe("giver");
 });
+
+test("the guard lets only a browser that kept the order's own text lock it", () => {
+  const sponsor = SHIPMENT.shipper.address;
+  const [key, box] = ["4b".repeat(32), "b0".repeat(32)];
+  const id = wholeId(SHIPMENT, key, sponsor) as string;
+  const asks = (held: Held) =>
+    lockable({ route: SHIPMENT.id, saw: SHIPMENT, answer: SHIPMENT, sponsor, held, now: START });
+  expect(asks({ key, box, order: ORDER_FILE })).toEqual({ kind: "go", id, steps: [] });
+  // A key, a box and even a shipment id are no order. A second browser gets them from a server or an old store.
+  const not = { kind: "stop", with: "order" } as const;
+  expect(asks({ key, box, order: "" })).toEqual(not);
+  expect(asks({ key, box, order: "", sealed: id, stops: 4 })).toEqual(not);
+  expect(asks({ key, box })).toEqual(not);
+  // The page must show the very text this browser kept.
+  expect(asks({ key, box, order: `${ORDER_FILE} ` })).toEqual({ kind: "stop", with: "sealed" });
+});
