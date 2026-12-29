@@ -11,6 +11,7 @@ import {
   deadlines,
   Fault,
   Loading,
+  pace,
   SignedOut,
   useRead,
   useSession,
@@ -189,7 +190,7 @@ export function Work() {
   const session = useSession("carrier");
   const me = session?.me;
   const read = useCallback(() => allShipments(session!.api(me!)), [session, me]);
-  const { data, fault, reload } = useRead(me ? read : null);
+  const { data, fault, reload } = useRead(me ? read : null, pace);
   if (session === null || (session && !me)) return <SignedOut />;
   if (data && me) return <WorkView shipments={data} me={me.signer.address} />;
   if (fault) return <Fault fault={fault} name={me?.name ?? "you"} onRetry={reload} />;

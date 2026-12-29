@@ -78,24 +78,62 @@ export function useSession(kind: "carrier" | "stop" = "stop") {
   return session;
 }
 
-/** Reads from the Steed server now and every 10 seconds. A failed read keeps what was already there. */
-export function useRead<T>(read: (() => Promise<T>) | null, every = 10_000) {
+/** Says of each read, when it ends, whether it may be shown: not if one asked after it already was, or was dropped. */
+export function newestOnly() {
+  let asked = 0;
+  let shown = 0;
+  return {
+    ask() {
+      const mine = ++asked;
+      return () => {
+        if (mine <= shown) return false;
+        shown = mine;
+        return true;
+      };
+    },
+    drop() {
+      shown = asked;
+    },
+  };
+}
+
+/**
+ * How often a list is read again. Each shipment on it is one request, so a long list waits longer: about one request a
+ * second, and never more often than every 10 seconds.
+ */
+export const pace = (shipments: unknown[] | undefined) =>
+  Math.max(10_000, (shipments?.length ?? 0) * 1000);
+
+/** Reads from the Steed server now and then again and again. A failed read keeps what was already there. */
+export function useRead<T>(
+  read: (() => Promise<T>) | null,
+  every: number | ((data: T | undefined) => number),
+) {
   const [data, setData] = useState<T>();
   const [fault, setFault] = useState<unknown>();
+  const [reads] = useState(newestOnly);
   const reload = useCallback(async () => {
     if (!read) return;
+    const latest = reads.ask();
     try {
-      setData(await read());
+      const value = await read();
+      if (!latest()) return;
+      setData(value);
       setFault(undefined);
     } catch (error) {
-      setFault(error);
+      if (latest()) setFault(error);
     }
-  }, [read]);
+  }, [read, reads]);
+  const wait = typeof every === "function" ? every(data) : every;
   useEffect(() => {
     reload();
-    const timer = setInterval(reload, every);
+    // What was asked for before belongs to another question.
+    return reads.drop;
+  }, [reload, reads]);
+  useEffect(() => {
+    const timer = setInterval(reload, wait);
     return () => clearInterval(timer);
-  }, [reload, every]);
+  }, [reload, wait]);
   return { data, fault, reload };
 }
 

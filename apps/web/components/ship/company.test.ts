@@ -2,7 +2,16 @@ import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { fakePlay, fakeWorld } from "../../lib/ship/fake";
-import { reportHref, reportQuery, type Session, Standing, single, tripFor } from "./company";
+import {
+  newestOnly,
+  pace,
+  reportHref,
+  reportQuery,
+  type Session,
+  Standing,
+  single,
+  tripFor,
+} from "./company";
 
 async function session(seat: number): Promise<Session> {
   const made = await fakeWorld(() => 1800000000);
@@ -62,4 +71,23 @@ test("a page that is offline, or behind a slow Stellar, says what it is showing"
   );
   expect(said(false, true)).not.toContain("slow");
   expect(said(true, false)).toBe("");
+});
+
+test("an older read that ends after a newer one is dropped", () => {
+  const reads = newestOnly();
+  const [first, second] = [reads.ask(), reads.ask()];
+  expect(second()).toBeTrue();
+  expect(first()).toBeFalse();
+  const third = reads.ask();
+  reads.drop();
+  expect(third()).toBeFalse();
+  // A read slower than the timer still shows, as long as nothing newer has.
+  const [slow] = [reads.ask(), reads.ask()];
+  expect(slow()).toBeTrue();
+});
+
+test("a long list is read less often", () => {
+  expect(pace(undefined)).toBe(10_000);
+  expect(pace(Array(3))).toBe(10_000);
+  expect(pace(Array(50))).toBe(50_000);
 });
