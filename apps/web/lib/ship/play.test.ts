@@ -7,6 +7,7 @@ import { type LivePlay, makePlay, nextPress, type PlayWorld } from "./play";
 import { PLAY, SHIPMENT, START } from "./sample";
 import { SOLO } from "./store";
 import { type Press, type ShipApi, ShipFault } from "./types";
+import { answerWords } from "./words";
 
 const XLM = 10_000_000n;
 const code = (answer: Answer<unknown>) => (answer.kind === "refused" ? answer.code : answer.kind);
@@ -68,7 +69,7 @@ test("resume_after_one_lock_sends_two", async () => {
   expect(code(await first.get().press("lock", 1))).toBe("silent");
   expect([states(first.get()), chain.held()]).toEqual([["open", "waiting", "waiting"], 80n * XLM]);
   expect(first.get().done).toBe(
-    "Stellar did not answer. That is not a refusal. Nothing moved. Send it again.",
+    "80 XLM is locked in 1 waybill. Stellar did not answer. That is not a refusal. Trips 2 and 3 were not locked. Send it again.",
   );
 
   // The tab is closed. A new play has the ledger, the server and the store, and no memory.
@@ -82,7 +83,7 @@ test("resume_after_one_lock_sends_two", async () => {
   expect(count(chain, "open")).toBe(3);
   expect(chain.held()).toBe(2_350_000_000n);
   expect(states(second.get())).toEqual(["open", "open", "open"]);
-  expect(second.get().done).toBe("Done as Alder Vale Medical: 235 XLM locked in 3 waybills.");
+  expect(second.get().done).toBe("Done as Alder Vale Medical: 155 XLM locked in 2 waybills.");
   expect(new Set(chain.sent.map((act) => (act.kind === "open" ? act.terms.nonce : ""))).size).toBe(3);
 
   // A third start finds nothing missing and sends nothing.
@@ -90,6 +91,7 @@ test("resume_after_one_lock_sends_two", async () => {
   await third.ready;
   expect(third.get().next).toEqual({ press: "pickup", position: 1, seat: 5 });
   expect(code(await third.get().press("lock", 1))).toBe("ok");
+  expect(third.get().done).toBe("Trips 1, 2 and 3 were already locked.");
   expect([count(chain, "open"), chain.held()]).toEqual([3, 235n * XLM]);
   expect(world.api.dump().rows[0]?.tries.every((t) => t.waybillId)).toBe(true);
 });
@@ -167,7 +169,7 @@ test("two_tabs_lock_once_and_302_is_never_an_error_on_screen", async () => {
   expect(code(await early)).toBe("ok");
   // One more open went out, got 302, and the page then read the ledger and sent no more.
   expect([count(other.chain, "open"), other.chain.held()]).toEqual([4, 235n * XLM]);
-  expect(first.get().done).toBe("Done as Alder Vale Medical: 235 XLM locked in 3 waybills.");
+  expect(first.get().done).toBe("Trips 1, 2 and 3 were already locked.");
   expect(states(first.get())).toEqual(["open", "open", "open"]);
 });
 
@@ -663,6 +665,52 @@ test("every expired trip can be returned from this screen", async () => {
   }
   expect([returned, chain.held(), play.get().next]).toEqual([[1, 2, 3], 0n, null]);
   expect(line(play.get())).toEqual(["0", "0", "0", "235"]);
+});
+
+for (const [name, second, why] of [
+  [
+    "gets no answer",
+    { kind: "silent", why: "down" },
+    "Stellar did not answer. That is not a refusal. Trips 2 and 3 were not locked. Send it again.",
+  ],
+  [
+    "finds too little in the account",
+    { kind: "failed", why: "funds" },
+    "This account does not hold enough XLM. Trips 2 and 3 were not locked.",
+  ],
+  [
+    "meets a closed wallet",
+    { kind: "failed", why: "wallet" },
+    "You closed the wallet. Trips 2 and 3 were not locked.",
+  ],
+] as const)
+  test(`a first lock that landed is on the slip when the second ${name}`, async () => {
+    const { chain, tab } = await browser();
+    let opens = 0;
+    const send: Chain["send"] = async (act, by) =>
+      act.kind === "open" && ++opens > 1 ? second : chain.send(act, by);
+    const play = tab({ chain: { ...chain, send } });
+    await play.ready;
+    expect(code(await play.get().press("lock", 1))).toBe(second.kind);
+    expect(chain.held()).toBe(80n * XLM);
+    expect([play.get().done, play.get().wrong]).toEqual([`80 XLM is locked in 1 waybill. ${why}`, true]);
+    // Nothing lands in the next press, and then its slip may say so.
+    await play.get().press("lock", 2);
+    expect([play.get().done, chain.held()]).toEqual([answerWords(second), 80n * XLM]);
+  });
+
+test("a lock that landed is named whole when the ledger is quiet right after it", async () => {
+  const { chain, tab } = await browser();
+  // Every read of the ledger's time after the third lock gets no answer.
+  const time: Chain["time"] = async () =>
+    count(chain, "open") === 3 ? { kind: "silent", why: "down" } : chain.time();
+  const play = tab({ chain: { ...chain, time } });
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  expect([play.get().quiet, play.get().done]).toEqual([
+    true,
+    "Done as Alder Vale Medical: 235 XLM locked in 3 waybills. The result could not be read again, so this page may still show the trips from before.",
+  ]);
 });
 
 test("a refund that somebody else sent is not this press's, and names no amount", async () => {

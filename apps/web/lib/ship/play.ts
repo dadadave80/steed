@@ -387,8 +387,6 @@ const calm = [0, 6, -4, 9, -7, 3];
 const short = (seats: readonly Seat[], company: Company | null) =>
   seats.find((s) => s.signer.address === company?.address)?.short ?? company?.name ?? "The carrier";
 const and = (names: (string | null | undefined)[]) => [...new Set(names.filter(Boolean))].join(" and ");
-const total = (trip: Trip) =>
-  BigInt(trip.terms.pickupFee) + BigInt(trip.terms.deliveryFee) + BigInt(trip.terms.bonus);
 const faultLine = (error: unknown) =>
   error instanceof ShipFault
     ? error.message || "Steed is not answering."
@@ -734,8 +732,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   }
   const trip = (position: number) => play.shipment.trips.find((t) => t.live && t.position === position);
 
+  /** The slip after a lock: what did lock, from the lock's own answer, and why the rest did not. */
+  type Told = (lock: Lock) => Step;
   /** Locks the single trip, unless the ledger or this browser's own note already has its lock. */
-  async function lockOne(payer: Signer): Promise<Step> {
+  async function lockOne(payer: Signer, tell: Told): Promise<Step> {
     const t = base.trips[0];
     if (!t?.carrier || !t.giver || !t.receiver) return { answer: failed("other") };
     let held = secrets();
@@ -758,7 +758,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     if (next.kind === "locked") {
       own = searchedOut = next.waybill.id;
       await sync();
-      return { answer: ok(null) };
+      return tell({ answer: ok(null), locked: [], already: [1] });
     }
     const [pickupBy, deliverBy] = LADDER[0];
     // Terms that were sent and not seen to land are sent again as they were, so they cannot lock twice.
@@ -782,7 +782,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     own = world.waybillId(terms);
     const sent = await send(desk, payer, terms, found.notes);
     await sync();
-    return sent === "locked" || sent === "already" ? { answer: ok(null) } : lockStep(sent);
+    if (sent === "locked") return tell({ answer: ok(null), locked: [1], already: [] });
+    return sent === "already" ? tell({ answer: ok(null), locked: [], already: [1] }) : lockStep(sent);
   }
   /**
    * Locks every trip that waits, by the one way to a lock that the shipper's plan takes too. saw is the plan on the
@@ -794,8 +795,23 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     // The shipper is the one the screen showed, whoever the server names now.
     const shipper = seatOf(saw.shipper) ?? shipperSeat();
     if (!shipper) return no("signature");
-    if (solo) return own && waybills.has(own) ? { answer: ok(null) } : lockOne(shipper.signer);
-    if (!loaded || fault) return no();
+    // Loaded before anything is sent. office.ts loads this file, so it cannot be a plain import.
+    const { lockedWords } = await import("./office");
+    const tell: Told = (lock) => {
+      const step = lockStep(lock.answer);
+      const live = saw.trips.filter((t) => t.live);
+      if (lock.locked.length || lock.already.length)
+        return { ...step, said: lockedWords(lock, live.filter(waits), shipper.name, !quiet) };
+      if (step.answer.kind !== "ok") return step;
+      // Every trip on the screen was locked before this press.
+      const already = live.map((t) => t.position);
+      return { ...step, said: lockedWords({ ...lock, already }, live, shipper.name) };
+    };
+    if (solo)
+      return own && waybills.has(own)
+        ? tell({ answer: ok(null), locked: [], already: [1] })
+        : lockOne(shipper.signer, tell);
+    if (!loaded || fault) return { ...no(), said: fault ?? undefined };
     if (saw.shipper.address !== shipper.signer.address) return no("signature");
     const held = secrets();
     // Only the browser that wrote the order locks it, from this screen as from the plan.
@@ -825,7 +841,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       await sync();
       return sent;
     };
-    const { answer } = await lockBy(
+    const locked = await lockBy(
       {
         ...desk,
         me: shipper,
@@ -842,7 +858,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       saw,
     );
     await sync();
-    return lockStep(answer);
+    return tell(locked);
   }
 
   function traceOf(t: Trip, w: Waybill): Trace | null {
@@ -919,22 +935,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       return half ? { answer: failed("other"), said: NOT_ALL_READ } : { answer: read };
     const as = (who: (string | null | undefined)[], what: string) => `Done as ${and(who)}: ${what}`;
     if (p === "lock") {
-      const { answer, said } = await lock(saw).catch((error): Step => {
+      return lock(saw).catch((error): Step => {
         fault = faultLine(error);
-        return { answer: failed("other") };
+        return { answer: failed("other"), said: fault };
       });
-      const open = liveTrips().filter((t) => t.status === "open");
-      const sum = open.reduce((all, t) => all + total(t), 0n);
-      return {
-        answer,
-        said:
-          answer.kind === "ok"
-            ? as(
-                [base.shipper.name],
-                `${xlm(sum)} XLM locked in ${open.length} ${open.length === 1 ? "waybill" : "waybills"}.`,
-              )
-            : (said ?? fault ?? undefined),
-      };
     }
     const t = liveTrips().find((x) => x.position === position);
     const w = t?.waybillId ? waybills.get(t.waybillId) : undefined;
@@ -1216,7 +1220,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         wrong = false;
       }
     } else if (!free || answer.kind !== "refused") {
-      done = (answer.kind === "failed" && said) || answerWords(answer, due);
+      done = said || answerWords(answer, due);
       wrong = true;
     }
     await sync(p === "lock");
