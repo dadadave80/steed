@@ -3,7 +3,7 @@
 import { type Session, walletMessage } from "@steed/accounts/protocol";
 import type { AuthRequest, Ceremony, ChallengeResponse } from "@steed/accounts/wire";
 import type { Company, Report, ShipError, Shipment } from "@steed/sdk/shipment-wire";
-import { about, OTHER_SHIPMENT } from "./asked";
+import { about } from "./asked";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 
 type Net = {
@@ -295,7 +295,6 @@ const said: Record<string, readonly [string, string]> = {
   SPONSOR_PAUSED: ["Steed is read-only right now.", "Nobody can sign in. Shared links still check."],
   NO_SESSION: ["Your sign-in ran out after an hour.", ""],
   OTHER_COMPANY: ["This answer was for another company. Nothing is shown.", ""],
-  OTHER_SHIPMENT: [OTHER_SHIPMENT, ""],
   NOT_AUTHORIZED: [
     "This account cannot act as a company.",
     "A company is a Stellar address that starts with G. Connect a wallet, or start without one.",

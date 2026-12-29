@@ -1,6 +1,6 @@
 import { ShipFault } from "./types";
 
-export const OTHER_SHIPMENT = "This answer was about another shipment. Nothing is shown.";
+const OTHER_SHIPMENT = "This answer was about another shipment. Nothing is shown.";
 
 /**
  * The answer, if it is about the shipment that was asked for. This browser's own keys are found by a shipment's id, so

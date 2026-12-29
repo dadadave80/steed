@@ -466,3 +466,16 @@ test("no v1 page sends a seat", async () => {
       ]);
     }
 });
+
+test("each file of the shipment pages can be the first one loaded", async () => {
+  // types.ts leads to the play, and the play leads back here. A page can start anywhere on that ring.
+  const first = ["asked", "client", "play", "session", "setup", "types"].map(async (name) => {
+    const run = Bun.spawn([process.execPath, "--no-env-file", `${import.meta.dir}/${name}.ts`], {
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    return [name, await run.exited, await new Response(run.stderr).text()];
+  });
+  for (const [name, code, words] of await Promise.all(first))
+    expect([name, code, words]).toEqual([name, 0, ""]);
+});
