@@ -1,0 +1,125 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { canStore, change, forget, StoreFault, stored, watchStore } from "./store";
+import { STORE_KEY } from "./types";
+
+/** Storage that holds at most room characters, as a browser with little space left does. */
+function memory(room = Number.POSITIVE_INFINITY) {
+  const held = new Map<string, string>();
+  return {
+    held,
+    getItem: (key: string) => held.get(key) ?? null,
+    setItem(key: string, value: string) {
+      if (value.length > room) throw new DOMException("full", "QuotaExceededError");
+      held.set(key, value);
+    },
+    removeItem: (key: string) => void held.delete(key),
+  };
+}
+const put = (storage: unknown) =>
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    ...(typeof storage === "function" ? { get: storage as () => unknown } : { value: storage }),
+  });
+const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+let storage = memory();
+beforeEach(() => {
+  storage = memory();
+  put(storage);
+});
+afterEach(() => {
+  if (before) Object.defineProperty(globalThis, "localStorage", before);
+  else Reflect.deleteProperty(globalThis, "localStorage");
+});
+const secret = "ab".repeat(32);
+
+test("everything sits under one key and comes back after a reload", () => {
+  change((s) => {
+    s.companies.push({ seat: 1, secret });
+    s.shipments["id-1"] = { key: "4b", box: "b0", order: "{}" };
+    s.runs.w1 = {
+      readings: [{ at: 5, centi: 460, opened: true }],
+      salt: "01",
+      refusals: [{ press: "changeAnswer", hash: "h" }],
+    };
+    s.loggers["id-1/2"] = "cd";
+  });
+  expect([...storage.held.keys()]).toEqual([STORE_KEY]);
+  const again = memory();
+  again.held.set(STORE_KEY, storage.held.get(STORE_KEY) as string);
+  put(again);
+  expect(stored()).toEqual({
+    companies: [{ seat: 1, secret }],
+    shipments: { "id-1": { key: "4b", box: "b0", order: "{}" } },
+    runs: {
+      w1: {
+        readings: [{ at: 5, centi: 460, opened: true }],
+        salt: "01",
+        refusals: [{ press: "changeAnswer", hash: "h" }],
+      },
+    },
+    loggers: { "id-1/2": "cd" },
+  });
+});
+
+test("a change starts from what another tab wrote", () => {
+  change((s) => s.companies.push({ seat: 1, secret }));
+  const other = JSON.parse(storage.held.get(STORE_KEY) as string);
+  other.companies.push({ seat: 2, secret });
+  storage.held.set(STORE_KEY, JSON.stringify(other));
+  change((s) => s.companies.push({ seat: 3, secret }));
+  expect(stored().companies.map((c) => c.seat)).toEqual([1, 2, 3]);
+});
+
+test("a store that cannot keep a change says so and keeps the old one", () => {
+  change((s) => s.companies.push({ seat: 1, secret }));
+  const full = memory(storage.held.get(STORE_KEY)?.length);
+  full.held.set(STORE_KEY, storage.held.get(STORE_KEY) as string);
+  put(full);
+  expect(() => change((s) => s.companies.push({ seat: 2, secret }))).toThrow(StoreFault);
+  expect(stored().companies).toHaveLength(1);
+  expect(canStore()).toBe(false);
+});
+
+test("a blocked storage is read as empty and cannot store", () => {
+  put(() => {
+    throw new DOMException("blocked", "SecurityError");
+  });
+  expect(stored().companies).toEqual([]);
+  expect(canStore()).toBe(false);
+  expect(() => change(() => {})).toThrow(StoreFault);
+  // A browser that takes a write and forgets it.
+  put({ getItem: () => null, setItem() {}, removeItem() {} });
+  expect(canStore()).toBe(false);
+  expect(() => change((s) => s.companies.push({ seat: 1, secret }))).toThrow(StoreFault);
+});
+
+test("asking whether there is room leaves the store as it was", () => {
+  expect(canStore()).toBe(true);
+  expect(storage.held.size).toBe(0);
+  change((s) => s.companies.push({ seat: 1, secret }));
+  const kept = storage.held.get(STORE_KEY);
+  expect(canStore()).toBe(true);
+  expect(storage.held.get(STORE_KEY)).toBe(kept as string);
+});
+
+test("text that is not a store is read as empty", () => {
+  for (const text of ["", "{", "null", "[]", '{"companies":7,"runs":null}']) {
+    storage.held.set(STORE_KEY, text);
+    expect(stored()).toEqual({ companies: [], shipments: {}, runs: {}, loggers: {} });
+  }
+});
+
+test("a watcher hears a change and a forget, and an unchanged store is the same object", () => {
+  let heard = 0;
+  const stop = watchStore(() => heard++);
+  change((s) => s.companies.push({ seat: 1, secret }));
+  expect(heard).toBe(1);
+  expect(stored()).toBe(stored());
+  forget();
+  expect(heard).toBe(2);
+  expect(storage.held.size).toBe(0);
+  expect(stored().companies).toEqual([]);
+  stop();
+  change(() => {});
+  expect(heard).toBe(2);
+});

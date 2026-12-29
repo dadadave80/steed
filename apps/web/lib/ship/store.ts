@@ -1,0 +1,101 @@
+// The one place that reads and writes this browser's storage. Everything sits under one key, for Testnet only.
+// A company's secret is its 32-byte ed25519 seed as 64 lower-case hex digits.
+import { STORE_KEY, type Stored } from "./types";
+
+export type Store = Stored & {
+  /** A carrier's simulated logger seed from its invitation link, by "<shipment id>/<trip number>". */
+  loggers: { [place: string]: string };
+};
+/** Thrown when this browser did not keep a change. Stop before any money moves. */
+export class StoreFault extends Error {
+  constructor() {
+    super("This browser did not keep the change.");
+  }
+}
+
+const record = (value: unknown) =>
+  value && typeof value === "object" && !Array.isArray(value) ? value : {};
+function parse(text: string | null): Store {
+  let kept: Partial<Store> = {};
+  try {
+    kept = record(JSON.parse(text ?? "{}"));
+  } catch {}
+  return {
+    companies: Array.isArray(kept.companies) ? kept.companies : [],
+    shipments: record(kept.shipments) as Store["shipments"],
+    runs: record(kept.runs) as Store["runs"],
+    loggers: record(kept.loggers) as Store["loggers"],
+  };
+}
+// Reaching for localStorage throws where the browser blocks it, and there is none on the server.
+function read(): string | null {
+  try {
+    return localStorage.getItem(STORE_KEY);
+  } catch {
+    return null;
+  }
+}
+function write(text: string) {
+  try {
+    localStorage.setItem(STORE_KEY, text);
+  } catch {
+    throw new StoreFault();
+  }
+  if (read() !== text) throw new StoreFault();
+}
+
+const watchers = new Set<() => void>();
+const tell = () => {
+  for (const heard of [...watchers]) heard();
+};
+let last: { text: string | null; store: Store } = { text: null, store: parse(null) };
+
+/** What this browser holds now. Read only: the same object comes back until something changes. */
+export function stored(): Store {
+  const text = read();
+  if (text !== last.text) last = { text, store: parse(text) };
+  return last.store;
+}
+/** Reads the newest store, edits it and writes it back. Throws StoreFault if the browser did not keep it. */
+export function change(edit: (store: Store) => void): Store {
+  const store = parse(read());
+  edit(store);
+  write(JSON.stringify(store));
+  tell();
+  return stored();
+}
+/** Whether this browser keeps what it is given, with room for a whole shipment. Leaves the store as it was. */
+export function canStore(): boolean {
+  const text = read();
+  try {
+    // Spaces after JSON are harmless, so a tab closed halfway loses nothing.
+    write((text ?? "{}") + " ".repeat(32_768));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try {
+      if (text === null) localStorage.removeItem(STORE_KEY);
+      else localStorage.setItem(STORE_KEY, text);
+    } catch {}
+  }
+}
+/** Deletes every key and record. Locked money can still go back to the shipper's address after its deadline. */
+export function forget() {
+  try {
+    localStorage.removeItem(STORE_KEY);
+  } catch {}
+  tell();
+}
+/** Calls back after a change in this tab or another one. Answers the way to stop. */
+export function watchStore(heard: () => void): () => void {
+  const elsewhere = (event: StorageEvent) => {
+    if (event.key === STORE_KEY || event.key === null) heard();
+  };
+  watchers.add(heard);
+  globalThis.window?.addEventListener("storage", elsewhere);
+  return () => {
+    watchers.delete(heard);
+    globalThis.window?.removeEventListener("storage", elsewhere);
+  };
+}
