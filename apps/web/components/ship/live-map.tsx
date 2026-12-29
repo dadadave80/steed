@@ -164,6 +164,7 @@ async function start(stage: Stage): Promise<Handle> {
     antialias: true,
     alpha: true,
     powerPreference: "low-power",
+    failIfMajorPerformanceCaveat: true,
   });
   renderer.outputColorSpace = T.LinearSRGBColorSpace;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -502,9 +503,18 @@ async function start(stage: Stage): Promise<Handle> {
   let first = true;
   const spare = new T.Vector3();
   const flat = new T.Vector3();
+  let drawnAt = 0;
   function draw(now: number) {
     asked = 0;
     if (gone) return;
+    // A line that only runs is drawn 30 times a second. A turning view and a gliding vehicle get every frame.
+    const resting =
+      !first &&
+      [...legs.values()].every((leg) => leg.t === leg.goal) &&
+      (["x", "y", "around", "over", "far"] as const).every((key) => want[key] === view[key]);
+    if (resting && now - drawnAt < 30 && [...legs.values()].some((leg) => leg.moving) && !calm)
+      return wake();
+    drawnAt = now;
     const step = Math.min(0.05, last ? (now - last) / 1000 : 0);
     last = now;
     let busy = false;
@@ -802,9 +812,14 @@ export function LiveMap({
         document.addEventListener("visibilitychange", begin, { once: true, signal: stop.signal });
         return;
       }
-      // Where WebGL cannot start, the still picture stays and nothing more is loaded.
-      const probe = document.createElement("canvas").getContext("webgl2");
-      if (!probe) return back();
+      // Where WebGL cannot start, or would be drawn by the processor alone, the still picture stays and nothing
+      // more is loaded. A map that is slow would hold up the page's own buttons.
+      const probe = document
+        .createElement("canvas")
+        .getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+      const names = probe?.getExtension("WEBGL_debug_renderer_info");
+      const drawer = probe && names ? String(probe.getParameter(names.UNMASKED_RENDERER_WEBGL)) : "";
+      if (!probe || /swiftshader|llvmpipe|softpipe|software|basic render/i.test(drawer)) return back();
       probe.getExtension("WEBGL_lose_context")?.loseContext();
       if (alive !== back) alive?.();
       alive = back;
