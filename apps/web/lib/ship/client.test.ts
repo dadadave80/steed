@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "bun:test";
 import { walletMessage } from "@steed/accounts/protocol";
 import { Keypair } from "@stellar/stellar-sdk";
-import { faultWords, shipClient } from "./client";
+import { faultWords, shipApi, shipClient } from "./client";
 import { fakeSeats } from "./fake";
 import { DRAFT, SHIPMENT } from "./sample";
 import { type Seat, ShipFault } from "./types";
@@ -100,7 +100,7 @@ const client = (own = true) =>
     fetch: (url, init) => site.fetch(url, init),
     origin: () => ORIGIN,
     wait: async (ms) => void waits.push(ms),
-    own: () => own,
+    own: async () => own,
   });
 beforeEach(() => {
   site = server();
@@ -219,6 +219,25 @@ test("a browser company signs in again by itself, and a wallet is asked", async 
   expect(signatures()).toBe(3);
 });
 
+test("the page's own client never signs in by itself as a company this browser did not make", async () => {
+  const real = globalThis.fetch;
+  const place = Object.getOwnPropertyDescriptor(globalThis, "location");
+  Object.defineProperty(globalThis, "location", { configurable: true, value: { origin: ORIGIN } });
+  const asked: string[] = [];
+  globalThis.fetch = Object.assign(async (url: unknown) => {
+    asked.push(String(url));
+    return Response.json(null);
+  }, real);
+  try {
+    expect(fault("NO_SESSION")(await caught(shipApi({ ...carrier, n: 9 }).get("a")))).toBe(true);
+  } finally {
+    globalThis.fetch = real;
+    if (place) Object.defineProperty(globalThis, "location", place);
+    else Reflect.deleteProperty(globalThis, "location");
+  }
+  expect(asked).toEqual([`${ORIGIN}/api/v1/session`]);
+});
+
 test("a session another tab replaced is read again before a change is sent once more", async () => {
   const api = client().shipApi(shipper);
   await api.get("a");
@@ -256,6 +275,13 @@ test("a sign-in that stays busy stops after three more tries, and the next seat 
   expect(waits).toEqual([1000, 1000, 1000]);
   expect(one.status === "rejected" && faultWords(one.reason)[0]).toBe("Busy. Try again in a minute.");
   expect(two.status).toBe("fulfilled");
+});
+
+test("a wallet's busy sign-in is not tried again by itself", async () => {
+  site.first.set("/auth/verify", [new Response("{}", { status: 503 })]);
+  expect(fault("BUSY")(await caught(client(false).signIn({ ...carrier, n: 9 })))).toBe(true);
+  expect(site.asked.filter((a) => a.path === "/auth/verify")).toHaveLength(1);
+  expect(waits).toEqual([]);
 });
 
 test("a read-only Steed is not called busy", async () => {
