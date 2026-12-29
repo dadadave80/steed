@@ -17,7 +17,17 @@ import {
 } from "../../lib/ship/report";
 import { usePlay } from "../../lib/ship/types";
 import { clock, xlm } from "../../lib/ship/words";
-import { counted, Fault, Loading, SignedOut, shortName, useOnline, useTrip, whoYouAre } from "./company";
+import {
+  counted,
+  Fault,
+  Loading,
+  reportHref,
+  SignedOut,
+  shortName,
+  useOnline,
+  useTrip,
+  whoYouAre,
+} from "./company";
 import { Desk } from "./desk";
 
 const choices = [
@@ -219,7 +229,7 @@ export function SignFor({ id, position }: { id: string; position: number }) {
 
   async function press() {
     if (!session || sending.current) return;
-    if (slip.kind === "report") return router.push(`/shipments/${id}/trips/${position}/report`);
+    if (slip.kind === "report") return router.push(reportHref(id, position, "receiver"));
     if (slip.kind === "done") return router.push("/arrivals");
     sending.current = true;
     setBusy(true);
@@ -291,7 +301,7 @@ export function SignFor({ id, position }: { id: string; position: number }) {
           </ul>
           {trip.status === "moving" && (
             <p className="refuse">
-              <Link href={`/shipments/${id}/trips/${position}/report?refused`}>Refuse the box</Link>
+              <Link href={reportHref(id, position, "receiver", true)}>Refuse the box</Link>
               You sign a report, not a delivery. {short} keeps its {xlm(pickup)} for the pickup. The
               other {xlm(delivery + bonus)} stays locked until {clock(trip.terms.deliverBy)}, then can go
               back to {shipment.shipper.name ?? "the shipper"}.

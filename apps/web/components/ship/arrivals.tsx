@@ -6,7 +6,16 @@ import Link from "next/link";
 import { useCallback } from "react";
 import { countFiled } from "../../lib/ship/report";
 import { clock } from "../../lib/ship/words";
-import { allShipments, counted, Fault, Loading, SignedOut, useRead, useSession } from "./company";
+import {
+  allShipments,
+  counted,
+  Fault,
+  Loading,
+  reportHref,
+  SignedOut,
+  useRead,
+  useSession,
+} from "./company";
 
 /** A button with no href is grey: there is nothing to press yet. */
 type Act = { label: string; href?: string };
@@ -53,7 +62,7 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
     const ready = trip.status === "moving" && !late && now >= (trip.pickedAt ?? 0) + 15;
     const acts: Act[] = [
       late
-        ? { label: "Sign a report", href: page(trip, "/report") }
+        ? { label: "Sign a report", href: reportHref(shipment.id, trip.position, "receiver") }
         : { label: "Sign for the box", ...(ready ? { href: page(trip, "/sign") } : {}) },
     ];
     const next = outgoing.find((t) => t.position === trip.position + 1);
@@ -71,7 +80,10 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
         "gone",
         trip,
         [`Order ${shipment.number}. Left with ${carrier} at ${clock(trip.pickedAt)}.`],
-        [receipt(trip), { label: "Report a problem", href: page(trip, "/report") }],
+        [
+          receipt(trip),
+          { label: "Report a problem", href: reportHref(shipment.id, trip.position, "giver") },
+        ],
       );
       continue;
     }

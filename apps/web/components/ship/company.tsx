@@ -14,6 +14,8 @@ export type Session = {
   me: Seat | null;
   api(seat: Seat): ShipApi;
   time: Chain["time"];
+  /** What an invitation says. It needs no company. */
+  preview: ShipApi["preview"];
   /** A company to accept an invitation with. */
   join(how: "wallet" | "key"): Promise<Seat>;
 };
@@ -32,6 +34,7 @@ async function fakeSession(
     me: world.seats.find((seat) => seat.n === n) ?? null,
     api: (seat) => world.api.as(seat.signer.address),
     time: () => world.chain.time(),
+    preview: (token) => world.api.as("").preview(token),
     async join() {
       const seed = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
         b.toString(16).padStart(2, "0"),
@@ -44,6 +47,22 @@ async function fakeSession(
         signer: fakeSigner(seed),
       };
     },
+  };
+}
+
+type Role = "receiver" | "giver";
+
+/** A report is signed by one side of a trip, and a report cannot be taken back. So the link names the side. */
+export const reportHref = (id: string, position: number, as: Role, refused = false) =>
+  `/shipments/${id}/trips/${position}/report?${refused ? "refused&" : ""}as=${as}`;
+
+/** A link that names no side leaves it to the company in the seat. */
+export function reportQuery(search: string): { roles: Role[]; refused: boolean } {
+  const query = new URLSearchParams(search);
+  const as = query.get("as");
+  return {
+    roles: as === "receiver" || as === "giver" ? [as] : ["receiver", "giver"],
+    refused: query.has("refused"),
   };
 }
 
@@ -174,30 +193,30 @@ export async function tripFor(
   const seats = session.me
     ? [session.me, ...session.seats.filter((seat) => seat !== session.me)]
     : session.seats;
-  for (const role of roles)
-    for (const seat of seats) {
-      const shipment = await session
-        .api(seat)
-        .get(id)
-        .catch((error: unknown) => {
-          if (error instanceof ShipFault && error.status === 404) return null;
-          throw error;
-        });
-      const trip = shipment?.trips.find((t) => t.live && t.position === position);
-      if (shipment && trip && trip[role]?.address === seat.signer.address)
-        return { seat, shipment, trip };
-    }
+  for (const seat of seats) {
+    const shipment = await session
+      .api(seat)
+      .get(id)
+      .catch((error: unknown) => {
+        if (error instanceof ShipFault && error.status === 404) return null;
+        throw error;
+      });
+    const trip = shipment?.trips.find((t) => t.live && t.position === position);
+    if (shipment && trip && roles.some((role) => trip[role]?.address === seat.signer.address))
+      return { seat, shipment, trip };
+  }
   throw new ShipFault(404, "NOT_FOUND", "There is no shipment here for this company.");
 }
 
-export function useTrip(id: string, position: number, roles: readonly ("receiver" | "giver")[]) {
+/** roles: undefined while the page does not know them yet. Nothing is read until it does. */
+export function useTrip(id: string, position: number, roles: readonly Role[] | undefined) {
   const session = useSession("stop");
-  const which = roles.join();
+  const which = roles?.join();
   const read = useCallback(
-    () => tripFor(session!, id, position, which.split(",") as ("receiver" | "giver")[]),
+    () => tripFor(session!, id, position, which!.split(",") as Role[]),
     [session, id, position, which],
   );
-  const { data, fault, reload } = useRead(session ? read : null, 5000);
+  const { data, fault, reload } = useRead(session && which ? read : null, 5000);
   return { session, data, fault, reload };
 }
 

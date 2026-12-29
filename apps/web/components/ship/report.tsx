@@ -7,7 +7,17 @@ import { useEffect, useRef, useState } from "react";
 import { clockFault, draftReport, type Entry, fileReport, unsavedWords } from "../../lib/ship/report";
 import { usePlay } from "../../lib/ship/types";
 import { clock, xlm } from "../../lib/ship/words";
-import { counted, Fault, Loading, SignedOut, shortName, useOnline, useTrip, whoYouAre } from "./company";
+import {
+  counted,
+  Fault,
+  Loading,
+  reportQuery,
+  SignedOut,
+  shortName,
+  useOnline,
+  useTrip,
+  whoYouAre,
+} from "./company";
 import { Desk } from "./desk";
 import { SignForm, validCount } from "./sign";
 
@@ -119,7 +129,8 @@ export function ReportView({
 }
 
 export function ReportScreen({ id, position }: { id: string; position: number }) {
-  const { session, data, fault, reload } = useTrip(id, position, ["receiver", "giver"]);
+  const [query, setQuery] = useState<ReturnType<typeof reportQuery>>();
+  const { session, data, fault, reload } = useTrip(id, position, query?.roles);
   const play = usePlay(id);
   const online = useOnline();
   const [entry, setEntry] = useState<Entry>();
@@ -127,10 +138,9 @@ export function ReportScreen({ id, position }: { id: string; position: number })
   // Two presses can arrive before the next render. Only this stops the second one.
   const sending = useRef(false);
   const [message, setMessage] = useState("");
-  const [refused, setRefused] = useState(false);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
-    setRefused(new URLSearchParams(location.search).has("refused"));
+    setQuery(reportQuery(location.search));
     const timer = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(timer);
   }, []);
@@ -144,7 +154,7 @@ export function ReportScreen({ id, position }: { id: string; position: number })
     );
   const { seat, shipment, trip } = data;
   const { total, unit } = counted(shipment);
-  const form = entry ?? { how: refused ? "refused" : "intact", counted: total, note: "" };
+  const form = entry ?? { how: query?.refused ? "refused" : "intact", counted: total, note: "" };
   const address = seat.signer.address;
   const valid = validCount(form.counted);
   const text = valid

@@ -76,6 +76,9 @@ test("a late carrier and the last stop", async () => {
   expect(await w.page(hub)).toContain(
     "Brine Line Marine is due in 4 minutes. After 08:20 you can no longer sign for this box.",
   );
+  w.wait(5 * 60);
+  expect(await w.page(hub)).toContain('href="/shipments/fake-1/trips/1/report?as=receiver"');
+  expect(await w.page(factory)).toContain('href="/shipments/fake-1/trips/1/report?as=giver"');
   const html = await w.page(clinic);
   expect(html).toContain("Coming to you");
   expect(html).not.toContain("Hand over");
