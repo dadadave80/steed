@@ -154,7 +154,8 @@ export function underWay(s: Shipment): { who: string; where: string; href: strin
   return { who, where, href };
 }
 
-const lastHeld = (solo: boolean) => {
+/** The shipment, or the single trip, that this browser started last. */
+export const lastHeld = (solo: boolean) => {
   const ids = Object.keys(stored().shipments);
   return solo ? (ids.includes(SOLO) ? SOLO : null) : (ids.filter((id) => !isSolo(id)).at(-1) ?? null);
 };
@@ -215,7 +216,7 @@ function useBack(solo: boolean): Back | null {
   };
 }
 
-function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof useSetUp> }) {
+export function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof useSetUp> }) {
   const router = useRouter();
   const online = useOnline();
   const back = useBack(solo);
@@ -269,10 +270,12 @@ function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof useSetU
             {" "}
             {action === "Try the faucet again" ? (
               <>
-                You can read <a href={EXAMPLE_LINK}>a finished shipment</a> while it recovers.
+                You can read{" "}
+                <a href={EXAMPLE_LINK}>{solo ? "a finished receipt" : "a finished shipment"}</a> while it
+                recovers.
               </>
             ) : (
-              <a href={EXAMPLE_LINK}>Read a finished shipment</a>
+              <a href={EXAMPLE_LINK}>{solo ? "Read a finished receipt" : "Read a finished shipment"}</a>
             )}
           </>
         )}

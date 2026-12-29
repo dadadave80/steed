@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { EXAMPLE_LINK } from "../../lib/ship/release";
 import { SHIPMENT, START } from "../../lib/ship/sample";
 import { latest } from "./companies";
-import { Home, underWay } from "./home";
+import { Home, lastHeld, Slip, underWay } from "./home";
 import { Start } from "./start";
 
 const unexpected = () => {
@@ -66,6 +66,40 @@ test("the single trip's home has the same promise and starts one waybill of 80",
   expect(page).not.toMatch(banned);
   for (const gone of ["Ship Order 204", "235", "Sign in as your company"])
     expect(page).not.toContain(gone);
+});
+
+test("the button says what set-up opens", () => {
+  const setup = {
+    state: "done",
+    rows: [],
+    addresses: new Map(),
+    stopped: null,
+    begin: unexpected,
+  } as const;
+  const slip = (solo: boolean) => text(createElement(Slip, { solo, setup: { ...setup, rows: [] } }));
+  expect(slip(true)).toContain("Opening the trip");
+  expect(slip(false)).toContain("Opening the plan");
+});
+
+test("home goes back to the newest shipment, and never takes an older single trip for one", () => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const kept = { key: "", box: "", order: "" };
+  const hold = (...ids: string[]) => {
+    const text = JSON.stringify({ shipments: Object.fromEntries(ids.map((id) => [id, kept])) });
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: { getItem: () => text },
+    });
+  };
+  try {
+    hold("a", "b", "solo", "solo:1");
+    expect([lastHeld(false), lastHeld(true)]).toEqual(["b", "solo"]);
+    hold("solo:1");
+    expect([lastHeld(false), lastHeld(true)]).toEqual([null, null]);
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
 });
 
 test("start offers the browser's companies or a wallet", () => {
