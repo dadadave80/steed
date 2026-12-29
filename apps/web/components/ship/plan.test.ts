@@ -158,6 +158,21 @@ test("a silent third lock reads 2 of 3 locked, and only the third is sent next",
     small: "Sending the same terms again is safe. The contract refuses a second copy.",
     does: "lock",
   });
+  // A trip whose deadlines are not times yet gets new ones at the press. Those are other terms, and the slip says
+  // nothing about a second copy.
+  const undated: Shipment = {
+    ...shipment,
+    trips: shipment.trips.map((t) =>
+      t.position === 3
+        ? { ...t, status: "planned", terms: { ...t.terms, pickupBy: 600, deliverBy: 1200 } }
+        : t,
+    ),
+  };
+  expect(planSlip(undated, me, START, still)).toMatchObject({
+    action: "Lock trip 3, 40 XLM",
+    small: "Check the carrier's name and address above. You sign once.",
+    does: "lock",
+  });
   // The board asks for the same trip once the lock is old enough to have failed.
   expect(needsYou([shipment], START + 60)[0]?.action).toBe("Lock trip 3, 40 XLM");
   const sent = opens(w);

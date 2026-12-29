@@ -197,7 +197,9 @@ export function planSlip(
       }.`,
       "lock",
     );
-  if (open.every((t) => t.attempt > 0))
+  // The same terms go out again only where the deadlines are times already. Any other press signs new terms.
+  const again = open.every((t) => isClock(t.terms.pickupBy) && isClock(t.terms.deliverBy));
+  if (!again || open.every((t) => t.attempt > 0))
     return slip(
       lock,
       `Check the carrier's name and address above. You sign ${open.length === 1 ? "once" : times(open.length)}.`,
