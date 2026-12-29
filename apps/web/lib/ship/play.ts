@@ -28,6 +28,7 @@ import {
   dated,
   isOffset,
   LATE_PLAN,
+  NO_SUCH_GIVER,
   NOT_ALL_READ,
   NOT_KEPT,
   NOT_THE_LEDGER,
@@ -943,9 +944,20 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       else
         for (const t of loose) {
           const from = base.stops.find((stop) => stop.position === t.position - 1)?.company?.address;
+          // After a pickup the box is with the carrier of the try before, and that carrier hands it on.
+          const last = base.trips
+            .filter((x) => x.position === t.position && x.attempt < t.attempt && x.pickedAt !== null)
+            .sort((a, b) => a.attempt - b.attempt)
+            .at(-1)?.carrier?.address;
           const giver =
-            t.giver?.address === from ? "stop" : t.giver?.address === sponsor ? "shipper" : null;
-          if (!giver) return no();
+            t.giver?.address === from
+              ? "stop"
+              : t.giver?.address === sponsor
+                ? "shipper"
+                : last && t.giver?.address === last
+                  ? "carrier"
+                  : null;
+          if (!giver) return { answer: failed("other"), said: NO_SUCH_GIVER };
           const terms = {
             ...t.terms,
             pickupBy: lead + t.terms.pickupBy,

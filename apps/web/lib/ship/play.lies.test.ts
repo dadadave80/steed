@@ -4,6 +4,7 @@ import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain, Signer } from "@steed/sdk/waybill-types";
 import {
   dated,
+  NO_SUCH_GIVER,
   NOT_ALL_READ,
   NOT_KEPT,
   NOT_THE_LEDGER,
@@ -587,4 +588,60 @@ test("a lock the ledger once showed still counts when a node no longer returns i
   expect([opens(chain), told.signed, chain.held()]).toEqual([3, signed, 235n * XLM]);
   expect(again.get().done).toBe(NOT_THE_RECORD);
   expect(notes().length).toBe(3);
+});
+
+test("a new try whose giver is the carrier before it is dated and locked", async () => {
+  const { world, chain, seats, told, tab, pass } = await browser();
+  const shipper = world.api.as((seats[0] as Seat).signer.address);
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  pass(5);
+  expect(code(await play.get().press("pickup", 1))).toBe("ok");
+  const live = () => play.get().shipment.trips.find((trip) => trip.live && trip.position === 1) as Trip;
+  const old = live();
+  // The box never arrives. After the delivery time the rest goes back, and the old carrier keeps its pickup fee.
+  pass(1200);
+  await play.refresh();
+  expect(code(await play.get().press("refund", 1))).toBe("ok");
+  expect(chain.held()).toBe(155n * XLM);
+  // The shipper replaces the carrier. The old carrier holds the box, so it is the giver of the new try.
+  const marlow = seats[8] as Seat;
+  await shipper.saveTrip(world.id, 1, {
+    attempt: 1,
+    terms: { ...old.terms, pickupBy: 600, deliverBy: 1200 },
+    newCarrier: true,
+    giver: "carrier",
+  });
+  const [invite] = await shipper.invite(world.id, [{ slot: "carrier:1", label: marlow.name }]);
+  await world.api.as(marlow.signer.address).accept((invite as { token: string }).token);
+  await play.refresh();
+  expect([live().attempt, live().status, live().giver?.address, live().carrier?.address]).toEqual([
+    1,
+    "planned",
+    old.carrier?.address,
+    marlow.signer.address,
+  ]);
+
+  // A giver that no server can be asked for is not locked from this screen, and the screen says why.
+  const clinic = play.get().shipment.stops.at(-1)?.company ?? null;
+  told.lie = (answer) => withTrip(answer, 1, (trip) => (trip.live ? { ...trip, giver: clinic } : trip));
+  await play.refresh();
+  const [signed, sent] = [told.signed, chain.sent.length];
+  expect(code(await play.get().press("lock", 1))).toBe("failed");
+  expect([told.signed, chain.sent.length, play.get().done]).toEqual([signed, sent, NO_SUCH_GIVER]);
+
+  told.lie = null;
+  await play.refresh();
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  const open = chain.sent.at(-1);
+  expect(open?.kind === "open" && [open.terms.giver, open.terms.carrier]).toEqual([
+    old.carrier?.address as string,
+    marlow.signer.address,
+  ]);
+  expect([opens(chain), chain.held(), live().status]).toEqual([4, 235n * XLM, "open"]);
+  // The old carrier hands the box to the new one.
+  pass(5);
+  expect(code(await play.get().press("pickup", 1))).toBe("ok");
+  expect(chain.held()).toBe(225n * XLM);
 });

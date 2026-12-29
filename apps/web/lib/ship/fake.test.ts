@@ -618,6 +618,8 @@ test("a trip's status is the ledger's, and a waybill for another trip is dropped
   expect(await fault(s.mine.saveTrip(s.row, 1, again))).toBe("503 PENDING_CHAIN");
   expect(await fault(s.mine.saveTrip(s.row, 1, again))).toBe("409 ALREADY_APPLIED");
   await s.chain.send({ kind: "refund", id: wid }, byShipper);
+  // No carrier ever picked this trip up, so none holds the box and none can be its giver.
+  expect(await fault(s.mine.saveTrip(s.row, 1, { ...again, giver: "carrier" }))).toBe("400 BAD_REQUEST");
   const retried = await s.mine.saveTrip(s.row, 1, again);
   expect(
     retried.trips

@@ -24,6 +24,9 @@ export const NOT_KEPT =
   "This browser did not keep a note of the lock. Nothing was signed and nothing was sent.";
 /** What the page says when a plan's pickup time is over. The contract takes no such lock. */
 export const LATE_PLAN = "The plan's times have passed. Nothing was signed and nothing was sent.";
+/** What the page says when a new try's giver is none of the three that a server can be asked for. */
+export const NO_SUCH_GIVER =
+  "This trip's giver is not the stop before it, the shipper or the carrier before it. Nothing was signed and nothing was sent.";
 /** A trip has at most this many tries, 0 to 15 (protocol/shipments.md, limits). */
 export const TRIES = 16;
 

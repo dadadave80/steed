@@ -836,7 +836,16 @@ export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}): FakeApi {
           throw bad("There is no such trip to plan again.");
         await fresh(row);
         const w = t.waybillId ? seen.get(t.waybillId) : undefined;
-        const from = plan.giver === "shipper" ? me : plan.giver === "carrier" ? t.carrier : null;
+        // As the server has it: the carrier of the last earlier try of this trip that was picked up.
+        const taken = (o: Try) => !!o.waybillId && (seen.get(o.waybillId)?.picked_at ?? 0) > 0;
+        const before = row.tries
+          .filter((o) => o.position === position && o.attempt < plan.attempt && taken(o))
+          .sort((a, b) => a.attempt - b.attempt)
+          .at(-1);
+        if (plan.giver === "carrier" && !before?.carrier)
+          throw bad("No carrier has picked this trip up before.");
+        const from =
+          plan.giver === "shipper" ? me : plan.giver === "carrier" ? (before?.carrier ?? null) : null;
         if (!w && plan.attempt === t.attempt)
           Object.assign(t, { plan: plan.terms, from, waybillId: null });
         else if (w?.state === "Refunded" && plan.attempt === t.attempt + 1 && plan.attempt <= 4) {
