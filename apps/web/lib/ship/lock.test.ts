@@ -575,6 +575,48 @@ test("a lock this browser could not fix to its shipment id is not sent", async (
   expect(office.signed.all()).toEqual([]);
 });
 
+test("a press that fails for certain keeps the note of an earlier silent lock of the same waybill", async () => {
+  const { w, api, office, forgetful, signed, wait } = await ground();
+  const planned = await api.get(w.id);
+  const { send } = w.chain;
+  // Stellar is silent at the first lock. Nobody knows yet whether it landed.
+  w.chain.send = (act, by) => {
+    w.chain.send = send;
+    silence(1);
+    return send(act, by);
+  };
+  expect((await lockTrips(office, planned))?.answer.kind).toBe("silent");
+  const [note] = office.signed.all().filter((each) => each.terms);
+  // The wallet is closed at the second press, for the same terms.
+  w.chain.send = async () => ({ kind: "failed", why: "wallet" });
+  const shut = await lockTrips(office, await api.get(w.id));
+  expect(shut).toMatchObject({ answer: { kind: "failed", why: "wallet" }, locked: [] });
+  w.chain.send = send;
+  expect(office.signed.all().filter((each) => each.terms)).toEqual([note as NonNullable<typeof note>]);
+
+  // A server that forgot the lock gives new deadlines. The first lock may still land, so no second one is signed.
+  wait(30);
+  const [count, sent] = [signed(), w.chain.sent.length];
+  const lock = await lockTrips({ ...office, api: forgetful(planned) }, planned);
+  expect(lock).toEqual({ answer: { kind: "pending", position: 1 }, locked: [], already: [] });
+  expect(signed()).toBe(count);
+  expect(w.chain.sent).toHaveLength(sent);
+  expect(w.chain.held()).toBe(0n);
+
+  // The first lock lands after all. The page then locks the two trips that are left, and each trip is locked once.
+  const first = note?.terms as NonNullable<NonNullable<typeof note>["terms"]>;
+  expect(
+    (await send({ kind: "open", terms: first }, { payer: office.me.signer, signers: [] })).kind,
+  ).toBe("ok");
+  expect(await lockTrips(office, await api.get(w.id))).toEqual({
+    answer: { kind: "ok", value: null },
+    locked: [2, 3],
+    already: [],
+  });
+  expect(w.chain.held()).toBe(2_350_000_000n);
+  expect(w.chain.dump().rows.size).toBe(3);
+});
+
 const NOT_SEALED_HERE =
   "This shipment does not match the one this browser sealed. Nothing was signed and nothing was sent.";
 /** What a server can change so that every nonce changes: the order, or the company at the last stop. */

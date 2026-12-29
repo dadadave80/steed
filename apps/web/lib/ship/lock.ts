@@ -156,6 +156,9 @@ async function lock(
       return { answer: { kind: "unkept" }, locked, already };
     }
   for (const { position, terms, waybill } of opens) {
+    // Whether this press makes the note. An earlier send of the same waybill may still land, and its note is not
+    // this press's to take back.
+    const fresh = !notes.some((note) => note.id === waybill && note.terms);
     // The browser notes what it is about to sign. Without the note, nothing is sent.
     try {
       signed.keep({ id: waybill, terms });
@@ -173,8 +176,9 @@ async function lock(
         locked.push(position);
         continue;
       }
-      // A call that certainly did not land leaves no note. A silent one may still land, and its note stays.
-      if (landed.kind === "ok" && sent.kind !== "silent") signed.drop(waybill);
+      // A call that certainly did not land leaves no note, if nothing sent before it can still land. A silent one
+      // may still land, and its note stays.
+      if (fresh && landed.kind === "ok" && sent.kind !== "silent") signed.drop(waybill);
       return { answer: sent, locked, already };
     }
   }
