@@ -1141,6 +1141,29 @@ test("open_has_a_5_xlm_cap", async () => {
   expect(w.sent.length).toBe(3);
 });
 
+test("an open checks the contract it pays into", async () => {
+  const w = world();
+  const payer = w.account();
+  const terms = someTerms(payer.address, w.account().address, w.account().address, w.account().address);
+  w.state.needs = [payer.address];
+  const open = () => w.chain.send({ kind: "open", terms }, { payer, signers: [] });
+  expect((await open()).kind).toBe("ok");
+  // The contract's own entry is read in the request that reads the payer's account.
+  const reads = w.calls.filter((call) => call.method === "getLedgerEntries");
+  expect(reads.length).toBe(1);
+  expect((reads[0]!.params.keys as string[]).length).toBe(2);
+  expect(reads[0]!.params.keys).toContain(instanceKey(w.contract));
+  // Other code or other settings behind the address: no money is sent to it, and nothing is asked or signed.
+  const before = [w.count("simulateTransaction"), w.sent.length];
+  for (const change of [{ code: fill(8) }, { config: { asset: WAYBILL_PIN.verifier } }]) {
+    w.stored.set(instanceKey(w.contract), instanceEntry(w.contract, change));
+    expect(await open()).toEqual({ kind: "failed", why: "other" });
+  }
+  w.stored.delete(instanceKey(w.contract));
+  expect(await open()).toEqual({ kind: "failed", why: "other" });
+  expect([w.count("simulateTransaction"), w.sent.length]).toEqual(before);
+});
+
 test("a proof can be asked first and sent with the limits it was given", async () => {
   const w = world();
   const payer = w.account();

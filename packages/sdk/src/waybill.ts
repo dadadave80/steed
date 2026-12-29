@@ -337,15 +337,21 @@ export function waybillChain(
     const health = await current("getHealth");
     return { ledger: whole(health.latestLedger), at: whole(health.latestLedgerCloseTime), health };
   }
-  async function sequenceOf(address: string) {
+  /** The payer's sequence number. checked: the same request reads the contract's own entry, which must be the pinned one. */
+  async function sequenceOf(address: string, checked = false) {
     const key = xdr.LedgerKey.account(
       new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(address).xdrAccountId() }),
     ).toXdr("base64");
-    const result = await current("getLedgerEntries", { keys: [key] });
-    const entry = list(result.entries).find((each) => each.key === key);
+    const result = await current("getLedgerEntries", { keys: checked ? [key, instance] : [key] });
+    const read = (wanted: string) => {
+      const entry = list(result.entries).find((each) => each.key === wanted);
+      return entry && xdr.LedgerEntryData.fromXdr(text(entry.xdr), "base64");
+    };
+    // No money goes to other code or other settings than the pin's.
+    if (checked && !pinned(read(instance))) throw stop("other");
+    const data = read(key);
     // Stellar holds no such account, so it cannot pay for anything.
-    if (!entry) throw stop("funds");
-    const data = xdr.LedgerEntryData.fromXdr(text(entry.xdr), "base64");
+    if (!data) throw stop("funds");
     if (data.type !== "account") throw Error("Malformed RPC answer");
     return String(data.account.seqNum);
   }
@@ -587,7 +593,10 @@ export function waybillChain(
     return inLane(payer, async () => {
       let tx: Transaction;
       try {
-        const [sequence, { at, ledger }] = await Promise.all([sequenceOf(payer), clock()]);
+        const [sequence, { at, ledger }] = await Promise.all([
+          sequenceOf(payer, act.kind === "open"),
+          clock(),
+        ]);
         const draft = (auth: xdr.SorobanAuthorizationEntry[], limits?: string) =>
           envelope(payer, sequence, at + VALID, [invoke(target, auth)], INCLUSION, limits);
         let auth: xdr.SorobanAuthorizationEntry[] = [];
