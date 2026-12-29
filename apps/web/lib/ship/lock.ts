@@ -134,7 +134,8 @@ export async function lock(desk: Desk, route: string, shown: Shipment): Promise<
   // Before a key is looked up or the server is asked: the page's own plan, for the shipment it asked for.
   const plain = lockable({ route, saw, answer: saw, sponsor, now });
   if (plain.kind !== "go") return no(plain);
-  const held = { ...secrets(route, saw), sealed: sealed.of(route) };
+  // The plan showed this order and the shipper pressed Lock. A browser with no copy of its own keeps this one.
+  const held = { ...secrets(route, saw, saw.orderFile), sealed: sealed.of(route) };
   const time = await chain.time();
   if (time.kind !== "ok") return stopped(time);
   now = time.value.at;

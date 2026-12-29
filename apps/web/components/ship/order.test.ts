@@ -124,12 +124,12 @@ test("an order is planned only when this browser kept its key and its text", asy
     StoreFault,
   );
   // The next press sends the same key, so it is the same shipment. Now the browser keeps what was typed.
-  const kept: { id: string; orderFile?: string }[] = [];
-  const keeps = (id: string, made: { orderFile?: string }) => {
-    kept.push({ id, orderFile: made.orderFile });
-    return { key: "4b".repeat(32), box: "b0".repeat(32), order: made.orderFile ?? "" };
+  const kept: { id: string; text: string }[] = [];
+  const keeps = (id: string, _: unknown, text = "") => {
+    kept.push({ id, text });
+    return { key: "4b".repeat(32), box: "b0".repeat(32), order: text };
   };
   const id = await saveOrder({ api, secrets: keeps }, order, "one");
-  expect(kept).toEqual([{ id, orderFile: order.orderFile }]);
+  expect(kept).toEqual([{ id, text: order.orderFile }]);
   expect(await count()).toBe(before + 1);
 });

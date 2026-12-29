@@ -51,9 +51,10 @@ export type Office = {
   spare: Spare | null;
   /**
    * The secrets this browser keeps for a shipment, made now if there are none. The simulated loggers come from box.
-   * id is the shipment the page asked for, never the id inside an answer.
+   * id is the shipment the page asked for, never the id inside an answer. order: the order's text as typed here or as
+   * the plan showed it at a press on Lock, kept if none is.
    */
-  secrets(id: string, shipment: Pick<Shipment, "key" | "orderFile">): Held;
+  secrets(id: string, shipment: Pick<Shipment, "key">, order?: string): Held;
   /** The same secrets, only if this browser holds them already. */
   held(id: string): Held | undefined;
   /** The locks this browser signed and the new tries its shipper asked for. A lock reads them beside the ledger. */
@@ -68,14 +69,18 @@ const random = () =>
   );
 /**
  * Keeps the first secrets made for a shipment, so an invitation and the lock use the same ones. id is the shipment the
- * page asked for: an answer under another id never gets a key of its own.
+ * page asked for: an answer under another id never gets a key of its own. order is this browser's own copy of the
+ * order: the text typed here, or the text the plan showed when the shipper pressed Lock. It is written once. What a
+ * server returns is never kept as the order.
  */
-export function keep(id: string, shipment: Pick<Shipment, "key" | "orderFile">) {
+export function keep(id: string, shipment: Pick<Shipment, "key">, order = "") {
   const held = stored().shipments[id];
-  if (held) return held;
-  const made = { key: shipment.key ?? random(), box: random(), order: shipment.orderFile ?? "" };
+  if (held && (held.order || !order)) return held;
+  const made = { key: shipment.key ?? random(), box: random(), order };
   change((store) => {
-    store.shipments[id] ??= made;
+    const kept = store.shipments[id];
+    if (kept) kept.order ||= order;
+    else store.shipments[id] = made;
   });
   return stored().shipments[id] ?? made;
 }

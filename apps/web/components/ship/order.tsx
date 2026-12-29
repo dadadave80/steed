@@ -219,7 +219,7 @@ export const NOT_KEPT_ORDER =
  */
 export async function saveOrder(office: Pick<Office, "api" | "secrets">, draft: Draft, key: string) {
   const { id, key: made } = await office.api.create(draft, key);
-  if (office.secrets(id, { key: made, orderFile: draft.orderFile }).order !== draft.orderFile)
+  if (office.secrets(id, { key: made }, draft.orderFile).order !== draft.orderFile)
     throw new StoreFault();
   return id;
 }

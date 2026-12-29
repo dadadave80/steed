@@ -7,6 +7,7 @@ import { type Lock, lockTrips as lockAt } from "./lock";
 import {
   Astray,
   giveBack as giveBackAt,
+  keep,
   lockedWords,
   type Office,
   planAgain as planAgainAt,
@@ -520,6 +521,64 @@ test("a lock that certainly did not land leaves no note behind", async () => {
   expect((await lockTrips(office, await api.get(w.id)))?.locked).toEqual([1, 2, 3]);
   expect(office.signed.all().filter((note) => note.terms)).toHaveLength(3);
 });
+
+/** Runs with a stand-in for the browser's own storage, and puts back what was there. */
+async function withStore(work: () => Promise<void>) {
+  const held = new Map<string, string>();
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => held.get(key) ?? null,
+      setItem: (key: string, value: string) => void held.set(key, value),
+      removeItem: (key: string) => void held.delete(key),
+    },
+  });
+  try {
+    await work();
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+}
+
+test("an invitation sent before the first lock leaves no order behind", () =>
+  withStore(async () => {
+    const { w, api, office } = await ground();
+    const planned = await api.get(w.id);
+    // The plan makes the box's secret for an invitation's link. The order the server shows is not this browser's own.
+    expect(keep(w.id, planned)).toMatchObject({ key: w.key, order: "" });
+    expect(stored().shipments[w.id]?.order).toBe("");
+    // The plan showed the order and the shipper pressed Lock. Only now is that text kept as the one locked for.
+    const at = { ...office, secrets: keep, signed: storeNotes, sealed: storeSealed };
+    expect((await lockTrips(at, planned))?.locked).toEqual([1, 2, 3]);
+    expect(stored().shipments[w.id]).toMatchObject({
+      order: planned.orderFile,
+      sealed: planned.shipmentId,
+    });
+    // Later no other text is put in its place.
+    expect(keep(w.id, planned, "another order").order).toBe(planned.orderFile as string);
+  }));
+
+test("the honest shipper on a second visit still locks", () =>
+  withStore(async () => {
+    const { w, api, office, another } = await ground();
+    const id = await another();
+    const typed = DRAFT.orderFile.replace("204", "205");
+    // The first visit: the order is typed here, and an invitation is made.
+    expect(keep(id, {}, typed).order).toBe(typed);
+    expect(keep(id, await api.get(id)).order).toBe(typed);
+    // The second visit: the page is loaded again and the shipper locks.
+    const at = { ...office, secrets: keep, signed: storeNotes, sealed: storeSealed };
+    expect((await lockTrips(at, await api.get(id)))?.locked).toEqual([1, 2, 3]);
+    expect(stored().shipments[id]).toMatchObject({
+      order: typed,
+      sealed: (await api.get(id)).shipmentId,
+    });
+    // A third visit finds everything locked and sends nothing.
+    expect(await lockTrips(at, await api.get(id))).toMatchObject({ locked: [], already: [] });
+    expect(w.chain.held()).toBe(2_350_000_000n);
+  }));
 
 test("a lock's note sits with the waybill's run in the browser's store and comes back after a reload", async () => {
   const held = new Map<string, string>();
