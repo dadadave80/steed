@@ -1,0 +1,173 @@
+import { expect, test } from "bun:test";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
+import { agreed, dated, planAgreed } from "./agreed";
+import { SHIPMENT, START } from "./sample";
+
+const other = { address: `G${"Z".repeat(55)}`, name: "Someone else" };
+const withTrip = (shipment: Shipment, position: number, change: (trip: Trip) => Trip): Shipment => ({
+  ...shipment,
+  trips: shipment.trips.map((trip) => (trip.position === position ? change(trip) : trip)),
+});
+
+test("the ledger's waybill must be the trip on the screen", () => {
+  const trip = SHIPMENT.trips[0] as Trip;
+  const terms: WaybillTerms = {
+    nonce: "11".repeat(32),
+    sponsor: SHIPMENT.shipper.address,
+    carrier: trip.carrier?.address ?? "",
+    giver: trip.giver?.address ?? "",
+    receiver: trip.receiver?.address ?? "",
+    logger: "22".repeat(32),
+    pickup_fee: BigInt(trip.terms.pickupFee),
+    delivery_fee: BigInt(trip.terms.deliveryFee),
+    bonus: BigInt(trip.terms.bonus),
+    pickup_by: BigInt(START + 300),
+    deliver_by: BigInt(START + 1200),
+    prove_secs: trip.terms.proveSecs,
+  };
+  // A stand-in for the contract's hash: any change to the terms changes it.
+  const idOf = (t: WaybillTerms) =>
+    JSON.stringify(t, (_, part) => (typeof part === "bigint" ? `${part}` : part));
+  const w = (change: Partial<WaybillTerms> = {}): Waybill => {
+    const changed = { ...terms, ...change };
+    return {
+      id: idOf(changed),
+      terms: changed,
+      state: "Open",
+      picked_at: 0,
+      delivered_at: 0,
+      closed_at: 0,
+      root: null,
+    };
+  };
+  const check = (waybill: Waybill, own: Parameters<typeof agreed>[4] = {}, on: Trip = trip) =>
+    agreed(on, SHIPMENT.shipper.address, waybill, idOf, own);
+
+  expect(check(w())).toBeNull();
+  expect(check(w(), { nonce: terms.nonce, logger: terms.logger })).toBeNull();
+  expect(
+    check(w(), { signs: { carrier: terms.carrier, giver: terms.giver, receiver: terms.receiver } }),
+  ).toBeNull();
+  // Terms that do not hash back to the id they were read under.
+  expect(check({ ...w(), id: "another id" })).toBe("id");
+  expect(check(w(), {}, { ...trip, waybillId: "another id" })).toBe("id");
+  expect(check(w({ sponsor: other.address }))).toBe("shipper");
+  expect(check(w({ carrier: other.address }))).toBe("carrier");
+  expect(check(w({ giver: other.address }))).toBe("giver");
+  expect(check(w({ receiver: other.address }))).toBe("receiver");
+  expect(check(w({ pickup_fee: terms.pickup_fee + 1n }))).toBe("pickup fee");
+  expect(check(w({ delivery_fee: terms.delivery_fee + 1n }))).toBe("delivery fee");
+  expect(check(w({ bonus: 0n }))).toBe("bonus");
+  expect(check(w({ prove_secs: 1 }))).toBe("proof time");
+  // What only this browser can know.
+  expect(check(w(), { nonce: "33".repeat(32) })).toBe("nonce");
+  expect(check(w(), { logger: "33".repeat(32) })).toBe("logger");
+  // The key that signs must be the company the press is for.
+  expect(check(w(), { signs: { giver: terms.carrier } })).toBe("giver's key");
+  expect(check(w(), { signs: { receiver: other.address } })).toBe("receiver's key");
+  // A trip with a company missing agrees with nothing.
+  expect(check(w(), {}, { ...trip, carrier: null })).toBe("carrier");
+});
+
+test("a server's answer must be the plan the shipper saw", () => {
+  const saw: Shipment = { ...SHIPMENT, orderFile: "ORDER 204" };
+  const now = START + 40;
+  expect(planAgreed(saw, saw, now)).toBeNull();
+  // What the server may change: its own bookkeeping.
+  expect(planAgreed(saw, { ...saw, revision: saw.revision + 1, updatedAt: now }, now)).toBeNull();
+  expect(
+    planAgreed(
+      saw,
+      withTrip(saw, 1, (t) => ({ ...t, waybillId: "ab".repeat(32) })),
+      now,
+    ),
+  ).toBeNull();
+
+  expect(planAgreed(saw, { ...saw, shipper: other }, now)).toBe("shipper");
+  expect(planAgreed(saw, { ...saw, orderFile: "ORDER 205" }, now)).toBe("order");
+  expect(planAgreed(saw, { ...saw, stops: saw.stops.slice(1) }, now)).toBe("stops");
+  expect(
+    planAgreed(
+      saw,
+      { ...saw, stops: saw.stops.map((s) => (s.position === 2 ? { ...s, company: other } : s)) },
+      now,
+    ),
+  ).toBe("stop 2");
+  expect(planAgreed(saw, { ...saw, trips: saw.trips.slice(0, 2) }, now)).toBe("trips");
+  expect(
+    planAgreed(
+      saw,
+      withTrip(saw, 2, (t) => ({ ...t, carrier: other })),
+      now,
+    ),
+  ).toBe("trip 2 carrier");
+  expect(
+    planAgreed(
+      saw,
+      withTrip(saw, 2, (t) => ({ ...t, giver: t.receiver })),
+      now,
+    ),
+  ).toBe("trip 2 giver");
+  expect(
+    planAgreed(
+      saw,
+      withTrip(saw, 3, (t) => ({ ...t, receiver: null })),
+      now,
+    ),
+  ).toBe("trip 3 receiver");
+  for (const part of ["pickupFee", "deliveryFee", "bonus"] as const)
+    expect(
+      planAgreed(
+        saw,
+        withTrip(saw, 1, (t) => ({ ...t, terms: { ...t.terms, [part]: "1" } })),
+        now,
+      ),
+    ).toBe(`trip 1 ${part}`);
+  expect(
+    planAgreed(
+      saw,
+      withTrip(saw, 1, (t) => ({ ...t, terms: { ...t.terms, proveSecs: 1 } })),
+      now,
+    ),
+  ).toBe("trip 1 proveSecs");
+  expect(
+    planAgreed(
+      saw,
+      withTrip(saw, 1, (t) => ({ ...t, terms: { ...t.terms, deliverBy: t.terms.deliverBy + 1 } })),
+      now,
+    ),
+  ).toBe("trip 1 deliverBy");
+
+  // Deadlines are seconds after the lock until the shipper locks. Then this browser adds the ledger's time to each.
+  const plan = (lead: number, of: Shipment = saw) => dated(of, lead);
+  const offsets: Shipment = {
+    ...saw,
+    trips: saw.trips.map((t, n) => ({
+      ...t,
+      terms: { ...t.terms, pickupBy: 300 + n * 900, deliverBy: 1200 + n * 900 },
+    })),
+  };
+  expect(plan(now, offsets).trips.map((t) => t.terms.pickupBy)).toEqual([
+    now + 300,
+    now + 1200,
+    now + 2100,
+  ]);
+  expect(planAgreed(plan(now, offsets), plan(now, offsets), now)).toBeNull();
+  // Another tab of this browser may have written them a moment ago, all from one time.
+  expect(planAgreed(offsets, plan(now - 20, offsets), now)).toBeNull();
+  expect(planAgreed(offsets, plan(now - 61, offsets), now)).toBe("trip 1 pickupBy");
+  expect(planAgreed(offsets, plan(now + 1, offsets), now)).toBe("trip 1 pickupBy");
+  expect(
+    planAgreed(
+      offsets,
+      withTrip(plan(now, offsets), 2, (t) => ({
+        ...t,
+        terms: { ...t.terms, deliverBy: t.terms.deliverBy + 3600 },
+      })),
+      now,
+    ),
+  ).toBe("trip 2 deliverBy");
+  // Once they are times, they do not change again.
+  expect(planAgreed(plan(now, offsets), plan(now - 20, offsets), now)).toBe("trip 1 pickupBy");
+});
