@@ -18,13 +18,12 @@ export interface Connection {
   close(): Promise<void>;
 }
 
-export function pgConnection(url: string): Connection {
+export function pgConnection(url: string, max = 5): Connection {
   const parsed = new URL(url);
   if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
     throw new Error("Expected a PostgreSQL URL");
   }
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
-  const max = 5;
   const client = new BunSQL(url, {
     max,
     connectionTimeout: 6,

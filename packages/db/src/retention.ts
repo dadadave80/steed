@@ -41,3 +41,25 @@ export function purgePrivate(scope: Scope) {
     return expired.length;
   });
 }
+
+/** An account with no session, run or operation holds nothing, and its next sign-in makes a new one.
+ * Passkey accounts stay. unfinished names the workspaces with a passkey action still under way. */
+export async function purgeAccounts(scope: Scope, unfinished: () => Promise<string[]>) {
+  const { epoch } = scope;
+  const keep = await unfinished();
+  const kept = sql.join(
+    ["", ...keep].map((id) => sql`${id}`),
+    sql`, `,
+  );
+  await scope.write((q) =>
+    q(sql`DELETE FROM steed_workspace WHERE epoch = ${epoch} AND id IN (
+      SELECT w.id FROM steed_workspace w
+      WHERE w.epoch = ${epoch} AND w.created_at <= ${scope.now() - recoverySeconds}
+        AND (w.principal IS NULL OR w.principal LIKE 'G%')
+        AND w.id NOT IN (${kept})
+        AND NOT EXISTS (SELECT 1 FROM steed_session s WHERE s.epoch = w.epoch AND s.workspace_id = w.id)
+        AND NOT EXISTS (SELECT 1 FROM steed_run r WHERE r.epoch = w.epoch AND r.workspace_id = w.id)
+        AND NOT EXISTS (SELECT 1 FROM steed_operation o WHERE o.epoch = w.epoch AND o.workspace_id = w.id)
+      ORDER BY w.created_at, w.id LIMIT 1000)`),
+  );
+}

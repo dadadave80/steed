@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { readReceipt } from "./receipts.ts";
-import { purgePrivate, recoverySeconds, visibleRun } from "./retention.ts";
+import { purgeAccounts, purgePrivate, recoverySeconds, visibleRun } from "./retention.ts";
 import type { Scope } from "./scope.ts";
 import {
   type Actor,
@@ -163,6 +163,11 @@ export function viewMethods(scope: Scope) {
       return db.read((q) => readReceipt<T>(q, epoch, publicId, version === "latest"));
     },
 
-    purge: () => purgePrivate(scope),
+    /** Old empty accounts go only when the caller can say which have a passkey action under way. */
+    async purge(unfinished?: () => Promise<string[]>): Promise<number> {
+      const removed = await purgePrivate(scope);
+      if (unfinished) await purgeAccounts(scope, unfinished);
+      return removed;
+    },
   };
 }
