@@ -577,6 +577,40 @@ for (const first of PATHS)
       }
     });
 
+// A browser that holds no key for a shipment takes the server's. Then every nonce is new, and its own box is too.
+for (const first of PATHS)
+  for (const then of PATHS)
+    test(`a second browser of the shipper, given another key by a server that forgot three locks from the ${first} screen, locks nothing from the ${then} screen`, async () => {
+      const b = await browser();
+      const before = await b.honest.get(b.world.id);
+      await b.lockFrom(first, 3);
+      b.pass(30);
+      // The second browser: no note of any lock, no sealed id, a box of its own, and the key the server names.
+      const { kept } = b.world;
+      const runs = kept.runs();
+      for (const id of Object.keys(runs)) delete runs[id];
+      const [key, box] = ["5e".repeat(32), "c1".repeat(32)];
+      kept.saveShipment(b.world.id, { key, box, order: before.orderFile as string });
+      const again = { ...before, key, shipmentId: wholeId(before, key, before.shipper.address) };
+      expect(again.shipmentId).not.toBe(before.shipmentId);
+      b.told.api = forgetful(again);
+      await b.refused(then, "ledger");
+      expect([b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([3, 235n * XLM]);
+      expect(kept.shipment(b.world.id)?.sealed).toBeUndefined();
+
+      // The same second browser, for a shipment that was never locked, locks it once.
+      const fresh = await browser();
+      const plan = await fresh.honest.get(fresh.world.id);
+      fresh.world.kept.saveShipment(fresh.world.id, { key, box, order: plan.orderFile as string });
+      fresh.told.api = forgetful({
+        ...plan,
+        key,
+        shipmentId: wholeId(plan, key, plan.shipper.address),
+      });
+      expect((await (await fresh.open(then)).press()).ok).toBe(true);
+      expect([fresh.opens(), fresh.world.chain.held()]).toEqual([3, 235n * XLM]);
+    });
+
 const refuses = () => {
   throw new StoreFault();
 };

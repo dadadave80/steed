@@ -563,6 +563,20 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
     // loggers says it is not.
     const first = held.sealed === undefined || held.stops === undefined;
     if (first && loggedBefore(held.box, saw.stops.length, seen)) return stop("sealed");
+    // A browser that fixed no id may be the shipper's second one, with a key that only the server gave it. Then all
+    // its nonces are new. A waybill of this shipper that this browser never signed, under a nonce of no trip of
+    // this shipment, may be the same deal locked already. Each waiting trip is compared with these.
+    const others: Waybill[] = [];
+    if (held.sealed === undefined) {
+      const mine = new Set(seen.signed.map((s) => s.id));
+      const ours = new Set<string>();
+      for (let position = 1; position < saw.stops.length; position++)
+        for (let attempt = 0; attempt < TRIES; attempt++)
+          ours.add(tripNonce(held.key, id, position, attempt));
+      for (const w of seen.ledger)
+        if (w && w.terms.sponsor === sponsor && !mine.has(w.id) && !ours.has(w.terms.nonce))
+          others.push(w);
+    }
     const steps: Step[] = [];
     const waiting = answer.trips
       .filter((t) => t.live && (t.status === "planned" || t.status === "waiting"))
@@ -592,6 +606,9 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
       const holder = last && last.attempt >= 0 && last.w.state === "Refunded" && last.w.terms.carrier;
       const givers = [at(trip.position - 1), ...(trip.attempt > 0 ? [sponsor, holder] : [])];
       if (!giver || !givers.includes(giver)) return stop("giver");
+      // The same carrier, giver, receiver, fees, bonus and proof time, in a waybill this browser knows nothing of.
+      if (others.some((w) => agreed({ ...trip, waybillId: null }, sponsor, w, waybillId) === null))
+        return stop("ledger");
       const terms = termsOf(trip, sponsor, held, id);
       const waybill = terms && waybillId(terms);
       // Other deadlines under the same nonce would be a second lock, if the first one still lands.
