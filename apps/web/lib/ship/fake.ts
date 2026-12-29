@@ -667,7 +667,9 @@ export function fakeApi(chain: FakeChain): { as(address: string): ShipApi } {
         return view(row, me, await look([row]));
       },
       async remove(id) {
-        rows.splice(rows.indexOf(own(id)), 1);
+        const row = own(id);
+        if (row.shipmentId) throw applied("A sealed shipment is kept. Only a draft can be deleted.");
+        rows.splice(rows.indexOf(row), 1);
       },
       async invite(id, invites) {
         const row = own(id);
@@ -791,9 +793,15 @@ export function fakeApi(chain: FakeChain): { as(address: string): ShipApi } {
         const invalid = (why: string) => fault(422, "INVALID_PROOF", why);
         const fields = parseReport(report.text);
         if (!fields) throw invalid("This is not a stop report.");
-        const signature = Uint8Array.from(atob(report.signature), (c) => c.charCodeAt(0));
-        if (!Keypair.fromPublicKey(fields.stop).verifyMessage(report.text, signature))
-          throw invalid("The signature does not fit the report.");
+        const fits = (() => {
+          try {
+            const signature = Uint8Array.from(atob(report.signature), (c) => c.charCodeAt(0));
+            return Keypair.fromPublicKey(fields.stop).verifyMessage(report.text, signature);
+          } catch {
+            return false;
+          }
+        })();
+        if (!fits) throw invalid("The signature does not fit the report.");
         if (fields.stop !== me)
           throw fault(403, "NOT_AUTHORIZED", "Only the stop that signed a report may send it.");
         const t = row?.tries.find((x) => x.waybillId === fields.waybill);
@@ -996,6 +1004,8 @@ export function fakePlay(world: World, id: string, solo = false) {
           pickedAt: w.picked_at || null,
           deliveredAt: w.delivered_at || null,
           closedAt: w.closed_at || null,
+          seenLedger: Math.floor(chain.now() / 5),
+          seenAt: chain.now(),
         };
     return {
       ...whole,
@@ -1069,7 +1079,7 @@ export function fakePlay(world: World, id: string, solo = false) {
       signature: root + root,
       cold,
       binding: root,
-      proof: hashParts("steed/fake/proof", rawDigest(root)),
+      proof: hashParts("steed/fake/proof", rawDigest(root)).repeat(8),
     };
     chain.truth(t.waybillId as string, filing);
     return filing;
@@ -1130,7 +1140,7 @@ export function fakePlay(world: World, id: string, solo = false) {
             ...truth,
             cold: true,
             binding: "00".repeat(32),
-            proof: "00".repeat(32),
+            proof: "00".repeat(256),
           };
     const [limits, asked] = [
       await chain.ask({ kind: "prove", id: waybill, ...truth }),

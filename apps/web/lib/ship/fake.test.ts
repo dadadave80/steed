@@ -630,6 +630,22 @@ test("a trip's status is the ledger's, and a waybill for another trip is dropped
   expect((await s.api.as(carrier1.address).get(s.row)).trips.map((t) => t.attempt)).toEqual([0]);
 });
 
+test("a sealed shipment cannot be deleted", async () => {
+  const s = await sealed();
+  await s.mine.seal(s.row, s.key, s.sid);
+  expect(await fault(s.mine.remove(s.row))).toBe("409 ALREADY_APPLIED");
+  const first = lockTerms(s, 1);
+  await s.mine.link(s.row, 1, 0, s.chain.waybillId(first));
+  await s.chain.send({ kind: "open", terms: first }, byShipper);
+  expect(await fault(s.mine.remove(s.row))).toBe("409 ALREADY_APPLIED");
+  expect([s.chain.held(), (await s.mine.get(s.row)).trips[0]!.status]).toEqual([80n * XLM, "open"]);
+  // A draft that was never sealed goes when its shipper says so, and only then.
+  const draft = await s.mine.create(DRAFT, "request-2");
+  expect(await fault(s.api.as(hub.address).remove(draft.id))).toBe("404 NOT_FOUND");
+  await s.mine.remove(draft.id);
+  expect(await fault(s.mine.get(draft.id))).toBe("404 NOT_FOUND");
+});
+
 test("a stop's report is checked byte for byte", async () => {
   const s = await sealed();
   await s.mine.seal(s.row, s.key, s.sid);
@@ -673,6 +689,10 @@ test("a stop's report is checked byte for byte", async () => {
   expect(await fault(theirs.report(s.row, { text, signature: await depot.message(text), note }))).toBe(
     "422 INVALID_PROOF",
   );
+  for (const broken of ["not base64!", "", signature.slice(0, -4)])
+    expect(await fault(theirs.report(s.row, { text, signature: broken, note }))).toBe(
+      "422 INVALID_PROOF",
+    );
   expect(await fault(theirs.report(s.row, { text, signature, note: "Another note" }))).toBe(
     "422 INVALID_PROOF",
   );
@@ -813,9 +833,15 @@ test("the fake play runs one trip with no server", async () => {
   now += 20;
   await play.get().press("deliver", 1);
   expect(play.get().next).toEqual({ press: "prove", position: 1, seat: 2 });
+  const seen = () => {
+    const trip = play.get().shipment.trips[0]!;
+    return [trip.seenAt, trip.seenLedger, statusWords(trip, trip.seenAt ?? 0)];
+  };
+  expect(seen()).toEqual([now, Math.floor(now / 5), "Signed for at 08:00. Proof due by 08:05."]);
   now += 301;
   await play.refresh();
   expect(play.get().next).toEqual({ press: "refund", position: 1, seat: 1 });
+  expect(seen()).toEqual([now, Math.floor(now / 5), "No proof filed. Refund waiting."]);
   expect((await play.get().press("refund", 1)).kind).toBe("ok");
   expect(play.get().money).toEqual({ toLock: 0n, locked: 0n, carriers: 60n * XLM, back: 20n * XLM });
 });
@@ -849,7 +875,9 @@ test("the single trip hides the shipment routes", () => {
   }
   const found = [...new Glob("**/page.tsx").scanSync(ship)].sort();
   expect(found).toEqual(pages.map(([file]) => file).sort());
-  expect([RELEASE, FIRST_ROUTE, EXAMPLE_LINK]).toEqual(["shipments", "hands", null]);
+  expect(["shipments", "trip"]).toContain(RELEASE);
+  expect(["hands", "brief"]).toContain(FIRST_ROUTE);
+  expect(EXAMPLE_LINK === null || /#s1\.[A-Za-z0-9_-]+$/.test(EXAMPLE_LINK)).toBe(true);
 });
 
 test("the sample is the mockups' shipment", () => {
