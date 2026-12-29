@@ -97,6 +97,9 @@ export const browserAddresses = (): Map<Seat["n"], string> =>
   new Map(
     stored().companies.map((c) => [c.seat, Keypair.fromRawEd25519Seed(rawDigest(c.secret)).publicKey()]),
   );
+/** Whether this browser still holds the key of the seat's company, so it can sign by itself. */
+export const madeHere = (seat: Seat): boolean => browserAddresses().get(seat.n) === seat.signer.address;
+
 const walletSaid: Record<string, readonly [string, string]> = {
   CANCELLED: ["You closed the wallet.", "Nothing was signed."],
   WALLET_UNAVAILABLE: [

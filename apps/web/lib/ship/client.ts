@@ -3,7 +3,6 @@
 import { type Session, walletMessage } from "@steed/accounts/protocol";
 import type { AuthRequest, Ceremony, ChallengeResponse } from "@steed/accounts/wire";
 import type { Company, Report, ShipError, Shipment } from "@steed/sdk/shipment-wire";
-import { stored } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 
 type Net = {
@@ -11,7 +10,7 @@ type Net = {
   origin(): string;
   wait(ms: number): Promise<void>;
   /** Whether this browser made the seat's company, so it can sign in by itself. */
-  own(seat: Seat): boolean;
+  own(seat: Seat): boolean | Promise<boolean>;
 };
 type Way = { headers?: Record<string, string>; body?: unknown; credentials?: RequestCredentials };
 type Open = { address: string; csrf: string };
@@ -85,7 +84,7 @@ export function shipClient(net: Net) {
   function signIn(seat: Seat): Promise<void> {
     const turn = last.then(async () => {
       if (open.get(seat.n)?.address === seat.signer.address) return;
-      for (let again = net.own(seat) ? 3 : 0; ; again--)
+      for (let again = (await net.own(seat)) ? 3 : 0; ; again--)
         try {
           open.set(seat.n, await enter(seat));
           return;
@@ -113,7 +112,7 @@ export function shipClient(net: Net) {
   async function enterOnce(seat: Seat): Promise<Open> {
     const found = await resume(seat);
     if (found) return found;
-    if (!net.own(seat)) throw noSession();
+    if (!(await net.own(seat))) throw noSession();
     await signIn(seat);
     return open.get(seat.n) as Open;
   }
@@ -200,7 +199,7 @@ const live = shipClient({
   fetch: (url, init) => fetch(url, init),
   origin: () => location.origin,
   wait: (ms) => new Promise((done) => setTimeout(done, ms)),
-  own: (seat) => stored().companies.some((c) => c.seat === seat.n),
+  own: async (seat) => (await import("./wallet")).madeHere(seat),
 });
 
 /** In a fake build the server is in this page. The test is written out here so every other build drops the import. */
