@@ -85,6 +85,7 @@ test("a seat gives nothing without its own cookie, and only 1 to 9 are seats", a
 test("one seat's CSRF token fails for another seat, and signing out of one leaves the rest", async () => {
   await using w = await world();
   const b = browser(w.app);
+  await b.guest();
   for (const seat of [1, 2]) await b.guest(seat);
   const [one = "", two = ""] = [b.tokens.get(1), b.tokens.get(2)];
   const leave = (seat: number, token: string) =>
@@ -94,6 +95,10 @@ test("one seat's CSRF token fails for another seat, and signing out of one leave
   expect((await leave(1, one)).status).toBe(200);
   expect((await b.send("GET", "/whoami", undefined, 1)).status).toBe(401);
   expect((await b.send("GET", "/whoami", undefined, 2)).status).toBe(200);
+  // The cookie it takes away is the seat's own, never v1's.
+  expect((await leave(2, two)).cookies[0]).toMatch(/^steed_testnet-2=;/);
+  expect([...b.jar.keys()]).toEqual(["steed_testnet"]);
+  expect((await b.send("GET", "/runs")).status).toBe(200);
 });
 
 test("without the header the cookie has v1's name, and a seat's cookie has the same flags", async () => {
