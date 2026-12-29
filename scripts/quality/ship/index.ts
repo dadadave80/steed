@@ -280,7 +280,7 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
   for (const [n, step] of steps.entries()) {
     if (step.screen !== "/waybill" && n > 0 && !at(step.screen).test(v.path()))
       await arrive(v, step, id, steps[n - 1]?.button);
-    if (steps[n - 1]?.button === "Sign for the box" && step.screen !== "/waybill" && !v.way.reload)
+    if (steps[n - 1]?.button.startsWith("Sign for") && step.screen !== "/waybill" && !v.way.reload)
       await v.check("the slip says that the box was signed for", () =>
         v.until("It says something else", async () =>
           /Done as .+: box signed for\. .+ has \d+\./.test(await v.slip().innerText()),
