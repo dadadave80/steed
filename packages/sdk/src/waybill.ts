@@ -249,7 +249,8 @@ function inLane<T>(address: string, work: () => Promise<T>): Promise<T> {
   );
   return turn;
 }
-// The newest ledger one of our own calls landed in, for each RPC address. A node behind it has not seen that call.
+// The newest ledger this page has seen through each RPC address: in an answer it took, or as the ledger one of
+// its own calls landed in. A node behind it has not seen what the page has already shown.
 const tips = new Map<string, number>();
 
 export type ChainIo = {
@@ -318,11 +319,15 @@ export function waybillChain(
       await wait(500);
     }
   }
-  /** The same, from a node that has seen every call of ours that landed. */
+  /** The same, from a node that is not behind anything this page has read or sent. Each answer taken moves that mark. */
   async function current(method: string, params?: unknown): Promise<Json> {
     for (let tries = 0; ; tries++) {
       const result = await call(method, params);
-      if (whole(result.latestLedger) >= (tips.get(rpcUrl) ?? 0)) return result;
+      const ledger = whole(result.latestLedger);
+      if (ledger >= (tips.get(rpcUrl) ?? 0)) {
+        tips.set(rpcUrl, ledger);
+        return result;
+      }
       if (tries >= 20) throw new Silence("busy");
       await wait(250);
     }
@@ -415,7 +420,7 @@ export function waybillChain(
     return builder.build();
   }
 
-  /** Ask the network what the call would do. Sends nothing. A node behind our own last call is not believed. */
+  /** Ask the network what the call would do. Sends nothing. A node behind what this page has seen is not believed. */
   async function simulate(tx: Transaction, enforce = false) {
     const result = await current("simulateTransaction", {
       transaction: tx.toXDR(),

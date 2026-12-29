@@ -1252,6 +1252,35 @@ test("a stale node's answer is not believed", async () => {
     latestLedgerCloseTime: "1800000000",
   });
   expect(await w.chain.time()).toEqual({ kind: "silent", why: "busy" });
+  // After a reload, or when the other company acted from another device, this page has sent nothing. It has
+  // read the ledger at 6,500,010, by its clock or by a waybill. A node one ledger behind that is not believed.
+  for (const look of ["time", "read"] as const) {
+    const seen: Script = {};
+    const reader = world(seen);
+    reader.state.ledger = 6_500_010;
+    expect((await (look === "time" ? reader.chain.time() : reader.chain.read([fill(3)]))).kind).toBe(
+      "ok",
+    );
+    const before = { error: "HostError: Error(Contract, #304)", latestLedger: 6_500_009 };
+    let lagging = 2;
+    seen.simulateTransaction = () => (lagging-- > 0 ? before : undefined);
+    expect((await reader.chain.ask({ kind: "refund", id: fill(3) })).kind).toBe("ok");
+    expect(lagging).toBe(-1);
+    seen.simulateTransaction = () => before;
+    const asked = reader.count("simulateTransaction");
+    expect(await reader.chain.ask({ kind: "refund", id: fill(3) })).toEqual({
+      kind: "silent",
+      why: "busy",
+    });
+    expect(reader.count("simulateTransaction")).toBeGreaterThan(asked + 5);
+    expect(
+      await reader.chain.send(
+        { kind: "deliver", id: fill(3) },
+        { payer: reader.account(), signers: [] },
+      ),
+    ).toEqual({ kind: "silent", why: "busy" });
+    expect(reader.sent.length).toBe(0);
+  }
   // A chain that never saw that ledger has no reason to doubt the node.
   const stranger = world({ simulateTransaction: () => old });
   expect(await stranger.chain.ask({ kind: "refund", id: fill(3) })).toEqual({
@@ -1477,17 +1506,19 @@ for (const [name, act, forge] of forgeries)
 
 test("never signs an expiry far ahead", async () => {
   // The node says the ledger is at 4,000,000,000 when it is asked what the call would do.
-  const far: { s?: Scene } = {};
-  far.s = scene({
-    simulateTransaction: (params: Record<string, unknown>) => ({
-      ...(far.s!.w.ledger.simulateTransaction!(params) as object),
-      latestLedger: 4_000_000_000,
-    }),
-  });
-  expect(await far.s.pickup()).toEqual({ kind: "failed", why: "signature" });
-  far.s.untouched();
-  expect(await far.s.open()).toEqual({ kind: "failed", why: "signature" });
-  expect(far.s.sponsor.asked.authorize).toBe(0);
+  for (const act of ["pickup", "open"] as const) {
+    const far: { s?: Scene } = {};
+    far.s = scene({
+      simulateTransaction: (params: Record<string, unknown>) => ({
+        ...(far.s!.w.ledger.simulateTransaction!(params) as object),
+        latestLedger: 4_000_000_000,
+      }),
+    });
+    expect(await far.s[act]()).toEqual({ kind: "failed", why: "signature" });
+    far.s.untouched();
+    // A node that has claimed such a ledger is behind it ever after, and is not believed again.
+    expect(await far.s.w.chain.time()).toEqual({ kind: "silent", why: "busy" });
+  }
 });
 
 test("signs the call the contract asks for, until 100 ledgers after the ledger's own clock", async () => {
