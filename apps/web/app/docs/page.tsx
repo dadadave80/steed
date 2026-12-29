@@ -301,7 +301,7 @@ export default function Guide() {
             <p>
               The contract also holds waybills from our own test runs. None of them is a real shipment.
               When we counted on 29 December 2026 at 15:35 UTC, 16 unfinished ones still held test money,
-              1,040 XLM together. Later test runs can add more.
+              1,040 XLM together. Later test runs change these numbers.
             </p>
           </section>
           <section id="proof-limits">
@@ -342,8 +342,8 @@ export default function Guide() {
               </li>
               <li>
                 Both companies sign a pickup in one browser, with keys that browser made. A company can
-                sign in with its own wallet and write an order, but a wallet cannot sign a pickup yet. We
-                have not run a shipment with one.
+                sign in with a Varial wallet that has a Testnet account, and write an order, but a wallet
+                cannot sign a pickup yet. We have not run a shipment with one.
               </li>
               <li>
                 If a browser loses its own notes of a lock, but not the order, and Steed’s server also

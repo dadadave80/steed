@@ -84,7 +84,7 @@ Open a result to read its receipt. The page asks Stellar for the waybill and che
 
 **A receipt's proof travels in its link.** In the browser that played the trip, a receipt's link carries the proof and the trip's transactions, refused ones too. Copy that link to share them. A shipment link has no room for proofs, so a receipt opened from someone else's shipment link can say **Cannot check now** on that row. Our own sample is the exception: the receipts on its page carry their proofs.
 
-**Other waybills on the contract.** The contract also holds waybills from our own test runs. None of them is a real shipment. When we counted on 29 December 2026 at 15:35 UTC, 16 unfinished ones still held test money, 1,040 XLM together. Later test runs can add more.
+**Other waybills on the contract.** The contract also holds waybills from our own test runs. None of them is a real shipment. When we counted on 29 December 2026 at 15:35 UTC, 16 unfinished ones still held test money, 1,040 XLM together. Later test runs change these numbers.
 
 <details>
 <summary>Check a sample with Steed switched off, and see the contract's address and hash</summary>
@@ -122,7 +122,7 @@ The [waybill contract](https://stellar.expert/explorer/testnet/contract/CCHE6UQZ
 - **Addresses, amounts and times are public,** so an outsider can guess which trips belong together. Names, goods and counts are not on the ledger, but Steed's server can read them. A stop's problem report is signed, and moves no money.
 - **The four samples and the finished shipment are our own.** Our scripts made them, not customers.
 - **A shipment can be locked only from the browser that wrote its order.** If you clear that browser, you have to write the order again.
-- **Both companies sign a pickup in one browser,** with keys that browser made. A company can sign in with its own wallet and write an order, but a wallet cannot sign a pickup yet. We have not run a shipment with one.
+- **Both companies sign a pickup in one browser,** with keys that browser made. A company can sign in with a Varial wallet that has a Testnet account, and write an order, but a wallet cannot sign a pickup yet. We have not run a shipment with one.
 - **A trip could be locked twice in one rare case.** If a browser loses its own notes of a lock, but not the order, and Steed's server also forgets the lock, a second lock for the same trip is possible.
 - **Testnet only.** The money is worthless. The contract is unaudited, and the proving key came from a test setup with one contributor.
 
