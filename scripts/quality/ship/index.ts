@@ -480,7 +480,7 @@ async function shipment(v: Visitor, name: keyof typeof PLAY): Promise<string> {
 
 /** What the run reaches of the fake world, once a carrier's or a stop's list has put it on the window. */
 type Fake = {
-  chain: Record<"fund" | "time" | "read" | "send", (...given: unknown[]) => unknown> & {
+  chain: Record<"fund" | "time" | "read" | "ask" | "send", (...given: unknown[]) => unknown> & {
     sent: { kind: string }[];
   };
   api: { as(address: string): { get(id: string): Promise<unknown> } };
@@ -619,6 +619,39 @@ async function stellarDown(v: Visitor) {
     );
     assert.equal(sent, 1);
   });
+  await silentCheat(v);
+}
+/** Goes on to the cheat of trip 1 and tells a lie that Stellar does not answer. */
+async function silentCheat(v: Visitor) {
+  await v.must("the box is opened and delivered", async () => {
+    await v.press(v.button("Open the box"));
+    await v.until("No opened seal", () => v.page.getByText(sealWords(true)).first().isVisible());
+    await v.page.goto(`/shipments/${await fakeId(v)}/trips/1/sign`);
+    await v.pass(16);
+    await v.press(v.button("Sign for 400 doses"));
+    await v.until("Not signed", () => v.holds(money(175, 60)));
+  });
+  await v.page.goto("/work?seat=2");
+  await world(v);
+  await v.press(v.page.getByRole("link", { name: "File the proof" }));
+  await v.must("a lie with no answer is not refused", async () => {
+    await openCheat(v);
+    await v.page.evaluate(() => {
+      const { chain } = (window as unknown as FakeWindow).steedShip;
+      const silent = async () => ({ kind: "silent", why: "down" });
+      const { ask } = chain;
+      // Every read and the question about the real proof are answered, so only the lie itself is not. The box was
+      // opened, so the lie is the one that says cold.
+      chain.ask = (act) => ((act as { cold?: boolean }).cold ? silent() : ask(act));
+      Object.assign(chain, { send: silent, recordRefusal: silent });
+    });
+    await v.press(v.button("Change the answer"));
+    await v.until("No word about the press", async () =>
+      (await v.slip().innerText()).includes("That is not a refusal."),
+    );
+    assert.equal(await v.page.locator(".stamp").count(), 0, "The lie is stamped as refused");
+  });
+  await v.picture("silent-cheat");
 }
 async function steedDown(v: Visitor) {
   await firstPickup(v);
