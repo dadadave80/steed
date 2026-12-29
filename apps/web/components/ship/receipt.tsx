@@ -36,7 +36,11 @@ import { type Place, placeOf } from "./shipment-place";
 const SAMPLE = EXAMPLE_RECEIPT.slice("/waybill/".length).split("#")[0];
 /** Whether there is a proof to check: the link carries one, and as far as this page knows the contract accepted one. */
 const checksProof = ({ link, reading }: ReceiptView) =>
-  !!link.proof && link.proof !== "damaged" && (reading.kind !== "read" || !!reading.waybill.root);
+  !!link.proof &&
+  link.proof !== "damaged" &&
+  (reading.kind === "reading" ||
+    reading.kind === "down" ||
+    (reading.kind === "read" && !!reading.waybill.root));
 
 /** What Stellar said about one id. now is the last closed ledger's time. */
 export type Reading =

@@ -167,6 +167,8 @@ test("the page says that it checks a proof only when it has one to check", async
     await receipt(warmBox, link(warm).slice(0, 300)),
     // A link can carry a proof that the contract never accepted.
     await receipt(unproven, link(cold)),
+    // Nothing is checked for a waybill that the contract does not have.
+    { ...(await receipt(coldBox, link(cold))), reading: { kind: "missing" as const } },
   ]) {
     const html = page(view);
     expect(html).not.toContain(checks);
