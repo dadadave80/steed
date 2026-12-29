@@ -105,7 +105,10 @@ test("eight companies are made and the shipment is ready to lock", async () => {
   expect(shipment.shipmentId).toMatch(/^[a-f0-9]{64}$/);
   expect(shipment.key).toBe(stored().shipments[id]?.key);
   // The shipment id that every lock's nonce comes from is kept beside the key from the moment it is sealed.
-  expect((stored().shipments[id] as Held).sealed).toBe(shipment.shipmentId as string);
+  expect(stored().shipments[id] as Held).toMatchObject({
+    sealed: shipment.shipmentId as string,
+    stops: 4,
+  });
   expect(shipment.trips.map((t) => t.carrier?.name)).toEqual([
     "Brine Line Marine",
     "Kestrel Freight",

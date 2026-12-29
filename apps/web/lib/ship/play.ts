@@ -83,6 +83,8 @@ export type Run = Omit<Stored["runs"][string], "refusals"> & {
 export type Secrets = Stored["shipments"][string] & {
   /** The shipment id this browser fixed before its first lock. Every nonce it signs comes from that id. */
   sealed?: string;
+  /** How many stops the plan had when that id was fixed. */
+  stops?: number;
 };
 export type { Slot };
 /** What survives a reload. Only the store behind it touches the browser's storage. */

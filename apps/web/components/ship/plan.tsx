@@ -4,6 +4,7 @@ import { LADDER, moneyOf, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Company, Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { signedBefore } from "../../lib/ship/agreed";
 import {
   capital,
   gaps,
@@ -134,12 +135,16 @@ export type PlanState = {
   wrong?: boolean;
 };
 type PlanSlip = Omit<SlipProps, "onPress"> & { does: "lock" | "next" | null };
-/** The slip under a plan: what a press would lock, or why nothing can be locked yet. */
+/**
+ * The slip under a plan: what a press would lock, or why nothing can be locked yet. signed: this browser's notes hold
+ * a lock with the very terms of every trip that waits (signedBefore in agreed.ts).
+ */
 export function planSlip(
   shipment: Shipment,
   me: Pick<Seat, "name">,
   now: number,
   at: PlanState,
+  signed = false,
 ): PlanSlip {
   const trips = liveTrips(shipment.trips);
   const open = trips.filter(unlocked);
@@ -197,9 +202,8 @@ export function planSlip(
       }.`,
       "lock",
     );
-  // The same terms go out again only where the deadlines are times already. Any other press signs new terms.
-  const again = open.every((t) => isClock(t.terms.pickupBy) && isClock(t.terms.deliverBy));
-  if (!again || open.every((t) => t.attempt > 0))
+  // Only terms this browser signed before go out as a copy. Any other press signs new terms.
+  if (!signed || open.every((t) => t.attempt > 0))
     return slip(
       lock,
       `Check the carrier's name and address above. You sign ${open.length === 1 ? "once" : times(open.length)}.`,
@@ -577,7 +581,11 @@ type PlanDeskProps = {
 /** The desk under the plan. A press locks what this page shows at that moment, and nothing else. */
 function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault }: PlanDeskProps) {
   const router = useRouter();
-  const { does, ...slip } = planSlip(shipment, office.me, now, at);
+  const signed = useMemo(
+    () => signedBefore(shipment, office.held(id), office.signed.all()),
+    [shipment, office, id],
+  );
+  const { does, ...slip } = planSlip(shipment, office.me, now, at, signed);
   async function press() {
     if (does === "next") {
       const next = liveTrips(shipment.trips).find(

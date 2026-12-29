@@ -181,12 +181,14 @@ test("the sealed shipment id is kept once: the same id again is fine, and anothe
       held[id] = to;
     },
   });
-  sealed.keep("one", "aa");
-  sealed.keep("one", "aa");
-  expect(() => sealed.keep("one", "bb")).toThrow(StoreFault);
-  expect(sealed.of("one")).toBe("aa");
-  expect(held.one).toEqual({ key: "4b", box: "b0", order: "Order 204", sealed: "aa" });
+  sealed.keep("one", "aa", 4);
+  sealed.keep("one", "aa", 4);
+  expect(() => sealed.keep("one", "bb", 4)).toThrow(StoreFault);
+  // The number of stops is fixed with the id. One more stop would be one more trip under the same id.
+  expect(() => sealed.keep("one", "aa", 5)).toThrow(StoreFault);
+  expect([sealed.of("one"), sealed.stops("one")]).toEqual(["aa", 4]);
+  expect(held.one).toEqual({ key: "4b", box: "b0", order: "Order 204", sealed: "aa", stops: 4 });
   // A shipment this browser holds no key for gets no id either.
-  expect(() => sealed.keep("two", "aa")).toThrow(StoreFault);
+  expect(() => sealed.keep("two", "aa", 4)).toThrow(StoreFault);
   expect(sealed.of("two")).toBeUndefined();
 });

@@ -4,7 +4,7 @@ import type { Shipment } from "@steed/sdk/shipment-wire";
 import type { Answer } from "@steed/sdk/waybill-types";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { notesOf, sealedOf } from "../../lib/ship/agreed";
+import { notesOf, sealedOf, signedBefore } from "../../lib/ship/agreed";
 import { liveTrips, needsYou, totalOf, unlocked } from "../../lib/ship/board";
 import { fakePlay, fakeWorld, silence, type World } from "../../lib/ship/fake";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
@@ -153,9 +153,40 @@ test("a silent third lock reads 2 of 3 locked, and only the third is sent next",
   expect(lockedWords(answer, trips, me.name)).toBe(
     "195 XLM is locked in 2 waybills. Stellar did not answer. That is not a refusal. Trip 3 was not locked. Send it again.",
   );
-  expect(planSlip(shipment, me, START, still)).toMatchObject({
+  // This browser's notes hold the lock that got no answer. The same terms go out again.
+  const signed = (plan: Shipment) => signedBefore(plan, w, notesOf(w.kept).all());
+  expect(signed(shipment)).toBe(true);
+  expect(planSlip(shipment, me, START, still, true)).toMatchObject({
     action: "Lock trip 3, 40 XLM",
     small: "Sending the same terms again is safe. The contract refuses a second copy.",
+    does: "lock",
+  });
+  // A browser without that note would sign these terms for the first time, and the slip does not call it a copy.
+  expect(signedBefore(shipment, w, [])).toBe(false);
+  expect(planSlip(shipment, me, START, still)).toMatchObject({
+    action: "Lock trip 3, 40 XLM",
+    small: "Check the carrier's name and address above. You sign once.",
+    does: "lock",
+  });
+  // A server that adds a stop and a trip 4 whose deadlines are times already names terms that were never sent.
+  const last = shipment.stops.at(-1);
+  const extra: Shipment = {
+    ...shipment,
+    stops: [...shipment.stops, { ...(last as NonNullable<typeof last>), position: 4 }],
+    trips: [
+      ...shipment.trips.map((t) => (t.position === 3 ? { ...t, status: "open" as const } : t)),
+      {
+        ...(shipment.trips[0] as Shipment["trips"][number]),
+        position: 4,
+        status: "planned",
+        waybillId: null,
+      },
+    ],
+  };
+  expect(signed(extra)).toBe(false);
+  expect(planSlip(extra, me, START, still, signed(extra))).toMatchObject({
+    action: "Lock trip 4, 80 XLM",
+    small: "Check the carrier's name and address above. You sign once.",
     does: "lock",
   });
   // A trip whose deadlines are not times yet gets new ones at the press. Those are other terms, and the slip says

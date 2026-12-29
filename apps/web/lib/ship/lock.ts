@@ -135,7 +135,11 @@ export async function lock(desk: Desk, route: string, shown: Shipment): Promise<
   const plain = lockable({ route, saw, answer: saw, sponsor, now });
   if (plain.kind !== "go") return no(plain);
   // The plan showed this order and the shipper pressed Lock. A browser with no copy of its own keeps this one.
-  const held = { ...secrets(route, saw, saw.orderFile), sealed: sealed.of(route) };
+  const held = {
+    ...secrets(route, saw, saw.orderFile),
+    sealed: sealed.of(route),
+    stops: sealed.stops(route),
+  };
   const time = await chain.time();
   if (time.kind !== "ok") return stopped(time);
   now = time.value.at;
@@ -153,11 +157,13 @@ export async function lock(desk: Desk, route: string, shown: Shipment): Promise<
   const { seen, notes } = found;
   verdict = judge(seen);
   if (verdict.kind !== "go") return no(verdict);
-  // The shipment id is fixed in this browser, and read back, before anything is written or sent for a lock.
-  if (held.sealed === undefined)
+  // The shipment id and its number of stops are fixed in this browser, and read back, before anything is written or
+  // sent for a lock.
+  if (held.sealed === undefined || held.stops === undefined)
     try {
-      sealed.keep(route, verdict.id);
-      if (sealed.of(route) !== verdict.id) throw Error("not kept");
+      sealed.keep(route, verdict.id, saw.stops.length);
+      if (sealed.of(route) !== verdict.id || sealed.stops(route) !== saw.stops.length)
+        throw Error("not kept");
     } catch {
       return stopped({ kind: "unkept" });
     }

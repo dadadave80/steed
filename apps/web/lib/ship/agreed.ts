@@ -226,8 +226,11 @@ export type KeptTerms = {
  * once. next: the nonce of the try the shipper asked for after this one, by pressing Replace.
  */
 export type Noted = { signed?: KeptTerms; landed?: boolean; next?: string };
-/** What a browser keeps for one shipment. sealed: the shipment id it fixed. order: its own copy of the order. */
-export type Held = { key: string; box: string; order?: string; sealed?: string };
+/**
+ * What a browser keeps for one shipment. sealed: the shipment id it fixed. stops: how many stops the plan had then.
+ * order: its own copy of the order.
+ */
+export type Held = { key: string; box: string; order?: string; sealed?: string; stops?: number };
 type Run = Stored["runs"][string] & Noted;
 /** The part of a browser's store that a lock reads and writes. */
 export type Book = {
@@ -245,12 +248,16 @@ export type Notes = {
   /** Forgets the terms of a lock that certainly did not land. */
   drop(id: string): void;
 };
-/** The shipment id a browser fixed for a shipment. Every nonce it signs comes from that id. */
+/**
+ * The shipment id a browser fixed for a shipment, and how many stops its plan had. Every nonce it signs comes from that
+ * id. The id covers only the first and the last stop, so the number of stops is fixed beside it.
+ */
 export type Sealed = {
   /** id is the shipment the page asked for. */
   of(id: string): string | undefined;
-  /** Throws StoreFault when the browser did not keep it, or keeps another id for this shipment already. */
-  keep(id: string, shipmentId: string): void;
+  stops(id: string): number | undefined;
+  /** Throws StoreFault when the browser did not keep them, or keeps another id or number for this shipment already. */
+  keep(id: string, shipmentId: string, stops: number): void;
 };
 
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -316,11 +323,19 @@ export const sealedOf = (book: Pick<Book, "shipment" | "saveShipment">): Sealed 
     const sealed = book.shipment(id)?.sealed;
     return typeof sealed === "string" ? sealed : undefined;
   },
-  keep(id, sealed) {
+  stops(id) {
+    const stops = book.shipment(id)?.stops;
+    return typeof stops === "number" ? stops : undefined;
+  },
+  keep(id, sealed, stops) {
     const held = book.shipment(id);
-    // The id is fixed once. Another one is never put in its place.
-    if (!held || (held.sealed !== undefined && held.sealed !== sealed)) throw new StoreFault();
-    if (held.sealed === undefined) book.saveShipment(id, { order: "", ...held, sealed });
+    // Both are fixed once. Another id or number is never put in their place.
+    const other =
+      (held?.sealed !== undefined && held.sealed !== sealed) ||
+      (held?.stops !== undefined && held.stops !== stops);
+    if (!held || other) throw new StoreFault();
+    if (held.sealed === undefined || held.stops === undefined)
+      book.saveShipment(id, { order: "", ...held, sealed, stops });
   },
 });
 
@@ -407,6 +422,47 @@ function loggedBefore(box: string, stops: number, seen: Seen): boolean {
   return false;
 }
 
+/** The terms a lock signs for a trip of the shipment with this id. Null until the trip's deadlines are times. */
+function termsOf(trip: Trip, sponsor: string, held: Held, id: string): WaybillTerms | null {
+  const { terms: t } = trip;
+  if (isOffset(t.pickupBy) || isOffset(t.deliverBy)) return null;
+  return {
+    nonce: tripNonce(held.key, id, trip.position, trip.attempt),
+    sponsor,
+    carrier: trip.carrier?.address as string,
+    giver: trip.giver?.address as string,
+    receiver: trip.receiver?.address as string,
+    logger: loggerKey(loggerSeed(held.box, trip.position, trip.attempt)),
+    pickup_fee: BigInt(t.pickupFee),
+    delivery_fee: BigInt(t.deliveryFee),
+    bonus: BigInt(t.bonus),
+    pickup_by: BigInt(t.pickupBy),
+    deliver_by: BigInt(t.deliverBy),
+    prove_secs: t.proveSecs,
+  };
+}
+/**
+ * Whether a lock of this plan would send nothing new: this browser's notes hold a lock with the very terms of every
+ * trip that waits. Only then is a second send a copy that the contract refuses.
+ */
+export function signedBefore(plan: Shipment, held: Held | undefined, notes: readonly Note[]): boolean {
+  try {
+    const sponsor = plan.shipper.address;
+    const id = held && wholeId(plan, held.key, sponsor);
+    const waiting = plan.trips.filter(
+      (t) => t.live && (t.status === "planned" || t.status === "waiting"),
+    );
+    if (!held || !id || !waiting.length) return false;
+    return waiting.every((trip) => {
+      const terms = termsOf(trip, sponsor, held, id);
+      const waybill = terms && waybillId(terms);
+      return notes.some((note) => note.id === waybill && note.terms);
+    });
+  } catch {
+    return false;
+  }
+}
+
 export type Asked = {
   /** The shipment the page asked for. */
   route: string;
@@ -465,13 +521,16 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
     if (!id) return stop("plan");
     // Every nonce comes from the shipment's id, and that from an order and end stops which the server returns.
     if (held.sealed !== undefined && held.sealed !== id) return stop("sealed");
+    // The id does not cover the stops between its ends. One more stop would be one more trip to lock under it.
+    if (held.stops !== undefined && held.stops !== saw.stops.length) return stop("sealed");
     if (answer.shipmentId ? answer.shipmentId !== id : seen) return stop("plan");
     if (!seen) return { kind: "go", id, steps: [] };
 
     if (seen.ledger.some((w) => w && !sound(w.id, w.terms))) return stop("ledger");
-    // Without a sealed id this would be the first lock. A waybill with one of this box's loggers says it is not.
-    if (held.sealed === undefined && loggedBefore(held.box, saw.stops.length, seen))
-      return stop("sealed");
+    // Without a sealed id and its number of stops this would be the first lock. A waybill with one of this box's
+    // loggers says it is not.
+    const first = held.sealed === undefined || held.stops === undefined;
+    if (first && loggedBefore(held.box, saw.stops.length, seen)) return stop("sealed");
     const steps: Step[] = [];
     const waiting = answer.trips
       .filter((t) => t.live && (t.status === "planned" || t.status === "waiting"))
@@ -501,24 +560,7 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
       const holder = last && last.attempt >= 0 && last.w.state === "Refunded" && last.w.terms.carrier;
       const givers = [at(trip.position - 1), ...(trip.attempt > 0 ? [sponsor, holder] : [])];
       if (!giver || !givers.includes(giver)) return stop("giver");
-      const { terms: t } = trip;
-      const terms: WaybillTerms | null =
-        isOffset(t.pickupBy) || isOffset(t.deliverBy)
-          ? null
-          : {
-              nonce: nonceOf(trip.attempt),
-              sponsor,
-              carrier: trip.carrier?.address as string,
-              giver,
-              receiver,
-              logger: loggerKey(loggerSeed(held.box, trip.position, trip.attempt)),
-              pickup_fee: BigInt(t.pickupFee),
-              delivery_fee: BigInt(t.deliveryFee),
-              bonus: BigInt(t.bonus),
-              pickup_by: BigInt(t.pickupBy),
-              deliver_by: BigInt(t.deliverBy),
-              prove_secs: t.proveSecs,
-            };
+      const terms = termsOf(trip, sponsor, held, id);
       const waybill = terms && waybillId(terms);
       // Other deadlines under the same nonce would be a second lock, if the first one still lands.
       if (next.kind === "again" && next.signed.id !== waybill)

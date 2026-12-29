@@ -139,10 +139,11 @@ async function browser() {
       n,
       n === 3 ? 235n * XLM : 80n * XLM,
     ]);
-    // The shipment id every nonce came from is kept beside the key, whichever screen locked.
-    expect(world.kept.shipment(world.id)?.sealed).toBe(
-      (await honest.get(world.id)).shipmentId as string,
-    );
+    // The shipment id every nonce came from is kept beside the key, whichever screen locked, with its number of stops.
+    expect(world.kept.shipment(world.id)).toMatchObject({
+      sealed: (await honest.get(world.id)).shipmentId as string,
+      stops: 4,
+    });
   }
   /** A press that must sign nothing, send nothing and say why in this screen's own words. */
   async function refused(path: Path, why: Why) {
@@ -231,6 +232,21 @@ const strangeReceiver = (answer: Shipment, b: Browser): Shipment =>
 /** That company gives trip 1 its box, and the factory on the page does not. */
 const strangeGiver = (answer: Shipment, b: Browser): Shipment =>
   withTrip(answer, 1, (trip) => ({ ...trip, giver: spare(b) }));
+/**
+ * One more stop, held by the company of the last one, and a trip 4 to it with the price of trip 1. The shipment's id
+ * covers only the first and the last stop's company, so it stays the same.
+ */
+function longer(answer: Shipment): Shipment {
+  const [last, first] = [answer.stops.at(-1), answer.trips.find((trip) => trip.position === 1)];
+  if (!last || !first) return answer;
+  const position = last.position + 1;
+  const to = { ...first, position, giver: last.company, receiver: last.company };
+  return {
+    ...answer,
+    stops: [...answer.stops, { ...last, position, name: "Harbor Street Annex" }],
+    trips: [...answer.trips, { ...to, live: true, attempt: 0, status: "planned", waybillId: null }],
+  };
+}
 const raised = (answer: Shipment): Shipment => ({
   ...answer,
   trips: answer.trips.map((trip) => ({ ...trip, attempt: 1 })),
@@ -426,6 +442,15 @@ const turns: Turn[] = [
       b.told.api = forgetful({ ...lied, trips: [...lied.trips, { ...old, status: "refunded" }] });
     },
     why: "giver",
+  },
+  {
+    // The locked trips stay as the ledger has them. Trip 4 is new, and its deadlines are times already.
+    name: "adds a stop for the last stop's own company, and a trip 4 to it",
+    locked: [1, 3],
+    async turn(b) {
+      b.told.api = forgetful(longer(dated(await b.honest.get(b.world.id), START + 30)));
+    },
+    why: "sealed",
   },
   {
     name: "forgets the locks and raises the try",

@@ -180,8 +180,8 @@ async function company(ground: Ground, seats: Seat[], tell: (row: SetupRow) => v
   });
   // A server that calls the shipment sealed must name this very id.
   if (shipment.shipmentId && shipment.shipmentId !== id) throw stale();
-  // Every lock's nonce comes from this id. It is kept, and read back, before the server is asked to seal, so a lost
-  // answer or a later one cannot put another in its place.
+  // Every lock's nonce comes from this id. It is kept with the sample's number of stops, and read back, before the
+  // server is asked to seal, so a lost answer or a later one cannot put another in its place.
   const sealed = sealedOf({
     shipment: (at) => stored().shipments[at],
     saveShipment: (at, held) =>
@@ -190,8 +190,10 @@ async function company(ground: Ground, seats: Seat[], tell: (row: SetupRow) => v
       }),
   });
   if ((sealed.of(shipment.id) ?? id) !== id) throw stale();
-  sealed.keep(shipment.id, id);
-  if (sealed.of(shipment.id) !== id) throw new StoreFault();
+  if ((sealed.stops(shipment.id) ?? STOPS.length) !== STOPS.length) throw stale();
+  sealed.keep(shipment.id, id, STOPS.length);
+  if (sealed.of(shipment.id) !== id || sealed.stops(shipment.id) !== STOPS.length)
+    throw new StoreFault();
   if (!shipment.shipmentId) await api.seal(shipment.id, kept.key, id);
   return shipment.id;
 }

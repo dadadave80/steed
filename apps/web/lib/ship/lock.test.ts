@@ -37,8 +37,12 @@ function notes() {
 }
 /** The shipment ids a browser fixed at its first locks, in memory. */
 function fixed(): Sealed {
-  const ids = new Map<string, string>();
-  return { of: (id) => ids.get(id), keep: (id, to) => void ids.set(id, to) };
+  const ids = new Map<string, [string, number]>();
+  return {
+    of: (id) => ids.get(id)?.[0],
+    stops: (id) => ids.get(id)?.[1],
+    keep: (id, to, stops) => void ids.set(id, [to, stops]),
+  };
 }
 async function ground() {
   let now = START;
@@ -615,9 +619,10 @@ test("a lock's note sits with the waybill's run in the browser's store and comes
       box: w.box,
       order: "",
       sealed: planned.shipmentId,
+      stops: 4,
     } as never);
     expect(storeSealed.of("a shipment this browser never saw")).toBeUndefined();
-    expect(() => storeSealed.keep("a shipment this browser never saw", "ab".repeat(32))).toThrow(
+    expect(() => storeSealed.keep("a shipment this browser never saw", "ab".repeat(32), 4)).toThrow(
       StoreFault,
     );
     const rows = w.chain.dump().rows;
