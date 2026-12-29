@@ -910,6 +910,27 @@ for (const path of PATHS)
       }
     });
 
+// The trip screen shows only a sealed shipment. The plan also locks a new one, and judges every trip before it keeps
+// the shipment's id or asks the server to seal.
+test("the plan screen keeps no shipment id and asks for no seal when a new plan's trip 2 was proven on the page", async () => {
+  const b = await browser();
+  const before = await b.honest.get(b.world.id);
+  const { api, asked } = counting({ ...before, shipmentId: null });
+  b.told.api = api;
+  b.told.lie = (answer) => withTrip(answer, 2, (trip) => ({ ...trip, status: "cold" }));
+  const page = await b.open("plan");
+  b.told.lie = null;
+  const { ok, said } = await page.press();
+  expect([ok, said]).toEqual([false, SAID.plan.plan as string]);
+  expect([asked, b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([[], 0, [], 0n]);
+  expect(b.world.kept.shipment(b.world.id)?.sealed).toBeUndefined();
+  // The honest server shows three trips that wait, and the same page locks them.
+  b.mend();
+  await page.refresh();
+  expect((await page.press()).ok).toBe(true);
+  expect([b.opens(), b.world.chain.held()]).toEqual([3, 235n * XLM]);
+});
+
 // A browser holds an order only when it was typed or made there. One that holds the key, or even a shipment id, and no
 // order did not write it.
 for (const path of PATHS)

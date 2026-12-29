@@ -558,7 +558,6 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
     // loggers says it is not.
     const first = held.sealed === undefined || held.stops === undefined;
     if (first && loggedBefore(held.box, saw.stops.length, seen)) return stop("sealed");
-    if (!answer.shipmentId) return { kind: "seal", id };
     const steps: Step[] = [];
     const waiting = answer.trips
       .filter((t) => t.live && waits(t))
@@ -605,7 +604,8 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
         return { kind: "pending", position: trip.position, until: Number(next.signed.terms.pickup_by) };
       steps.push({ trip, kind: next.kind, terms, waybill });
     }
-    return { kind: "go", id, steps };
+    // Every trip is judged before the server is asked to seal a new plan.
+    return answer.shipmentId ? { kind: "go", id, steps } : { kind: "seal", id };
   } catch {
     // A field that cannot be read is no plan to sign.
     return stop("plan");

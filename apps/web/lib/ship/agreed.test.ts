@@ -230,6 +230,10 @@ test("the guard signs only for a trip that the page showed as waiting", () => {
   }
   // A lock that landed since the page was read: a resume, or a second tab.
   expect(asks(plan, status(plan, 2, "open"))).toEqual(["open", "open"]);
+  // A new plan is judged the same way before the server is asked to seal it.
+  const fresh: Shipment = { ...plan, shipmentId: null };
+  expect(asks(fresh, fresh)).toEqual({ kind: "seal", id });
+  expect(asks(status(fresh, 2, "cold"), fresh)).toEqual(not);
 
   // The trip screen reads the ledger itself and shows trip 1 as open. An honest server that has not read the ledger
   // yet still calls it waiting. The ledger holds it, so nothing is signed for it and the other two are locked.
