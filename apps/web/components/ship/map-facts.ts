@@ -124,11 +124,14 @@ export function mapFacts(given: {
   let boxWords = "";
   if (!held) boxWords = "No pickup is signed yet. No record says where the box is.";
   else if (held.trip.deliveredAt === null) {
-    const carrier = nameOf(held.trip.carrier, "the carrier");
-    if (has(held.trip.position - 1) && has(held.trip.position)) box = { leg: held.trip.position };
+    const { trip } = held;
+    const carrier = nameOf(trip.carrier, "the carrier");
+    // Only a try that is still the trip's own, and still moving on the ledger, has the box on its vehicle.
+    if (trip.live && trip.status === "moving" && has(trip.position - 1) && has(trip.position))
+      box = { leg: trip.position };
     boxWords =
-      held.trip.status === "moving"
-        ? `The box is on trip ${held.trip.position} with ${carrier} since ${clock(held.since)}. No record says where on the way.`
+      trip.status === "moving"
+        ? `The box is on trip ${trip.position} with ${carrier} since ${clock(held.since)}. No record says where on the way.`
         : `The box left with ${carrier} at ${clock(held.since)}. It was never signed for. No record says where it is.`;
   } else if (held.stop) {
     box = { stop: held.stop.position };

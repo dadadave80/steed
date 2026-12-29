@@ -195,11 +195,43 @@ test("the box is where the last signature put it, and never between two stops", 
   expect(last.boxWords).toBe("The box is at Harbor Street Clinic, North point, since 08:32.");
 });
 
-test("a box that was picked up and never signed for is not put at a stop", () => {
+test("a box that was picked up and never signed for is drawn nowhere", () => {
   const lost = facts([ended(moving(one, at(6)), "refunded", at(21)), two, three], at(22));
-  expect(lost.box).toEqual({ leg: 1 });
+  expect(lost.box).toBeNull();
   expect(lost.boxWords).toBe(
     "The box left with Brine Line Marine at 08:06. It was never signed for. No record says where it is.",
+  );
+  expect([leg(lost, 1).at, leg(lost, 1).tag]).toEqual(["way", "Left 08:06. Never signed for"]);
+
+  // The deadline has passed and nobody has pressed the refund: the ledger still has the trip moving.
+  const late = facts([moving(one, at(6)), two, three], at(22));
+  expect(late.box).toEqual({ leg: 1 });
+});
+
+test("a carrier replaced after its pickup: the box is not put on the new carrier's truck", () => {
+  const marlow = SEATS.find((s) => s.n === 9);
+  if (!marlow) throw Error("The sample has seat 9");
+  const old: Trip = { ...ended(moving(two, at(16)), "refunded", at(36)), live: false };
+  const next: Trip = {
+    ...open(two),
+    attempt: 1,
+    carrier: { address: marlow.address, name: marlow.name },
+  };
+  const made = facts([ended(delivered(one, at(6), at(12)), "cold", at(13)), old, next, three], at(37));
+  expect(made.box).toBeNull();
+  expect(made.boxWords).toBe(
+    "The box left with Kestrel Freight at 08:16. It was never signed for. No record says where it is.",
+  );
+  expect([leg(made, 2).plate, leg(made, 2).at]).toEqual(["Truck · Marlow Haulage", "from"]);
+
+  // Marlow signs its own pickup: now the live try is moving, and the box rides it.
+  const again = facts(
+    [ended(delivered(one, at(6), at(12)), "cold", at(13)), old, moving(next, at(38)), three],
+    at(39),
+  );
+  expect(again.box).toEqual({ leg: 2 });
+  expect(again.boxWords).toBe(
+    "The box is on trip 2 with Marlow Haulage since 08:38. No record says where on the way.",
   );
 });
 
