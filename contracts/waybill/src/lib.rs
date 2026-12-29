@@ -45,8 +45,8 @@ fn save(env: &Env, id: &Digest, w: &Waybill) {
     env.storage().persistent().set(&Key::Waybill(id.clone()), w);
 }
 
-/// The sponsor pays this waybill's storage rent once, when it opens, and no later call extends
-/// any lifetime. Rent on contract code is large enough to swallow a bonus.
+/// The sponsor buys every lifetime when the waybill opens, and no later call extends any. Rent on
+/// contract code is large enough to swallow a bonus. A proof pays a little for the root it stores.
 fn prepay(env: &Env, id: &Digest, t: &Terms, now: u64) {
     // Four seconds a ledger leaves a margin under today's five.
     let life = ((t.deliver_by - now + u64::from(t.prove_secs)) / 4) as u32;
