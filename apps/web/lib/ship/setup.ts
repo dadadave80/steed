@@ -7,7 +7,7 @@ import type { Chain, Signer } from "@steed/sdk/waybill-types";
 import { faultWords, shipApi, signIn } from "./client";
 import { RELEASE } from "./release";
 import { DRAFT, SEATS, STOPS, TRIPS } from "./sample";
-import { canStore, change, StoreFault, stored } from "./store";
+import { canStore, change, isSolo, SOLO, StoreFault, stored } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { browserSeats } from "./wallet";
 
@@ -34,8 +34,6 @@ export type Ground = {
   wait(ms: number): Promise<void>;
 };
 
-/** The single trip's entry in the store. Its key makes the waybill's nonce and its box makes the logger. */
-export const SOLO = "solo";
 /** What each company but the shipper starts with, for its own network fees. */
 const EACH = 50n * 10_000_000n;
 const EIGHT: Seat["n"][] = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -89,9 +87,9 @@ async function accounts(ground: Ground, seats: Seat[], done: (seat: Seat["n"]) =
   };
 }
 
-/** The shipment to go on with: the newest one this browser holds that is not sealed yet, or a new one. */
+/** The shipment to go on with: the newest one this browser holds, if no trip of it has a waybill yet, or a new one. */
 async function draft(api: ShipApi, shipper: string): Promise<Shipment> {
-  const held = Object.keys(stored().shipments).filter((id) => id !== SOLO);
+  const held = Object.keys(stored().shipments).filter((id) => !isSolo(id));
   const last = held.at(-1);
   if (last)
     try {
@@ -220,6 +218,9 @@ export async function* setUp(
     if (solo) {
       await create();
       change((s) => {
+        // An older trip's key and box still prove it and return its money.
+        const old = s.shipments[SOLO];
+        if (old) s.shipments[`${SOLO}:${Object.keys(s.shipments).length}`] = old;
         s.shipments[SOLO] = { key: secret(), box: secret(), order: "" };
       });
       return SOLO;

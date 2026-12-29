@@ -214,6 +214,87 @@ test("solo_setup_calls_no_api", async () => {
   expect(stored().shipments.solo?.key).toMatch(/^[a-f0-9]{64}$/);
 });
 
+test("starting the single trip again keeps the old trip's key and box", async () => {
+  const { ground } = land();
+  await all(setUp(true, async () => ground));
+  const old = stored().shipments.solo;
+  await all(setUp(true, async () => ground));
+  const { solo, ...kept } = stored().shipments;
+  expect(old && Object.values(kept)).toEqual(old && [old]);
+  expect(old?.key).toMatch(/^[a-f0-9]{64}$/);
+  expect(solo?.key).not.toBe(old?.key);
+  await all(setUp(true, async () => ground));
+  expect(new Set(Object.values(stored().shipments).map((s) => s.key)).size).toBe(3);
+  // None of them is taken for a shipment the server knows.
+  const asked: string[] = [];
+  const spy: Ground = {
+    ...ground,
+    api: (seat) => {
+      const api = ground.api(seat);
+      return {
+        ...api,
+        get: (id) => {
+          asked.push(id);
+          return api.get(id);
+        },
+      };
+    },
+  };
+  await all(setUp(false, async () => spy));
+  expect(asked.filter((id) => id.startsWith("solo"))).toEqual([]);
+});
+
+test("a store that stops keeping things after money moved does not say that nothing happened", async () => {
+  for (const solo of [true, false]) {
+    held.clear();
+    let writes = 0;
+    put({
+      getItem: (key: string) => held.get(key) ?? null,
+      setItem(key: string, value: string) {
+        if (++writes > 2) throw new DOMException("full", "QuotaExceededError");
+        held.set(key, value);
+      },
+      removeItem: (key: string) => void held.delete(key),
+    });
+    const { count, ground } = land();
+    const error = await caught(all(setUp(solo, async () => ground)));
+    expect(error).toBeInstanceOf(StoreFault);
+    expect([count.faucet, count.created]).toEqual([1, 1]);
+    expect(setupWords(error)).toEqual([
+      "This browser stopped keeping what it is given.",
+      "No money is locked. Free some space, then try again.",
+      "Try again",
+    ]);
+  }
+});
+
+test("a shipment is sealed only for this browser's own first and last stop", async () => {
+  const { ground } = land();
+  let sealed = 0;
+  const stranger = fakeSigner("ab".repeat(32)).address;
+  const swapped: Ground = {
+    ...ground,
+    api: (seat) => ({
+      ...ground.api(seat),
+      get: async (id) => {
+        const shipment = await ground.api(seat).get(id);
+        return {
+          ...shipment,
+          stops: shipment.stops.map((s) =>
+            s.position === 0 && s.company ? { ...s, company: { ...s.company, address: stranger } } : s,
+          ),
+        };
+      },
+      seal: async (...given) => {
+        sealed++;
+        return ground.api(seat).seal(...given);
+      },
+    }),
+  };
+  expect(await caught(all(setUp(false, async () => swapped)))).toMatchObject({ code: "STALE_REVISION" });
+  expect(sealed).toBe(0);
+});
+
 test("a_dead_faucet_says_no_money_has_moved", async () => {
   const { chain, count, ground } = land();
   const dead: Ground = {

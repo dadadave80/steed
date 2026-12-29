@@ -6,6 +6,10 @@ export type Store = Stored & {
   /** A carrier's simulated logger seed from its invitation link, by "<shipment id>/<trip number>". */
   loggers: { [place: string]: string };
 };
+/** The single trip's entry in the store. Its key makes the waybill's nonce and its box makes the logger. */
+export const SOLO = "solo";
+/** Whether an entry is a single trip: the one going on now, or an older one kept as "solo:<n>". */
+export const isSolo = (id: string) => id === SOLO || id.startsWith(`${SOLO}:`);
 /** Thrown when this browser did not keep a change. Stop before any money moves. */
 export class StoreFault extends Error {
   constructor() {

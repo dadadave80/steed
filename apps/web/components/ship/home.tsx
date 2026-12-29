@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { EXAMPLE_LINK, RELEASE } from "../../lib/ship/release";
-import { stored, watchStore } from "../../lib/ship/store";
+import { isSolo, SOLO, stored, watchStore } from "../../lib/ship/store";
 import { clock, xlm } from "../../lib/ship/words";
 import { CompanyList, Go, PLAYED, PLAYED_SOLO, useOnline, useSetUp } from "./companies";
 import "./tokens.css";
@@ -156,11 +156,7 @@ export function underWay(s: Shipment): { who: string; where: string; href: strin
 
 const lastHeld = (solo: boolean) => {
   const ids = Object.keys(stored().shipments);
-  return solo
-    ? ids.includes("solo")
-      ? "solo"
-      : null
-    : (ids.filter((id) => id !== "solo").at(-1) ?? null);
+  return solo ? (ids.includes(SOLO) ? SOLO : null) : (ids.filter((id) => !isSolo(id)).at(-1) ?? null);
 };
 type Back = { id: string; who: string; where: string; href: string | null; number: string };
 /** The shipment this browser has under way, read again from the Steed server. */
@@ -268,7 +264,7 @@ function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof useSetU
             </button>
           </>
         )}
-        {action === "Try the faucet again" && EXAMPLE_LINK && (
+        {stopped && action === stopped[2] && EXAMPLE_LINK && (
           <>
             {" "}
             {action === "Try the faucet again" ? (
