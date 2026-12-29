@@ -56,8 +56,8 @@ const seated = (seats: Seat[]) => {
   const asked = Number(new URLSearchParams(location.search).get("seat"));
   return seats.find((s) => s.n === asked) ?? seats.find((s) => s.n === 1) ?? seats[0];
 };
-async function fakeOffice(): Promise<Office> {
-  const world = await (await import("./fake")).pageWorld();
+async function fakeOffice({ pageWorld }: typeof import("./fake")): Promise<Office> {
+  const world = await pageWorld();
   const me = seated(world.seats) as Seat;
   const spare = world.seats.find((s) => s.n === SPARE);
   return {
@@ -127,8 +127,11 @@ export function useOffice(): Office | null | undefined {
   const [office, setOffice] = useState<Office | null>();
   useEffect(() => {
     // Only a fake build loads the fake. The test is written out here so every other build drops the import.
-    const load = process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1" ? fakeOffice : browserOffice;
-    load().then(setOffice, () => setOffice(null));
+    const load =
+      process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1"
+        ? import("./fake").then(fakeOffice)
+        : browserOffice();
+    load.then(setOffice, () => setOffice(null));
   }, []);
   return office;
 }

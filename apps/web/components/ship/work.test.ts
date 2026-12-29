@@ -112,12 +112,23 @@ test("an empty list says how a trip gets there", () => {
   expect(html).toContain("A shipper invites you with a link. When you accept, the trip shows here.");
 });
 
-// A build without the flag drops an import only when the test of the flag stands right in front of it.
+// A build without the flag drops an import only when the test of the flag stands in front of it, in the same expression.
 test("the fake is imported only behind the flag, written out at the import", async () => {
-  const source = await Bun.file(`${import.meta.dir}/company.tsx`).text();
-  const loads = [...source.matchAll(/(?<!typeof )import\("\.\.\/\.\.\/lib\/ship\/fake"\)/g)];
-  expect(loads).toHaveLength(1);
-  expect(source.slice(0, loads[0]!.index)).toMatch(/NEXT_PUBLIC_STEED_SHIP_FAKE === "1"\)\s*$/);
+  let loads = 0;
+  for (const folder of [`${import.meta.dir}`, `${import.meta.dir}/../../lib/ship`])
+    for await (const file of new Bun.Glob("*.{ts,tsx}").scan({ cwd: folder, absolute: true })) {
+      if (file.includes(".test.")) continue;
+      const source = await Bun.file(file).text();
+      for (const { index } of source.matchAll(
+        /(?<!typeof )import\("(?:\.\.\/\.\.\/lib\/ship|\.)\/fake"\)/g,
+      )) {
+        loads++;
+        const flag = source.lastIndexOf('NEXT_PUBLIC_STEED_SHIP_FAKE === "1"', index);
+        const between = source.slice(flag, index);
+        expect([file, flag >= 0 && !/\bfunction\b|;/.test(between)]).toEqual([file, true]);
+      }
+    }
+  expect(loads).toBeGreaterThan(5);
 });
 
 test("after the refund an expired trip still says why", async () => {

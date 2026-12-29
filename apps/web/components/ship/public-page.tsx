@@ -59,9 +59,11 @@ export const fetchShared: ShipApi["shared"] = async (shipmentId, token) => {
   return (await answer.json()) as SharedShipment;
 };
 async function shared(shipmentId: string, token: string) {
-  if (process.env.NEXT_PUBLIC_STEED_SHIP_FAKE !== "1") return fetchShared(shipmentId, token);
-  const { api } = await (await import("../../lib/ship/fake")).pageWorld();
-  return api.as("").shared(shipmentId, token);
+  if (process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1")
+    return (await (await import("../../lib/ship/fake")).pageWorld()).api
+      .as("")
+      .shared(shipmentId, token);
+  return fetchShared(shipmentId, token);
 }
 
 /** One trip as Stellar has it. mode is Steed's word and only a word. */
