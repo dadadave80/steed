@@ -794,10 +794,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const live = saw.trips.filter((t) => t.live);
     if (live.some((t) => ![t.carrier, t.giver, t.receiver].every(seatOf)))
       return { answer: failed("other"), said: NO_SEAT_HERE };
-    // A lock whose pickup time has passed is not sent. The contract would only answer Terms.
-    const late = (t: Trip) =>
-      t.live && waits(t) && !isOffset(t.terms.pickupBy) && now >= t.terms.pickupBy;
-    if (base.trips.some(late)) return { answer: failed("other"), said: LATE_PLAN };
+    // A lock whose pickup time has passed is not sent. The contract would only answer Terms. The page's own read of
+    // the ledger says which trips still wait, so a trip that is locked is not late while the server is behind.
+    const late = (t: Trip) => waits(t) && !isOffset(t.terms.pickupBy) && now >= t.terms.pickupBy;
+    if (live.some(late)) return { answer: failed("other"), said: LATE_PLAN };
     // The screen follows the lock: each answer of the server is the plan it shows, and each send is read back.
     const api = world.api(shipper);
     const shows =
