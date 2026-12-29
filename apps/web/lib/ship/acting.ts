@@ -162,6 +162,14 @@ export function actingNow<S extends Named>(seats: readonly S[], asked: number): 
   if (me && me.n === asked) keepActing(me.n as Seat["n"]);
   return me;
 }
+/**
+ * The acting company of a page that has just loaded, and what the page is told with it. fault: why Steed could not say
+ * who is signed in. With a company it stays as it is. With nobody it is the reason why nobody acts.
+ */
+export function seatedNow<S extends Named>(seats: readonly S[], asked: number, fault?: unknown) {
+  const me = actingNow(seats, asked);
+  return { me, fault: me ? fault : whyNobody(fault) };
+}
 
 /** The screen a company starts on: the demo's shipper and any own company on the board, a carrier on its work, a stop on its arrivals. */
 export const screenOf = (seat: Named) =>

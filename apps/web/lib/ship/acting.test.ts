@@ -8,6 +8,7 @@ import {
   keepActing,
   namedOnce,
   screenOf,
+  seatedNow,
   seatInAddress,
   seatShown,
   whoActs,
@@ -138,6 +139,22 @@ test("a wallet that acted and is signed out is told so, and a failed request is 
   ]);
   const silent = new ShipFault(0, "NO_ANSWER", "Steed is not answering.");
   expect(whyNobody(silent)).toBe(silent);
+});
+
+test("a page that has just loaded gets its company, or the reason why it has none", () => {
+  const silent = new ShipFault(0, "NO_ANSWER", "Steed is not answering.");
+  const code = (fault: unknown) => (fault instanceof ShipFault ? fault.code : fault);
+  // A company acts. What Steed did not say about the wallet's seat stays with it, for the screen to tell.
+  expect(seatedNow(demo, 0)).toEqual({ me: demo[0] as (typeof demo)[number], fault: undefined });
+  expect(seatedNow(demo, 0, silent)).toEqual({ me: demo[0] as (typeof demo)[number], fault: silent });
+  // Nobody ever signed in here.
+  expect(seatedNow([], 0)).toEqual({ me: null, fault: undefined });
+  // The wallet acted last. Its sign-in ended, or Steed did not say.
+  keepActing(9, { address, name: null });
+  expect(code(seatedNow(demo, 0).fault)).toBe("SIGN_IN_ENDED");
+  expect(seatedNow(demo, 0, silent)).toEqual({ me: null, fault: silent });
+  // The demo's shipper is asked for and becomes the company.
+  expect(seatedNow(demo, 1).me?.name).toBe(name(1) as string);
 });
 
 test("a seat in an address is kept only for a company this browser holds, and never on a page for anyone", () => {

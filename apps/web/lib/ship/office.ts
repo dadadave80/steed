@@ -7,7 +7,7 @@ import type { Ledger, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Answer, Chain, Landed, Waybill } from "@steed/sdk/waybill-types";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { actingNow, askedSeat, SIGN_IN_ENDED, wayBack, whyNobody } from "./acting";
+import { actingNow, askedSeat, SIGN_IN_ENDED, seatedNow, wayBack } from "./acting";
 import {
   agreed,
   type Held,
@@ -115,6 +115,15 @@ let nobody: unknown;
  * in no longer. undefined: nobody is signed in here.
  */
 export const noOffice = () => nobody;
+/**
+ * The company in the office of a page that has just loaded, among the ones this browser can act as. asked: the seat in
+ * the address. fault: why Steed could not say who is signed in. With nobody, the reason is kept for the page to say.
+ */
+export function officeSeat(seats: Seat[], asked: number, fault?: unknown): Seat | null {
+  const here = seatedNow(seats, asked, fault);
+  nobody = here.me ? undefined : here.fault;
+  return here.me;
+}
 
 const SPARE = 9;
 /** What the ninth company starts with for its own network fees, like the eight before it. */
@@ -128,11 +137,8 @@ async function browserOffice(): Promise<Office | null> {
   ]);
   // A wallet that is signed in holds seat 9, and its company has a board of its own.
   const { seats, fault } = await seatsHere();
-  const me = seated(seats);
-  if (!me) {
-    nobody = whyNobody(fault);
-    return null;
-  }
+  const me = officeSeat(seats, askedSeat(location.search), fault);
+  if (!me) return null;
   const enter = async (seat: Seat) => {
     if (!(await signedIn(seat))) await signIn(seat);
   };

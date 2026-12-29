@@ -6,7 +6,7 @@ import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Chain, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
-import { actingNow, keepActing, keepWallet, whyNobody } from "./acting";
+import { actingNow, keepActing, keepWallet, seatedNow } from "./acting";
 import { type agreed, sameGoods } from "./agreed";
 import { close, faultWords, publicApi, shipApi, signIn, signOut } from "./client";
 import { JoinFault } from "./join";
@@ -213,11 +213,9 @@ export async function openSession(ground: Ground, _kind: Kind, asked: number): P
     keepActing(SPARE, null);
     return seat;
   }
-  const me = actingNow(seats, asked);
   return {
     seats,
-    me,
-    fault: me ? fault : whyNobody(fault),
+    ...seatedNow(seats, asked, fault),
     api: ground.api,
     preview: ground.preview,
     chain: ground.chain,
