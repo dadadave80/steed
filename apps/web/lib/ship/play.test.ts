@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain } from "@steed/sdk/waybill-types";
-import { LATE_PLAN, NOT_ALL_READ } from "./agreed";
+import { LATE_PLAN, NOT_ALL_READ, NOT_THE_PLAN } from "./agreed";
 import { type FakeChain, fakeWorld, playWorld, storedWorld } from "./fake";
 import { type LivePlay, makePlay, nextPress, type PlayWorld } from "./play";
 import { PLAY, SHIPMENT, START } from "./sample";
@@ -525,6 +525,43 @@ test("a shipment the server will not show is never shown as the sample", async (
   ]);
   expect(code(await play.get().press("lock", 1))).toBe("failed");
   expect(chain.sent).toEqual([]);
+});
+
+test("an amount that cannot be read stops the trip screen only until the server is right again", async () => {
+  const { chain, world, tab } = await browser();
+  let bad = true;
+  /** How many more reads are honest before the bad one. */
+  let good = 0;
+  const api: PlayWorld["api"] = (seat) => {
+    const real = world.api.as(seat.signer.address);
+    return new Proxy(real, {
+      get: (from, name) =>
+        name !== "get"
+          ? Reflect.get(from, name)
+          : async (id: string) => {
+              const answer = await from.get(id);
+              const trips = answer.trips.map((t) => ({ ...t, terms: { ...t.terms, bonus: "30.5" } }));
+              return bad && good-- <= 0 ? { ...answer, trips } : answer;
+            },
+    });
+  };
+  const play = tab({ api });
+  await play.ready;
+  expect(play.get()).toMatchObject({ ready: false, next: null });
+  bad = false;
+  await play.refresh();
+  expect([play.get().ready, play.get().fault]).toEqual([true, null]);
+  // The same answer to the press's first read, or to the lock's own. Nothing is signed, and the next press locks.
+  for (const honest of [0, 1]) {
+    [bad, good] = [true, honest];
+    expect(code(await play.get().press("lock", 1))).toBe("failed");
+    expect([play.get().busy, chain.sent]).toEqual([null, []]);
+    if (honest) expect(play.get().done).toBe(NOT_THE_PLAN);
+    bad = false;
+    await play.refresh();
+  }
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  expect(chain.held()).toBe(235n * XLM);
 });
 
 test("the next press is a pure reading of the shipment and the ledger", () => {

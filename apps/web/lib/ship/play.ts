@@ -596,6 +596,11 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     };
   }
 
+  /** Shows a server's answer. One with an amount that cannot be read throws, and the answer before it stays. */
+  function take(answer: Shipment) {
+    moneyOf(answer.trips);
+    base = answer;
+  }
   /** One read of the ledger, and of the server when asked. Nothing is sent. */
   async function look(server: boolean): Promise<Answer<unknown>> {
     if (solo) {
@@ -607,7 +612,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       const reader = shipperSeat() ?? world.seats[0];
       try {
         if (!reader) throw new ShipFault(401, "NO_SESSION", "Sign in to see this.");
-        base = await world.api(reader).get(id);
+        take(await world.api(reader).get(id));
         loaded = true;
         fault = null;
       } catch (error) {
@@ -702,15 +707,20 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   }
   /** Reads, lets the logger catch up and tells the screens. One at a time, so an older read never lands on a newer one. */
   function sync(server = false): Promise<Answer<unknown>> {
-    const mine = turn.then(async () => {
-      const answer = await look(server).catch((): Answer<unknown> => ({ kind: "silent", why: "down" }));
-      quiet = answer.kind !== "ok";
-      if (!quiet) sampleAll();
-      if (!quiet && server) await findLost();
-      emit();
-      resume();
-      return answer;
-    });
+    // A read that broke does not stop the ones after it.
+    const mine = turn
+      .catch(() => {})
+      .then(async () => {
+        const answer = await look(server).catch(
+          (): Answer<unknown> => ({ kind: "silent", why: "down" }),
+        );
+        quiet = answer.kind !== "ok";
+        if (!quiet) sampleAll();
+        if (!quiet && server) await findLost();
+        emit();
+        resume();
+        return answer;
+      });
     turn = mine;
     return mine;
   }
@@ -832,8 +842,13 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const shows =
       <A extends unknown[]>(ask: (...given: A) => Promise<Shipment>) =>
       async (...given: A) => {
-        base = await ask(...given);
-        return base;
+        const answer = await ask(...given);
+        try {
+          take(answer);
+        } catch {
+          // It is not shown. The lock compares it with the plan on the screen, and stops.
+        }
+        return answer;
       };
     const sends: Chain["send"] = async (act, by) => {
       await sync();
