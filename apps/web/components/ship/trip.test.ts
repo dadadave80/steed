@@ -643,3 +643,18 @@ test("a trip the page played says so when it is over", async () => {
   expect(tripWords(play.get(), 1).lead).toEndWith(" The page played this trip.");
   expect(tripWords(play.get(), 2).lead).not.toContain("The page played");
 });
+
+test("a press that failed has no check mark, and a refused lie has one", async () => {
+  const b = await browser();
+  const check = () =>
+    markup(b.play.get()).split('class="done"')[1]?.split("<span>")[0]?.includes("<svg");
+  silence(3);
+  expect(code(await b.play.get().press("lock", 1))).toBe("silent");
+  silence(0);
+  expect([b.play.get().wrong, check()]).toEqual([true, false]);
+  await delivered(b, 4);
+  expect([b.play.get().wrong, check()]).toEqual([false, true]);
+  // The refusal is what the visitor came for. The slip says what was done.
+  expect(code(await b.play.get().press("changeAnswer", 1))).toBe(307);
+  expect([b.play.get().wrong, check()]).toEqual([false, true]);
+});

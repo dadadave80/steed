@@ -169,6 +169,8 @@ export type LivePlay = Play & {
   ready: boolean;
   /** The close time of the last ledger this page saw. */
   now: number;
+  /** done says why the last press did not do it. A lie that was refused did what it was pressed for. */
+  wrong: boolean;
   /** Stellar did not answer the last read. That is not a refusal. */
   quiet: boolean;
   /** What the Steed server said when it could not answer. */
@@ -371,6 +373,7 @@ function still(solo: boolean): LivePlay {
     busy: null,
     done: null,
     press: async () => failed("other"),
+    wrong: false,
     ready: false,
     now: 0,
     quiet: false,
@@ -433,6 +436,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   let fault: string | null = null;
   let busy: Press | null = null;
   let done: string | null = null;
+  let wrong = false;
   let cheating: number | null = null;
   let pagePlays: number | null = null;
   let stopped = false;
@@ -753,6 +757,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       next,
       busy,
       done,
+      wrong,
       press,
       ready,
       now,
@@ -1342,7 +1347,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const release = (said?: string) => {
       free = true;
       busy = null;
-      if (said) done = released = said;
+      if (said) {
+        done = released = said;
+        wrong = false;
+      }
       emit();
     };
     let step: Step | null = null;
@@ -1366,9 +1374,15 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const { answer, said } = step;
     // A press that let the slip go says how it ended only if no later press has spoken since.
     const mine = !free || done === released;
-    if (answer.kind === "ok") done = (mine && said) || done;
-    else if (!free || answer.kind !== "refused")
+    if (answer.kind === "ok") {
+      if (mine && said) {
+        done = said;
+        wrong = false;
+      }
+    } else if (!free || answer.kind !== "refused") {
       done = (answer.kind === "failed" && said) || answerWords(answer, due);
+      wrong = true;
+    }
     await sync(p === "lock");
     return answer.kind === "ok" ? ok(null) : answer;
   }
@@ -1381,6 +1395,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     sampleAll();
     lids.delete(position);
     const t = trip(position);
+    wrong = false;
     done = `Done as ${t?.carrier?.name ?? "the carrier"}: box closed. The seal stays broken in the record.`;
     emit();
   }

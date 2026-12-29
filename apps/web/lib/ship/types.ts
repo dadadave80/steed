@@ -89,6 +89,8 @@ export type SlipProps = {
   action: string;
   small: string;
   done: string | null;
+  /** done says why the press did not do it, so it gets no check mark. */
+  wrong?: boolean;
   busy: boolean;
   onPress(): void;
 };

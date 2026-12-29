@@ -663,6 +663,7 @@ export function TripView({
             action: slip.action,
             small: wait ?? slip.small,
             done: play.done,
+            wrong: play.wrong,
             busy,
             hot: slip.hot,
             onPress: () => slip.does && go(slip.does),
@@ -682,6 +683,7 @@ export function TripView({
               action=""
               small={slip.small}
               done={play.done}
+              wrong={play.wrong}
               busy={busy}
               onPress={() => {}}
             />

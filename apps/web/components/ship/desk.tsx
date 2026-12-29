@@ -46,7 +46,7 @@ export function useWait(busy: boolean): string | null {
 }
 
 /** Who you are, the one thing you can do now, and what the last press did. An empty action has no button. */
-export function Slip({ who, action, small, done, busy, onPress, hot, more }: SlipMore) {
+export function Slip({ who, action, small, done, wrong, busy, onPress, hot, more }: SlipMore) {
   const say = useSay();
   const root = useRef<HTMLElement>(null);
   const last = useRef<Said>({ done, who, action });
@@ -73,7 +73,7 @@ export function Slip({ who, action, small, done, busy, onPress, hot, more }: Sli
     <section className="slip" aria-label="What you can do" data-busy={busy || undefined} ref={root}>
       {done && (
         <p className="done">
-          <Check aria-hidden="true" />
+          {!wrong && <Check aria-hidden="true" />}
           <span>{done}</span>
         </p>
       )}

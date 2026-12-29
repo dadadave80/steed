@@ -130,6 +130,8 @@ export type PlanState = {
   busy: boolean;
   online: boolean;
   done: string | null;
+  /** done also says why a trip was not locked. */
+  wrong?: boolean;
 };
 type PlanSlip = Omit<SlipProps, "onPress"> & { does: "lock" | "next" | null };
 /** The slip under a plan: what a press would lock, or why nothing can be locked yet. */
@@ -146,6 +148,7 @@ export function planSlip(
     action,
     small,
     done: at.done,
+    wrong: at.wrong,
     busy: does === null,
     does,
   });
@@ -580,6 +583,7 @@ export function Plan({ id }: { id: string }) {
   const { data, fault, reload } = usePolled(read, every);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const [wrong, setWrong] = useState(false);
   const [sorry, setSorry] = useState<string>();
   const [links, setLinks] = useState<Record<string, string>>({});
   /** The trip whose money is on its way back, and what each trip's last press said. */
@@ -647,12 +651,13 @@ export function Plan({ id }: { id: string }) {
     setReturning(trip.position);
     setDone(null);
     const now = await press;
+    setWrong(false);
     if (now.back) setDone(now.words);
     setSaid((last) => ({ ...last, [trip.position]: now.back ? "" : now.words }));
     await reload();
     setReturning(null);
   }
-  const at = { locking, busy: busy || returning !== null, online, done };
+  const at = { locking, busy: busy || returning !== null, online, done, wrong };
   return (
     <>
       <PlanView
@@ -709,6 +714,7 @@ export function Plan({ id }: { id: string }) {
           const read = lock.locked.every((n) => seen.some((t) => t.position === n));
           const words = lockedWords(lock, trips, who, read);
           const all = lock.answer.kind === "ok";
+          setWrong(!all);
           // What did lock is said beside the button, with why the rest did not. A press that locked nothing is a fault.
           if (all || lock.locked.length || lock.already.length) setDone(words);
           else setSorry(words);

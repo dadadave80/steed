@@ -147,6 +147,14 @@ test("a waiting button keeps the focus and does nothing", () => {
   expect(render(createElement(Slip, { ...slip, action: "" }))).not.toContain("<button");
 });
 
+test("only a thing that was done has the check mark", () => {
+  const said = (wrong?: boolean) =>
+    render(createElement(Slip, { ...slip, done: "What the press did.", wrong }));
+  expect(said()).toContain("<svg");
+  expect(said().split("What the press did.")[0]).toContain("<svg");
+  expect(said(true).split("What the press did.")[0]).not.toContain("<svg");
+});
+
 test("a press is spoken as what was done, who you are now and what is next", () => {
   const before = { done: null, who: "You are Alder Vale Medical, the shipper.", action: "Lock 235 XLM" };
   const after = {
