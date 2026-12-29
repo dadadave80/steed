@@ -2,15 +2,18 @@
 // link, reload and tab must show the same one. This is the one place that decides it.
 import { SEATS } from "./sample";
 import { change, type Store, stored } from "./store";
-import type { Seat } from "./types";
+import { type Seat, ShipFault } from "./types";
 
 type Named = { n: number; name: string };
 /** A company of the demo: this browser made it, and it has its name from the sample. Any other is a person's own. */
 export const isDemo = (seat: Named) => SEATS.some((s) => s.n === seat.n && s.name === seat.name);
 
+/** Seat 9 is the wallet's. A company this browser made for seat 9 is always among its seats, so only a wallet can be missing from it. */
+const WALLET = 9;
 /**
  * The company that acts, among the ones this browser can act as. asked: the seat in the address, which wins. kept: the
- * remembered seat. With neither, a person's own company comes before the demo's shipper. It chooses who is shown and
+ * remembered seat. With neither, a person's own company comes before the demo's shipper. A wallet that acted last and
+ * is not signed in now leaves nobody: it never turns into a company of the demo by itself. It chooses who is shown and
  * nothing else: every press still checks the role of the key that signs it.
  */
 export function whoActs<S extends Named>(
@@ -19,13 +22,28 @@ export function whoActs<S extends Named>(
   kept: number | null,
 ): S | null {
   const at = (n: number | null) => seats.find((s) => s.n === n);
+  if (kept === WALLET && !at(WALLET)) return at(asked) ?? null;
   return at(asked) ?? at(kept) ?? seats.find((s) => !isDemo(s)) ?? at(1) ?? seats[0] ?? null;
 }
+/** What a screen is told when the wallet that acted last is not signed in any more. */
+export const SIGN_IN_ENDED = "SIGN_IN_ENDED";
+/**
+ * Why nobody acts on a page that has just loaded. fault: why Steed could not say who is signed in. With no fault, a
+ * wallet that acted last has lost its sign-in. undefined: nobody ever signed in here.
+ */
+export const whyNobody = (fault?: unknown): unknown =>
+  fault ??
+  (stored().acting === WALLET
+    ? new ShipFault(401, SIGN_IN_ENDED, "Your sign-in ran out after an hour.")
+    : undefined);
 
 /** Remembers the acting seat for every screen and tab. null forgets it. A browser that keeps nothing is left alone. */
 export function keepActing(n: Seat["n"] | null, wallet?: Store["wallet"]) {
   const now = stored();
-  if (now.acting === n && (wallet === undefined || now.wallet?.address === wallet?.address)) return;
+  const same =
+    wallet === undefined ||
+    (now.wallet?.address === wallet?.address && now.wallet?.name === wallet?.name);
+  if (now.acting === n && same) return;
   try {
     change((store) => {
       store.acting = n;
@@ -44,8 +62,94 @@ export function keepWallet(wallet: Store["wallet"]) {
   } catch {}
 }
 
+/**
+ * What a sign-in that did not work leaves. Only a refusal by Steed, a 401 or a 403, takes the wallet out of its seat
+ * and forgets who acted. Silence, a busy server or a closed wallet refuse nothing, so they change nothing.
+ */
+export function afterSignIn(error: unknown) {
+  if (error instanceof ShipFault && (error.status === 401 || error.status === 403))
+    keepActing(null, null);
+}
+
 /** The seat the address asks for, or 0. */
 export const askedSeat = (search: string) => Number(new URLSearchParams(search).get("seat")) || 0;
+/** The pages that say of themselves that no company is signed in on them. A seat in their address changes nothing. */
+export const forAnyone = (path: string) => ["shipment", "waybill"].includes(path.split("/")[1] ?? "");
+/**
+ * The seat in an address that becomes the acting company on the screens that read no seat themselves. Only a company
+ * this browser holds counts, so an address cannot wipe the remembered one, and never on a page for anyone.
+ */
+export function seatInAddress(
+  path: string,
+  search: string,
+  store: Pick<Store, "companies" | "wallet">,
+): Named | null {
+  if (forAnyone(path)) return null;
+  const asked = askedSeat(search);
+  return heldSeats(store).find((s) => s.n === asked) ?? null;
+}
+/**
+ * A screen tells the header which company it shows, on every render. That company is the one that acts from here on,
+ * and it is remembered when it changes in this tab and not again on every render: a tab left open does not take the
+ * seat back from a choice made in another one. Answers what to call with each company a screen names.
+ */
+export function namedOnce(keep: (n: Seat["n"]) => void = keepActing) {
+  let last: number | null = null;
+  return (n: Seat["n"] | null) => {
+    if (n !== null && n !== last) keep(n);
+    last = n;
+  };
+}
+type Party = { address: string; name: string | null } | null;
+type PickupTrip = { live: boolean; position: number; status: string; carrier: Party; giver: Party };
+const shownOnly = async (): Promise<never> => {
+  throw new Error("This company is only shown here. It signs nothing.");
+};
+/**
+ * A pickup is signed by two companies: the stop that hands the box over, and the carrier. The trip screen names one of
+ * them. When the address asks for the other one and this browser holds it, the seat in the address wins: that company
+ * is shown and remembered. Answers it as a seat that can be shown and signs nothing, or null. named: the address of
+ * the company the screen names. asked: a company this browser holds. Only a company of the demo is matched, by the name
+ * the demo gave it: the store names its companies without the Stellar library, which a first download must not carry.
+ * It chooses who is shown. What a key signs stays the play's.
+ */
+export function askedAtPickup(
+  asked: Named | null,
+  named: string,
+  trip: Omit<PickupTrip, "position"> | undefined,
+): Seat | null {
+  if (!asked || !isDemo(asked) || !trip?.live || trip.status !== "open") return null;
+  const two = [trip.carrier, trip.giver];
+  if (!two.some((company) => company?.address === named)) return null;
+  const found = two.find((c) => c && c.address !== named && c.name === asked.name);
+  const sample = SEATS.find((s) => s.n === asked.n);
+  if (!found || !sample) return null;
+  const { n, name, short, what } = sample;
+  const signer = {
+    address: found.address,
+    message: shownOnly,
+    authorize: shownOnly,
+    transaction: shownOnly,
+  };
+  return { n, name, short, what, signer };
+}
+/**
+ * The company the header shows for what a screen names. It is the screen's own, but for the trip screen at a pickup,
+ * where the seat in the address wins.
+ */
+export function seatShown<T extends Seat | "anyone" | null>(
+  seat: T,
+  shipment: { trips: readonly PickupTrip[] } | null | undefined,
+  path: string,
+  search: string,
+  store: Pick<Store, "companies" | "wallet">,
+): T | Seat {
+  const at = /^\/shipments\/[^/]+\/trips\/(\d+)\/?$/.exec(path);
+  if (seat === null || seat === "anyone" || !shipment || !at) return seat;
+  const trip = shipment.trips.find((t) => t.live && t.position === Number(at[1]));
+  return askedAtPickup(seatInAddress(path, search, store), seat.signer.address, trip) ?? seat;
+}
+
 /** The acting company of a page that has just loaded. A seat in the address becomes the remembered one. */
 export function actingNow<S extends Named>(seats: readonly S[], asked: number): S | null {
   const me = whoActs(seats, asked, stored().acting);

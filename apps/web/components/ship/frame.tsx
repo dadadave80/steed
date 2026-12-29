@@ -13,7 +13,17 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { askedSeat, heldSeats, isDemo, keepActing, screenOf, whoActs } from "../../lib/ship/acting";
+import {
+  forAnyone,
+  heldSeats,
+  isDemo,
+  keepActing,
+  namedOnce,
+  screenOf,
+  seatInAddress,
+  seatShown,
+  whoActs,
+} from "../../lib/ship/acting";
 import { RELEASE } from "../../lib/ship/release";
 import { type Store, stored, watchStore } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
@@ -92,8 +102,7 @@ export function actingHere(
   path: string,
   store: Pick<Store, "companies" | "wallet" | "acting">,
 ): Named | null {
-  const root = path.split("/")[1];
-  if (RELEASE !== "shipments" || root === "shipment" || root === "waybill") return null;
+  if (RELEASE !== "shipments" || forAnyone(path)) return null;
   return whoActs(heldSeats(store), 0, store.acting);
 }
 type Kept = Pick<Store, "companies" | "wallet" | "acting">;
@@ -106,24 +115,25 @@ export function ShipFrame({ children }: { children: ReactNode }) {
   // The server does not know the seat, so the chip stays out of sight until the page does.
   const [ready, setReady] = useState(false);
   const store = useSyncExternalStore<Kept>(watchStore, stored, () => nothing);
-  const shown = useRef<number | null>(null);
-  const [frame] = useState<Frame>(() => ({
-    show(next) {
-      setHeader(next);
-      // The company a screen names is the one that acts from here on, on every other screen too. It is kept when it
-      // changes in this tab and not again on every render, so a tab left open does not take the seat back.
-      const n = next.seat !== null && next.seat !== "anyone" ? next.seat.n : null;
-      if (n !== null && n !== shown.current) keepActing(n);
-      shown.current = n;
-    },
-    say: (text) => setSaid((last) => ({ n: last.n + 1, text })),
-  }));
+  const [frame] = useState<Frame>(() => {
+    const named = namedOnce();
+    return {
+      show(next) {
+        // At a pickup the seat in the address wins over the company the trip screen names.
+        const seat = seatShown(next.seat, next.shipment, location.pathname, location.search, stored());
+        setHeader(seat === next.seat ? next : { ...next, seat });
+        // The company a screen shows is the one that acts from here on, on every other screen too.
+        named(seat !== null && seat !== "anyone" ? seat.n : null);
+      },
+      say: (text) => setSaid((last) => ({ n: last.n + 1, text })),
+    };
+  });
   useEffect(() => setReady(true), []);
   // A seat in an address becomes the acting company on every screen, also on the ones that read no seat themselves.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the address is read again on every new path
   useEffect(() => {
-    const asked = askedSeat(location.search);
-    if (Number.isInteger(asked) && asked >= 1 && asked <= 9) keepActing(asked as Seat["n"]);
+    const asked = seatInAddress(location.pathname, location.search, stored());
+    if (asked) keepActing(asked.n as Seat["n"]);
   }, [path]);
   const menu = useRef<HTMLDivElement>(null);
   const { seat, seats, shipment, onLook, onForget, waiting, silent } = header;

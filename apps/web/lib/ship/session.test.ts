@@ -102,6 +102,42 @@ test("a server that does not say who is signed in is not a missing sign-in", asy
   expect(session.fault).toBe(fault);
 });
 
+test("a wallet whose sign-in ran out leaves nobody, and never a company of the demo", async () => {
+  const both = () =>
+    kept.set(
+      "steed.ship.1",
+      JSON.stringify({
+        companies: [1, 2, 5].map((seat) => ({ seat, secret: `${seat}${seat}`.repeat(32) })),
+        acting: 9,
+        wallet: { address: wallet, name: "North Pier Foods" },
+      }),
+    );
+  both();
+  // Signed in: the wallet's own company.
+  expect((await open({ ninth: async () => wallet })).me?.signer.address).toBe(wallet);
+  // The hour is over. Steed answers that nobody holds the wallet's seat.
+  const ended = await open();
+  expect(numbers(ended.seats)).toEqual([1, 2, 5]);
+  expect(ended.me).toBeNull();
+  expect(ended.fault).toMatchObject({ status: 401, code: "SIGN_IN_ENDED" });
+  expect(stored().wallet).toBeNull();
+  // The next page and a reload say the same. Nothing turned into Alder Vale Medical on the way.
+  expect((await open({}, "carrier")).me).toBeNull();
+  // The demo is one press away: its links carry the seat.
+  expect((await open({}, "stop", 1)).me?.name).toBe("Alder Vale Medical");
+  expect((await open()).fault).toBeUndefined();
+
+  // Steed did not answer. That is not a sign-in that ran out, and not the demo either.
+  both();
+  const silent = new ShipFault(0, "NO_ANSWER", "Steed is not answering.");
+  const unknown = await open({ ninth: () => Promise.reject(silent) });
+  expect(unknown.me).toBeNull();
+  expect(unknown.fault).toBe(silent);
+  // What the browser knew of the wallet stays for the next try.
+  expect(stored().wallet?.address).toBe(wallet);
+  expect(stored().acting).toBe(9);
+});
+
 test("a key made for an invitation is kept, paid by the faucet, signed in, and found again by the next page", async () => {
   hold(2);
   const g = await ground();

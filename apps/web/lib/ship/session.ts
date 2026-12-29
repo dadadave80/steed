@@ -6,7 +6,7 @@ import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Chain, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
-import { actingNow, isDemo, keepActing, keepWallet } from "./acting";
+import { actingNow, keepActing, keepWallet, whyNobody } from "./acting";
 import { type agreed, sameGoods } from "./agreed";
 import { close, faultWords, publicApi, shipApi, signIn, signOut } from "./client";
 import { JoinFault } from "./join";
@@ -34,7 +34,10 @@ export type Session = {
   seats: Seat[];
   /** The company in the seat. Null when nobody is signed in. */
   me: Seat | null;
-  /** Why the Steed server could not say whether a wallet is signed in. */
+  /**
+   * Why the Steed server could not say whether a wallet is signed in. With nobody in the seat it can also be that the
+   * wallet that acted last is signed in no longer.
+   */
   fault?: unknown;
   api(seat: Seat): ShipApi;
   /** What an invitation says. It needs no company. */
@@ -210,10 +213,11 @@ export async function openSession(ground: Ground, _kind: Kind, asked: number): P
     keepActing(SPARE, null);
     return seat;
   }
+  const me = actingNow(seats, asked);
   return {
     seats,
-    me: actingNow(seats, asked),
-    fault,
+    me,
+    fault: me ? fault : whyNobody(fault),
     api: ground.api,
     preview: ground.preview,
     chain: ground.chain,

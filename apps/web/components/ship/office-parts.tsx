@@ -5,7 +5,7 @@ import type { Shipment } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 import { screenOf } from "../../lib/ship/acting";
-import { type Office, type Sorry, sorryWords } from "../../lib/ship/office";
+import { noOffice, type Office, type Sorry, sorryWords } from "../../lib/ship/office";
 import { ShipFault } from "../../lib/ship/types";
 import { useShipHeader } from "./frame";
 import "./tokens.css";
@@ -74,8 +74,14 @@ export function SorryPage({ fault, who, online, onRetry }: SorryProps) {
 }
 type SorryProps = { fault: unknown; who: string; online: boolean; onRetry(): void };
 
+/** Nobody acts on this page: nobody is signed in, a wallet's sign-in ran out, or Steed did not say who is. */
 export const SignedOut = () => (
-  <SorryPage fault={new ShipFault(401, "NO_SESSION", "")} who="" online onRetry={() => {}} />
+  <SorryPage
+    fault={noOffice() ?? new ShipFault(401, "NO_SESSION", "")}
+    who=""
+    online
+    onRetry={() => location.reload()}
+  />
 );
 
 /** A line over what the page already had, when the server or Stellar did not answer the last question. */

@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { isDemo, screenOf as screenFor, wayBack } from "../../lib/ship/acting";
+import { isDemo, SIGN_IN_ENDED, screenOf as screenFor, wayBack } from "../../lib/ship/acting";
 import { about } from "../../lib/ship/asked";
 import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
 import { type Step, stepOf } from "../../lib/ship/next";
@@ -356,7 +356,14 @@ export function Loading() {
 
 function faultWords(fault: unknown, name: string): [string, string, [string, string]?] {
   const status = fault instanceof ShipFault ? fault.status : 0;
-  if (status === 401) return ["Sign in to see this.", "", ["Sign in", "/start"]];
+  if (status === 401)
+    return [
+      fault instanceof ShipFault && fault.code === SIGN_IN_ENDED
+        ? fault.message
+        : "Sign in to see this.",
+      "",
+      ["Sign in", "/start"],
+    ];
   if (status === 403) {
     // The client knows which of the causes it was: this page's web address, or a sign-in that another tab replaced.
     const [head, line] = clientWords(fault);

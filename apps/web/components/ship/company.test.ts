@@ -101,6 +101,14 @@ test("with no company the page asks for a sign-in, or says why it cannot tell", 
     "Steed is not answering.",
   );
   expect(page(null)).toContain("Try again");
+  // A wallet that acted last and is signed in no longer is told so, with the way to sign in again.
+  const ended = page({
+    ...nobody,
+    fault: new ShipFault(401, "SIGN_IN_ENDED", "Your sign-in ran out after an hour."),
+  });
+  expect(ended).toContain("Your sign-in ran out after an hour.");
+  expect(ended).toContain('href="/start"');
+  expect(ended).not.toContain("Sign in to see this.");
 });
 
 test("the seat menu opens each company's own screen, and the address names it", () => {

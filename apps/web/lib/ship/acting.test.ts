@@ -1,7 +1,21 @@
 import { beforeEach, expect, test } from "bun:test";
-import { actingNow, heldSeats, isDemo, keepActing, screenOf, whoActs } from "./acting";
+import {
+  actingNow,
+  afterSignIn,
+  askedAtPickup,
+  heldSeats,
+  isDemo,
+  keepActing,
+  namedOnce,
+  screenOf,
+  seatInAddress,
+  seatShown,
+  whoActs,
+  whyNobody,
+} from "./acting";
 import { SEATS } from "./sample";
 import { forget, stored } from "./store";
+import { ShipFault } from "./types";
 
 const kept = new Map<string, string>();
 Object.assign(globalThis, {
@@ -33,7 +47,12 @@ test("one table says who acts", () => {
     ["both, back in the demo", both, 0, 1, name(1) as string],
     ["both, the address wins over the wallet", both, 5, 9, name(5) as string],
     ["both, forgotten: a person's own company comes first", both, 0, null, wallet.name],
-    ["both, the wallet's sign-in ended", demo, 0, 9, name(1) as string],
+    // The owner's complaint: a wallet never turns into a company of the demo by itself.
+    ["both, the wallet's sign-in ended", demo, 0, 9, null],
+    ["both, Steed did not say whether the wallet is signed in", demo, 0, 9, null],
+    ["both, the wallet's sign-in ended, the demo's shipper is asked for", demo, 1, 9, name(1) as string],
+    ["both, the wallet's sign-in ended, an address nobody holds", demo, 9, 9, null],
+    ["a wallet alone whose sign-in ended", [], 0, 9, null],
     [
       "a company of the demo that was replaced",
       [...demo, { n: 9, name: name(9) as string }],
@@ -57,19 +76,150 @@ test("a seat in the address is remembered, and another tab reads the same one", 
   kept.set("steed.ship.1", JSON.stringify({ ...stored(), acting: 9 }));
   expect(actingNow(both, 0)?.name).toBe(wallet.name);
   // An address that names nobody here changes nothing.
-  expect(actingNow(demo, 9)?.name).toBe(name(1) as string);
+  expect(actingNow([...demo.slice(0, 2), wallet], 7)?.name).toBe(wallet.name);
   expect(stored().acting).toBe(9);
+  // The wallet's sign-in ended. Nobody acts, and the demo comes back only when it is asked for.
+  expect(actingNow(demo, 0)).toBeNull();
+  expect(stored().acting).toBe(9);
+  expect(actingNow(demo, 1)?.name).toBe(name(1) as string);
+  expect(stored().acting).toBe(1);
   forget();
   expect(stored().acting).toBeNull();
   expect(actingNow(demo, 0)?.name).toBe(name(1) as string);
 });
 
-test("a refused sign-in clears the remembered company and the wallet", () => {
-  keepActing(9, { address: `G${"A".repeat(55)}`, name: null });
-  expect(stored().wallet?.address).toBe(`G${"A".repeat(55)}`);
-  keepActing(null, null);
+const address = `G${"A".repeat(55)}`;
+test("a refused sign-in clears the remembered company and the wallet, and silence clears nothing", () => {
+  const refused = (status: number, code: string) => {
+    kept.clear();
+    keepActing(9, { address, name: "North Pier Foods" });
+    afterSignIn(new ShipFault(status, code, ""));
+    return [stored().acting, stored().wallet?.address ?? null];
+  };
+  expect(refused(401, "SIGN_IN")).toEqual([null, null]);
+  expect(refused(403, "ORIGIN")).toEqual([null, null]);
+  // No answer and a busy server refuse nobody. A wallet that was closed is no ShipFault at all.
+  expect(refused(0, "NO_ANSWER")).toEqual([9, address]);
+  expect(refused(503, "BUSY")).toEqual([9, address]);
+  keepActing(9, { address, name: null });
+  afterSignIn(new Error("closed"));
+  expect(stored().acting).toBe(9);
+  // A company of the demo that was remembered is forgotten too.
+  keepActing(2);
+  afterSignIn(new ShipFault(403, "NOT_AUTHORIZED", ""));
   expect(stored().acting).toBeNull();
-  expect(stored().wallet).toBeNull();
+});
+
+test("the name a wallet's company has just saved is kept", () => {
+  keepActing(9, { address, name: null });
+  keepActing(9, { address, name: "North Pier Foods" });
+  expect(stored().wallet).toEqual({ address, name: "North Pier Foods" });
+  expect(heldSeats(stored())).toEqual([{ n: 9, name: "North Pier Foods" }]);
+});
+
+test("a wallet that acted and is signed out is told so, and a failed request is not a sign-in that ran out", () => {
+  // Nobody ever signed in here.
+  expect(whyNobody()).toBeUndefined();
+  keepActing(2);
+  expect(whyNobody()).toBeUndefined();
+  keepActing(9, { address, name: null });
+  const ended = whyNobody() as ShipFault;
+  expect([ended.status, ended.code, ended.message]).toEqual([
+    401,
+    "SIGN_IN_ENDED",
+    "Your sign-in ran out after an hour.",
+  ]);
+  const silent = new ShipFault(0, "NO_ANSWER", "Steed is not answering.");
+  expect(whyNobody(silent)).toBe(silent);
+});
+
+test("a seat in an address is kept only for a company this browser holds, and never on a page for anyone", () => {
+  const companies = [1, 2].map((seat) => ({ seat: seat as 1, secret: "" }));
+  const store = { companies, wallet: null };
+  expect(seatInAddress("/", "?seat=2", store)?.name).toBe(name(2) as string);
+  expect(seatInAddress("/shipments/a/trips/1", "?seat=2", store)?.n).toBe(2);
+  // A seat nobody holds would wipe the remembered one.
+  expect(seatInAddress("/", "?seat=7", store)).toBeNull();
+  expect(seatInAddress("/", "?seat=9", store)).toBeNull();
+  expect(seatInAddress("/", "?seat=9", { companies, wallet: { address, name: null } })?.n).toBe(9);
+  expect(seatInAddress("/", "", store)).toBeNull();
+  expect(seatInAddress("/", "?seat=x", store)).toBeNull();
+  // A shared link shows nobody signed in, and it changes nobody on the other pages either.
+  expect(seatInAddress("/shipment/ab", "?seat=2", store)).toBeNull();
+  expect(seatInAddress("/waybill", "?seat=2", store)).toBeNull();
+});
+
+test("the company a screen names is remembered once, and not again on every render", () => {
+  const writes: number[] = [];
+  const named = namedOnce((n) => {
+    writes.push(n);
+    keepActing(n);
+  });
+  for (let render = 0; render < 3; render++) named(2);
+  expect(writes).toEqual([2]);
+  // Another tab chose the wallet. This tab renders again and does not take the seat back.
+  keepActing(9);
+  named(2);
+  expect(stored().acting).toBe(9);
+  // The guided play moves on to the next company, and that one is remembered.
+  named(5);
+  expect(stored().acting).toBe(5);
+  // A screen that names nobody forgets nothing, and the same company is kept again after it.
+  named(null);
+  expect(stored().acting).toBe(5);
+  named(5);
+  expect(writes).toEqual([2, 5, 5]);
+});
+
+test("at a pickup the seat in the address wins over the company the trip screen names", async () => {
+  const [carrier, giver] = [
+    { address: "GCARRIER", name: name(2) as string },
+    { address: "GGIVER", name: name(5) as string },
+  ];
+  const trip = { live: true, position: 1, status: "open", carrier, giver };
+  const brine = { n: 2, name: name(2) as string };
+  // "Go on as Brine Line Marine": the screen names the stop that hands over, the address asks for the carrier.
+  const shown = askedAtPickup(brine, giver.address, trip);
+  expect(shown).toMatchObject({ n: 2, name: name(2) as string, signer: { address: "GCARRIER" } });
+  // It is a company to show. Nothing can be signed with it.
+  expect(await shown?.signer.message("x").catch((e: Error) => e.message)).toContain("signs nothing");
+  // The other way round too.
+  expect(askedAtPickup({ n: 5, name: name(5) as string }, carrier.address, trip)?.n).toBe(5);
+  // The screen names the asked company already.
+  expect(askedAtPickup(brine, carrier.address, trip)).toBeNull();
+  // No seat in the address, or one this browser does not hold.
+  expect(askedAtPickup(null, giver.address, trip)).toBeNull();
+  // A company that signs nothing here: the shipper, or another carrier.
+  expect(askedAtPickup({ n: 1, name: name(1) as string }, giver.address, trip)).toBeNull();
+  expect(askedAtPickup({ n: 3, name: name(3) as string }, giver.address, trip)).toBeNull();
+  // The screen is at another step: its company signs nothing on this trip.
+  expect(askedAtPickup(brine, "GSHIPPER", trip)).toBeNull();
+  // After the pickup only one company signs each step, and the screen names it.
+  for (const status of ["planned", "waiting", "moving", "delivered", "cold", "warm", "refunded"])
+    expect(askedAtPickup(brine, giver.address, { ...trip, status })).toBeNull();
+  expect(askedAtPickup(brine, giver.address, { ...trip, live: false })).toBeNull();
+  expect(askedAtPickup(brine, giver.address, undefined)).toBeNull();
+  // A person's own company is never matched by its name.
+  expect(askedAtPickup({ n: 9, name: name(2) as string }, giver.address, trip)).toBeNull();
+
+  // The header: only the trip screen, only the trip in its address, only a seat this browser holds.
+  const companies = [1, 2, 5].map((seat) => ({ seat: seat as 1, secret: "" }));
+  const store = { companies, wallet: null };
+  const sorrel = { ...(shown as NonNullable<typeof shown>), n: 5 as const, name: name(5) as string };
+  sorrel.signer = { ...sorrel.signer, address: giver.address };
+  const shipment = { trips: [trip, { ...trip, position: 2, status: "planned" }] };
+  const at = (path: string, search: string, held = store) =>
+    seatShown(sorrel, shipment, path, search, held).n;
+  expect(at("/shipments/a/trips/1", "?seat=2")).toBe(2);
+  expect(at("/shipments/a/trips/1", "")).toBe(5);
+  expect(at("/shipments/a/trips/1", "?seat=3")).toBe(5);
+  expect(at("/shipments/a/trips/2", "?seat=2")).toBe(5);
+  expect(at("/shipments/a/trips/1/sign", "?seat=2")).toBe(5);
+  expect(at("/shipments/a", "?seat=2")).toBe(5);
+  expect(at("/shipments/a/trips/1", "?seat=2", { companies: [], wallet: null })).toBe(5);
+  expect(seatShown(sorrel, null, "/shipments/a/trips/1", "?seat=2", store).n).toBe(5);
+  expect(seatShown(null, shipment, "/shipments/a/trips/1", "?seat=2", store)).toBeNull();
+  expect(seatShown("anyone", shipment, "/shipments/a/trips/1", "?seat=2", store)).toBe("anyone");
 });
 
 test("a broken remembered seat is no seat", () => {

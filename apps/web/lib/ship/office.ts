@@ -7,7 +7,7 @@ import type { Ledger, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Answer, Chain, Landed, Waybill } from "@steed/sdk/waybill-types";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { actingNow, askedSeat, wayBack } from "./acting";
+import { actingNow, askedSeat, SIGN_IN_ENDED, wayBack, whyNobody } from "./acting";
 import {
   agreed,
   type Held,
@@ -109,6 +109,13 @@ async function fakeOffice({ pageWorld, pageKept }: typeof import("./fake")): Pro
   };
 }
 
+let nobody: unknown;
+/**
+ * Why the page's office has nobody in it: Steed did not say who is signed in, or the wallet that acted last is signed
+ * in no longer. undefined: nobody is signed in here.
+ */
+export const noOffice = () => nobody;
+
 const SPARE = 9;
 /** What the ninth company starts with for its own network fees, like the eight before it. */
 export const EACH = 50n * 10_000_000n;
@@ -120,9 +127,12 @@ async function browserOffice(): Promise<Office | null> {
     import("./session"),
   ]);
   // A wallet that is signed in holds seat 9, and its company has a board of its own.
-  const { seats } = await seatsHere();
+  const { seats, fault } = await seatsHere();
   const me = seated(seats);
-  if (!me) return null;
+  if (!me) {
+    nobody = whyNobody(fault);
+    return null;
+  }
   const enter = async (seat: Seat) => {
     if (!(await signedIn(seat))) await signIn(seat);
   };
@@ -544,6 +554,7 @@ export function sorryWords(fault: unknown, who: string, online = true): Sorry {
     return sorry("Something broke on this page.", "Nothing was sent. Load it again.");
   const { code, message, status } = fault;
   if (code === "NO_SESSION") return sorry("Sign in to see this.", "", ["Sign in", "/start"]);
+  if (code === SIGN_IN_ENDED) return sorry(message, "", ["Sign in", "/start"]);
   if (status === 403 || code === "NOT_AUTHORIZED") {
     // The client knows which of the causes it was: this page's web address, or a sign-in that another tab replaced.
     const [head, line] = faultWords(fault);
