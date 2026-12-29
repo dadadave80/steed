@@ -7,6 +7,7 @@ import { openStore } from "@steed/db";
 import { pgConnection, sqliteConnection } from "@steed/db/connection";
 import { orderHash, shipmentId } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
+import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import { SQL } from "bun";
 import { type SQL as Statement, sql } from "drizzle-orm";
@@ -15,6 +16,7 @@ import { DRAFT, SEATS, START, STOPS, TRIPS } from "../../../apps/web/lib/ship/sa
 import { testDatabase } from "../../db/test/database.ts";
 import vectors from "../../sdk/test/fixtures/shipment-vectors.json";
 import { openShipments, type ShipmentOptions } from "../src/index.ts";
+import { fakeLedger } from "./ledger.ts";
 
 export { DRAFT, START, vectors };
 export const encryptionKey = new Uint8Array(32).fill(7);
@@ -34,7 +36,17 @@ export async function world(
   const place = testDatabase(join(folder, "steed.sqlite"));
   const epoch = given.epoch ?? `ship-${crypto.randomUUID()}`;
   const store = await openStore({ ...place, encryptionKey, epoch, network: "testnet", clock: now });
-  const ships = await open({ ...place, encryptionKey, epoch, clock: now, ...given });
+  const { contract } = WAYBILL_PIN;
+  const chain = fakeLedger(contract);
+  const ships = await open({
+    ...place,
+    encryptionKey,
+    epoch,
+    clock: now,
+    rpc: chain.source,
+    contract,
+    ...given,
+  });
   const accounts = new SQL(place.postgresUrl ?? "sqlite://:memory:", { max: 1 });
   const app = createApi({
     store,
@@ -61,6 +73,8 @@ export async function world(
     store,
     ships,
     epoch,
+    chain,
+    scope: `${epoch}|${contract}`,
     place,
     folder,
     browser: b,
@@ -68,6 +82,7 @@ export async function world(
     signIn: enter,
     wait: (seconds: number) => {
       time += seconds;
+      chain.at.time += seconds;
     },
     get: (who: Who, path: string, headers = {}) => b.send("GET", path, undefined, seat(who), headers),
     post: (who: Who, path: string, data: unknown = {}, headers = {}) =>
@@ -124,6 +139,22 @@ export async function ready(w: World) {
   const { id } = await create(w);
   await fill(w, id, places);
   const r = await w.post("shipper", `/shipments/${id}/seal`, { key, shipmentId: sealed() });
+  if (r.status !== 200) throw Error(r.text);
+  return r.data as Shipment;
+}
+/** The sample, sealed, with real deadlines in its plan. Nothing is on the ledger yet. */
+export async function planned(w: World) {
+  const s = await ready(w);
+  const trips = DRAFT.trips.map((t) => ({
+    ...t,
+    pickupBy: t.pickupBy + w.now(),
+    deliverBy: t.deliverBy + w.now(),
+  }));
+  const r = await w.post("shipper", `/shipments/${s.id}/plan`, {
+    revision: s.revision,
+    ...DRAFT,
+    trips,
+  });
   if (r.status !== 200) throw Error(r.text);
   return r.data as Shipment;
 }

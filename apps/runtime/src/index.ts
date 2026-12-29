@@ -1,4 +1,4 @@
-import { createApi } from "@steed/api";
+import { type ApiOptions, createApi } from "@steed/api";
 import { type FundingRoute, ServiceError, type Store } from "@steed/db";
 import {
   checkClaimReplay,
@@ -26,6 +26,9 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
   queue,
   enabled = true,
   beforeExecute,
+  mount,
+  shared,
+  unfinishedAccounts,
 }: {
   store: Store;
   ledger: Ledger;
@@ -37,7 +40,7 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
   enabled?: boolean;
   beforeExecute?: () => Promise<void>;
   queue?: (operationId: string) => Promise<void>;
-}) {
+} & Pick<ApiOptions, "mount" | "shared" | "unfinishedAccounts">) {
   const d = ledger.deployment;
   if (store.network !== d.network || store.epoch !== d.epoch)
     throw new Error("Ledger and database must use the same epoch");
@@ -113,6 +116,9 @@ export function assemble<A extends Env = Env, P extends Env = Env>({
     fundingRoute: configured,
     auth,
     paid,
+    mount,
+    shared,
+    unfinishedAccounts,
     origins,
     draft,
     projectState,

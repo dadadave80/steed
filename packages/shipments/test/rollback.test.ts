@@ -37,7 +37,13 @@ test("39 · the shipment tables are made once, and a second start changes nothin
   await using w = await world();
   const { id } = await create(w);
   const { openShipments } = await import("../src/index.ts");
-  const again = await openShipments({ ...w.place, encryptionKey, epoch: w.epoch, clock: w.now });
+  const again = await openShipments({
+    ...w.place,
+    encryptionKey,
+    epoch: w.epoch,
+    clock: w.now,
+    rpc: w.chain.source,
+  });
   await again.close();
   expect((await w.get("shipper", `/shipments/${id}`)).data.number).toBe("204");
   const rows = await w.query(sql`SELECT version FROM steed_ship_migration`);

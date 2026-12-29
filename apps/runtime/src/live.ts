@@ -4,6 +4,7 @@ import { ServiceError, type Store } from "@steed/db";
 import { createPaidService } from "@steed/paid-service";
 import { checkScope, runAgent } from "@steed/payment-agent";
 import { RPC_URL, type TestnetRelease, testnetHealth } from "@steed/provision";
+import type { Shipments } from "@steed/shipments";
 import { createTestnetLedger } from "@steed/testnet";
 import { createDeliveryApp } from "@steed/worker";
 import type { SQL } from "bun";
@@ -19,6 +20,7 @@ export function testnetRuntime(
   store: Store,
   accountSql?: SQL,
   onSimulation?: (method: string, fee: bigint | null) => void,
+  shipments?: Pick<Shipments, "mount" | "shared">,
 ) {
   const { deployment, accounts, authorities, keys } = release;
   if (store.network !== "testnet" || store.epoch !== deployment.epoch)
@@ -98,6 +100,15 @@ export function testnetRuntime(
     ledger,
     fundingRoute: config.fundingGateway,
     auth,
+    mount: shipments?.mount,
+    shared: shipments?.shared,
+    unfinishedAccounts: accountDb
+      ? async () => {
+          const rows: { workspace_id: string }[] =
+            await accountDb`SELECT workspace_id FROM steed_auth_actions WHERE state = 'pending'`;
+          return rows.map((row) => row.workspace_id);
+        }
+      : undefined,
     origins: [config.origin],
     queue,
     enabled: config.writing,

@@ -1,9 +1,14 @@
 import type { Actor } from "@steed/db";
+import type { Connection } from "@steed/db/connection";
+import type { vault } from "@steed/db/private";
 import type { Mode, Terms, Trip } from "@steed/sdk/shipment-wire";
+import type { rpc } from "@stellar/stellar-sdk";
 
 /** Set by the API's session check, which runs before every private route. */
 export type ActorEnv = { Variables: { actor: Actor } };
 
+/** The two reads shipments make. A company's own wallet sends every transaction. */
+export type LedgerSource = Pick<rpc.Server, "getHealth" | "getLedgerEntries">;
 export type ShipmentOptions = {
   /** The same database as v1's store. */
   sqlitePath?: string;
@@ -11,6 +16,8 @@ export type ShipmentOptions = {
   /** v1's master key. The scope goes into the working key, so it is not v1's working key. */
   encryptionKey: Uint8Array;
   epoch: string;
+  /** Stellar's RPC address. */
+  rpc: string | LedgerSource;
   contract?: string;
   clock?: () => number;
 };
@@ -70,4 +77,12 @@ export type InviteRow = {
   label: string;
   expiresAt: number;
   acceptedBy: string | null;
+};
+
+/** What every query here needs. scope keeps two deployments in one database apart. */
+export type Context = {
+  db: Connection;
+  scope: string;
+  vault: ReturnType<typeof vault>;
+  now: () => number;
 };

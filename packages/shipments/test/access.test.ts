@@ -1,7 +1,19 @@
 import { expect, test } from "bun:test";
 import { readToken } from "@steed/sdk/shipment";
 import { browser } from "../../../apps/api/test/browser.ts";
-import { address, create, DRAFT, fill, invite, key, ready, sealed, type Who, world } from "./world.ts";
+import {
+  address,
+  create,
+  DRAFT,
+  fill,
+  invite,
+  key,
+  ready,
+  sealed,
+  sql,
+  type Who,
+  world,
+} from "./world.ts";
 
 const nobody = crypto.randomUUID();
 const code = (r: { status: number; data: { error?: { code: string } } | null }) => [
@@ -236,6 +248,8 @@ test("a board page holds 50 shipments and the next one starts where it ended", a
   const made: string[] = [];
   for (let n = 0; n < 53; n++) {
     if (n % 20 === 0) w.wait(1);
+    // Ten a day is a company's cap.
+    if (n % 10 === 0) await w.query(sql`DELETE FROM steed_ship_limit WHERE scope = ${w.scope}`);
     made.push((await create(w)).id);
   }
   const first = (await w.get("shipper", "/shipments")).data;

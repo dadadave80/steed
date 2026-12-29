@@ -1,5 +1,4 @@
-import type { Connection, Query } from "@steed/db/connection";
-import type { vault } from "@steed/db/private";
+import type { Query } from "@steed/db/connection";
 import type {
   Company,
   InvitePreview,
@@ -10,14 +9,18 @@ import type {
 } from "@steed/sdk/shipment-wire";
 import { type SQL, sql } from "drizzle-orm";
 import { SIZES } from "./limits.ts";
-import type { InviteRow, LedgerState, Order, OrderBox, ShipmentRow, TripBox, TripRow } from "./types.ts";
+import { reportsOf } from "./report.ts";
+import type {
+  Context,
+  InviteRow,
+  LedgerState,
+  Order,
+  OrderBox,
+  ShipmentRow,
+  TripBox,
+  TripRow,
+} from "./types.ts";
 
-export type Context = {
-  db: Connection;
-  scope: string;
-  vault: ReturnType<typeof vault>;
-  now: () => number;
-};
 type Raw = Record<string, string | number | null>;
 const text = (value: unknown) => (value === null || value === undefined ? null : String(value));
 const number = (value: unknown) => (value === null || value === undefined ? null : Number(value));
@@ -58,8 +61,9 @@ function tripOf(ctx: Context, r: Raw): TripRow {
   };
 }
 
-/** The one way to read a shipment. rule is one of seen, narrowed to ids. Newest shipment first. */
-export async function load(ctx: Context, q: Query, rule: SQL): Promise<ShipmentRow[]> {
+/** The one way to read a shipment. rule is one of seen, narrowed to ids. Newest shipment first.
+ * Only the clean-up asks for expired ones. */
+export async function load(ctx: Context, q: Query, rule: SQL, expired = false): Promise<ShipmentRow[]> {
   const raw =
     await q<Raw>(sql`SELECT s.id, s.shipper, s.shipment_id, s.read_digest, s.key_box, s.order_box,
       s.revision, s.sequence, s.created_at, s.updated_at, s.expires_at,
@@ -67,7 +71,7 @@ export async function load(ctx: Context, q: Query, rule: SQL): Promise<ShipmentR
       t.state, t.picked_at, t.delivered_at, t.closed_at, t.root, t.seen_ledger, t.seen_at
     FROM steed_ship_shipment s
     LEFT JOIN steed_ship_trip t ON t.scope = s.scope AND t.shipment_id = s.id
-    WHERE s.scope = ${ctx.scope} AND s.expires_at > ${ctx.now()} AND ${rule}
+    WHERE s.scope = ${ctx.scope} ${expired ? sql`` : sql`AND s.expires_at > ${ctx.now()}`} AND ${rule}
     ORDER BY s.created_at DESC, s.id DESC, t.position, t.attempt`);
   const rows = new Map<string, ShipmentRow>();
   for (const r of raw) {
@@ -91,8 +95,8 @@ export async function load(ctx: Context, q: Query, rule: SQL): Promise<ShipmentR
   }
   return [...rows.values()];
 }
-export const loadOne = async (ctx: Context, q: Query, id: string, rule: SQL) =>
-  (await load(ctx, q, sql`s.id = ${id} AND ${rule}`))[0];
+export const loadOne = async (ctx: Context, q: Query, id: string, rule: SQL, expired = false) =>
+  (await load(ctx, q, sql`s.id = ${id} AND ${rule}`, expired))[0];
 
 export async function invitesOf(ctx: Context, q: Query, ids: string[]): Promise<InviteRow[]> {
   if (!ids.length) return [];
@@ -218,6 +222,7 @@ export async function shipmentView(
   const on = new Set(parties(row));
   const near = new Set(row.trips.flatMap((t) => [t.position - 1, t.position]));
   const known = await companies(ctx, q, [row.shipper, ...on, ...invites.map((i) => i.acceptedBy)]);
+  const reports = await reportsOf(ctx, q, row);
   return {
     id: row.id,
     shipmentId: row.shipmentId,
@@ -234,7 +239,7 @@ export async function shipmentView(
       return [{ position, ...stop, company: shipper || on.has(company) ? known.maybe(company) : null }];
     }),
     trips: row.trips.map((t) => tripView(t, known)),
-    reports: [],
+    reports: reports.map((r) => ({ ...r, signer: known(r.signer) })),
     ledger,
     ...(shipper
       ? {

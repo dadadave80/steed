@@ -1,6 +1,7 @@
 import { prepareAccountSchema } from "@steed/auth-service";
 import { openStore } from "@steed/db";
-import { loadTestnet } from "@steed/provision";
+import { loadTestnet, RPC_URL } from "@steed/provision";
+import { openShipments } from "@steed/shipments";
 import { SQL } from "bun";
 import { runtimeConfig } from "./config";
 import { testnetRuntime } from "./live";
@@ -20,7 +21,7 @@ async function serve() {
       globalStartsPerHour: 36,
       activePerWorkspace: 4,
       startsPerHour: 10,
-      sessionsPerMinute: 50,
+      sessionsPerMinute: 120,
       commandsPerMinute: 45,
     },
   });
@@ -36,9 +37,17 @@ async function serve() {
           idleTimeout: 20,
           ...(loopback ? {} : { tls: { rejectUnauthorized: true } }),
         });
+  const shipments = accountSql
+    ? await openShipments({
+        postgresUrl: config.postgresUrl,
+        encryptionKey: config.databaseKey,
+        epoch: release.deployment.epoch,
+        rpc: RPC_URL,
+      })
+    : undefined;
   try {
     if (accountSql) await prepareAccountSchema(accountSql);
-    const { app, worker } = testnetRuntime(config, release, store, accountSql);
+    const { app, worker } = testnetRuntime(config, release, store, accountSql, undefined, shipments);
     const server = Bun.serve({
       hostname: config.hosted ? "0.0.0.0" : "127.0.0.1",
       port: config.port,
@@ -70,6 +79,7 @@ async function serve() {
       );
     await server.stop();
   } finally {
+    await shipments?.close();
     await accountSql?.close();
     await store.close();
   }

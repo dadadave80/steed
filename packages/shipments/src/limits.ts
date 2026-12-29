@@ -1,3 +1,8 @@
+import { ServiceError } from "@steed/db";
+import type { Query } from "@steed/db/connection";
+import { sql } from "drizzle-orm";
+import type { Context } from "./types.ts";
+
 /** What one thing may be at most. Characters, unless the name says bytes. */
 export const SIZES = {
   bodyBytes: 16_384,
@@ -14,3 +19,43 @@ export const SIZES = {
   log: 100,
 } as const;
 export const bytes = (text: string) => Buffer.byteLength(text, "utf8");
+
+/** Most of each a UTC day. A session is free, so these count by company, by network address and for everyone. */
+const DAILY = {
+  new: { company: 10, network: 40, all: 500 },
+  change: { company: 200, network: 2_000, all: null },
+} as const;
+const NEW_NAMES = 3_000;
+/** Shipments kept at one time. After that a new one takes the place of an idle draft. */
+export const KEPT = 2_000;
+
+/** Adds one to a day's counter, and only while it is below its cap. */
+async function count(ctx: Context, q: Query, bucket: string, cap: number) {
+  const day = Math.floor(ctx.now() / 86_400);
+  const [counted] = await q(sql`INSERT INTO steed_ship_limit(scope, bucket, day, spent)
+    VALUES (${ctx.scope}, ${bucket}, ${day}, 1)
+    ON CONFLICT(scope, bucket, day) DO UPDATE SET spent = steed_ship_limit.spent + 1
+      WHERE steed_ship_limit.spent < ${cap}
+    RETURNING spent`);
+  if (!counted) throw new ServiceError("LIMIT_EXCEEDED");
+}
+/** Runs in the same transaction as the change, so a refused change costs nothing. */
+export async function charge(
+  ctx: Context,
+  q: Query,
+  kind: keyof typeof DAILY,
+  me: string,
+  network: string | null,
+) {
+  const caps = DAILY[kind];
+  await count(ctx, q, `${kind}|${me}`, caps.company);
+  if (network) await count(ctx, q, `${kind}|net|${network}`, caps.network);
+  if (caps.all) await count(ctx, q, `${kind}|all`, caps.all);
+}
+export const chargeName = (ctx: Context, q: Query) => count(ctx, q, "name|all", NEW_NAMES);
+
+/** The caller's network address as a keyed digest that changes every day. The address itself is never kept. */
+export function networkOf(ctx: Context, forwarded: string | undefined): string | null {
+  const address = forwarded?.split(",")[0]?.trim();
+  return address ? ctx.vault.csrf(`network|${Math.floor(ctx.now() / 86_400)}|${address}`) : null;
+}
