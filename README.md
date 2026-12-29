@@ -47,11 +47,15 @@ Open [Steed](https://usesteed.vercel.app). You need no wallet, account or money.
 | **Swap the readings**          | You send a real proof of 16 invented readings. **REFUSED** again                                                                                                                            |
 | **Settle with the real proof** | The carrier keeps 60. The shipper gets 20 back                                                                                                                                              |
 
+If this browser has an order under way, the first button reads **Carry on with Order 204** and leads to its next step. Press **or start again** for a new shipment. If nothing was locked in the last one, that press goes on with it.
+
 If you pick **Opened** on the stop's screen, the button reads **Take the box and report a problem**. The trip goes on the same way.
 
-**How long it takes.** On 29 December 2026 our script walked this table once on Testnet and pressed each button as soon as it was offered. The first refusal came 56 seconds after **Ship Order 204**. A person needs longer.
+**How long it takes.** In our last scripted walk of this table on Testnet, on 29 December 2026, each button was pressed as soon as it was offered. The first **REFUSED** stamp came 56 seconds after **Ship Order 204**. The refused transaction was on the ledger within a few seconds. A person needs longer.
 
 **If you miss the 15 seconds,** the box stays shut and cannot be opened on that trip. The cheat is then the shipper's, who says that the box was opened. The contract refuses that too, and the real proof pays the carrier all 80. Either way, the real proof has to come within five minutes of the delivery.
+
+**You can also say nothing.** After you open the box, the cheat's screen offers **Or say nothing.** Nothing is signed or sent, and you can go on with the next trip. Nothing goes back by itself. When the five minutes are over, anyone can send the 20 XLM back to the shipper, and the trip then reads **No proof filed**.
 
 **Trips 2 and 3.** Press **Go to the next step**, then **Sign the pickup**. Leave the box shut. On the next stop's screen press **Sign for 400 doses**, then **File the proof**. After both trips, if you opened the box on trip 1, the carriers have 215 XLM and the shipper has 20 back. If you never opened it, they have all 235.
 
@@ -78,9 +82,9 @@ Open a result to read its receipt. The page asks Stellar for the waybill and che
 
 **A shipment link** opens a page that reads every trip from Stellar. It checks that the trips belong to one order, that the box changed hands with no gap and that the money adds up. Company names are only Steed's word.
 
-**A receipt's proof travels in its link.** In the browser that played the trip, a receipt's link carries the proof and the trip's transactions, refused ones too. Copy that link to share them. A shipment link has no room for proofs, so a receipt opened from someone else's shipment link can say **Cannot check now** on that row.
+**A receipt's proof travels in its link.** In the browser that played the trip, a receipt's link carries the proof and the trip's transactions, refused ones too. Copy that link to share them. A shipment link has no room for proofs, so a receipt opened from someone else's shipment link can say **Cannot check now** on that row. Our own sample is the exception: the receipts on its page carry their proofs.
 
-**Other waybills on the contract.** The contract also holds waybills from our own test runs. None of them is a real shipment. When we counted on 29 December 2026, four unfinished ones still held test money: two hold 20 XLM each, one holds 115 and one holds 40.
+**Other waybills on the contract.** The contract also holds waybills from our own test runs. None of them is a real shipment. When we counted on 29 December 2026 at 15:35 UTC, 16 unfinished ones still held test money, 1,040 XLM together. Later test runs can add more.
 
 <details>
 <summary>Check a sample with Steed switched off, and see the contract's address and hash</summary>
@@ -118,6 +122,7 @@ The [waybill contract](https://stellar.expert/explorer/testnet/contract/CCHE6UQZ
 - **Addresses, amounts and times are public,** so an outsider can guess which trips belong together. Names, goods and counts are not on the ledger, but Steed's server can read them. A stop's problem report is signed, and moves no money.
 - **The four samples and the finished shipment are our own.** Our scripts made them, not customers.
 - **A shipment can be locked only from the browser that wrote its order.** If you clear that browser, you have to write the order again.
+- **Both companies sign a pickup in one browser,** with keys that browser made. A company can sign in with its own wallet and write an order, but a wallet cannot sign a pickup yet. We have not run a shipment with one.
 - **A trip could be locked twice in one rare case.** If a browser loses its own notes of a lock, but not the order, and Steed's server also forgets the lock, a second lock for the same trip is possible.
 - **Testnet only.** The money is worthless. The contract is unaudited, and the proving key came from a test setup with one contributor.
 

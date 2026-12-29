@@ -190,6 +190,12 @@ export default function Guide() {
               </li>
             </ol>
             <p>
+              You can also say nothing. After you open the box, the cheat’s screen offers{" "}
+              <strong>Or say nothing.</strong> Nothing is signed or sent, and you can go on with the next
+              trip. Nothing goes back by itself. When the five minutes are over, anyone can send the 20
+              XLM back to the shipper, and the trip then reads <strong>No proof filed</strong>.
+            </p>
+            <p>
               A real stop looks at the seal, signs for the delivery, and only then opens the box and
               counts. A box opened before the delivery is signed fails the trip. The stop’s count is a
               second signature. It moves no money.
@@ -289,12 +295,13 @@ export default function Guide() {
               A receipt’s proof travels in its link. In the browser that played the trip, the link
               carries the proof and the trip’s transactions, refused ones too. A shipment link has no
               room for proofs, so a receipt opened from someone else’s shipment link can say{" "}
-              <strong>Cannot check now</strong> on that row.
+              <strong>Cannot check now</strong> on that row. Our own sample is the exception: the
+              receipts on its page carry their proofs.
             </p>
             <p>
               The contract also holds waybills from our own test runs. None of them is a real shipment.
-              When we counted on 29 December 2026, four unfinished ones still held test money: two hold
-              20 XLM each, one holds 115 and one holds 40.
+              When we counted on 29 December 2026 at 15:35 UTC, 16 unfinished ones still held test money,
+              1,040 XLM together. Later test runs can add more.
             </p>
           </section>
           <section id="proof-limits">
@@ -332,6 +339,11 @@ export default function Guide() {
               <li>
                 A shipment can be locked only from the browser that wrote its order. If you clear that
                 browser, you have to write the order again.
+              </li>
+              <li>
+                Both companies sign a pickup in one browser, with keys that browser made. A company can
+                sign in with its own wallet and write an order, but a wallet cannot sign a pickup yet. We
+                have not run a shipment with one.
               </li>
               <li>
                 If a browser loses its own notes of a lock, but not the order, and Steed’s server also
