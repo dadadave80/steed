@@ -84,7 +84,7 @@ Open a result to read its receipt. The page asks Stellar for the waybill and che
 
 **A receipt's proof travels in its link.** In the browser that played the trip, a receipt's link carries the proof and the trip's transactions, refused ones too. Copy that link to share them. A shipment link has no room for proofs, so a receipt opened from someone else's shipment link can say **Cannot check now** on that row. Our own sample is the exception: the receipts on its page carry their proofs.
 
-**Other waybills on the contract.** The contract also holds waybills from our own test runs. None of them is a real shipment. When we counted on 29 December 2026 at 15:35 UTC, 16 unfinished ones still held test money, 1,040 XLM together. Later test runs change these numbers.
+**Other waybills on the contract.** The contract also holds waybills from our own test runs. None of them is a real shipment. When we counted on 29 December 2026 at 17:18 UTC, 15 unfinished ones still held test money, 1,010 XLM together. Later test runs change these numbers.
 
 <details>
 <summary>Check a sample with Steed switched off, and see the contract's address and hash</summary>

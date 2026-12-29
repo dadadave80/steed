@@ -300,8 +300,8 @@ export default function Guide() {
             </p>
             <p>
               The contract also holds waybills from our own test runs. None of them is a real shipment.
-              When we counted on 29 December 2026 at 15:35 UTC, 16 unfinished ones still held test money,
-              1,040 XLM together. Later test runs change these numbers.
+              When we counted on 29 December 2026 at 17:18 UTC, 15 unfinished ones still held test money,
+              1,010 XLM together. Later test runs change these numbers.
             </p>
           </section>
           <section id="proof-limits">
