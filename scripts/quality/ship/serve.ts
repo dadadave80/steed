@@ -106,12 +106,13 @@ export async function withSite<T>(api: boolean, run: (site: Site) => Promise<T>)
     up = true;
     return await run({ origin });
   } finally {
+    const died = next.exitCode !== null || next.signalCode !== null;
     next.kill("SIGTERM");
     const late = setTimeout(() => next.kill("SIGKILL"), 5000);
     await next.exited;
     clearTimeout(late);
-    // Stopping the pages makes Bun complain too, so its words count only when the pages never came up.
-    if (!up) console.error(await Promise.race([complaints, Bun.sleep(1000)]));
+    // Stopping the pages makes Bun complain too, so its words count only when the pages never came up or fell over.
+    if (!up || died) console.error(await Promise.race([complaints, Bun.sleep(1000)]));
     await close();
   }
 }

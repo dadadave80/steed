@@ -243,17 +243,24 @@ async function fakeLedger(v: Visitor) {
   const [, held] = chain.balances.$map.find(([who]: [string]) => who === WAYBILL_PIN.contract) ?? [];
   return {
     held: xlm(BigInt(held?.$big ?? 0)),
+    waybills: chain.rows.$map.map(
+      ([, { terms }]: [string, { terms: { nonce: string } }]) => terms.nonce,
+    ) as string[],
     opens: chain.sent.flatMap((act: { kind: string; terms: { nonce: string } }) =>
       act.kind === "open" ? [act.terms.nonce] : [],
     ) as string[],
   };
 }
-/** The page's Locked is what the fake contract holds. */
+/** The page's Locked is what the fake contract holds, and every lock that was sent has its waybill there. */
 const agrees = (v: Visitor, when: string) =>
   v.must(`the ledger holds what the page says, ${when}`, () =>
-    v.until("Locked is not what the contract holds", async () => {
-      const { held } = await fakeLedger(v);
-      return (await v.page.locator("dl.tally").count()) > 0 && (await v.money()).locked === held;
+    v.until("Locked is not what the contract holds, or a waybill is gone", async () => {
+      const { held, waybills, opens } = await fakeLedger(v);
+      return (
+        opens.every((nonce) => waybills.includes(nonce)) &&
+        (await v.page.locator("dl.tally").count()) > 0 &&
+        (await v.money()).locked === held
+      );
     }),
   );
 /** Every trip was locked by one transaction of its own. */
@@ -498,7 +505,10 @@ async function shipment(v: Visitor, name: keyof typeof PLAY): Promise<string> {
 
 /** What the run reaches of the fake world, once a carrier's or a stop's list has put it on the window. */
 type Fake = {
-  chain: Record<"fund" | "time" | "read" | "ask" | "send", (...given: unknown[]) => unknown> & {
+  chain: Record<
+    "fund" | "time" | "read" | "ask" | "send" | "recordRefusal",
+    (...given: unknown[]) => unknown
+  > & {
     sent: { kind: string }[];
   };
   api: { as(address: string): { get(id: string): Promise<unknown> } };
@@ -639,8 +649,8 @@ async function stellarDown(v: Visitor) {
   });
   await silentCheat(v);
 }
-/** Goes on to the cheat of trip 1 and tells a lie that Stellar does not answer. */
-async function silentCheat(v: Visitor) {
+/** Goes on from the pickup to the cheat of trip 1, with the box opened. The page can still reach the fake world. */
+async function toCheat(v: Visitor) {
   await v.must("the box is opened and delivered", async () => {
     await v.press(v.button("Open the box"));
     await v.until("No opened seal", () => v.page.getByText(sealWords(true)).first().isVisible());
@@ -652,8 +662,46 @@ async function silentCheat(v: Visitor) {
   await v.page.goto("/work?seat=2");
   await world(v);
   await v.press(v.page.getByRole("link", { name: "File the proof" }));
+  await v.must("the cheat of trip 1 opens", () => openCheat(v));
+}
+/** A ledger that takes its time to record a refused lie, as Testnet does. No press may be lost meanwhile. */
+async function slowLedger(v: Visitor) {
+  await firstPickup(v);
+  await v.must("the pickup is signed", async () => {
+    await v.press(v.button("Sign the pickup"));
+    await v.until("The pickup is not on the page", () => v.button("Open the box").isVisible());
+  });
+  await toCheat(v);
+  await v.page.evaluate(() => {
+    const { chain } = (window as unknown as FakeWindow).steedShip;
+    const { recordRefusal } = chain;
+    chain.recordRefusal = async (...given) => {
+      await new Promise((done) => setTimeout(done, 3000));
+      return recordRefusal(...given);
+    };
+  });
+  await v.must("the presses after a refused lie are not lost", async () => {
+    for (const [n, lie] of LIES.entries()) {
+      await v.press(v.button(lie));
+      await v.until("No stamp", async () => (await v.page.locator(".stamp").count()) === n + 1);
+      assert(await v.page.getByText("Sending the same lie").count(), "The ledger was not slow");
+    }
+    await v.press(v.button("Settle with the real proof"));
+    await v.until("The trip is not settled", () => v.holds(money(155, 60, 20)), v.patience + 6000);
+  });
+  await v.must("the proof lands after both lies", async () => {
+    const acts = await v.page.evaluate(() =>
+      (window as unknown as FakeWindow).steedShip.chain.sent.flatMap((act) =>
+        act.kind === "prove" ? [(act as { cold?: boolean }).cold] : [],
+      ),
+    );
+    assert.deepEqual(acts, [true, true, false]);
+  });
+}
+/** Goes on to the cheat of trip 1 and tells a lie that Stellar does not answer. */
+async function silentCheat(v: Visitor) {
+  await toCheat(v);
   await v.must("a lie with no answer is not refused", async () => {
-    await openCheat(v);
     await v.page.evaluate(() => {
       const { chain } = (window as unknown as FakeWindow).steedShip;
       const silent = async () => ({ kind: "silent", why: "down" });
@@ -744,6 +792,7 @@ async function fake(site: Site) {
     journey(open("tab closed after one lock", {}), tabClosed),
     journey(open("faucet down", {}), faucetDown),
     journey(open("Stellar down", {}), stellarDown),
+    journey(open("a slow ledger", {}), slowLedger),
     journey(open("Steed down", {}), steedDown),
   ]);
 }
