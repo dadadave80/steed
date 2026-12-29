@@ -1000,3 +1000,28 @@ test("the_press_after_a_refused_lie_does_not_wait_for_the_ledger", async () => {
   expect(play.get().lies[1]?.every((lie) => lie.hash)).toBe(true);
   expect(states(play.get())[0]).toBe("cold");
 });
+
+test("a_reload_keeps_the_cheat_open_on_the_trip_that_was_chosen", async () => {
+  const { tab, pass } = await browser();
+  const play = tab();
+  await play.ready;
+  await play.get().press("lock", 1);
+  await play.get().playItself(1);
+  await play.get().press("pickup", 2);
+  pass(20);
+  await play.refresh();
+  await play.get().press("deliver", 2);
+  await play.get().press("prove", 2);
+  await play.get().press("pickup", 3);
+  pass(20);
+  await play.refresh();
+  await play.get().press("deliver", 3);
+  // Only the visitor puts trip 3's cheat on the slip.
+  expect([play.get().cheat, play.get().next?.press]).toEqual([2, "prove"]);
+  play.get().cheatOn(3);
+  expect(play.get().next?.press).toBe("changeAnswer");
+  const again = tab();
+  await again.ready;
+  expect([again.get().cheat, again.get().next?.press]).toEqual([3, "changeAnswer"]);
+  expect(again.get().pagePlayed).toEqual([1]);
+});

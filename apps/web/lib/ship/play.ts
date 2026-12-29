@@ -80,6 +80,8 @@ export type Run = Omit<Stored["runs"][string], "refusals"> & {
   sends?: number;
   /** The page played this trip, because the visitor asked. */
   byPage?: boolean;
+  /** The visitor put this trip's cheat on the slip. */
+  cheat?: boolean;
   /** Lies whose recording was sent and got no answer: the transaction of each. */
   lost?: { [press in Lie]?: string };
 };
@@ -711,16 +713,18 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const boxes: LivePlay["boxes"] = {};
     const lies: LivePlay["lies"] = {};
     const recording: LivePlay["recording"] = {};
+    let chosen: number | null = null;
     for (const trip of trips.filter((t) => t.live)) {
       const box = boxOf(trip);
       if (box) boxes[trip.position] = box;
       const run = trip.waybillId ? kept.run(trip.waybillId) : undefined;
       if (run?.refusals.length) lies[trip.position] = run.refusals;
       if (run?.byPage) pagePlayed.add(trip.position);
+      if (run?.cheat) chosen = trip.position;
       const going = LIES.filter((lie) => sending.has(`${trip.waybillId}/${lie}`));
       if (going.length) recording[trip.position] = going;
     }
-    const cheat = cheating ?? (pagePlayed.has(1) ? 2 : 1);
+    const cheat = cheating ?? chosen ?? (pagePlayed.has(1) ? 2 : 1);
     // A lie needs the record. A browser that does not hold all 16 readings is offered none.
     const record = boxes[cheat];
     const next =
@@ -1380,21 +1384,26 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     done = `Done as ${t?.carrier?.name ?? "the carrier"}: box closed. The seal stays broken in the record.`;
     emit();
   }
+  /** Notes a choice of the visitor beside the trip's readings, so that it outlives a reload. */
+  function note(position: number, choice: Pick<Run, "byPage" | "cheat">) {
+    const wid = trip(position)?.waybillId;
+    try {
+      if (wid) kept.saveRun(wid, { ...(kept.run(wid) ?? fresh()), ...choice });
+    } catch {
+      // Without the note only a reload forgets the choice.
+    }
+  }
   function cheatOn(position: number) {
     cheating = position;
+    note(position, { cheat: true });
     emit();
   }
   async function playItself(position: number) {
     if (pagePlays !== null || busy) return;
     pagePlays = position;
     pagePlayed.add(position);
-    // The note outlives a reload, so the trip still says who played it and the cheat stays on the next one.
-    const wid = trip(position)?.waybillId;
-    try {
-      if (wid) kept.saveRun(wid, { ...(kept.run(wid) ?? fresh()), byPage: true });
-    } catch {
-      // Without the note the trip is only not marked after a reload.
-    }
+    // The trip still says who played it after a reload, and the cheat stays on the next one.
+    note(position, { byPage: true });
     emit();
     try {
       for (let tries = 0; tries < 400; tries++) {
