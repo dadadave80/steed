@@ -606,7 +606,7 @@
       background: var(--orange);
       color: var(--orange-ink);
     }
-    &[data-hot]:hover {
+    &[data-hot]:not([aria-disabled="true"]):hover {
       background: #ffa24f;
     }
     &[aria-disabled="true"] {
@@ -1143,20 +1143,22 @@ body:has(.ship .on-paper) {
     }
   }
 }
-@media (max-width: 359px) {
+/* The mark stands without its word, so that the chip keeps "Playing" and the company. */
+@media (max-width: 379px) {
   .ship {
-    & .top {
-      gap: 6px;
-    }
-    & .seat > span {
-      display: none;
-    }
     & .home {
       width: 28px;
       overflow: hidden;
     }
     & .home svg {
       flex: none;
+    }
+  }
+}
+@media (max-width: 359px) {
+  .ship {
+    & .top {
+      gap: 6px;
     }
     & .k1 {
       flex-basis: 74px;
@@ -1210,6 +1212,12 @@ body:has(.ship .on-paper) {
     & .fine {
       grid-column: 1 / -1;
       padding-top: 5px;
+    }
+  }
+  /* Two columns of a phone are too narrow for the button's words. */
+  @media (max-width: 759px) {
+    .ship .slip {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 }
