@@ -11,6 +11,8 @@ import { canStore, change, isSolo, SOLO, StoreFault, stored } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { browserSeats } from "./wallet";
 
+export { SOLO } from "./store";
+
 export type SetupRow = {
   seat: Seat["n"];
   step: "key" | "account" | "signed in" | "invited" | "accepted";
@@ -325,12 +327,12 @@ const setupSaid: Record<SetupFault["why"], readonly [string, string, string]> = 
   faucet: ["The Testnet faucet is not answering.", "No money has moved.", "Try the faucet again"],
   accounts: [
     "Stellar did not make the accounts.",
-    "No money is locked. This browser kept the companies it made.",
+    "This set-up locked no money. This browser kept the companies it made.",
     reload,
   ],
   stellar: [
     "Stellar did not answer. That is not a refusal.",
-    "No money is locked. This browser kept the companies it made.",
+    "This set-up locked no money. This browser kept the companies it made.",
     reload,
   ],
 };
@@ -341,9 +343,13 @@ export function setupWords(error: unknown): readonly [string, string, string] {
   if (error instanceof StoreFault)
     return [
       "This browser stopped keeping what it is given.",
-      "No money is locked. Free some space, then try again.",
+      "This set-up locked no money. Free some space, then try again.",
       reload,
     ];
   const [title, more] = faultWords(error);
-  return [title, more || "No money is locked. This browser kept the companies it made.", reload];
+  return [
+    title,
+    more || "This set-up locked no money. This browser kept the companies it made.",
+    reload,
+  ];
 }

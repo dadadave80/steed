@@ -262,13 +262,71 @@ test("a store that stops keeping things after money moved does not say that noth
     expect([count.faucet, count.created]).toEqual([1, 1]);
     expect(setupWords(error)).toEqual([
       "This browser stopped keeping what it is given.",
-      "No money is locked. Free some space, then try again.",
+      "This set-up locked no money. Free some space, then try again.",
       "Try again",
     ]);
   }
 });
 
-test("a shipment is sealed only for this browser's own first and last stop", async () => {
+test("a set-up that stops does not speak for money an older shipment has locked", async () => {
+  const { ground } = land();
+  await all(setUp(false, async () => ground));
+  // Every shipment this browser holds has a waybill on each trip.
+  const locked: Ground = {
+    ...ground,
+    api: (seat) => ({
+      ...ground.api(seat),
+      get: async (asked) => {
+        const shipment = await ground.api(seat).get(asked);
+        return { ...shipment, trips: shipment.trips.map((t) => ({ ...t, waybillId: "ab".repeat(32) })) };
+      },
+    }),
+  };
+  const shipper = shipperOf();
+  const said = async (change: Partial<Ground>) =>
+    setupWords(await caught(all(setUp(false, async () => ({ ...locked, ...change })))));
+  const silent = async () => {
+    throw Error("silent");
+  };
+  const stops = [
+    await said({ exist: silent }),
+    await said({
+      exist: async () => new Set([shipper]),
+      chain: { createAccounts: async () => ({ kind: "failed", why: "other" }) },
+    }),
+    await said({
+      signIn: async () => {
+        throw new ShipFault(429, "BUSY", "");
+      },
+    }),
+  ];
+  // The room test, its undoing and the keys fit. The new shipment does not.
+  let writes = 0;
+  put({
+    getItem: (key: string) => held.get(key) ?? null,
+    setItem(key: string, value: string) {
+      if (++writes > 3) throw new DOMException("full", "QuotaExceededError");
+      held.set(key, value);
+    },
+    removeItem: (key: string) => void held.delete(key),
+  });
+  stops.push(await said({}));
+  expect(stops.map(([title]) => title)).toEqual([
+    "Stellar did not answer. That is not a refusal.",
+    "Stellar did not make the accounts.",
+    "Busy. Try again in a minute.",
+    "This browser stopped keeping what it is given.",
+  ]);
+  for (const [, more] of stops) {
+    expect(more).toStartWith("This set-up locked no money.");
+    expect(more).not.toContain("No money is locked");
+  }
+});
+
+test.each([
+  ["first", 0],
+  ["last", DRAFT.stops.length - 1],
+])("a shipment is sealed only for this browser's own %s stop", async (_, end) => {
   const { ground } = land();
   let sealed = 0;
   const stranger = fakeSigner("ab".repeat(32)).address;
@@ -281,7 +339,7 @@ test("a shipment is sealed only for this browser's own first and last stop", asy
         return {
           ...shipment,
           stops: shipment.stops.map((s) =>
-            s.position === 0 && s.company ? { ...s, company: { ...s.company, address: stranger } } : s,
+            s.position === end && s.company ? { ...s, company: { ...s.company, address: stranger } } : s,
           ),
         };
       },
@@ -327,7 +385,7 @@ test("a faucet that answered is not called silent, and accounts that were not ma
   };
   expect(setupWords(await caught(all(setUp(true, async () => failed))))).toEqual([
     "Stellar did not make the accounts.",
-    "No money is locked. This browser kept the companies it made.",
+    "This set-up locked no money. This browser kept the companies it made.",
     "Try again",
   ]);
 });
