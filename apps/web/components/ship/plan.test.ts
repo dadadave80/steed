@@ -543,6 +543,13 @@ test("the plan says before the lock which trips need two companies on one device
   );
   expect(some).toBe(`In this version both companies sign on one device. On trip 2, ${why}`);
   expect(page(shipment, { together: some })).toContain(some as string);
+  // The stop that hands trip 2 over is somewhere else, and its carrier is here.
+  expect(
+    signTogether(
+      shipment,
+      seats.filter((seat) => seat.n !== 6),
+    ),
+  ).toBe(some);
   // Only the shipper is here, and a place that nobody has taken is not here either.
   const empty = { ...shipment, trips: shipment.trips.map((t) => ({ ...t, carrier: null })) };
   for (const plan of [shipment, empty])

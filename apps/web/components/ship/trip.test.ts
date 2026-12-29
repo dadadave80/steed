@@ -830,6 +830,41 @@ test("a trip that said nothing offers no press while the page plays another", as
   expect(at({ busy: "prove", making: true })).toMatchObject(still);
 });
 
+test("saying nothing changes nothing while something else goes on, or before the box is there", async () => {
+  const NOTHING = /^Nothing was signed or sent\./;
+  const b = await browser();
+  const { play } = b;
+  const refused = () => {
+    play.get().sayNothing(1);
+    expect(play.get().unsaid).toEqual([]);
+    expect(play.get().done ?? "").not.toMatch(NOTHING);
+  };
+  await play.get().press("lock", 1);
+  refused();
+  expect(Object.values(b.world.kept.runs()).some((run) => run.unsaid)).toBe(false);
+  await delivered(b, 4);
+  const pressed = play.get().press("changeAnswer", 1);
+  expect([play.get().busy, play.get().pagePlays]).toEqual(["changeAnswer", null]);
+  refused();
+  await pressed;
+  const played = play.get().playItself(1);
+  expect([play.get().busy, play.get().pagePlays]).toEqual([null, 1]);
+  refused();
+  await played;
+});
+
+test("a browser that stores nothing still knows which trip said nothing", async () => {
+  const b = await browser();
+  await delivered(b, 4);
+  Object.assign(b.world.kept, {
+    saveRun() {
+      throw Error("full");
+    },
+  });
+  expect(b.play.get().sayNothing(1)).toMatchObject({ press: "pickup", position: 2 });
+  expect(b.play.get().unsaid).toEqual([1]);
+});
+
 test("a sealed and cold trip is not asked to say nothing", async () => {
   const b = await browser();
   await delivered(b, null);

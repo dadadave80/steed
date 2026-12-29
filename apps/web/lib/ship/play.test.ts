@@ -634,6 +634,16 @@ test("the next press is a pure reading of the shipment and the ledger", () => {
   const ended = { status: "cold" as const, pickedAt: START, deliveredAt: START + 20 };
   const alone = { ...SHIPMENT, trips: trips.map((t, n) => ({ ...t, ...(n ? ended : delivered) })) };
   expect(nextPress(alone, [], START + 31, unsaid)).toEqual({ press: "prove", position: 1, seat: 2 });
+  // Trip 2 went back before it arrived. Trip 3 cannot start, so the proof of trip 1 is what is left.
+  const stuck = trips.map((t, n) => ({
+    ...t,
+    ...[delivered, { ...moving, status: "refunded" as const }, {}][n],
+  }));
+  expect(nextPress({ ...SHIPMENT, trips: stuck }, [], START + 31, unsaid)).toEqual({
+    press: "prove",
+    position: 1,
+    seat: 2,
+  });
   const cheat = (opened: boolean, done: Press[]) => ({
     cheat: { position: 1, opened, lies: done.map((press) => ({ press, hash: "" })) as never },
   });
@@ -1287,6 +1297,9 @@ test("a_yes_to_a_lie_stops_the_play_and_sends_nothing", async () => {
   expect(code(await play.get().press("changeAnswer", 1))).toBe("failed");
   expect([play.get().stopped, play.get().next, play.get().lies[1]]).toEqual([true, null, undefined]);
   expect(play.get().done).toStartWith("The contract said yes to a lie. We only asked. Nothing was sent");
+  // Nor is a choice taken on a contract that is not to be trusted.
+  play.get().sayNothing(1);
+  expect(play.get().unsaid).toEqual([]);
   // Nothing more goes out, not the lie and not the true proof.
   expect(code(await play.get().press("swapReadings", 1))).toBe("failed");
   expect(code(await play.get().press("prove", 1))).toBe("failed");
