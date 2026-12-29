@@ -57,7 +57,7 @@ async function locked() {
       (work) => work(runs),
     ),
   };
-  const lock = async () => (await lockTrips(office, await read())) as Lock;
+  const lock = async () => (await lockTrips(office, w.id, await read())) as Lock;
   await lock();
   const trip = async (n: number) => {
     const found = liveTrips((await read()).trips).find((t) => t.position === n);
@@ -66,7 +66,7 @@ async function locked() {
   };
   const back = async (n: number) => {
     const from = await trip(n);
-    return returnedWords(await takeBack(office, await read(), from), from, shipper.name);
+    return returnedWords(await takeBack(office, w.id, await read(), from), from, shipper.name);
   };
   return {
     w,
@@ -115,7 +115,7 @@ test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () 
 
   const marlow = w.seats.find((s) => s.n === 9) as Seat;
   const terms = { ...termsAgain(await trip(2), time()), deliveryFee: "750000000" };
-  await planAgain(office, gone, await trip(2), { ...terms, carrier: { label: marlow.name } });
+  await planAgain(office, w.id, gone, await trip(2), { ...terms, carrier: { label: marlow.name } });
   const [invite] = await api.invite(w.id, [{ slot: "carrier:2", label: marlow.name }]);
   if (!invite) throw Error("no invitation");
   expect(readToken(invite.token)).not.toBeNull();
@@ -161,7 +161,7 @@ test("a pickup that landed first refuses the withdrawal, and the page says why",
   const { office, shipper, press, trip, read } = await locked();
   const [shown, before] = [await read(), await trip(1)];
   await press("pickup", 1);
-  const answer = await takeBack(office, shown, before);
+  const answer = await takeBack(office, shown.id, shown, before);
   expect(answer.answer).toEqual({ kind: "refused", code: 306 });
   expect(returnedWords(answer, before, shipper.name)).toBe(
     "Too late to replace. The pickup landed first, so trip 1 has started.",
@@ -182,7 +182,7 @@ test("all three withdrawn leaves 235 with the shipper and nothing in the contrac
   expect(amounts(shipment)).toEqual(["0", "0", "0", "235"]);
   expect(planHead(shipment, false)[0]).toBe("Trips 1, 2 and 3 are not locked now. 235 XLM came back.");
   // Trip 1 planned again: the other two came back too, so the contract holds nothing.
-  await planAgain(office, shipment, await trip(1), {
+  await planAgain(office, w.id, shipment, await trip(1), {
     ...termsAgain(await trip(1), time()),
     carrier: "same",
   });
@@ -200,10 +200,10 @@ test("a withdrawal that Stellar never answered is read before it is sent again",
     silence(1, { lands: true });
     return send(act, by);
   };
-  const quiet = await takeBack(office, shown, from);
+  const quiet = await takeBack(office, w.id, shown, from);
   expect(quiet.answer.kind).toBe("silent");
   const sent = w.chain.sent.length;
-  expect((await takeBack(office, shown, from)).answer.kind).toBe("over");
+  expect((await takeBack(office, w.id, shown, from)).answer.kind).toBe("over");
   expect(w.chain.sent).toHaveLength(sent);
 });
 
@@ -311,7 +311,7 @@ test("a stale page says what came back, not what it showed", async () => {
   const [shown, open] = [await read(), await trip(1)];
   await press("pickup", 1);
   wait(1300);
-  const said = await giveBack(office, shown, open);
+  const said = await giveBack(office, shown.id, shown, open);
   expect(said).toEqual({
     words: "Done as Alder Vale Medical: 70 XLM is back from trip 1.",
     back: true,
@@ -340,7 +340,7 @@ test("a trip that a proof closed says who has the bonus", async () => {
     const [shown, from] = [await read(), await trip(1)];
     await press("prove", 1);
     const sent = w.chain.sent.length;
-    expect(await giveBack(office, shown, from)).toEqual({ words, back, over: true });
+    expect(await giveBack(office, w.id, shown, from)).toEqual({ words, back, over: true });
     expect(w.chain.sent).toHaveLength(sent);
   }
 });
@@ -349,7 +349,7 @@ test("two presses on a return button send once", async () => {
   const { w, office, trip, read } = await locked();
   const [shown, from] = [await read(), await trip(2)];
   const sent = w.chain.sent.length;
-  const [one, two] = [giveBack(office, shown, from), giveBack(office, shown, from)];
+  const [one, two] = [giveBack(office, w.id, shown, from), giveBack(office, w.id, shown, from)];
   expect(two).toBeNull();
   expect((await one)?.back).toBe(true);
   expect(w.chain.sent).toHaveLength(sent + 1);

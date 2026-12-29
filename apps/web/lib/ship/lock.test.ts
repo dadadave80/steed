@@ -2,11 +2,29 @@ import { expect, test } from "bun:test";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Waybill } from "@steed/sdk/waybill-types";
 import { fakeWorld, silence } from "./fake";
-import { type Lock, lockTrips } from "./lock";
-import { giveBack, lockedWords, notesOf, type Office, planAgain, storeNotes } from "./office";
+import { type Lock, lockTrips as lockAt } from "./lock";
+import { sealedId } from "./matches";
+import {
+  Astray,
+  giveBack as giveBackAt,
+  lockedWords,
+  notesOf,
+  type Office,
+  planAgain as planAgainAt,
+  sorryWords,
+  storeNotes,
+} from "./office";
 import { DRAFT, SEATS, START, STOPS, TRIPS } from "./sample";
 import { change, type Store, StoreFault, stored } from "./store";
 import type { Seat, ShipApi } from "./types";
+
+// A press on the page of the shipment that was asked for. A test of another id names the one that was asked for.
+type Desk = Parameters<typeof lockAt>[0];
+const lockTrips = (office: Desk, shown: Shipment, route = shown.id) => lockAt(office, route, shown);
+const giveBack = (office: Parameters<typeof giveBackAt>[0], shown: Shipment, trip: Trip) =>
+  giveBackAt(office, shown.id, shown, trip);
+const planAgain = (office: Office, shown: Shipment, trip: Trip, to: Parameters<typeof planAgainAt>[4]) =>
+  planAgainAt(office, shown.id, shown, trip, to);
 
 type Route = "get" | "seal" | "saveTrip" | "link";
 /** What a browser keeps about its waybills, in memory. */
@@ -530,6 +548,69 @@ test("a lock this browser could not note is not sent", async () => {
   );
   expect(signed()).toBe(0);
   expect(w.chain.sent).toEqual([]);
+});
+
+test("an answer under another shipment id gets no key of its own and nothing is signed for it", async () => {
+  const { w, api, office, forgetful, signed, wait } = await ground();
+  const planned = await api.get(w.id);
+  expect((await lockTrips(office, planned))?.locked).toEqual([1, 2, 3]);
+  wait(30);
+  // This browser keeps its secrets by shipment id, as the real store does, and makes new ones for an id it never saw.
+  const made = { key: "5e".repeat(32), box: "b0".repeat(32) };
+  const mine = { key: w.key, box: w.box };
+  let asked: string[] = [];
+  const at = {
+    ...office,
+    secrets: (id: string) => {
+      asked.push(id);
+      return id === w.id ? mine : made;
+    },
+    held: (id: string) => {
+      asked.push(id);
+      return id === w.id ? mine : undefined;
+    },
+  };
+  // The server returns the same shipment under another id, with the key and the shipment id that go with it.
+  const moved = (from: Shipment) => {
+    const lie = structuredClone(from);
+    lie.id = "another-id";
+    return lie;
+  };
+  const lie = moved(planned);
+  lie.key = made.key;
+  lie.shipmentId = sealedId(lie, made.key);
+  const [count, sent] = [signed(), w.chain.sent.length];
+  const lock = (await lockTrips({ ...at, api: forgetful(lie) }, lie, w.id)) as Lock;
+  expect(lock).toEqual({ answer: { kind: "unmatched", with: "shipment" }, locked: [], already: [] });
+  const elsewhere =
+    "The server answered about another shipment. Nothing was signed and nothing was sent. Load the page again.";
+  expect(lockedWords(lock, lie.trips, "A")).toBe(elsewhere);
+
+  // A return and a Replace on such an answer sign nothing and note nothing.
+  const shown = moved(await api.get(w.id));
+  expect(await giveBackAt(at, w.id, shown, first(shown))).toEqual({
+    words: NOT_THE_LEDGER,
+    back: false,
+    over: false,
+  });
+  let saved = 0;
+  const counts: ShipApi = { ...api, saveTrip: async () => void saved++ as never };
+  const whole = { ...at, api: counts, seats: w.seats, spare: null };
+  const pressed = planAgainAt(whole, w.id, shown, second(shown), again(second(shown)));
+  const fault = await pressed.catch((thrown) => thrown);
+  expect(fault).toBeInstanceOf(Astray);
+  expect(sorryWords(fault, "A")).toMatchObject({ head: elsewhere });
+  expect(saved).toBe(0);
+  expect(signed()).toBe(count);
+  expect(w.chain.sent).toHaveLength(sent);
+  expect(w.chain.held()).toBe(2_350_000_000n);
+  expect(asked.filter((id) => id !== w.id)).toEqual([]);
+
+  // The page's own id finds the keys: the true answer is still returned on.
+  asked = [];
+  const real = await api.get(w.id);
+  expect((await giveBackAt(at, w.id, real, first(real)))?.back).toBe(true);
+  expect(asked).toEqual([w.id]);
 });
 
 test("a lock that certainly did not land leaves no note behind", async () => {

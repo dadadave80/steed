@@ -32,6 +32,10 @@ export type Notes = {
   /** Forgets the terms of a lock that certainly did not land. */
   drop(id: string): void;
 };
+/** Thrown before anything is signed, when an answer is not about the shipment this browser asked for. */
+export class Astray extends Error {}
+export const NOT_THE_SHIPMENT =
+  "The server answered about another shipment. Nothing was signed and nothing was sent. Load the page again.";
 export type Office = {
   me: Seat;
   /** Every company this browser holds. */
@@ -40,8 +44,11 @@ export type Office = {
   chain: Pick<Chain, "read" | "send" | "time" | "opened">;
   /** A ninth company this browser can play when a trip gets a new carrier. */
   spare: Spare | null;
-  /** The secrets this browser keeps for a shipment, made now if there are none. The simulated loggers come from box. */
-  secrets(shipment: Shipment): { key: string; box: string };
+  /**
+   * The secrets this browser keeps for a shipment, made now if there are none. The simulated loggers come from box.
+   * id is the shipment the page asked for, never the id inside an answer.
+   */
+  secrets(id: string, shipment: Pick<Shipment, "key" | "orderFile">): { key: string; box: string };
   /** The same secrets, only if this browser holds them already. */
   held(id: string): { key: string; box: string } | undefined;
   /** The locks this browser signed and the new tries its shipper asked for. A lock reads them beside the ledger. */
@@ -52,15 +59,18 @@ const random = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join(
     "",
   );
-/** Keeps the first secrets made for a shipment, so an invitation and the lock use the same ones. */
-export function keep(shipment: Pick<Shipment, "id" | "key" | "orderFile">) {
-  const held = stored().shipments[shipment.id];
+/**
+ * Keeps the first secrets made for a shipment, so an invitation and the lock use the same ones. id is the shipment the
+ * page asked for: an answer under another id never gets a key of its own.
+ */
+export function keep(id: string, shipment: Pick<Shipment, "key" | "orderFile">) {
+  const held = stored().shipments[id];
   if (held) return held;
   const made = { key: shipment.key ?? random(), box: random(), order: shipment.orderFile ?? "" };
   change((store) => {
-    store.shipments[shipment.id] ??= made;
+    store.shipments[id] ??= made;
   });
-  return stored().shipments[shipment.id] ?? made;
+  return stored().shipments[id] ?? made;
 }
 
 type Runs = Store["runs"];
@@ -153,7 +163,7 @@ async function fakeOffice({ pageWorld }: typeof import("./fake")): Promise<Offic
     api: shipApi(me),
     chain: world.chain,
     spare: spare ? { name: spare.name, address: spare.signer.address, ready: async () => spare } : null,
-    secrets: (shipment) => (shipment.id === world.id ? world : keep(shipment)),
+    secrets: (id, shipment) => (id === world.id ? world : keep(id, shipment)),
     held: (id) => (id === world.id ? world : stored().shipments[id]),
     signed: tabNotes,
   };
@@ -340,14 +350,17 @@ export type Returned = {
  */
 export async function takeBack(
   { chain, me, held }: Pick<Office, "chain" | "me" | "held">,
+  route: string,
   shipment: Shipment,
   trip: Trip,
 ): Promise<Returned> {
+  // The keys are those of the shipment the page asked for. An answer under another id is not compared with any.
+  if (shipment.id !== route) return { answer: { kind: "unmatched" }, money: 0n };
   const id = trip.waybillId ?? "";
   const read = await chain.read([id]);
   if (read.kind !== "ok") return { answer: read, money: 0n };
   const w = read.value[0];
-  if (!w || !isThisTrip(w, shipment, trip, me.signer.address, held(shipment.id)))
+  if (!w || !isThisTrip(w, shipment, trip, me.signer.address, held(route)))
     return { answer: { kind: "unmatched" }, money: 0n };
   if (ended(w.state)) return { answer: { kind: "over", state: w.state }, money: 0n };
   const { pickup_fee, delivery_fee, bonus } = w.terms;
@@ -396,13 +409,14 @@ const returning = new Set<string>();
 /** One press of a return button. Null when this page is already returning that money: one press sends once. */
 export function giveBack(
   office: Pick<Office, "chain" | "me" | "held">,
+  route: string,
   shipment: Shipment,
   trip: Trip,
 ): Promise<Said> | null {
   const id = trip.waybillId;
   if (!id || returning.has(id)) return null;
   returning.add(id);
-  return takeBack(office, shipment, trip)
+  return takeBack(office, route, shipment, trip)
     .catch((): Returned => ({ answer: { kind: "failed", why: "other" }, money: 0n }))
     .then((back) => {
       const { answer } = back;
@@ -426,10 +440,11 @@ export function lockedWords(
   who: string,
   read = true,
 ): string {
-  if (answer.kind === "unmatched")
-    return answer.with === "ledger"
-      ? NOT_THE_LEDGER
-      : "The server's answer does not match the plan on this page. Nothing was signed and nothing was sent. Load the page again.";
+  if (answer.kind === "unmatched") {
+    if (answer.with === "ledger") return NOT_THE_LEDGER;
+    if (answer.with === "shipment") return NOT_THE_SHIPMENT;
+    return "The server's answer does not match the plan on this page. Nothing was signed and nothing was sent. Load the page again.";
+  }
   if (answer.kind === "partial") return NOT_THE_WHOLE_LEDGER;
   if (answer.kind === "pending")
     return `This browser signed other terms for trip ${answer.position} a moment ago, and they may still land. Nothing was signed and nothing was sent. Load the page again.`;
@@ -485,27 +500,38 @@ export async function seatSpare(office: Pick<Office, "api" | "spare">, id: strin
   const [invite] = await office.api.invite(id, [{ slot: `carrier:${position}`, label: seat.name }]);
   if (invite) await shipApi(seat).accept(invite.token);
 }
-/** Plans a trip again: a new try when the last one was refunded, or new terms for one that was never locked. */
-export async function planAgain(office: Office, shipment: Shipment, trip: Trip, to: Again) {
+/**
+ * Plans a trip again: a new try when the last one was refunded, or new terms for one that was never locked. route is
+ * the shipment the page asked for. Throws Astray, with nothing noted or saved, when the answer on the page is about
+ * another shipment.
+ */
+export async function planAgain(
+  office: Office,
+  route: string,
+  shipment: Shipment,
+  trip: Trip,
+  to: Again,
+) {
+  if (shipment.id !== route) throw new Astray(NOT_THE_SHIPMENT);
   const { carrier, ...terms } = to;
   const attempt = trip.status === "refunded" ? trip.attempt + 1 : trip.attempt;
-  // This press asks for a try after the first. It is noted in this browser before anything else is done, because a
-  // lock signs a new try only where it finds that note beside a refund on the ledger.
   const { position } = trip;
   const before = shipment.trips.find((t) => t.position === position && t.attempt === attempt - 1);
-  const key = office.held(shipment.id)?.key;
+  const key = office.held(route)?.key;
   const id = key ? sealedId(shipment, key) : null;
+  // This press asks for a try after the first. It is noted in this browser before anything else is done, because a
+  // lock signs a new try only where it finds that note beside a refund on the ledger.
   if (key && id && before?.waybillId)
     office.signed.keep({ id: before.waybillId, next: tripNonce(key, id, position, attempt) });
   // A company that cannot be made must not leave the trip without a carrier.
   if (carrier === "spare") await office.spare?.ready();
-  await office.api.saveTrip(shipment.id, trip.position, {
+  await office.api.saveTrip(route, trip.position, {
     attempt,
     terms,
     newCarrier: carrier !== "same",
     giver: "stop",
   });
-  if (carrier === "spare") await seatSpare(office, shipment.id, trip.position);
+  if (carrier === "spare") await seatSpare(office, route, trip.position);
   return carrier;
 }
 
@@ -529,6 +555,7 @@ const sorry = (head: string, line = "", go?: [string, string]): Sorry => ({ head
 export function sorryWords(fault: unknown, who: string, online = true): Sorry {
   if (!online) return sorry("You are offline.", "Nothing is sent while you are.");
   if (fault instanceof StoreFault) return sorry(fault.message, "Nothing was sent.");
+  if (fault instanceof Astray) return sorry(fault.message);
   if (!(fault instanceof ShipFault))
     return sorry("Something broke on this page.", "Nothing was sent. Load it again.");
   const { code, message, status } = fault;

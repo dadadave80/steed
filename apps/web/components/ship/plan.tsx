@@ -563,6 +563,8 @@ export function afterLock(lock: Lock, trips: Trip[], who: string, read: boolean)
 
 type PlanDeskProps = {
   office: Office;
+  /** The shipment the page asked for. */
+  id: string;
   shipment: Shipment;
   now: number;
   at: PlanState;
@@ -571,7 +573,7 @@ type PlanDeskProps = {
   onFault(fault: unknown): void;
 };
 /** The desk under the plan. A press locks what this page shows at that moment, and nothing else. */
-function PlanDesk({ office, shipment, now, at, onLocking, onLocked, onFault }: PlanDeskProps) {
+function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault }: PlanDeskProps) {
   const router = useRouter();
   const { does, ...slip } = planSlip(shipment, office.me, now, at);
   async function press() {
@@ -579,9 +581,9 @@ function PlanDesk({ office, shipment, now, at, onLocking, onLocked, onFault }: P
       const next = liveTrips(shipment.trips).find(
         (t) => !["cold", "warm", "refunded"].includes(t.status),
       );
-      return router.push(`/shipments/${shipment.id}${next ? `/trips/${next.position}` : ""}`);
+      return router.push(`/shipments/${id}${next ? `/trips/${next.position}` : ""}`);
     }
-    const lock = does === "lock" ? lockTrips(office, shipment) : null;
+    const lock = does === "lock" ? lockTrips(office, id, shipment) : null;
     if (!lock) return;
     onLocking(true);
     try {
@@ -671,15 +673,15 @@ export function Plan({ id }: { id: string }) {
     return fine;
   };
   async function invite({ api, secrets }: Office, whole: Shipment, slot: string, label: string) {
-    const { box } = secrets(whole);
-    for (const made of await api.invite(whole.id, [{ slot, label }]))
+    const { box } = secrets(id, whole);
+    for (const made of await api.invite(id, [{ slot, label }]))
       setLinks((last) => ({
         ...last,
         [made.slot]: inviteLink(location.origin, made.token, made.slot, whole, box),
       }));
   }
   async function back(trip: Trip) {
-    const press = busy || locking ? null : giveBack(office as Office, shipment, trip);
+    const press = busy || locking ? null : giveBack(office as Office, id, shipment, trip);
     if (!press) return;
     setReturning(trip.position);
     setDone(null);
@@ -701,7 +703,7 @@ export function Plan({ id }: { id: string }) {
         links={links}
         sorry={sorry}
         stale={shipment.ledger.stale ? staleWords(shipment.ledger) : undefined}
-        onDraft={(draft) => run(({ api }) => api.savePlan(shipment.id, shipment.revision, draft))}
+        onDraft={(draft) => run(({ api }) => api.savePlan(id, shipment.revision, draft))}
         onInvite={async (slot, label) => void (await run((at) => invite(at, shipment, slot, label)))}
         extra={(trip) =>
           shipment.shipmentId && (
@@ -717,20 +719,21 @@ export function Plan({ id }: { id: string }) {
               onTakeBack={back}
               onAgain={(from, to) =>
                 run(async (at) => {
-                  const carrier = await planAgain(at, shipment, from, to);
+                  const carrier = await planAgain(at, id, shipment, from, to);
                   if (typeof carrier === "string") return;
                   // The new try has its own logger, so its link is made from the plan as it is now.
-                  const again = await at.api.get(shipment.id);
+                  const again = await at.api.get(id);
                   await invite(at, again, `carrier:${from.position}`, carrier.label);
                 })
               }
-              onSpare={(from) => run((at) => seatSpare(at, shipment.id, from.position))}
+              onSpare={(from) => run((at) => seatSpare(at, id, from.position))}
             />
           )
         }
       />
       <PlanDesk
         office={office}
+        id={id}
         shipment={shipment}
         now={now}
         at={at}
@@ -745,7 +748,7 @@ export function Plan({ id }: { id: string }) {
           const all = lock.answer.kind === "ok";
           // Locks that all landed are there for sure, so an old copy is waited for longer.
           const read = await locksSeen(
-            () => office.api.get(shipment.id),
+            () => office.api.get(id),
             lock.locked,
             all ? 20 : undefined,
           );

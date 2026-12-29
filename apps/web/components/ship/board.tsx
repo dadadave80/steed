@@ -319,7 +319,7 @@ export function Board() {
     const key = needKey(need);
     const shipment = data?.shipments.find((s) => s.id === need.shipment);
     const trip = shipment?.trips.find((t) => t.waybillId === need.waybill);
-    const press = office && shipment && trip ? giveBack(office, shipment, trip) : null;
+    const press = office && shipment && trip ? giveBack(office, need.shipment, shipment, trip) : null;
     if (!press) return;
     setBusy((last) => [...last, key]);
     const now = await press;

@@ -13,8 +13,11 @@ import { nextTry, type Seen } from "./tries";
 export type Lock = {
   answer:
     | Answer<null>
-    /** The server's answer was not the plan on the page, or not what the ledger and this browser hold. */
-    | { kind: "unmatched"; with: "plan" | "ledger" }
+    /**
+     * The server's answer was not the plan on the page, not what the ledger and this browser hold, or not about the
+     * shipment the page asked for.
+     */
+    | { kind: "unmatched"; with: "plan" | "ledger" | "shipment" }
     /** Stellar gave only part of the shipper's waybills. */
     | { kind: "partial" }
     /** This browser signed other terms for this trip, and they may still land. */
@@ -39,20 +42,27 @@ const sound = (id: string, terms: WaybillTerms) => {
 };
 
 type Desk = Pick<Office, "me" | "api" | "chain" | "secrets" | "signed">;
-async function lock({ me, api, chain, secrets, signed }: Desk, want: Shipment): Promise<Lock> {
+async function lock(
+  { me, api, chain, secrets, signed }: Desk,
+  route: string,
+  want: Shipment,
+): Promise<Lock> {
   const unmatched = stopped({ kind: "unmatched", with: "plan" });
   const astray = stopped({ kind: "unmatched", with: "ledger" });
   const { signer } = me;
+  // The keys are those of the shipment the page asked for. An answer under another id would be given a new key, and
+  // with it new nonces for trips that are locked already.
+  if (want.id !== route) return stopped({ kind: "unmatched", with: "shipment" });
   const waiting = liveTrips(want.trips).filter(unlocked);
   if (want.shipper.address !== signer.address) return unmatched;
   if (waiting.some((t) => !t.carrier || !t.giver || !t.receiver)) return unmatched;
-  const { key, box } = secrets(want);
+  const { key, box } = secrets(route, want);
   const id = sealedId(want, key);
   if (!id) return unmatched;
 
-  let answer = await api.get(want.id);
+  let answer = await api.get(route);
   if (!samePlan(answer, want)) return unmatched;
-  if (!answer.shipmentId) answer = await api.seal(want.id, key, id);
+  if (!answer.shipmentId) answer = await api.seal(route, key, id);
   let mine = waiting.map((t) => t.position);
   const fits = (from: Shipment) => from.shipmentId === id && samePlan(from, want, mine);
   if (!fits(answer)) return unmatched;
@@ -105,7 +115,7 @@ async function lock({ me, api, chain, secrets, signed }: Desk, want: Shipment): 
     todo.push(t);
   }
   for (const [t, waybill] of found)
-    if (t.waybillId !== waybill) await api.link(want.id, t.position, t.attempt, waybill);
+    if (t.waybillId !== waybill) await api.link(route, t.position, t.attempt, waybill);
   const already = found.map(([t]) => t.position);
   mine = todo.map((t) => t.position);
 
@@ -120,14 +130,14 @@ async function lock({ me, api, chain, secrets, signed }: Desk, want: Shipment): 
     };
     const { attempt, terms } = t;
     const plan = { attempt, terms, newCarrier: false, giver: "stop" } as const;
-    if (!fits(await api.saveTrip(want.id, t.position, plan))) return unmatched;
+    if (!fits(await api.saveTrip(route, t.position, plan))) return unmatched;
   }
   const opens = todo.map((t) => {
     const terms = termsOf(t);
     return { position: t.position, attempt: t.attempt, terms, waybill: waybillId(terms) };
   });
   for (const { position, attempt, waybill } of opens) {
-    const linked = await api.link(want.id, position, attempt, waybill);
+    const linked = await api.link(route, position, attempt, waybill);
     const trip = liveTrips(linked.trips).find((t) => t.position === position);
     if (!fits(linked) || trip?.waybillId !== waybill) return unmatched;
   }
@@ -162,18 +172,19 @@ async function lock({ me, api, chain, secrets, signed }: Desk, want: Shipment): 
 const going = new Set<string>();
 /**
  * Seals the shipment if it is new, writes the deadlines, registers each waybill, then opens them one after another.
- * Null when this page is already locking it: one press sends once.
+ * route is the shipment the page asked for, and shown is the answer on the page when the shipper pressed. Null when
+ * this page is already locking it: one press sends once.
  */
-export function lockTrips(office: Desk, shown: Shipment): Promise<Lock> | null {
-  if (going.has(shown.id)) return null;
-  going.add(shown.id);
-  const work = () => lock(office, structuredClone(shown));
+export function lockTrips(office: Desk, route: string, shown: Shipment): Promise<Lock> | null {
+  if (going.has(route)) return null;
+  going.add(route);
+  const work = () => lock(office, route, structuredClone(shown));
   const locks = globalThis.navigator?.locks;
   const run = async (): Promise<Lock> =>
     locks
-      ? await locks.request(`steed.ship/${shown.id}/lock`, { ifAvailable: true }, (free) =>
+      ? await locks.request(`steed.ship/${route}/lock`, { ifAvailable: true }, (free) =>
           free ? work() : stopped({ kind: "elsewhere" }),
         )
       : work();
-  return run().finally(() => going.delete(shown.id));
+  return run().finally(() => going.delete(route));
 }

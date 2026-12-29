@@ -544,7 +544,7 @@ export function ShipmentScreen({ id }: { id: string }) {
     done,
   });
   async function back(from: Trip) {
-    const press = office ? giveBack(office, shipment, from) : null;
+    const press = office ? giveBack(office, id, shipment, from) : null;
     if (!press) return;
     setReturning(true);
     setSorry(undefined);

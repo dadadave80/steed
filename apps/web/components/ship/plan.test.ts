@@ -68,7 +68,7 @@ async function world() {
     held: () => w,
     signed,
   };
-  const lock = async () => (await lockTrips(office, await read())) as Lock;
+  const lock = async () => (await lockTrips(office, w.id, await read())) as Lock;
   return { ...w, w, office, lock, read, wait: (secs: number) => (now += secs) };
 }
 const amounts = (shipment: Shipment) => {
@@ -355,7 +355,7 @@ test("the board shows the sums of what is on the ledger, and a returned refund l
   expect(board(before)).toContain("80 XLM can come back now.");
   const trip = before.trips[0];
   if (!trip) throw Error("no trip 1");
-  const back = await takeBack(office, before, trip);
+  const back = await takeBack(office, w.id, before, trip);
   expect(returnedWords(back, trip, me.name)).toBe(
     "Done as Alder Vale Medical: 80 XLM is back from trip 1.",
   );
@@ -364,7 +364,10 @@ test("the board shows the sums of what is on the ledger, and a returned refund l
   expect(xlm(totalOf(moneyOf(after.trips)))).toBe("235");
   // Somebody pressing a page from before sends nothing at all.
   const sent = w.chain.sent.length;
-  expect((await takeBack(office, before, trip)).answer).toEqual({ kind: "over", state: "Refunded" });
+  expect((await takeBack(office, w.id, before, trip)).answer).toEqual({
+    kind: "over",
+    state: "Refunded",
+  });
   expect(w.chain.sent).toHaveLength(sent);
 });
 
@@ -377,13 +380,13 @@ test("an answer Stellar never gave is not a refusal, and an early one says when"
   const trip = shipment.trips[0];
   if (!trip) throw Error("no trip 1");
   silence(1);
-  const quiet = returnedWords(await takeBack(office, shipment, trip), trip, "");
+  const quiet = returnedWords(await takeBack(office, w.id, shipment, trip), trip, "");
   expect(quiet).toBe("Stellar did not answer. That is not a refusal. Nothing moved. Send it again.");
   await play.get().press("pickup", 1);
   wait(20);
   const moving = (await read()).trips[0];
   if (!moving) throw Error("no trip 1");
-  const early = await takeBack(office, shipment, trip);
+  const early = await takeBack(office, w.id, shipment, trip);
   expect(returnedWords(early, moving, "")).toBe(
     "The contract answered Early. This money cannot come back before 08:20. Nothing moved.",
   );
