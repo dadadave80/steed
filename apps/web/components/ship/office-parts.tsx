@@ -1,0 +1,82 @@
+"use client";
+
+import type { Shipment } from "@steed/sdk/shipment-wire";
+// The pieces the shipper's four screens share.
+import Link from "next/link";
+import { type ReactNode, useEffect, useState } from "react";
+import { type Office, type Sorry, sorryWords } from "../../lib/ship/office";
+import { ShipFault } from "../../lib/ship/types";
+import { useShipHeader } from "./frame";
+import "./tokens.css";
+import "./shipper.css";
+
+/** Puts the company in the seat, and the shipment on screen, in the header. */
+export function useHeader(
+  office: Office | null | undefined,
+  shipment: Shipment | null,
+  silent?: boolean,
+) {
+  useShipHeader({
+    seat: office?.me ?? null,
+    seats: office?.seats,
+    shipment,
+    silent,
+    // Another seat reads everything again, so nothing of the last company stays on the page.
+    onLook: (n) => location.assign(`${location.pathname}?seat=${n}`),
+  });
+}
+
+/** The layout drawn at once, with grey bars where words will be. */
+export function Loading() {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), 4000);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div className="office" aria-busy="true">
+      <p className="bone head" />
+      <p className="bone" />
+      <p className="bone row" />
+      <p className="bone row" />
+      <p className="bone row" />
+      <p role="status" className="quiet">
+        {late && "Still loading."}
+      </p>
+    </div>
+  );
+}
+
+export function SorryPage({ fault, who, online, onRetry }: SorryProps) {
+  const { head, line, go }: Sorry = sorryWords(fault, who, online);
+  const other = fault instanceof ShipFault && fault.code === "OTHER_COMPANY";
+  return (
+    <div className="office sorry">
+      <h1>{head}</h1>
+      {line && <p className="you">{line}</p>}
+      {go ? (
+        <Link className="btn main" href={go[1]}>
+          {go[0]}
+        </Link>
+      ) : (
+        <button type="button" className="btn main" onClick={onRetry}>
+          {other ? `Load it again as ${who}` : "Try again"}
+        </button>
+      )}
+    </div>
+  );
+}
+type SorryProps = { fault: unknown; who: string; online: boolean; onRetry(): void };
+
+export const SignedOut = () => (
+  <SorryPage fault={new ShipFault(401, "NO_SESSION", "")} who="" online onRetry={() => {}} />
+);
+
+/** A line over what the page already had, when the server or Stellar did not answer the last question. */
+export function Stale({ children }: { children: ReactNode }) {
+  return (
+    <p className="stale" role="status">
+      {children}
+    </p>
+  );
+}
