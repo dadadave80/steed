@@ -29,7 +29,15 @@ afterEach(() => {
 function open(
   page: FunctionComponent<{ id: string; position: number }>,
   lie = false,
-  over: { trip?: Partial<Trip>; reports?: Report[]; read?: () => Promise<unknown> } = {},
+  over: {
+    trip?: Partial<Trip>;
+    reports?: Report[];
+    read?: () => Promise<unknown>;
+    /** This browser plays the trip's carrier too. */
+    guided?: boolean;
+    /** The delivery lands. */
+    lands?: boolean;
+  } = {},
 ) {
   const now = Math.floor(Date.now() / 1000);
   const sent = { deliveries: 0, reports: 0, asked: 0 };
@@ -74,15 +82,17 @@ function open(
     },
   };
 
+  const carrier = { n: 2 as const, signer: { address: trip.carrier?.address } };
+  const steps: string[] = [];
   const session = {
-    seats: [seat],
+    seats: over.guided ? [carrier, seat] : [seat],
     me: seat,
     chain: {
       time: async () => ({ kind: "ok", value: { at: now } }),
       read: over.read ?? (async () => ({ kind: "ok", value: [w] })),
       async send() {
         sent.deliveries++;
-        return { kind: "failed", why: "other" };
+        return over.lands ? { kind: "ok", value: {} } : { kind: "failed", why: "other" };
       },
     },
     waybillId: () => w.id,
@@ -101,18 +111,22 @@ function open(
       fault: undefined,
       reload: async () => {},
     }),
-    spyOn(playing, "usePlay").mockReturnValue({ shipment } as unknown as ReturnType<
-      typeof playing.usePlay
-    >),
+    spyOn(playing, "usePlay").mockReturnValue({
+      shipment,
+      refresh: async () => void steps.push("the trip screen reads the ledger"),
+    } as unknown as ReturnType<typeof playing.usePlay>),
     spyOn(desk, "Desk").mockImplementation((props) => {
       slip = props.slip;
       return createElement("div");
     }),
   );
   const went: string[] = [];
-  const router = { push: (to: string) => went.push(to) } as unknown as ComponentProps<
-    typeof AppRouterContext.Provider
-  >["value"];
+  const router = {
+    push(to: string) {
+      went.push(to);
+      steps.push(to);
+    },
+  } as unknown as ComponentProps<typeof AppRouterContext.Provider>["value"];
   const html = render(
     createElement(
       AppRouterContext.Provider,
@@ -120,7 +134,7 @@ function open(
       createElement(page, { id: shipment.id, position: 1 }),
     ),
   );
-  return { html, sent, shipment, went, slip: slip! };
+  return { html, sent, shipment, went, steps, slip: slip! };
 }
 const settle = () => new Promise((done) => setTimeout(done, 20));
 
@@ -129,11 +143,10 @@ test("the link to refuse the box is the receiver's", () => {
   expect(html).toContain(`href="/shipments/${shipment.id}/trips/1/report?refused&amp;as=receiver"`);
 });
 
-test("a stop that has signed goes back to its own arrivals", async () => {
-  const now = Math.floor(Date.now() / 1000);
+const signedCount = (now: number): Report => {
   const address = fakeSigner("11".repeat(32)).address;
   const waybillId = "ab".repeat(32);
-  const count: Report = {
+  return {
     id: "a",
     waybillId,
     signer: { address, name: null },
@@ -148,14 +161,49 @@ test("a stop that has signed goes back to its own arrivals", async () => {
     note: "",
     createdAt: now,
   };
+};
+
+test("a stop that has signed goes back to its own arrivals", async () => {
+  const now = Math.floor(Date.now() / 1000);
   const { slip, went } = open(SignFor, false, {
     trip: { status: "delivered", deliveredAt: now - 10 },
-    reports: [count],
+    reports: [signedCount(now)],
   });
   expect(slip.action).toBe("Go to your arrivals");
   slip.onPress();
   await settle();
   expect(went).toEqual(["/arrivals?seat=6"]);
+});
+
+test("in a browser that plays the carrier too, the seat moves on to the trip by itself", async () => {
+  const { slip, steps, sent, shipment } = open(SignFor, false, { guided: true, lands: true });
+  slip.onPress();
+  await settle();
+  expect(sent).toMatchObject({ deliveries: 1, reports: 1 });
+  // The trip screen knows of the delivery first, or it would send the visitor straight back here.
+  const trip = `/shipments/${shipment.id}/trips/1`;
+  expect(steps).toEqual(["the trip screen reads the ledger", trip]);
+
+  // Opened again later, the page stays, and its button leads to the same place.
+  const now = Math.floor(Date.now() / 1000);
+  for (const stub of stubs.splice(0)) stub.mockRestore();
+  const again = open(SignFor, false, {
+    guided: true,
+    trip: { status: "delivered", deliveredAt: now - 10 },
+    reports: [signedCount(now)],
+  });
+  expect([again.slip.action, again.went]).toEqual(["Go to the next step", []]);
+  again.slip.onPress();
+  await settle();
+  expect(again.went).toEqual([trip]);
+});
+
+test("a real stop's own browser stays on its page after it signs", async () => {
+  const { slip, went, sent } = open(SignFor, false, { lands: true });
+  slip.onPress();
+  await settle();
+  expect(sent).toMatchObject({ deliveries: 1, reports: 1 });
+  expect(went).toEqual([]);
 });
 
 test("two presses on the sign page deliver once", async () => {

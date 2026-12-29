@@ -40,6 +40,7 @@ import {
   whoYouAre,
 } from "./company";
 import { Desk } from "./desk";
+import { useSay } from "./frame";
 
 const choices = [
   ["intact", "Intact"],
@@ -148,6 +149,7 @@ export function signSlip({
   now,
   carrier,
   reported,
+  guided = false,
 }: {
   shipment: Pick<Shipment, "goods">;
   trip: Trip;
@@ -156,6 +158,8 @@ export function signSlip({
   /** The carrier's short name. */
   carrier: string;
   reported: boolean;
+  /** This browser plays the trip's carrier too, so the seat moves on with the box. */
+  guided?: boolean;
 }): { kind: "sign" | "wait" | "report" | "resend" | "done"; action: string; small: string } {
   const { total, unit } = counted(shipment);
   const { deliveryFee, deliverBy } = trip.terms;
@@ -166,7 +170,7 @@ export function signSlip({
     return reported
       ? {
           kind: "done",
-          action: "Go to your arrivals",
+          action: guided ? "Go to the next step" : "Go to your arrivals",
           small: `Signed. ${called(trip.carrier, "The carrier")} has its ${paid}.`,
         }
       : { kind: "resend", action: "Send the count again", small: `${carrier} already has its ${paid}.` };
@@ -200,6 +204,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
   const play = usePlay(id);
   const online = useOnline();
   const router = useRouter();
+  const say = useSay();
   const [entry, setEntry] = useState<Entry>();
   const [busy, setBusy] = useState(false);
   const [once] = useState(single);
@@ -233,7 +238,9 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
   const now = shipment.ledger.at ?? Math.floor(Date.now() / 1000);
   const name = called(trip.carrier, "The carrier");
   const short = shortName(session, trip.carrier);
-  const slip = signSlip({ shipment, trip, entry: form, now, carrier: short, reported: !!filed });
+  const guided = session.seats.some((s) => s.signer.address === trip.carrier?.address);
+  const slip = signSlip({ shipment, trip, entry: form, now, carrier: short, reported: !!filed, guided });
+  const tripScreen = `/shipments/${id}/trips/${position}`;
   const [pickup, delivery, bonus] = [trip.terms.pickupFee, trip.terms.deliveryFee, trip.terms.bonus].map(
     BigInt,
   ) as [bigint, bigint, bigint];
@@ -242,7 +249,8 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
   async function press() {
     if (!session) return;
     if (slip.kind === "report") return router.push(reportHref(id, position, "receiver"));
-    if (slip.kind === "done") return router.push(`/arrivals?seat=${seat.n}`);
+    if (slip.kind === "done") return router.push(guided ? tripScreen : `/arrivals?seat=${seat.n}`);
+    let over = false;
     setBusy(true);
     setMessage("");
     const device = Math.floor(Date.now() / 1000);
@@ -265,7 +273,14 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
         if (!ledger.w.delivered_at) throw new NotTheLedger();
         const off = await clockFault(session.chain.time, device, "count");
         if (off) setMessage(off);
-        else await file(ledger).catch((error: unknown) => setMessage(unsavedWords(error, "count")));
+        else
+          over = await file(ledger).then(
+            () => true,
+            (error: unknown) => {
+              setMessage(unsavedWords(error, "count"));
+              return false;
+            },
+          );
       } else {
         const signed = await signForBox({
           chainTime: session.chain.time,
@@ -273,14 +288,22 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
           deliver: () => deliverBox(session.chain, ledger, seat.signer),
           file: () => file(ledger),
         });
-        if (signed.step !== "done") setMessage(signed.words);
+        if (signed.step === "done") over = true;
+        else setMessage(signed.words);
       }
     } catch (error) {
       if (!(error instanceof NotTheLedger)) throw error;
       setMessage(error.message);
     } finally {
-      await reload();
-      setBusy(false);
+      if (over && guided) {
+        // The trip screen shares this play. It has to know of the delivery, or it would send the visitor back here.
+        await play.refresh();
+        say(`Signed. ${name} has its ${xlm(delivery)}.`);
+        router.push(tripScreen);
+      } else {
+        await reload();
+        setBusy(false);
+      }
     }
   }
 
