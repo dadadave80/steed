@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { EXAMPLE_LINK, EXAMPLE_RECEIPT } from "../../lib/ship/release";
 import { SHIPMENT, START } from "../../lib/ship/sample";
 import { latest } from "./companies";
-import { asShipper, Home, lastHeld, Slip, underWay } from "./home";
+import { asShipper, Home, lastHeld, SignInLink, Slip, underWay } from "./home";
 import { Demo, Press, Start } from "./start";
 
 const unexpected = () => {
@@ -140,6 +140,13 @@ test("home goes back to the newest shipment, and never takes an older single tri
     if (before) Object.defineProperty(globalThis, "localStorage", before);
     else Reflect.deleteProperty(globalThis, "localStorage");
   }
+});
+
+test("home offers the sign-in only to a visitor whose wallet is not signed in", () => {
+  const link = (wallet: { address: string } | null) =>
+    text(createElement(SignInLink, { wallet })).includes("Sign in with your wallet");
+  expect([link(null), link({ address: "G" })]).toEqual([true, false]);
+  expect(text(createElement(Home, { solo: false }))).toContain("Sign in with your wallet");
 });
 
 test("start has one job: sign in with a wallet, and it names the wallet", () => {

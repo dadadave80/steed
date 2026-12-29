@@ -4,6 +4,7 @@ import { moneyOf } from "@steed/sdk/shipment";
 import type { Ledger, Shipment } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isDemo, screenOf } from "../../lib/ship/acting";
 import {
   boardMoney,
   boxAt,
@@ -99,6 +100,8 @@ export type BoardProps = {
   online?: boolean;
   /** Who is next when nothing needs the shipper, and the one button if there is one. */
   step?: Step | null;
+  /** The own list of a demo carrier or stop. The board is the demo shipper's, so it has nothing of theirs. */
+  list?: "/work" | "/arrivals";
 };
 
 function By({ need, now, stale }: { need: Need; now: number; stale: boolean }) {
@@ -121,11 +124,47 @@ function By({ need, now, stale }: { need: Need; now: number; stale: boolean }) {
 }
 
 export function BoardView(props: BoardProps) {
-  const { books, me, busy, said, done, sorry, stale, onReturn, onOlder, online = true, step } = props;
+  const {
+    books,
+    me,
+    busy,
+    said,
+    done,
+    sorry,
+    stale,
+    onReturn,
+    onOlder,
+    online = true,
+    step,
+    list,
+  } = props;
   const { shipments, ledger, carries } = books;
   const now = ledger.at ?? 0;
   const needs = needsYou(shipments, now);
   const old = !!stale;
+  if (!shipments.length && list)
+    return (
+      <div className="office">
+        {stale && <Stale>{stale}</Stale>}
+        <div className="pagehead">
+          <h1>{step?.line ?? "This is the shipper's board."}</h1>
+          {step?.press && (
+            <p className="ways">
+              <Link className="btn main" href={step.press.href}>
+                {step.press.label}
+              </Link>
+            </p>
+          )}
+        </div>
+        <p className="you">
+          You are {me.name}. {step && "This is the shipper's board. "}
+          {list === "/work"
+            ? "Your own trips are on your work list."
+            : "The boxes that come to you are on your arrivals list."}{" "}
+          <Link href={list}>Go to your {list.slice(1)}</Link>
+        </p>
+      </div>
+    );
   if (!shipments.length)
     return (
       <div className="office">
@@ -373,6 +412,7 @@ export function Board() {
     await reload();
     setBusy((last) => last.filter((k) => k !== key));
   }
+  const list = isDemo(office.me) ? screenOf(office.me) : "/board";
   return (
     <BoardView
       books={data}
@@ -386,6 +426,7 @@ export function Board() {
       onReturn={back}
       onOlder={() => setPages((n) => n + 1)}
       step={step}
+      list={list === "/board" ? undefined : list}
     />
   );
 }

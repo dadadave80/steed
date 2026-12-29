@@ -9,6 +9,7 @@ import { useCallback, useMemo, useState } from "react";
 import {
   arrived,
   boxAt,
+  boxLeft,
   CONDITIONS,
   capital,
   carrierName,
@@ -336,7 +337,7 @@ export type ShipmentProps = {
 export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, still }: ShipmentProps) {
   const shipper = shipment.role === "shipper";
   const live = liveTrips(shipment.trips);
-  const box = boxAt(shipment);
+  const box = boxLeft(shipment) ? null : boxAt(shipment);
   const moving = live.find((t) => t.status === "moving" && now < t.terms.deliverBy);
   const late = stale ? undefined : needsYou([shipment], now).find((n) => n.kind === "late");
   const counts = [...shipment.reports].sort((a, b) => a.createdAt - b.createdAt);

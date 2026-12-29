@@ -99,6 +99,17 @@ export function arrived(shipment: Pick<Shipment, "stops" | "trips" | "tripCount"
 }
 
 /**
+ * Whether the box went on out of this company's sight. A carrier sees its own trips only: it knows that the next stop
+ * signed for the box, and not where the box is after that.
+ */
+export function boxLeft(shipment: Pick<Shipment, "role" | "stops" | "trips" | "tripCount">): boolean {
+  const box = boxAt(shipment);
+  if (shipment.role === "shipper" || !box?.trip.deliveredAt) return false;
+  const next = box.trip.position + 1;
+  return next <= shipment.tripCount && !shipment.trips.some((t) => t.live && t.position === next);
+}
+
+/**
  * The order's number a page shows. Where the order's text is given it is read from it, because that text is what the
  * shipment's fingerprint covers. A carrier or a stop is given no text, and sees the number the server lists.
  */
@@ -121,7 +132,10 @@ export function shipmentWords(shipment: Shipment, now: number): string {
     return liveTrips(shipment.trips).every((trip) => trip.status === "cold")
       ? `${order} arrived. Every trip is proven sealed and cold.`
       : `${order} arrived. Not every trip is proven sealed and cold. Check the goods before anyone uses them.`;
-  return `The box is at ${box.stop?.name ?? "the stop"} since ${clock(box.since)}.`;
+  const stop = box.stop?.name ?? "the stop";
+  return boxLeft(shipment)
+    ? `${capital(stop)} signed for the box at ${clock(box.since)}. It leaves there with the next carrier.`
+    : `The box is at ${stop} since ${clock(box.since)}.`;
 }
 
 /** The board row's state line, for the trip in play. */

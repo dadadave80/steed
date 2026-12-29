@@ -59,6 +59,32 @@ test("an empty board says what to do first, how others are invited, and where a 
   );
 });
 
+test("the board of a demo carrier or stop says what is next, and gives no order advice", () => {
+  const books = { shipments: [], ledger, carries: 1, next: null };
+  const step = {
+    line: "Next: Pier 9 Cold Store signs for the box by 15:50.",
+    press: { label: "Go on as Pier 9 Cold Store", href: "/shipments/a/trips/1/sign?seat=6" },
+  };
+  const me = { name: "Brine Line Marine" };
+  const list = "/work" as const;
+  const html = renderToStaticMarkup(
+    createElement(BoardView, { books, me, busy: [], said: {}, onReturn: () => {}, step, list }),
+  );
+  expect(html).toContain(`<h1>${step.line}</h1>`);
+  expect(html).toContain(`href="${step.press.href}"`);
+  expect(words(html)).toContain(
+    "You are Brine Line Marine. This is the shipper's board. Your own trips are on your work list. Go to your work",
+  );
+  const stop = show([], { books, me: { name: "Pier 9 Cold Store" }, step, list: "/arrivals" });
+  expect(stop).toContain("The boxes that come to you are on your arrivals list. Go to your arrivals");
+  // Before the next step is known, and when there is none.
+  const alone = show([], { books, me, list });
+  expect(alone).toContain("This is the shipper's board.");
+  for (const text of [words(html), stop, alone])
+    for (const wrong of ["No shipments yet", "Write an order", "New order", "ship Order 204"])
+      expect(text).not.toContain(wrong);
+});
+
 test("a board with nothing for the shipper says who is next and offers one press to be them", () => {
   const open: Shipment = {
     ...late,

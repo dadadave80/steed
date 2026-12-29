@@ -4,6 +4,7 @@ import type { Company, Report, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import {
   boardMoney,
   boxAt,
+  boxLeft,
   INVITE_SECS,
   left,
   lockWords,
@@ -367,6 +368,21 @@ test("the shipment line follows the box", () => {
   const resting = change(order204, 3, { status: "open", pickedAt: null });
   expect(shipmentWords(resting, NOW)).toBe("The box is at Bayline Depot since 08:28.");
   expect(boxAt(resting)?.stop?.position).toBe(2);
+  // The carrier of trip 2 may not see trip 3, so its page does not say that the box still stands there.
+  const carrier: Shipment = { ...order204, role: "member", trips: order204.trips.slice(1, 2) };
+  expect(shipmentWords(carrier, NOW)).toBe(
+    "Bayline Depot signed for the box at 08:28. It leaves there with the next carrier.",
+  );
+  expect(boxLeft(carrier)).toBe(true);
+  // The stop between them sees both trips, and knows.
+  const depot: Shipment = { ...resting, role: "member", trips: resting.trips.slice(1) };
+  expect(shipmentWords(depot, NOW)).toBe("The box is at Bayline Depot since 08:28.");
+  expect([boxLeft(depot), boxLeft(resting), boxLeft(order204), boxLeft(SHIPMENT)]).toEqual([
+    false,
+    false,
+    false,
+    false,
+  ]);
 });
 
 test("a carrier who is also a stop on its own trip is refused before signing", () => {

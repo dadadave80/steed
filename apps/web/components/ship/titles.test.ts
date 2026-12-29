@@ -18,6 +18,9 @@ test("every shipment page has a tab title of its own", async () => {
     expect(words).not.toContain("Settlement for autonomous work");
     titles.push(words);
   }
+  const { metadata } = (await import("../../app/not-found")) as { metadata?: Metadata };
+  expect(metadata?.title).toBe("Page not found");
+  titles.push(String(metadata?.title));
   expect(titles.length).toBeGreaterThan(10);
   expect(new Set(titles).size).toBe(titles.length);
 });

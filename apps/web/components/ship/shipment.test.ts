@@ -411,6 +411,13 @@ test("the shipper's slip says who is next and until when, in the words of the on
     "Next: Brine Line Marine files the proof of trip 1.",
   );
 
+  const page = show(member, time(), { me: carrier });
+  expect(page).toContain("Pier 9 Cold Store signed for the box at");
+  expect(page).toContain("It leaves there with the next carrier.");
+  expect(page).not.toContain("The box is");
+  // The shipper sees every trip, so its page still says where the box is.
+  expect(show(await read(), time())).toContain("The box is here since");
+
   // It chose to file none. The shipment page goes on to trip 2, and the carrier reads when the money can go back.
   const silent = (t: Trip) => t.position === 1;
   expect(shipmentSlip(await read(), shipper, time(), at, silent)).toMatchObject({

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { archiveOnly } from "../lib/mode";
+export const metadata = { title: "Page not found" };
 export default function NotFound() {
   // The archive holds the earlier demos alone, and their desk is its way back.
   const [line, to, go] = archiveOnly

@@ -309,6 +309,11 @@ export function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof 
   );
 }
 
+export const SignInLink = ({ wallet }: { wallet: { address: string } | null }) =>
+  wallet ? null : <Link href="/start">Sign in with your wallet</Link>;
+const walletHeld = () => stored().wallet;
+const SignIn = () => <SignInLink wallet={useSyncExternalStore(watchStore, walletHeld, () => null)} />;
+
 function Below() {
   return (
     <>
@@ -418,7 +423,7 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
               {finished.note && <small>{finished.note}</small>}
             </span>
           )}
-          {!solo && <Link href="/start">Sign in with your wallet</Link>}
+          {!solo && <SignIn />}
           <Link href="/docs">How the contract works</Link>
           <Link href="/app">Earlier demos</Link>
           <a href="https://github.com/dadadave80/steed">Source on GitHub</a>
