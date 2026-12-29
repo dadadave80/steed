@@ -1,0 +1,104 @@
+import { expect, test } from "bun:test";
+import { orderHash, shipmentId } from "@steed/sdk/shipment";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { fakePlay, fakeWorld, storedWorld } from "../../lib/ship/fake";
+import { ORDER_FILE, SHIPMENT, START } from "../../lib/ship/sample";
+import { ShipFault } from "../../lib/ship/types";
+import { OrderView, readTyped, type TypedOrder } from "./order";
+import { orderLines, readOrder, writeOrder } from "./order-text";
+import { draftOf } from "./plan";
+
+const typed: TypedOrder = {
+  number: "204",
+  goods: [{ name: "Vaccine, single-dose vials", quantity: "400", unit: "doses" }],
+  to: "Harbor Street Clinic",
+  town: "North point",
+  needBy: "2027-01-15T09:00",
+  note: "Keep between 2 and 8 °C.",
+};
+const today = (START - 86_400) * 1000;
+const draft = (over: Partial<TypedOrder> = {}) => {
+  const read = readTyped({ ...typed, ...over }, today);
+  if ("faults" in read) throw Error(JSON.stringify(read.faults));
+  return read.draft;
+};
+const faults = (over: Partial<TypedOrder>) => {
+  const read = readTyped({ ...typed, ...over }, today);
+  return "faults" in read ? read.faults : {};
+};
+const id = (file: string) =>
+  shipmentId({
+    key: "11".repeat(32),
+    sponsor: SHIPMENT.shipper.address,
+    origin: SHIPMENT.stops[0]?.company?.address as string,
+    destination: SHIPMENT.stops[3]?.company?.address as string,
+    orderHash: orderHash(new TextEncoder().encode(file)),
+  });
+
+test("Order 204 typed by hand is the sample's own order file, byte for byte", () => {
+  expect(draft().orderFile).toBe(ORDER_FILE);
+  const order = readOrder(ORDER_FILE);
+  if (!order) throw Error("no order");
+  expect(writeOrder(order)).toBe(ORDER_FILE);
+});
+
+test("Order 204 reads the same after a reload, and cannot change after a lock", async () => {
+  const kept = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, words: string) => void kept.set(key, words),
+  };
+  const world = await storedWorld(storage, () => START);
+  const shipper = world.seats[0]?.signer.address as string;
+  const before = await world.api.as(shipper).get(world.id);
+  const again = await storedWorld(storage, () => START);
+  const after = await again.api.as(shipper).get(again.id);
+  expect(after.orderFile).toBe(ORDER_FILE);
+  expect(orderLines(after)).toEqual(orderLines(before));
+  const play = fakePlay(again, again.id);
+  await play.ready;
+  await play.get().press("lock", 1);
+  const locked = await again.api.as(shipper).get(again.id);
+  const change = again.api.as(shipper).savePlan(locked.id, locked.revision, {
+    ...draftOf(locked),
+    orderFile: ORDER_FILE.replace("400", "380"),
+  });
+  expect(await change.catch((fault) => fault)).toBeInstanceOf(ShipFault);
+  expect((await again.api.as(shipper).get(again.id)).orderFile).toBe(ORDER_FILE);
+});
+
+test("one changed character gives another shipment id", () => {
+  const other = draft({ note: "Keep between 2 and 9 °C." }).orderFile;
+  expect(other).toHaveLength(ORDER_FILE.length);
+  expect(id(other)).not.toBe(id(ORDER_FILE));
+  expect(id(draft().orderFile)).toBe(id(ORDER_FILE));
+});
+
+test("a new order is a draft of one trip that the server takes", async () => {
+  const world = await fakeWorld(() => START);
+  const shipper = world.seats[0]?.signer.address as string;
+  const made = await world.api.as(shipper).create(draft({ number: "205" }), "one");
+  expect(made).toMatchObject({ number: "205", tripCount: 1, shipmentId: null, goods: SHIPMENT.goods });
+  expect(made.stops.map((s) => s.name)).toEqual(["First stop", "Harbor Street Clinic"]);
+  expect((await world.api.as(shipper).create(draft({ number: "205" }), "one")).id).toBe(made.id);
+});
+
+test("each wrong field says what it needs", () => {
+  expect(faults({ goods: [{ name: "", quantity: "0", unit: "" }] })).toEqual({
+    name0: "Say what it is.",
+    quantity0: "Give a whole number more than 0.",
+    unit0: "Say what you count, like doses.",
+  });
+  expect(faults({ needBy: "2027-01-14T23:00" })).toEqual({ needBy: "Give a date after today." });
+  expect(faults({ needBy: "" })).toEqual({ needBy: "Give a date after today." });
+  expect(faults({ note: "é".repeat(2000) })).toEqual({
+    note: "This order is too long. Shorten the note.",
+  });
+});
+
+test("the form says who can read the order", () => {
+  const html = renderToStaticMarkup(createElement(OrderView, { saving: false, onSave: () => {} }));
+  expect(html).toContain("Only you and anyone with the shipment link can read it.");
+  expect(html).toContain("Steed can read it. The ledger never sees it.");
+});

@@ -1,3 +1,241 @@
+"use client";
+
+import { LADDER, PROVE_SECS } from "@steed/sdk/shipment";
+import type { Draft } from "@steed/sdk/shipment-wire";
+import { useRouter } from "next/navigation";
+import { type FormEvent, useId, useRef, useState } from "react";
+import { sorryWords, useOffice, useOnline } from "../../lib/ship/office";
+import { Loading, SignedOut, useHeader } from "./office-parts";
+import { writeOrder } from "./order-text";
+import { Field } from "./trip-form";
+
+type Line = { id: number; name: string; quantity: string; unit: string };
+export type TypedOrder = {
+  number: string;
+  goods: Omit<Line, "id">[];
+  to: string;
+  town: string;
+  /** As a date and time field gives it, 2027-01-15T09:00, in UTC. */
+  needBy: string;
+  note: string;
+};
+export const MOST_LINES = 20;
+const MOST_BYTES = 4000;
+
+/** The draft to send, or what is wrong beside each field. today is the visitor's date: an order moves no money. */
+export function readTyped(
+  typed: TypedOrder,
+  today: number,
+): { draft: Draft } | { faults: Record<string, string> } {
+  const faults: Record<string, string> = {};
+  const [number, to, town] = [typed.number.trim(), typed.to.trim(), typed.town.trim()];
+  if (!number) faults.number = "Give the order a number.";
+  if (!to) faults.to = "Say who it is for.";
+  if (!town) faults.town = "Say where it goes.";
+  for (const [n, line] of typed.goods.entries()) {
+    if (!line.name.trim()) faults[`name${n}`] = "Say what it is.";
+    if (!/^[1-9]\d{0,8}$/.test(line.quantity.trim()))
+      faults[`quantity${n}`] = "Give a whole number more than 0.";
+    if (!line.unit.trim()) faults[`unit${n}`] = "Say what you count, like doses.";
+  }
+  const by = Date.parse(`${typed.needBy}:00Z`);
+  if (Number.isNaN(by) || Math.floor(by / 86_400_000) <= Math.floor(today / 86_400_000))
+    faults.needBy = "Give a date after today.";
+  if (Object.keys(faults).length) return { faults };
+  const orderFile = writeOrder({
+    number,
+    goods: typed.goods.map((g) => ({
+      name: g.name.trim(),
+      quantity: Number(g.quantity),
+      unit: g.unit.trim(),
+    })),
+    deliverTo: `${to}, ${town}`,
+    needBy: new Date(by).toISOString().replace(".000Z", "Z"),
+    note: typed.note.trim(),
+  });
+  if (new TextEncoder().encode(orderFile).length > MOST_BYTES)
+    return { faults: { note: "This order is too long. Shorten the note." } };
+  const [pickupBy, deliverBy] = LADDER[0];
+  return {
+    draft: {
+      orderFile,
+      // The plan starts as one trip. The next page changes its stops, its prices and its deadlines.
+      stops: [
+        { name: "First stop", place: "Place not set" },
+        { name: to, place: town },
+      ],
+      trips: [
+        {
+          pickupFee: "100000000",
+          deliveryFee: "500000000",
+          bonus: "200000000",
+          pickupBy,
+          deliverBy,
+          proveSecs: PROVE_SECS,
+          mode: "other",
+        },
+      ],
+    },
+  };
+}
+
+const blank = (id: number): Line => ({ id, name: "", quantity: "", unit: "" });
+
+export function OrderView(props: { saving: boolean; sorry?: string; onSave(draft: Draft): void }) {
+  const { saving, sorry, onSave } = props;
+  const [typed, setTyped] = useState({ number: "", to: "", town: "", needBy: "", note: "" });
+  const [goods, setGoods] = useState<Line[]>([blank(0)]);
+  const [faults, setFaults] = useState<Record<string, string>>({});
+  const next = useRef(1);
+  const note = useId();
+  const set = (key: keyof typeof typed) => (value: string) =>
+    setTyped((last) => ({ ...last, [key]: value }));
+  const line = (id: number, key: keyof Omit<Line, "id">) => (value: string) =>
+    setGoods((last) => last.map((g) => (g.id === id ? { ...g, [key]: value } : g)));
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const read = readTyped({ ...typed, goods }, Date.now());
+    if ("draft" in read) {
+      setFaults({});
+      return onSave(read.draft);
+    }
+    setFaults(read.faults);
+    const form = event.currentTarget;
+    requestAnimationFrame(() => form.querySelector<HTMLElement>("[aria-invalid]")?.focus());
+  }
+  return (
+    <div className="office">
+      <h1>New order</h1>
+      <form className="edit write" onSubmit={submit} noValidate>
+        <Field
+          label="Order number"
+          value={typed.number}
+          onChange={set("number")}
+          fault={faults.number}
+          max={20}
+          focus
+        />
+        <fieldset className="goods">
+          <legend>Goods</legend>
+          {goods.map((g, n) => (
+            <div className="line" key={g.id}>
+              <Field
+                label="What"
+                value={g.name}
+                onChange={line(g.id, "name")}
+                fault={faults[`name${n}`]}
+                max={60}
+              />
+              <Field
+                label="How many"
+                value={g.quantity}
+                onChange={line(g.id, "quantity")}
+                fault={faults[`quantity${n}`]}
+                max={9}
+                numeric
+              />
+              <Field
+                label="Unit"
+                value={g.unit}
+                onChange={line(g.id, "unit")}
+                fault={faults[`unit${n}`]}
+                max={20}
+              />
+              {goods.length > 1 && (
+                <button
+                  type="button"
+                  className="link"
+                  aria-label={`Remove line ${n + 1}`}
+                  onClick={() => setGoods((last) => last.filter((x) => x.id !== g.id))}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          ))}
+          {goods.length < MOST_LINES ? (
+            <button
+              type="button"
+              className="link"
+              onClick={() => setGoods((last) => [...last, blank(next.current++)])}
+            >
+              Add a line
+            </button>
+          ) : (
+            <small className="hint">20 lines is the most one order can hold.</small>
+          )}
+        </fieldset>
+        <Field label="Deliver to" value={typed.to} onChange={set("to")} fault={faults.to} max={60} />
+        <Field label="Town" value={typed.town} onChange={set("town")} fault={faults.town} max={80} />
+        <Field
+          label="Needed by"
+          type="datetime-local"
+          value={typed.needBy}
+          onChange={set("needBy")}
+          fault={faults.needBy}
+          hint="In UTC, like every time on Steed."
+        />
+        <div className="field">
+          <label htmlFor={note}>Note. Only you and anyone with the shipment link can read it.</label>
+          <textarea
+            id={note}
+            rows={3}
+            value={typed.note}
+            aria-invalid={faults.note ? true : undefined}
+            aria-describedby={faults.note ? `${note}-fault` : undefined}
+            onChange={(event) => set("note")(event.target.value)}
+          />
+          {faults.note && (
+            <small id={`${note}-fault`} className="fault">
+              {faults.note}
+            </small>
+          )}
+        </div>
+        <p className="quiet">
+          Steed keeps this order sealed on its server. Steed can read it. The ledger never sees it. A
+          fingerprint of it goes into every waybill, so nobody can swap the order later.
+        </p>
+        {sorry && (
+          <p className="fault" role="alert">
+            {sorry}
+          </p>
+        )}
+        <button type="submit" className="btn main" aria-disabled={saving}>
+          {saving ? "Saving the order" : "Plan the trips"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+/** Write an order. Saving it opens its plan. */
 export function OrderForm() {
-  return <p>OrderForm</p>;
+  const office = useOffice();
+  const online = useOnline();
+  const router = useRouter();
+  const [saving, setSaving] = useState(false);
+  const [sorry, setSorry] = useState<string>();
+  // The same order pressed twice is one shipment, also when the first answer never came.
+  const last = useRef({ body: "", key: "" });
+  useHeader(office, null);
+  if (office === null) return <SignedOut />;
+  if (!office) return <Loading />;
+  async function save(draft: Draft) {
+    if (!office) return;
+    if (!online) return setSorry("You are offline. Nothing is lost. Press again when you are back.");
+    const body = JSON.stringify(draft);
+    if (last.current.body !== body) last.current = { body, key: crypto.randomUUID() };
+    setSaving(true);
+    setSorry(undefined);
+    try {
+      const { id } = await office.api.create(draft, last.current.key);
+      router.push(`/shipments/${id}/plan`);
+    } catch (fault) {
+      const { head, line } = sorryWords(fault, office.me.name, navigator.onLine);
+      setSorry(`${head} ${line}`.trim());
+      setSaving(false);
+    }
+  }
+  return <OrderView saving={saving} sorry={sorry} onSave={save} />;
 }

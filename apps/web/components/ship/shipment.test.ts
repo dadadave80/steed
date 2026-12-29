@@ -1,0 +1,269 @@
+import { expect, test } from "bun:test";
+import { decodeLink, moneyOf, readToken } from "@steed/sdk/shipment";
+import type { Shipment } from "@steed/sdk/shipment-wire";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { liveTrips } from "../../lib/ship/board";
+import { fakePlay, fakeWorld, silence } from "../../lib/ship/fake";
+import { type Office, planAgain, returnedWords, takeBack } from "../../lib/ship/office";
+import { SHIPMENT, START } from "../../lib/ship/sample";
+import type { Seat } from "../../lib/ship/types";
+import { xlm } from "../../lib/ship/words";
+import { planHead, planSlip } from "./plan";
+import { Replace, termsAgain } from "./replace";
+import { activity, type ShipmentProps, ShipmentView, shareLink, shipmentSlip } from "./shipment";
+
+const words = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, " ")
+    .replace(/ ([.,:])/g, "$1");
+const at = { returning: false, online: true, done: null };
+async function locked() {
+  let now = START;
+  const w = await fakeWorld(() => now);
+  const shipper = w.seats[0] as Seat;
+  const api = w.api.as(shipper.signer.address);
+  const read = () => api.get(w.id);
+  const press = async (
+    press: Parameters<ReturnType<ReturnType<typeof fakePlay>["get"]>["press"]>[0],
+    n: number,
+  ) => {
+    const play = fakePlay(w, w.id);
+    await play.ready;
+    return play.get().press(press, n);
+  };
+  await press("lock", 1);
+  const trip = async (n: number) => {
+    const found = liveTrips((await read()).trips).find((t) => t.position === n);
+    if (!found) throw Error(`no trip ${n}`);
+    return found;
+  };
+  const back = async (n: number) => {
+    const from = await trip(n);
+    const answer = await takeBack(w.chain, shipper.signer, from.waybillId as string);
+    return returnedWords(answer, from, shipper.name, moneyOf([from]).locked);
+  };
+  const office: Office = {
+    me: shipper,
+    seats: w.seats,
+    api,
+    chain: w.chain,
+    spare: null,
+    secrets: () => w,
+  };
+  return {
+    w,
+    shipper,
+    api,
+    read,
+    press,
+    trip,
+    back,
+    office,
+    wait: (secs: number) => (now += secs),
+    time: () => now,
+  };
+}
+const amounts = (shipment: Shipment) => {
+  const m = moneyOf(shipment.trips);
+  return [m.toLock, m.locked, m.carriers, m.back].map(xlm);
+};
+const show = (shipment: Shipment, now: number, more: Partial<ShipmentProps> = {}) =>
+  words(
+    renderToStaticMarkup(
+      createElement(ShipmentView, {
+        shipment,
+        me: { n: 1, name: "Alder Vale Medical" },
+        now,
+        mine: [shipment.me],
+        link: null,
+        ...more,
+      }),
+    ),
+  );
+
+test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () => {
+  const { w, shipper, api, read, press, trip, back, office, wait, time } = await locked();
+  expect(await back(2)).toBe("Done as Alder Vale Medical: 115 XLM is back from trip 2.");
+  expect(w.chain.held()).toBe(1_200_000_000n);
+  const gone = await read();
+  expect(planHead(gone, false)[0]).toBe("Trip 2 is not locked now. 115 XLM came back.");
+  expect(
+    planSlip(gone, shipper, time(), { locking: false, busy: false, online: true, done: null }),
+  ).toMatchObject({
+    action: "Lock trip 2 again",
+    does: null,
+  });
+
+  const marlow = w.seats.find((s) => s.n === 9) as Seat;
+  const terms = { ...termsAgain(await trip(2), time()), deliveryFee: "750000000" };
+  await planAgain(office, gone, await trip(2), { ...terms, carrier: { label: marlow.name } });
+  const [invite] = await api.invite(w.id, [{ slot: "carrier:2", label: marlow.name }]);
+  if (!invite) throw Error("no invitation");
+  expect(readToken(invite.token)).not.toBeNull();
+  await w.api.as(marlow.signer.address).accept(invite.token);
+  const planned = await read();
+  expect(await trip(2)).toMatchObject({ attempt: 1, carrier: { name: "Marlow Haulage" } });
+  expect(
+    planSlip(planned, shipper, time(), { locking: false, busy: false, online: true, done: null }),
+  ).toMatchObject({
+    action: "Lock trip 2 again, 120 XLM",
+    does: "lock",
+  });
+  // The fake keeps a lock's terms by trip and not by try, so the old try's terms are dropped here.
+  const kept = w.plays[w.id];
+  if (kept) kept.pending = [];
+  expect((await press("lock", 2)).kind).toBe("ok");
+  expect(w.chain.held()).toBe(2_400_000_000n);
+
+  for (const n of [1, 2, 3])
+    for (const step of ["pickup", "deliver", "prove"] as const) {
+      wait(15);
+      expect([n, step, (await press(step, n)).kind]).toEqual([n, step, "ok"]);
+    }
+  const over = await read();
+  const paid = (name: string) =>
+    xlm(moneyOf(over.trips.filter((t) => t.carrier?.name === name)).carriers);
+  expect([paid("Brine Line Marine"), paid("Marlow Haulage"), paid("Swift Wing Air")]).toEqual([
+    "80",
+    "120",
+    "40",
+  ]);
+  expect(amounts(over)).toEqual(["0", "0", "240", "115"]);
+  expect(w.chain.held()).toBe(0n);
+  const text = show(over, time());
+  expect(text).toContain("355 XLM locked in all. Never more than 240 at one time.");
+  expect(text).toContain("Trip 2, Kestrel Freight: 0 paid, 115 back, 0 locked.");
+  expect(text).toContain("Trip 2, second try, Marlow Haulage: 120 paid, 0 back, 0 locked.");
+  expect(shipmentSlip(over, shipper, time(), at)).toMatchObject({
+    who: "Order 204 has arrived.",
+    action: "Open the shipment page",
+    does: "share",
+  });
+});
+
+test("a pickup that landed first refuses the withdrawal, and the page says why", async () => {
+  const { w, shipper, press, trip, read } = await locked();
+  const before = await trip(1);
+  await press("pickup", 1);
+  const answer = await takeBack(w.chain, shipper.signer, before.waybillId as string);
+  expect(answer.answer).toEqual({ kind: "refused", code: 306 });
+  expect(returnedWords(answer, before, shipper.name, 0n)).toBe(
+    "Too late to replace. The pickup landed first, so trip 1 has started.",
+  );
+  expect(amounts(await read())).toEqual(["0", "225", "10", "0"]);
+});
+
+test("all three withdrawn leaves 235 with the shipper and nothing in the contract", async () => {
+  const { w, back, read, time } = await locked();
+  for (const n of [1, 2, 3]) await back(n);
+  expect(w.chain.held()).toBe(0n);
+  const shipment = await read();
+  expect(shipmentSlip(shipment, w.seats[0] as Seat, time(), at)).toMatchObject({
+    action: "Open the plan",
+    small: "Trip 1 has no waybill now. Plan it again, or take back the trips after it.",
+    href: `/shipments/${w.id}/plan#trip-1`,
+  });
+  expect(amounts(shipment)).toEqual(["0", "0", "0", "235"]);
+  expect(show(shipment, time())).toContain("Trip 1, Brine Line Marine: 0 paid, 80 back, 0 locked.");
+});
+
+test("a withdrawal that Stellar never answered is read before it is sent again", async () => {
+  const { w, shipper, trip } = await locked();
+  const from = await trip(2);
+  const send = w.chain.send;
+  w.chain.send = (act, by) => {
+    silence(1, { lands: true });
+    return send(act, by);
+  };
+  const quiet = await takeBack(w.chain, shipper.signer, from.waybillId as string);
+  expect(quiet.answer.kind).toBe("silent");
+  const sent = w.chain.sent.length;
+  expect((await takeBack(w.chain, shipper.signer, from.waybillId as string)).answer.kind).toBe("over");
+  expect(w.chain.sent).toHaveLength(sent);
+});
+
+test("a trip is withdrawn before it is planned again, and the page says why", async () => {
+  const { read, trip, back, time } = await locked();
+  const ask = async (over: Partial<Parameters<typeof Replace>[0]> = {}) =>
+    words(
+      renderToStaticMarkup(
+        createElement(Replace, {
+          shipment: await read(),
+          trip: await trip(2),
+          now: time(),
+          spare: null,
+          busy: false,
+          returning: false,
+          onTakeBack: () => {},
+          onAgain: async () => true,
+          onSpare: () => {},
+          ...over,
+        }),
+      ),
+    );
+  expect(await ask()).toContain("Replace this trip");
+  await back(2);
+  const form = await ask();
+  expect(form).toContain("Plan trip 2, second try");
+  expect(form).toContain("Kestrel Freight again");
+  expect(form).toContain("Save trip 2");
+});
+
+test("a shipment with nothing locked opens its plan", () => {
+  expect(show(SHIPMENT, START)).toContain("Order 204 is planned. Nothing is locked.");
+  expect(
+    shipmentSlip(SHIPMENT, { n: 1, name: "Alder Vale Medical", what: "" }, START, at),
+  ).toMatchObject({
+    action: "Open the plan",
+    does: "plan",
+    href: "/shipments/order-204/plan",
+  });
+});
+
+test("the shipper watches the road, and reads what it cannot see", async () => {
+  const { shipper, press, read, time, wait } = await locked();
+  for (const [step, n] of [
+    ["pickup", 1],
+    ["deliver", 1],
+    ["pickup", 2],
+  ] as const) {
+    wait(15);
+    await press(step, n);
+  }
+  const shipment = await read();
+  const text = show(shipment, time());
+  expect(text).toContain(
+    "You are watching as the shipper. You cannot see the seal or the temperature. Only Kestrel Freight can.",
+  );
+  expect(text).toContain("Counts are each stop's own statement. They move no money.");
+  expect(text).not.toMatch(/tamper|trustless|guaranteed|audited|sponsor/i);
+  const lines = activity(shipment, [shipper.signer.address]);
+  expect(lines.map((l) => l.at)).toEqual(lines.map((l) => l.at).toSorted((a, b) => b - a));
+  expect(lines.some((l) => l.you && l.what.startsWith("sent the waybill"))).toBe(true);
+  wait(2200);
+  expect(shipmentSlip(await read(), shipper, time(), at)).toMatchObject({
+    action: "Return 20 XLM",
+    does: "refund",
+  });
+});
+
+test("the shipment link opens to the same shipment, and only the shipper has one", async () => {
+  const { w, read } = await locked();
+  const shipment = await read();
+  const link = shareLink(shipment, "https://steed.test");
+  const [page, hash] = (link ?? "").split("#");
+  expect(page).toBe(`https://steed.test/shipment/${shipment.shipmentId}`);
+  expect(decodeLink(hash ?? "")).toMatchObject({
+    key: w.key,
+    waybillIds: shipment.trips.map((t) => t.waybillId as string),
+  });
+  const carrier = w.seats[1]?.signer.address as string;
+  const seen = await w.api.as(carrier).get(w.id);
+  expect(shareLink(seen, "https://steed.test")).toBeNull();
+  const text = show(seen, START);
+  expect(text).toContain("You see your own trips. Alder Vale Medical sees all of it.");
+  expect(text).not.toContain("Copy the shipment link");
+});

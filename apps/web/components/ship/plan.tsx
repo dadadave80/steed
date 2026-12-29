@@ -18,6 +18,7 @@ import {
   isClock,
   listed,
   liveTrips,
+  lockedNow,
   lockWords,
   MODES,
   number,
@@ -33,8 +34,12 @@ import {
   lockedWords,
   type Office,
   pause,
+  planAgain,
+  returnedWords,
+  seatSpare,
   sorryWords,
   staleWords,
+  takeBack,
   useOffice,
   useOnline,
   usePolled,
@@ -44,6 +49,7 @@ import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { Desk } from "./desk";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { orderLines } from "./order-text";
+import { Replace } from "./replace";
 import { Field, TripForm } from "./trip-form";
 
 const NEW_STOP = { name: "New stop", place: "Place not set" };
@@ -613,6 +619,9 @@ export function Plan({ id }: { id: string }) {
   const [done, setDone] = useState<string | null>(null);
   const [sorry, setSorry] = useState<string>();
   const [links, setLinks] = useState<Record<string, string>>({});
+  /** The trip whose money is on its way back, and what each trip's last press said. */
+  const [returning, setReturning] = useState<number | null>(null);
+  const [said, setSaid] = useState<Record<number, string>>({});
   // A change to the plan starts the play again, so it never locks the terms from before.
   const [turn, setTurn] = useState(0);
   const [moveOn, setMoveOn] = useState(false);
@@ -672,7 +681,22 @@ export function Plan({ id }: { id: string }) {
         [made.slot]: inviteLink(location.origin, made.token, made.slot, whole, box),
       }));
   }
-  const at = { locking, busy, online, done };
+  async function giveBack(trip: Trip) {
+    if (!office || !trip.waybillId || busy || locking || returning !== null) return;
+    setReturning(trip.position);
+    setDone(null);
+    const back = await takeBack(office.chain, office.me.signer, trip.waybillId).catch(() => ({
+      answer: { kind: "failed", why: "other" } as const,
+    }));
+    const words = returnedWords(back, trip, who, lockedNow(trip));
+    const over = back.answer.kind === "ok" || back.answer.kind === "over";
+    if (over) setDone(words);
+    setSaid((last) => ({ ...last, [trip.position]: over ? "" : words }));
+    await reload();
+    setTurn((n) => n + 1);
+    setReturning(null);
+  }
+  const at = { locking, busy: busy || returning !== null, online, done };
   return (
     <>
       <PlanView
@@ -685,6 +709,31 @@ export function Plan({ id }: { id: string }) {
         stale={shipment.ledger.stale ? staleWords(shipment.ledger) : undefined}
         onDraft={(draft) => run(({ api }) => api.savePlan(shipment.id, shipment.revision, draft))}
         onInvite={async (slot, label) => void (await run((at) => invite(at, shipment, slot, label)))}
+        extra={(trip) =>
+          shipment.shipmentId && (
+            <Replace
+              key={`${trip.attempt}.${trip.status}`}
+              shipment={shipment}
+              trip={trip}
+              now={now}
+              spare={office.spare}
+              busy={busy || locking || !online || returning !== null}
+              returning={returning === trip.position}
+              said={said[trip.position]}
+              onTakeBack={giveBack}
+              onAgain={(from, to) =>
+                run(async (at) => {
+                  const carrier = await planAgain(at, shipment, from, to);
+                  if (typeof carrier === "string") return;
+                  // The new try has its own logger, so its link is made from the plan as it is now.
+                  const again = await at.api.get(shipment.id);
+                  await invite(at, again, `carrier:${from.position}`, carrier.label);
+                })
+              }
+              onSpare={(from) => run((at) => seatSpare(at, shipment.id, from.position))}
+            />
+          )
+        }
       />
       <PlanDesk
         key={turn}
