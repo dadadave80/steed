@@ -251,7 +251,7 @@ test("a server that forgets a lock cannot make the shipper pay twice", async () 
   expect(w.chain.held()).toBe(2_350_000_000n);
 });
 
-test("a lock whose answer was lost is read, not sent again", async () => {
+test("a lock whose answer was lost is read, not sent again, and its note says that it landed", async () => {
   const { w, api, office } = await ground();
   const { send } = w.chain;
   let n = 0;
@@ -262,6 +262,8 @@ test("a lock whose answer was lost is read, not sent again", async () => {
   const lock = await lockTrips(office, await api.get(w.id));
   expect(lock?.locked).toEqual([1, 2, 3]);
   expect(w.chain.sent).toHaveLength(3);
+  // The second lock was found by the read after its lost answer. Its note is marked like the other two.
+  expect(office.signed.all().filter((note) => note.terms && note.landed)).toHaveLength(3);
 });
 
 test("a return signs only for the trip on the page", async () => {
@@ -584,6 +586,20 @@ test("a lock this browser could not fix to its shipment id is not sent", async (
   };
   const lock = await lockTrips({ ...office, sealed }, await api.get(await another()));
   expect(lock).toEqual({ answer: { kind: "unkept" }, locked: [], already: [] });
+  expect(signed()).toBe(0);
+  expect(w.chain.sent).toEqual([]);
+  expect(office.signed.all()).toEqual([]);
+});
+
+test("a shipment id that this browser did not keep, without saying so, stops the lock", async () => {
+  const { w, api, office, another, signed } = await ground();
+  // A store that takes the id and gives nothing back.
+  const sealed = { of: () => undefined, keep() {} };
+  const lock = (await lockTrips({ ...office, sealed }, await api.get(await another()))) as Lock;
+  expect(lock).toEqual({ answer: { kind: "unkept" }, locked: [], already: [] });
+  expect(lockedWords(lock, [], "A")).toBe(
+    "This browser did not keep a note of the lock, so nothing was signed and nothing was sent.",
+  );
   expect(signed()).toBe(0);
   expect(w.chain.sent).toEqual([]);
   expect(office.signed.all()).toEqual([]);
