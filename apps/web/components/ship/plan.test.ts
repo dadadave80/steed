@@ -16,6 +16,7 @@ import { BoardView } from "./board";
 import {
   addTrip,
   afterLock,
+  backSeen,
   deskSlip,
   draftOf,
   dropTrip,
@@ -550,4 +551,27 @@ test("the plan says before the lock which trips need two companies on one device
   // A trip that is over needs no pickup any more.
   const over = shipment.trips.map((t) => ({ ...t, status: "cold" as const, pickedAt: START }));
   expect(signTogether({ ...shipment, trips: over }, seats.slice(0, 1))).toBeNull();
+});
+
+test("the plan has read that a trip's money is back before it says so", async () => {
+  const { lock, read, office, w, wait } = await world();
+  await lock();
+  const before = await read();
+  wait(601);
+  const trip = before.trips[0]!;
+  expect((await takeBack(office, w.id, before, trip)).answer.kind).toBe("ok");
+  const after = await read();
+  const answers = [before, before, after];
+  const waits: number[] = [];
+  const get = async () => (answers.length > 1 ? answers.shift() : answers[0]) as Shipment;
+  expect(await backSeen(get, trip, 5, async (ms) => void waits.push(ms))).toBe(true);
+  expect(waits).toEqual([1000, 1000]);
+  expect(
+    await backSeen(
+      async () => before,
+      trip,
+      2,
+      async () => {},
+    ),
+  ).toBe(false);
 });

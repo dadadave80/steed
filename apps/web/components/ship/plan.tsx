@@ -570,25 +570,49 @@ export function PlanView(props: PlanProps) {
   );
 }
 
+const second = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 /**
- * Whether the server shows every trip that was locked. It may answer from a copy that is a few seconds old, so an old
- * answer is asked for again, and the page still says that it is locking. Nothing is sent.
+ * Whether the server shows what this page already knows. It may answer from a copy that is a few seconds old, so an old
+ * answer is asked for again, and the page still says that it is busy. Nothing is sent.
  * again: how many more times, one second apart.
  */
-export async function locksSeen(
+async function shows(
   get: () => Promise<Shipment>,
-  locked: readonly number[],
-  again = 5,
-  wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms)),
+  it: (trips: Trip[]) => boolean,
+  again: number,
+  wait: (ms: number) => Promise<void>,
 ): Promise<boolean> {
   for (let left = again; ; left--) {
     const answer = await get().catch(() => null);
     if (!answer) return false;
-    const shown = liveTrips(answer.trips).filter((t) => !unlocked(t));
-    if (locked.every((position) => shown.some((t) => t.position === position))) return true;
+    if (it(answer.trips)) return true;
     if (!left) return false;
     await wait(1000);
   }
+}
+/** Whether the server shows every trip that was locked. */
+export function locksSeen(
+  get: () => Promise<Shipment>,
+  locked: readonly number[],
+  again = 5,
+  wait = second,
+): Promise<boolean> {
+  const there = (trips: Trip[]) => {
+    const shown = liveTrips(trips).filter((t) => !unlocked(t));
+    return locked.every((position) => shown.some((t) => t.position === position));
+  };
+  return shows(get, there, again, wait);
+}
+/** Whether the server shows that a trip's money went back. */
+export function backSeen(
+  get: () => Promise<Shipment>,
+  { position, attempt }: Pick<Trip, "position" | "attempt">,
+  again = 5,
+  wait = second,
+): Promise<boolean> {
+  const there = (trips: Trip[]) =>
+    trips.some((t) => t.position === position && t.attempt === attempt && t.status === "refunded");
+  return shows(get, there, again, wait);
 }
 
 /** What the page says after a press on Lock. */
@@ -728,10 +752,12 @@ export function Plan({ id }: { id: string }) {
     setReturning(trip.position);
     setDone(null);
     const now = await press;
+    // The headline and the money line come from the server, so they are read before the slip says that it is done.
+    if (now.back) await backSeen(() => (office as Office).api.get(id), trip);
+    await reload();
     setWrong(false);
     if (now.back) setDone(now.words);
     setSaid((last) => ({ ...last, [trip.position]: now.back ? "" : now.words }));
-    await reload();
     setReturning(null);
   }
   const at = { locking, busy: busy || returning !== null, online, done, wrong };
