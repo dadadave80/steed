@@ -216,9 +216,14 @@ test("a new order is sealed only with the text this browser kept", async () => {
   const { w, api, office, another, signed } = await ground();
   const id = await another();
   const typed = DRAFT.orderFile.replace("204", "205");
-  // The server shows the order with one figure changed, on the page and in every answer after it.
+  // The server shows the order with one figure changed, in its text and in its goods, on the page and in every
+  // answer after it.
   let sealed = 0;
-  const other = (s: Shipment) => ({ ...s, orderFile: s.orderFile?.replace("400", "401") });
+  const other = (s: Shipment) => ({
+    ...s,
+    orderFile: s.orderFile?.replace("400", "401"),
+    goods: s.goods.map((g) => ({ ...g, quantity: 401 })),
+  });
   const rewrites: ShipApi = {
     ...api,
     get: async (at) => other(await api.get(at)),

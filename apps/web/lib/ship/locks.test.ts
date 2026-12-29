@@ -351,6 +351,20 @@ const turns: Turn[] = [
     why: "plan",
   },
   {
+    // Only the order's text is hashed into the shipment id. The goods a server lists beside it are not.
+    name: "lists 400 doses beside an order whose text says 40",
+    locked: [0],
+    turn: (b, before) => {
+      const { key, box } = b.world;
+      const order = (before.orderFile as string).replace("400", "40");
+      expect([order === before.orderFile, before.goods[0]?.quantity]).toEqual([false, 400]);
+      // The text is the one this browser kept, as if 40 had been typed here.
+      b.world.kept.saveShipment(b.world.id, { key, box, order });
+      b.told.api = forgetful(resealed(b, { ...before, orderFile: order }));
+    },
+    why: "plan",
+  },
+  {
     name: "forgets the locks and raises the try",
     locked: [0, 1, 3],
     turn: (b, before) => {

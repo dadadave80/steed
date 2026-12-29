@@ -6,7 +6,7 @@ import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Chain, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
-import type { agreed } from "./agreed";
+import { type agreed, sameGoods } from "./agreed";
 import { close, faultWords, publicApi, shipApi, signIn, signOut } from "./client";
 import { JoinFault } from "./join";
 import { ORDER_FILE, SEATS } from "./sample";
@@ -109,16 +109,6 @@ export function ownOf(
     }),
   };
 }
-function sameGoods(order: string, goods: Shipment["goods"]) {
-  const lines = (all: Shipment["goods"]) =>
-    JSON.stringify(all.map(({ name, quantity, unit }) => [name, quantity, unit]));
-  try {
-    return lines(JSON.parse(order).goods) === lines(goods);
-  } catch {
-    return false;
-  }
-}
-
 /** The company the address bar asks for, else a company of its own, else the sample's first one of this kind. */
 export function seated(seats: Seat[], kind: Kind, asked: number): Seat | null {
   return (

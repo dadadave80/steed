@@ -165,6 +165,20 @@ export function wholeId(plan: Shipment, key: string, sponsor: string): string | 
 }
 
 /**
+ * Whether an order's own text lists exactly these goods. Only the text is hashed into the shipment's id, so goods
+ * that a server lists beside it are no part of what is sealed. A text that is no order lists nothing.
+ */
+export function sameGoods(order: string | undefined, goods: Shipment["goods"]) {
+  const lines = (all: Shipment["goods"]) =>
+    JSON.stringify(all.map(({ name, quantity, unit }) => [name, quantity, unit]));
+  try {
+    return lines(JSON.parse(order ?? "").goods) === lines(goods);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Whether a plan's numbers can be signed for. Stops count from 0 with none missing. Every live trip has its own whole
  * number from 1 to the last stop, and a try from 0 to 15. A trip number is hashed to the same bytes as 1 and as "1",
  * so text is no number here.
@@ -426,7 +440,8 @@ export type Verdict =
 /**
  * Whether the shipper's key may lock, and what for. It is asked again after every server answer on the way to a lock,
  * and nothing is signed unless the last answer still gives go. In order: the answer is about the shipment the page
- * asked for. Its trips and stops are numbered as a plan is. It is the plan on the screen. Its id, worked out here, is
+ * asked for. Its trips and stops are numbered as a plan is. Its goods are those of its order's text. It is the plan on
+ * the screen. Its id, worked out here, is
  * the one this browser sealed. With seen, each waiting trip gets the one try that the ledger and this browser's notes
  * allow.
  */
@@ -438,6 +453,9 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
   try {
     if (saw.id !== route || answer.id !== route) return stop("shipment");
     if (!numbered(saw) || !numbered(answer) || saw.shipper.address !== sponsor) return stop("plan");
+    // What a page shows of the order must be what its text says, on the screen and in the answer.
+    if (!sameGoods(saw.orderFile, saw.goods) || !sameGoods(answer.orderFile, answer.goods))
+      return stop("plan");
     if (planAgreed(saw, answer, now) !== null) return stop("plan");
     if (!held) return { kind: "go", id: "", steps: [] };
     if (answer.key !== undefined && answer.key !== held.key) return stop("plan");
