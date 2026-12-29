@@ -235,6 +235,9 @@ const NOBODY = StrKey.encodeEd25519PublicKey(new Uint8Array(32) as Buffer);
 // The RPC reads 10,000 ledgers of events a request.
 const SPAN = 10_000;
 const PAGE = 200;
+// Milliseconds one request may take, and the longest a sent transaction is offered for and then looked up for.
+const PATIENCE = 12_000;
+const MINUTE = 60_000;
 
 // One account, one transaction at a time: a second one built before the first lands would reuse its sequence number.
 const lanes = new Map<string, Promise<unknown>>();
@@ -255,6 +258,10 @@ export type ChainIo = {
     init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal },
   ) => Promise<Response>;
   wait?: (ms: number) => Promise<void>;
+  /** This device's clock, in milliseconds. It only measures how long a call has waited. */
+  now?: () => number;
+  /** A signal that ends one request after so many milliseconds. */
+  timeout?: (ms: number) => AbortSignal;
 };
 
 /**
@@ -269,6 +276,8 @@ export function waybillChain(
 ): Chain {
   const post = io.fetch ?? ((url, init) => fetch(url, init));
   const wait = io.wait ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = io.now ?? Date.now;
+  const timeout = io.timeout ?? ((ms) => AbortSignal.timeout(ms));
   const place = new Address(contract).toScAddress();
   const dataKey = (key: xdr.ScVal) =>
     xdr.LedgerKey.contractData(
@@ -282,15 +291,17 @@ export function waybillChain(
   const waybillKey = (id: string) =>
     dataKey(xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Waybill"), xdr.ScVal.scvBytes(rawDigest(id))]));
 
-  /** One JSON-RPC request. A node that says it is busy is asked again for four seconds. */
-  async function call(method: string, params?: unknown): Promise<Json> {
+  /** One JSON-RPC request. A node that says it is busy is asked again for four seconds. by: when to give up, on now(). */
+  async function call(method: string, params?: unknown, by = Number.POSITIVE_INFINITY): Promise<Json> {
     const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
     for (let tries = 0; ; tries++) {
+      const left = Math.min(PATIENCE, by - now());
+      if (left <= 0) throw new Silence("timeout");
       const { status, reply } = await post(rpcUrl, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body,
-        signal: AbortSignal.timeout(12_000),
+        signal: timeout(left),
       })
         .then(async (response) => ({
           status: response.status,
@@ -513,23 +524,31 @@ export function waybillChain(
   async function land(tx: Transaction, record = false): Promise<Answer<Landed>> {
     const id = hex(tx.hash());
     const lost = (why: Quiet["why"]): Quiet => ({ kind: "silent", why, hash: id });
+    const offerBy = now() + MINUTE;
     try {
       for (let tries = 0; ; tries++) {
-        const { status, errorResultXdr } = await call("sendTransaction", { transaction: tx.toXDR() });
+        const { status, errorResultXdr } = await call(
+          "sendTransaction",
+          { transaction: tx.toXDR() },
+          offerBy,
+        );
         if (status === "ERROR") return turnedAway(errorResultXdr);
         if (status === "PENDING" || status === "DUPLICATE") break;
         if (status !== "TRY_AGAIN_LATER") return lost("down");
-        if (tries >= 10) return lost("busy");
+        if (tries >= 10 || now() >= offerBy) return lost("busy");
         await wait(1000);
       }
     } catch (error) {
       return lost(quiet(error));
     }
-    // One minute. A Testnet ledger closes about every five seconds.
-    for (let polls = 0; polls < 120; polls++) {
+    // One minute on this device's clock, however slowly the node answers. The payer's next call waits behind
+    // this one, and a Testnet ledger closes about every five seconds.
+    const until = now() + MINUTE;
+    for (;;) {
       await wait(500);
+      if (now() >= until) return lost("timeout");
       try {
-        const found = await call("getTransaction", { hash: id });
+        const found = await call("getTransaction", { hash: id }, until);
         if (found.status !== "SUCCESS" && found.status !== "FAILED") continue;
         const landed = { hash: id, ledger: whole(found.ledger), at: whole(found.createdAt) };
         tips.set(rpcUrl, Math.max(tips.get(rpcUrl) ?? 0, landed.ledger));
@@ -538,7 +557,6 @@ export function waybillChain(
           : failedOnLedger(found);
       } catch {}
     }
-    return lost("timeout");
   }
   /** limits: resources taken from an earlier ask. Without them the call is asked first, and nothing refused is sent. */
   function submit(

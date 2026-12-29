@@ -211,6 +211,10 @@ function world(script: Script = {}, contract: string = WAYBILL_PIN.contract) {
     lands: "SUCCESS" as "SUCCESS" | "FAILED" | "NOT_FOUND",
     events: undefined as string[] | undefined,
     waits: 0,
+    /** This device's clock, in milliseconds. It moves only when the code waits, or when a script moves it. */
+    clock: 0,
+    /** The milliseconds the request now on its way was given. */
+    patience: 0,
   };
   const stamp = () => ({
     latestLedger: state.ledger,
@@ -324,8 +328,14 @@ function world(script: Script = {}, contract: string = WAYBILL_PIN.contract) {
     const failed = (reply as { rpcError?: unknown }).rpcError;
     return Response.json({ jsonrpc: "2.0", id: 1, ...(failed ? { error: failed } : { result: reply }) });
   };
-  const wait = async () => {
+  const wait = async (ms: number) => {
     state.waits += 1;
+    state.clock += ms;
+  };
+  const now = () => state.clock;
+  const timeout = (ms: number) => {
+    state.patience = ms;
+    return new AbortController().signal;
   };
   const account = (start = 100n) => {
     const signer = keySigner(Keypair.random().secret());
@@ -333,7 +343,7 @@ function world(script: Script = {}, contract: string = WAYBILL_PIN.contract) {
     return signer;
   };
   const w = {
-    chain: waybillChain(`https://rpc.test/${++serial}`, contract, { fetch, wait }),
+    chain: waybillChain(`https://rpc.test/${++serial}`, contract, { fetch, wait, now, timeout }),
     contract,
     calls,
     sequences,
@@ -746,6 +756,63 @@ test("silent_after_sending_reads_before_it_sends_again", async () => {
   const offered = full.calls.filter((call) => call.method === "sendTransaction");
   expect(offered.length).toBeGreaterThan(1);
   expect(new Set(offered.map((call) => call.params.transaction)).size).toBe(1);
+});
+
+test("the wait after a send is one minute, however slowly the node answers", async () => {
+  const hang = (w: ReturnType<typeof world>) => {
+    w.state.clock += w.state.patience;
+    throw new DOMException("The operation timed out.", "TimeoutError");
+  };
+  // Every lookup hangs until its own timeout.
+  const given: number[] = [];
+  const script: Script = {
+    getTransaction() {
+      given.push(hung.state.patience);
+      return hang(hung);
+    },
+  };
+  const hung = world(script);
+  const payer = hung.account();
+  const lost = await hung.chain.send(pickup(), { payer, signers: [] });
+  expect(lost).toEqual({ kind: "silent", why: "timeout", hash: hex(hung.sent[0]!.hash()) });
+  expect(hung.state.clock).toBeGreaterThanOrEqual(60_000);
+  expect(hung.state.clock).toBeLessThanOrEqual(61_000);
+  // The last lookup was given only the time that was left.
+  expect(given).toEqual([12_000, 12_000, 12_000, 12_000, 9_500]);
+  // The payer's next call then starts.
+  script.getTransaction = undefined;
+  expect((await hung.chain.send(pickup(), { payer, signers: [] })).kind).toBe("ok");
+  expect(hung.sent.length).toBe(2);
+
+  // A node that answers every lookup with busy, or with an error, or never finds the transaction.
+  for (const lookup of [
+    () => rpcError(-32004),
+    () => new Response("", { status: 502 }),
+    () => undefined,
+  ]) {
+    const w = world({ getTransaction: lookup });
+    w.state.lands = "NOT_FOUND";
+    const answer = await w.chain.send(pickup(), { payer: w.account(), signers: [] });
+    expect(answer).toEqual({ kind: "silent", why: "timeout", hash: hex(w.sent[0]!.hash()) });
+    expect(w.state.clock).toBeGreaterThanOrEqual(60_000);
+    expect(w.state.clock).toBeLessThanOrEqual(61_000);
+  }
+  // A busy node that takes ten seconds to say so each time the transaction is offered.
+  const slow = world({
+    sendTransaction() {
+      slow.state.clock += 10_000;
+      return { status: "TRY_AGAIN_LATER", hash: fill(0) };
+    },
+  });
+  const offered = await slow.chain.send(pickup(), { payer: slow.account(), signers: [] });
+  expect(offered.kind === "silent" && [offered.why, offered.hash?.length]).toEqual(["busy", 64]);
+  expect(slow.state.clock).toBeLessThanOrEqual(72_000);
+  expect(slow.count("getTransaction")).toBe(0);
+  // And one whose every answer to the offer hangs.
+  const mute = world({ sendTransaction: () => hang(mute) });
+  const unheard = await mute.chain.send(pickup(), { payer: mute.account(), signers: [] });
+  expect(unheard.kind === "silent" && [unheard.why, unheard.hash?.length]).toEqual(["timeout", 64]);
+  expect(mute.state.clock).toBe(12_000);
 });
 
 test("one_account_sends_one_at_a_time", async () => {
