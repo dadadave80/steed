@@ -95,8 +95,14 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
         ? [`${order} Ready for ${carrier}.`]
         : [`${order} Here since ${clock(since)}, ${Math.floor((now - since) / 60)} minutes.`];
     const { pickupBy } = trip.terms;
+    const withdrawn = trip.status === "refunded" && (trip.closedAt ?? 0) < pickupBy;
     const expired = trip.status === "refunded" || (trip.status === "open" && now >= pickupBy);
-    if (expired) lines.push(`Nobody picked it up by ${clock(pickupBy)}. The box is still with you.`);
+    if (withdrawn)
+      lines.push(
+        `Withdrawn. ${shipment.shipper.name ?? "The shipper"} took the money back before pickup. The box is still with you.`,
+      );
+    else if (expired)
+      lines.push(`Nobody picked it up by ${clock(pickupBy)}. The box is still with you.`);
     else if (trip.status === "open") lines.push(`${carrier} picks it up by ${clock(pickupBy)}.`);
     else lines.push("Not locked yet.");
     const acts: Act[] = expired

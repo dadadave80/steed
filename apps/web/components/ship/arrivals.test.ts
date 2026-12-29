@@ -91,3 +91,19 @@ test("nothing coming says how a box gets there", () => {
     "A shipper invites you with a link. When you accept, boxes on their way to you show here.",
   );
 });
+
+test("a trip the shipper withdrew does not read as expired", async () => {
+  const w = await world();
+  await w.press("lock", 1);
+  await w.press("pickup", 1);
+  w.wait(15);
+  await w.press("deliver", 1);
+  w.wait(5);
+  await w.press("withdraw", 2);
+  const html = await w.page(hub);
+  expect(html).toContain(
+    "Withdrawn. Alder Vale Medical took the money back before pickup. The box is still with you.",
+  );
+  expect(html).not.toContain("Nobody picked it up");
+  expect(html).not.toContain("Hand over to Kestrel Freight");
+});
