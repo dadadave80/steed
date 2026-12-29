@@ -32,7 +32,8 @@ import { type Place, placeOf } from "./shipment-place";
 
 /** What Stellar said about one id. now is the last closed ledger's time. */
 export type Reading =
-  | { kind: "reading" | "down" | "missing" | "mismatch" | "not-an-id" }
+  /** contract: Stellar answered, and what sits at the contract's address is not what this page knows. */
+  | { kind: "reading" | "down" | "contract" | "missing" | "mismatch" | "not-an-id" }
   | { kind: "read"; waybill: Waybill; now: number };
 /** checking: at work. unready: this browser could not run the check. */
 export type Check = "checking" | "holds" | "fails" | "unready";
@@ -57,6 +58,7 @@ export async function readReceipt(
 ): Promise<Reading> {
   if (!isId(id)) return { kind: "not-an-id" };
   const [read, time] = await Promise.all([chain.read([id]), chain.time()]);
+  if (read.kind === "failed") return { kind: "contract" };
   if (read.kind !== "ok") return { kind: "down" };
   const waybill = read.value[0];
   if (!waybill) return { kind: "missing" };
@@ -209,8 +211,14 @@ export function receiptClaims({ id, reading, link, proof, limit }: ReceiptView) 
         : "The answer that came back does not fit this id, so nothing in it is shown.",
     );
     rows.length = 1;
-  } else if (reading.kind === "down") {
-    set(0, "Cannot check now", "Stellar did not answer. Try again in a moment.");
+  } else if (reading.kind === "down" || reading.kind === "contract") {
+    set(
+      0,
+      "Cannot check now",
+      reading.kind === "down"
+        ? "Stellar did not answer. Try again in a moment."
+        : "Stellar answered, but its contract is not the one this page knows. No waybill was read.",
+    );
     for (const n of [1, 2, 3]) set(n, "Cannot check now", "This needs the waybill from Stellar first.");
   } else if (reading.kind === "read") {
     const { waybill: w, now } = reading;
@@ -492,25 +500,30 @@ export function ReceiptPaper({ view, again }: { view: ReceiptView; again?: () =>
             ["Stellar is not answering.", "Nothing here is confirmed."],
             "That does not make this waybill false. The amounts stay blank until the contract answers.",
           ]
-        : reading.kind === "missing"
+        : reading.kind === "contract"
           ? [
-              ["The contract has", `no waybill ${short}.`],
-              "Stellar answered, so this is not a delay. If somebody sent you this link as proof of a payment, do not rely on it.",
+              ["This page cannot read", "the contract now."],
+              "Stellar answered, but its contract is not the one this page knows. That does not make this waybill false. Nothing here is confirmed.",
             ]
-          : reading.kind === "mismatch"
+          : reading.kind === "missing"
             ? [
-                [`Waybill ${short} does not`, "fit its own id."],
-                "An answer came back, but it is not about this waybill. Do not rely on it.",
+                ["The contract has", `no waybill ${short}.`],
+                "Stellar answered, so this is not a delay. If somebody sent you this link as proof of a payment, do not rely on it.",
               ]
-            : reading.kind === "not-an-id"
+            : reading.kind === "mismatch"
               ? [
-                  ["That is not a waybill", "link or id."],
-                  "An id is 64 characters, each 0 to 9 or a to f. Ask the sender for the whole link.",
+                  [`Waybill ${short} does not`, "fit its own id."],
+                  "An answer came back, but it is not about this waybill. Do not rely on it.",
                 ]
-              : [
-                  [`Reading waybill ${short}`, "from Stellar."],
-                  "The amounts stay blank until the contract answers.",
-                ];
+              : reading.kind === "not-an-id"
+                ? [
+                    ["That is not a waybill", "link or id."],
+                    "An id is 64 characters, each 0 to 9 or a to f. Ask the sender for the whole link.",
+                  ]
+                : [
+                    [`Reading waybill ${short}`, "from Stellar."],
+                    "The amounts stay blank until the contract answers.",
+                  ];
   const nothing = ["missing", "mismatch", "not-an-id"].includes(reading.kind);
   return (
     <div className="on-paper doc" aria-busy={reading.kind === "reading"}>
@@ -530,7 +543,11 @@ export function ReceiptPaper({ view, again }: { view: ReceiptView; again?: () =>
         </h1>
         {!nothing && (
           <div className="doc-act">
-            {reading.kind === "down" && again ? <TryAgain onPress={again} /> : <CopyLink />}
+            {(reading.kind === "down" || reading.kind === "contract") && again ? (
+              <TryAgain onPress={again} />
+            ) : (
+              <CopyLink />
+            )}
           </div>
         )}
         <p className="doc-story">{line}</p>

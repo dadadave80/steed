@@ -327,6 +327,20 @@ test("a hash in the link counts only for a call about this waybill", async () =>
   expect(lookUp(trip2, hashes, down, contract)).rejects.toThrow("down");
 });
 
+test("another contract at the address is not called a silent Stellar", async () => {
+  const failed = async () => ({ kind: "failed", why: "other" }) as const;
+  const reading = await readReceipt(id, { read: failed, time: chain(coldBox).time }, fixtures.core);
+  expect(reading).toEqual({ kind: "contract" });
+  const html = page({ ...(await receipt(coldBox)), reading });
+  expect(html).toContain("This page cannot read\nthe contract now.");
+  expect(html).not.toMatch(/not answering|did not answer|Does not hold|\d XLM/);
+  expect(claim(html, "This waybill is on Stellar")).toEqual([
+    "Cannot check now",
+    "Stellar answered, but its contract is not the one this page knows. No waybill was read.",
+  ]);
+  expect(claim(html, "The money adds up")?.[1]).toBe("This needs the waybill from Stellar first.");
+});
+
 test("a refused lie is named only from what was found on the ledger", async () => {
   const view = await receipt(warmBox, link(warm));
   const seen = (landed: boolean, act: "open" | "prove", claim?: { cold: boolean; binding: string }) => ({
