@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { chromium, type Locator, type Page } from "@playwright/test";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { RELEASE } from "../../../apps/web/lib/ship/release";
+import { EXAMPLE_RECEIPT, RELEASE } from "../../../apps/web/lib/ship/release";
 import { PLAY, SEATS } from "../../../apps/web/lib/ship/sample";
 import { STATE_WORDS, sealWords, xlm } from "../../../apps/web/lib/ship/words";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
@@ -336,6 +336,12 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
       await v.check(sealWords(true), () =>
         v.until("No opened seal", () => page.getByText(sealWords(true)).first().isVisible()),
       );
+    if (step.button === "Open the box" && v.way.reload)
+      await v.check("the broken seal is not spoken again after a reload", async () => {
+        await Bun.sleep(300);
+        const spoken = await page.locator(".vh[role=status]").allTextContents();
+        assert(!/Seal opened\./.test(spoken.join(" ")), spoken.join(" "));
+      });
     if (lie) {
       if (v.way.reload) {
         await openCheat(v);
@@ -492,6 +498,14 @@ async function setUp(v: Visitor): Promise<Map<string, string>> {
     assert(bottom <= tall, `The button ends ${Math.round(bottom - tall)} px below the first screen`);
   });
   await v.picture("home");
+  if (v.fake)
+    await v.check("home has no link to a sample on the real ledger", async () =>
+      assert.equal(await v.page.locator('a[href^="/shipment/"], a[href^="/waybill/"]').count(), 0),
+    );
+  if (solo)
+    await v.check("nothing on home leads to a page this release does not have", async () =>
+      assert.equal(await v.page.locator('a[href="/start"]').count(), 0),
+    );
   await v.press(go);
   const made = new Map<string, string>();
   await v.until("The page did not go on from the home page", async () => {
@@ -511,7 +525,7 @@ async function setUp(v: Visitor): Promise<Map<string, string>> {
   );
   return made;
 }
-async function shipment(v: Visitor, name: keyof typeof PLAY): Promise<string> {
+async function shipment(site: Site, v: Visitor, name: keyof typeof PLAY): Promise<string> {
   const steps = route(name);
   const last = steps.pop()!;
   const id = v.path().split("/")[2] ?? "";
@@ -522,11 +536,29 @@ async function shipment(v: Visitor, name: keyof typeof PLAY): Promise<string> {
     await agrees(v, "at the end");
     await lockedOnce(v, 3);
   }
+  const mine = await carried(v, "the shipment page", 3);
   await v.must(`${last.button} opens the shared link`, async () => {
     await v.press(v.button(last.button));
     await v.until("The shared link did not open", async () => at("/shipment/[id]").test(v.path()));
   });
   await stranger(v, name, true);
+  await carried(v, "the shared page", 3);
+  for (const [list, seat] of [
+    ["work", 2],
+    ["arrivals", 5],
+  ] as const) {
+    await v.page.goto(`/${list}?seat=${seat}`);
+    await carried(v, `the list ${list}`, 1);
+  }
+  await journey(reader(site, v, `${v.name}, a stranger with a receipt's link`), async (other) => {
+    await other.page.goto(mine[0]!);
+    await other.must("the proof of trip 1 holds", () =>
+      claims(other, (rows) =>
+        rows.some(([claim, verdict]) => claim === "The proof fits this waybill" && verdict === "Holds"),
+      ),
+    );
+    await other.picture("receipt");
+  });
   return link;
 }
 
@@ -833,7 +865,7 @@ async function fake(site: Site) {
     if (!(await v.check("Ship Order 204 opens a plan that can be locked", () => setUp(v))))
       // The failure stands. The fake world has a shipment of its own, and the rest is played on that one.
       await v.page.goto(`/shipments/${await fakeId(v)}/plan`);
-    await shipment(v, name);
+    await shipment(site, v, name);
   };
   const phone: Way = { size: [390, 844], touch: true, reload: true };
   const oneTrip = () =>
@@ -842,6 +874,15 @@ async function fake(site: Site) {
       await play(v, SOLO, "");
       await receipt(v);
       await lockedOnce(v, 1);
+      const link = v.page.url();
+      await journey(reader(site, v, "a stranger with the receipt's link"), async (stranger) => {
+        await stranger.page.goto(link);
+        await receipt(stranger);
+      });
+      await v.check("the plain address gets its proof back in the browser that filed it", async () => {
+        await v.page.goto(new URL(link).pathname);
+        await receipt(v);
+      });
     });
   if (RELEASE === "trip") {
     said("left out: the shipments and the outages. This release has one trip and no shipment screens");
@@ -867,6 +908,9 @@ async function fake(site: Site) {
     journey(open("Steed down", {}), steedDown),
   ]);
 }
+/** A receipt's address with a whole proof and at least one transaction after the "#". */
+const WHOLE = /^\/waybill\/[0-9a-f]{64}#w1\.[\w-]{470}\.[\w-]{43,}$/;
+/** The receipt of the trip played above: its proof checks, and its six transactions are there, both lies among them. */
 async function receipt(v: Visitor) {
   await v.must("the receipt says how the trip ended", async () => {
     await v.until("No receipt", async () => at("/waybill/[id]").test(v.path()));
@@ -874,17 +918,62 @@ async function receipt(v: Visitor) {
       (await v.page.locator("main").innerText()).includes(STATE_WORDS.warm),
     );
   });
+  await v.check("the receipt's own link carries the proof", async () => {
+    const { pathname, hash } = new URL(v.page.url());
+    assert.match(pathname + hash, WHOLE);
+  });
   await v.must("the receipt checks", () =>
-    claims(v, (rows) => {
-      const verdicts = new Map(rows.map(([claim, verdict]) => [claim, verdict]));
+    claims(v, (rows) =>
+      Bun.deepEquals(rows, [
+        ["This waybill is on Stellar", "Holds"],
+        ["The money adds up", "Holds"],
+        ["The proof fits this waybill", "Holds"],
+        ["The limit was 2 to 8 °C", "Holds"],
+        ["The logger told the truth", "Cannot be checked"],
+      ]),
+    ),
+  );
+  await v.must("the receipt lists the trip's transactions, refused ones too", () =>
+    v.until("A transaction is not there", async () => {
+      const rows = v.page.locator(".doc-transactions > li");
+      const words = await v.page.locator("main").innerText();
       return (
-        ["This waybill is on Stellar", "The money adds up", "The limit was 2 to 8 °C"].every(
-          (claim) => verdicts.get(claim) === "Holds",
-        ) && rows.every(([, verdict]) => verdict && verdict !== "Does not hold")
+        (await rows.count()) === 6 &&
+        (await v.page.locator(".doc-transactions > li.is-refused").count()) === 2 &&
+        words.includes("Answer changed to “sealed and cold”") &&
+        words.includes("Proof of 16 invented readings")
       );
     }),
   );
+  if (RELEASE === "trip")
+    await v.check("nothing on the receipt leads to a page this release does not have", async () =>
+      assert.equal(await v.page.locator('a[href="/start"]').count(), 0),
+    );
+  await v.check("the layout of the receipt", () => v.layout());
   await v.picture("receipt");
+}
+/** Every receipt this page links to carries its proof and its transactions. Answers the links. */
+async function carried(v: Visitor, where: string, least: number): Promise<string[]> {
+  let links: string[] = [];
+  await v.check(`the receipts on ${where} carry their proofs`, () =>
+    v.until("A receipt's link carries no proof", async () => {
+      links = await v.page
+        .locator('a[href^="/waybill/"]')
+        .evaluateAll((all) => all.map((one) => one.getAttribute("href") ?? ""));
+      return links.length >= least && links.every((link) => WHOLE.test(link));
+    }),
+  );
+  return links;
+}
+/** A reader who has only the link: a new profile, and no way to the Steed server. */
+async function reader(site: Site, from: Visitor, name: string): Promise<Visitor> {
+  if (!from.fake) return profile(site, name, {}, { steed: "blocked", others: [rpcHost] });
+  // The fake ledger lives in the tab, so the reader is given a copy of it, and nothing the player's browser kept.
+  const key = "steed.ship.fake.1";
+  const copy = await from.page.evaluate((key) => sessionStorage.getItem(key) ?? "", key);
+  const v = await profile(site, name, from.way, { steed: "blocked", others: [], fake: true });
+  await v.page.addInitScript(([key, copy]) => sessionStorage.setItem(key!, copy!), [key, copy]);
+  return v;
 }
 
 const { hostname: rpcHost } = new URL(TESTNET.rpcUrl);
@@ -940,7 +1029,7 @@ async function testnet(site: Site, solo: boolean) {
       await play(v, SOLO, "");
       await receipt(v);
       link = v.page.url();
-    } else link = await shipment(v, "pagePlaysTrip1");
+    } else link = await shipment(site, v, "pagePlaysTrip1");
   });
 
   // Whatever the page said, the ledger has the last word. It is read also when the journey stopped.
@@ -960,8 +1049,14 @@ async function testnet(site: Site, solo: boolean) {
     profile(site, "a stranger, with /api/ blocked", {}, { steed: "blocked", others: [rpcHost] }),
     async (v) => {
       await v.page.goto(link);
-      if (solo) await receipt(v);
-      else await stranger(v, "pagePlaysTrip1", false);
+      if (solo) {
+        await receipt(v);
+        await v.page.goto(EXAMPLE_RECEIPT);
+        await receipt(v);
+        await v.check("our own sample says that it is ours", async () =>
+          assert(await v.page.getByText("This is Steed’s own sample.").isVisible()),
+        );
+      } else await stranger(v, "pagePlaysTrip1", false);
     },
   );
 }
