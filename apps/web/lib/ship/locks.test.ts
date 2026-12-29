@@ -474,6 +474,18 @@ const turns: Turn[] = [
     why: "sealed",
   },
   {
+    // A store from before the number of stops was kept. With a lock of this box on the ledger it is not the first
+    // lock, and nothing says how many stops the shipment had.
+    name: "adds a stop and a trip 4, in a browser that kept the shipment id without its number of stops",
+    locked: [1, 3],
+    async turn(b) {
+      const held = b.world.kept.shipment(b.world.id) as Held;
+      b.world.kept.saveShipment(b.world.id, { ...held, order: held.order ?? "", stops: undefined });
+      b.told.api = forgetful(longer(dated(await b.honest.get(b.world.id), START + 30)));
+    },
+    why: "sealed",
+  },
+  {
     name: "forgets the locks and raises the try",
     locked: [0, 1, 3],
     turn: (b, before) => {
@@ -847,6 +859,18 @@ test("a press on Replace saves nothing and notes nothing for a shipment that is 
   expect(saved).toBe(1);
   expect(Object.values(b.world.kept.runs()).filter((run) => run.next).length).toBe(1);
 });
+
+for (const path of PATHS)
+  test(`a browser that kept a shipment id without its number of stops, and has locked nothing, locks once from the ${path} screen`, async () => {
+    const b = await browser();
+    const before = await b.honest.get(b.world.id);
+    const { key, box } = b.world;
+    const sealed = before.shipmentId as string;
+    b.world.kept.saveShipment(b.world.id, { key, box, order: before.orderFile as string, sealed });
+    expect((await (await b.open(path)).press()).ok).toBe(true);
+    expect(b.world.kept.shipment(b.world.id)).toMatchObject({ sealed, stops: 4 });
+    expect([b.opens(), b.world.chain.held()]).toEqual([3, 235n * XLM]);
+  });
 
 test("a tab on the plan and a tab on the trip screen lock once between them", async () => {
   const taken = new Set<string>();
