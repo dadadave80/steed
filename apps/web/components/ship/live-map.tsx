@@ -45,7 +45,10 @@ const LINES: Record<Way, readonly [readonly [number, number, number], number, nu
   unproven: [GREY, 0.06, 0],
   ended: [GREY, 0.04, 0],
 };
-const REST = { from: 0.05, way: 0.5, to: 0.95 } as const;
+// A vehicle rests a little off its stop, so the stop's building and the box in front of it stay in view.
+const REST = { from: 0.1, way: 0.5, to: 0.9 } as const;
+// How high the box stands on each vehicle, so it is on top of it and not inside it.
+const DECK = { boat: 0.165, truck: 0.17, drone: 0.075, other: 0.17 } as const;
 
 const groundVertex = `
 uniform sampler2D relief;
@@ -397,7 +400,9 @@ async function start(stage: Stage): Promise<Handle> {
 
   // The cold box. It stands at a stop or rides the vehicle of its trip.
   const cold = new T.Group();
-  cold.add(block(0.12, 0.12, 0.1, 0, 0, 0, lime), block(0.13, 0.13, 0.02, 0, 0, 0.1, dark));
+  // Lime on every side and on top, so it reads from any angle. The dark band is its seal.
+  cold.add(block(0.12, 0.12, 0.12, 0, 0, 0, lime), block(0.126, 0.126, 0.022, 0, 0, 0.066, dark));
+  cold.scale.setScalar(1.8);
   cold.visible = false;
   scene.add(cold);
   const boxGoal = new T.Vector3();
@@ -547,10 +552,11 @@ async function start(stage: Stage): Promise<Handle> {
     if (facts.box) {
       if ("leg" in facts.box) {
         const leg = legs.get(facts.box.leg);
-        if (leg) boxGoal.copy(leg.craft.position).setZ(leg.craft.position.z + 0.13);
+        if (leg) boxGoal.copy(leg.craft.position).setZ(leg.craft.position.z + DECK[leg.mode]);
       } else {
         const stop = stops.get(facts.box.stop);
-        if (stop) boxGoal.copy(stop.at).add(spare.set(0.16, -0.19, -0.46));
+        // In front of the building, clear of a vehicle that rests at the stop.
+        if (stop) boxGoal.copy(stop.at).add(spare.set(0.16, -0.27, -0.46));
       }
       const riding = "leg" in facts.box && legs.get(facts.box.leg)?.t === legs.get(facts.box.leg)?.goal;
       if (!boxSet || calm || riding || cold.position.distanceTo(boxGoal) < 0.004)
@@ -595,7 +601,35 @@ async function start(stage: Stage): Promise<Handle> {
       if (down !== y) stop.tag.style.transform = `translate(${x}px, ${down}px)`;
       taken.push([x, down, half, high]);
     }
-    for (const leg of legs.values()) if (!leg.tag.hidden) pin(leg.tag, leg.craft.position);
+    // The box is kept clear too. Its place on the screen is worked out from its foot and its lid.
+    if (cold.visible && boxSet) {
+      flat.copy(cold.position).project(camera);
+      const foot = ((1 - flat.y) / 2) * tall;
+      const x = ((flat.x + 1) / 2) * wide;
+      flat
+        .copy(cold.position)
+        .setZ(cold.position.z + 0.22)
+        .project(camera);
+      const high = Math.max(12, foot - ((1 - flat.y) / 2) * tall);
+      taken.push([x, foot + 4, high * 0.7, high + 8]);
+    }
+    // A vehicle's plate hangs under it. Where that would cover a stop's name or the box while the vehicle rests
+    // at a stop, the plate hangs under the trip's line instead, further from the stop, as far as its middle.
+    for (const leg of legs.values()) {
+      if (leg.tag.hidden) continue;
+      const hits = ([x, y, half, room]: readonly [number, number, number, number]) =>
+        taken.some(
+          ([ox, oy, oHalf, oHigh]) =>
+            Math.abs(ox - x) < oHalf + half && y + 20 < oy && oy - oHigh < y + 13 + room,
+        );
+      if (!hits(pin(leg.tag, leg.craft.position)) || leg.t !== leg.goal || leg.goal === REST.way)
+        continue;
+      const free = [0.1, 0.2, 0.3, 0.4].some((step) => {
+        const t = leg.goal + (leg.goal < REST.way ? step : -step);
+        return !hits(pin(leg.tag, pointOn({ ...leg, t }, spare)));
+      });
+      if (!free) pin(leg.tag, leg.craft.position);
+    }
     if (first) {
       first = false;
       performance.mark("steed-map-drawn");
