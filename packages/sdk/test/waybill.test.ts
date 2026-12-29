@@ -1694,6 +1694,23 @@ test("signs the call the contract asks for, until 100 ledgers after the ledger's
     ]);
     expect(expiry(s.w.sent[0]!)).toEqual([6_500_100]);
   }
+  // Testnet answers with permissions that name their signer inside what is signed. They are signed the same way.
+  const named = scene();
+  named.w.state.forge = (entries) =>
+    entries.map((entry) =>
+      entry.credentials.type === "sorobanCredentialsAddress"
+        ? new xdr.SorobanAuthorizationEntry({
+            rootInvocation: entry.rootInvocation,
+            credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(entry.credentials.address),
+          })
+        : entry,
+    );
+  expect((await named.pickup()).kind).toBe("ok");
+  expect(named.giver.asked).toEqual({ authorize: 1, transaction: 0 });
+  const kept = invoked(named.w.sent[0]!).auth[0]!.credentials;
+  expect(kept.type === "sorobanCredentialsAddressV2" && kept.addressV2.signatureExpirationLedger).toBe(
+    6_500_100,
+  );
   // An open is signed with the one transfer that locks the money, by a sponsor who pays or one who does not.
   const s = scene();
   expect((await s.open()).kind).toBe("ok");
