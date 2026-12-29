@@ -4,6 +4,7 @@ import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import {
   arrived,
   gaps,
+  listed,
   liveTrips,
   lockedNow,
   numberOf,
@@ -17,6 +18,8 @@ import { clock, xlm } from "./words";
 export type Next = {
   /** Whose press it is. null: nobody's. The shipment has arrived, or it has ended on the way. */
   who: { address: string; name: string } | null;
+  /** A company that signs the same step beside them: the stop that hands the box over at a pickup. */
+  with?: string;
   /** One sentence: who is next, what they do and until when. */
   line: string;
   /** The screen where that press is. */
@@ -98,9 +101,14 @@ export function nextStep(s: Shipment, now: number): Next {
           "Open the plan",
         );
       const started = live.some((t) => t.pickedAt !== null);
+      // The plan locks every trip that is not locked yet with one press.
+      const each = live.filter(unlocked);
+      const sum = each.reduce((all, t) => all + tripTotal(t), 0n);
       return step(
         shipper,
-        `locks ${xlm(tripTotal(trip))} XLM for trip ${position}.`,
+        each.length > 1
+          ? `locks ${xlm(sum)} XLM for trips ${listed(each.map((t) => t.position))}.`
+          : `locks ${xlm(sum)} XLM for trip ${position}.`,
         started ? screen : `${home}/plan`,
         started ? `Open trip ${position}` : "Open the plan",
       );
@@ -108,13 +116,16 @@ export function nextStep(s: Shipment, now: number): Next {
     if (status === "open") {
       // The box is not here yet. The trip before says what is next.
       if (before && before.deliveredAt === null && !over(before)) continue;
-      return step(
-        carrier,
-        `picks up the box by ${clock(terms.pickupBy)}.`,
-        screen,
-        "Go to the pickup",
-        terms.pickupBy,
-      );
+      return {
+        ...step(
+          carrier,
+          `picks up the box by ${clock(terms.pickupBy)}.`,
+          screen,
+          "Go to the pickup",
+          terms.pickupBy,
+        ),
+        with: trip.giver?.address,
+      };
     }
     if (status === "moving")
       return step(
@@ -180,7 +191,7 @@ export function nextPress(
     return shared
       ? { label: "Open the shared link", href: shared }
       : { label: "Open the shipment", href: next.href };
-  if (next.who.address === me) return { label: next.action, href: next.href };
+  if (next.who.address === me || next.with === me) return { label: next.action, href: next.href };
   const seat = seats.find((s) => s.signer.address === next.who?.address);
   if (!seat) return null;
   const [path, hash] = next.href.split("#");
@@ -188,7 +199,12 @@ export function nextPress(
 }
 
 /** What a screen shows of a next step: the sentence, and the one button if there is one. */
-export type Step = { line: string; press: { label: string; href: string } | null };
+export type Step = {
+  line: string;
+  press: { label: string; href: string } | null;
+  /** The press is the acting company's own. A list that has a row for it already does not say it twice. */
+  mine?: boolean;
+};
 /**
  * The step a list shows. It takes the newest shipment that waits for somebody, and after the last trip the newest
  * one, so that the end is said too. Null when there is no shipment.
@@ -205,5 +221,11 @@ export function stepOf(
     nextOf(shipments, now) ?? (newest ? { shipment: newest, next: nextStep(newest, now) } : null);
   if (!found) return null;
   const { shipment, next } = found;
-  return { shipment, next, line: next.line, press: nextPress(next, me, seats, shared?.(shipment)) };
+  return {
+    shipment,
+    next,
+    line: next.line,
+    press: nextPress(next, me, seats, shared?.(shipment)),
+    mine: next.who?.address === me,
+  };
 }

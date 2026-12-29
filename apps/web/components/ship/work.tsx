@@ -157,7 +157,8 @@ export function WorkView({ shipments, me, seat, step }: WorkProps) {
     <div className="stops lists">
       <h1>Your work</h1>
       {stale && <Standing online ledger={stale.ledger} />}
-      {step && <NextLine step={step} />}
+      {/* The company's own press is a row under "Do now" already. */}
+      {step && !(step.mine && first) && <NextLine step={step} />}
       {!rows.length && (
         <div className="empty">
           <h2>No trips yet.</h2>
@@ -185,7 +186,10 @@ export function WorkView({ shipments, me, seat, step }: WorkProps) {
                   </div>
                   <div className="act">
                     {row.money && <p className="money">{row.money}</p>}
-                    <Link className={row.key === first ? "go" : "go quiet"} href={row.href}>
+                    <Link
+                      className={row.key === first && !(step && !step.mine) ? "go" : "go quiet"}
+                      href={row.href}
+                    >
                       {row.action}
                     </Link>
                   </div>
@@ -204,7 +208,7 @@ export const Work = forgettable(function Work() {
   const me = session?.me;
   const read = useCallback(() => allShipments(session!.api(me!)), [session, me]);
   const { data, fault, reload } = useRead(me ? read : null, pace);
-  const step = useStep(session, me);
+  const step = useStep(session?.seats, me);
   useSeatHeader(session, me, undefined, !!data?.some((s) => s.ledger.stale));
   if (session === null || (session && !me)) return <NoCompany session={session} />;
   if (data && me) return <WorkView shipments={data} me={me.signer.address} seat={me.n} step={step} />;

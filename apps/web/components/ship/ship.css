@@ -1239,3 +1239,7 @@ body:has(.ship .on-paper) {
   font-weight: 660;
   line-height: 1.25;
 }
+/* The company menu has two groups: a person's own company, then the demo's. */
+.ship .seats ul + h2 {
+  margin-top: 16px;
+}

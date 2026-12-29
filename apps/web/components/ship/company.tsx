@@ -14,7 +14,7 @@ import {
 } from "react";
 import { isDemo, screenOf as screenFor, wayBack } from "../../lib/ship/acting";
 import { about } from "../../lib/ship/asked";
-import { faultWords as clientWords } from "../../lib/ship/client";
+import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
 import { type Step, stepOf } from "../../lib/ship/next";
 import type { Kind, Session } from "../../lib/ship/session";
 import { forget } from "../../lib/ship/store";
@@ -94,10 +94,10 @@ export async function sharedPath(shipment: Shipment): Promise<string | null> {
  * only the shipper's answer has every trip. A person's own company gets no step here: a carrier's or a stop's answer
  * holds its own trips only, and a step read from that would be a guess.
  */
-export function useStep(session: Session | null | undefined, me: Seat | null | undefined): Step | null {
-  const shipper = me && isDemo(me) ? session?.seats.find((s) => s.n === 1 && isDemo(s)) : undefined;
+export function useStep(seats: Seat[] | undefined, me: Seat | null | undefined): Step | null {
+  const shipper = me && isDemo(me) ? seats?.find((s) => s.n === 1 && isDemo(s)) : undefined;
   const read = useCallback(async () => {
-    const api = session!.api(shipper!);
+    const api = shipApi(shipper!);
     const { shipments, ledger } = await api.list();
     const mine = shipments.filter((s) => s.role === "shipper");
     const over = (s: (typeof mine)[number]) =>
@@ -108,12 +108,11 @@ export function useStep(session: Session | null | undefined, me: Seat | null | u
     const now = whole.ledger.at ?? ledger.at ?? 0;
     const end = stepOf([whole], now, "", []);
     const shared = end && !end.next.who ? await sharedPath(whole).catch(() => null) : null;
-    return stepOf([whole], now, me!.signer.address, session!.seats, () => shared);
-  }, [session, shipper, me]);
+    return stepOf([whole], now, me!.signer.address, seats!, () => shared);
+  }, [seats, shipper, me]);
   const { data } = useRead(shipper ? read : null, 10_000);
   if (!data?.next || !me) return null;
-  // The company's own press is already a row of its own list.
-  return data.next.who?.address === me.signer.address ? null : { line: data.line, press: data.press };
+  return { line: data.line, press: data.press, mine: data.mine };
 }
 
 const EVERY_SEAT: Seat["n"][] = [1, 2, 3, 4, 5, 6, 7, 8, 9];

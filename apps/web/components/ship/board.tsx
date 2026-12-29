@@ -30,7 +30,7 @@ import {
 } from "../../lib/ship/office";
 import type { Seat } from "../../lib/ship/types";
 import { clock, xlm } from "../../lib/ship/words";
-import { NextLine, sharedPath } from "./company";
+import { NextLine, sharedPath, useStep } from "./company";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { StripMap } from "./strip-map";
 
@@ -133,16 +133,18 @@ export function BoardView(props: BoardProps) {
         <div className="pagehead">
           <h1>No shipments yet.</h1>
         </div>
+        {step && <NextLine step={step} button="btn main" />}
         <p className="you">
           Write an order, plan its trips, and lock each trip's money with your own key. On the plan you
           make one invitation link for each carrier and each stop. Each of them opens its link and
           accepts with its own wallet.
         </p>
         <p className="ways">
-          <Link className="btn main" href="/orders/new">
+          {/* One main button a screen: with a next step above, a new order is the second way. */}
+          <Link className={step ? "btn" : "btn main"} href="/orders/new">
             New order
           </Link>
-          <Link href="/">or ship Order 204 in the demo</Link>
+          {!step && <Link href="/">or ship Order 204 in the demo</Link>}
         </p>
         {carries > 0 && (
           <p className="you">
@@ -343,12 +345,15 @@ export function Board() {
       gone = true;
     };
   }, [endedAt]);
-  const step =
+  const own =
     data && seats
       ? stepOf(data.shipments, data.ledger.at ?? 0, me, seats, () =>
           shared?.at === endedAt ? shared.path : null,
         )
       : null;
+  // A carrier or a stop of the demo ships nothing itself. Its board still says what is next in the demo.
+  const others = useStep(data && !data.shipments.length ? seats : undefined, office?.me);
+  const step = own ?? others;
   if (office === null) return <SignedOut />;
   if (!office || (!data && fault === undefined)) return <Loading />;
   if (!data) return <SorryPage fault={fault} who={office.me.name} online={online} onRetry={reload} />;

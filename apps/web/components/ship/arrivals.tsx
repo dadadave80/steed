@@ -177,7 +177,8 @@ export function ArrivalsView({
     <div className="stops lists">
       <h1>Your arrivals</h1>
       {stale && <Standing online ledger={stale.ledger} />}
-      {step && <NextLine step={step} />}
+      {/* The company's own press is a row of the list already. */}
+      {step && !(step.mine && first) && <NextLine step={step} />}
       {!rows.length && (
         <div className="empty">
           <h2>Nothing is coming.</h2>
@@ -215,7 +216,7 @@ export function ArrivalsView({
                       act.href ? (
                         <Link
                           key={act.label}
-                          className={act.href === first ? "go" : "go quiet"}
+                          className={act.href === first && !(step && !step.mine) ? "go" : "go quiet"}
                           href={act.href}
                         >
                           {act.label}
@@ -242,7 +243,7 @@ export const Arrivals = forgettable(function Arrivals() {
   const me = session?.me;
   const read = useCallback(() => allShipments(session!.api(me!)), [session, me]);
   const { data, fault, reload } = useRead(me ? read : null, pace);
-  const step = useStep(session, me);
+  const step = useStep(session?.seats, me);
   useSeatHeader(session, me, undefined, !!data?.some((s) => s.ledger.stale));
   if (session === null || (session && !me)) return <NoCompany session={session} />;
   if (data && me)

@@ -44,7 +44,7 @@ test("one table says what is next in every state of every trip", () => {
       "planned, nothing locked",
       shipment(),
       T,
-      "Next: Alder Vale Medical locks 80 XLM for trip 1.",
+      "Next: Alder Vale Medical locks 235 XLM for trips 1, 2 and 3.",
       `${home}/plan`,
       "Alder Vale Medical",
     ],
@@ -52,7 +52,7 @@ test("one table says what is next in every state of every trip", () => {
       "the lock is on its way",
       shipment({ status: "waiting" }),
       T,
-      "Next: Alder Vale Medical locks 80 XLM for trip 1.",
+      "Next: Alder Vale Medical locks 235 XLM for trips 1, 2 and 3.",
       `${home}/plan`,
       "Alder Vale Medical",
     ],
@@ -92,7 +92,7 @@ test("one table says what is next in every state of every trip", () => {
       "proven opened, the next trip is not locked",
       shipment(warm, {}, {}),
       T + 120,
-      "Next: Alder Vale Medical locks 115 XLM for trip 2.",
+      "Next: Alder Vale Medical locks 155 XLM for trips 2 and 3.",
       `${home}/trips/2`,
       "Alder Vale Medical",
     ],
@@ -215,6 +215,12 @@ test("the one button steps into the company that is next, and never into one thi
   });
   // The carrier itself gets its own press, with no seat in the address.
   expect(nextPress(next, carrier, [seat(2, carrier)])).toEqual({
+    label: "Go to the pickup",
+    href: `${home}/trips/1`,
+  });
+  // The stop that hands the box over signs the pickup too, so it is its own press as well.
+  const giver = s.trips[0]?.giver?.address as string;
+  expect(nextPress(next, giver, [seat(5, giver), seat(2, carrier)])).toEqual({
     label: "Go to the pickup",
     href: `${home}/trips/1`,
   });
