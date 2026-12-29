@@ -300,7 +300,10 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
             Keep between 2 and 8 °C.
           </p>
           <p className="saved" role="status">
-            {slip.kind === "resend" && !busy ? "The box is signed for. Your count was not saved." : ""}
+            {message ||
+              (slip.kind === "resend" && !busy
+                ? "The box is signed for. Your count was not saved."
+                : "")}
           </p>
         </div>
         <SignForm expected={total} unit={unit} entry={form} signed={!!signed} onChange={setEntry} />
@@ -340,7 +343,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
                 ? "This ledger is slow. You can close the tab. The shipment is saved."
                 : "Waiting for the next Stellar ledger. About 5 seconds."
               : slip.small,
-            done: message || null,
+            done: null,
             busy: busy || !online || slip.kind === "wait",
             onPress: () => once(press),
           }}

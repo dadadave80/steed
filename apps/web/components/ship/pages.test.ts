@@ -1,14 +1,18 @@
 // The sign and report pages with what they read stood in for, to reach what each one hands its button.
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { Report, Trip } from "@steed/sdk/shipment-wire";
+import type { Signer } from "@steed/sdk/waybill-types";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import * as React from "react";
 import { type ComponentProps, createElement, type FunctionComponent } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
+import { NOT_THE_LEDGER } from "../../lib/ship/agreed";
 import { fakeSigner } from "../../lib/ship/fake";
 import * as playing from "../../lib/ship/play";
 import { draftReport } from "../../lib/ship/report";
 import { SHIPMENT } from "../../lib/ship/sample";
 import type { Play, SlipProps } from "../../lib/ship/types";
+import { answerWords } from "../../lib/ship/words";
 import * as company from "./company";
 import * as desk from "./desk";
 import { ReportScreen } from "./report";
@@ -26,7 +30,15 @@ function open(
   over: { trip?: Partial<Trip>; reports?: Report[]; read?: () => Promise<unknown> } = {},
 ) {
   const now = Math.floor(Date.now() / 1000);
-  const signer = fakeSigner("11".repeat(32));
+  const sent = { deliveries: 0, reports: 0, asked: 0 };
+  const key = fakeSigner("11".repeat(32));
+  const signer: Signer = {
+    ...key,
+    message: (text) => {
+      sent.asked++;
+      return key.message(text);
+    },
+  };
   const seat = { n: 6 as const, name: "The hub", short: "Hub", what: "Stop", signer };
   const first = SHIPMENT.trips[0]!;
   const trip: Trip = {
@@ -59,7 +71,7 @@ function open(
       prove_secs: trip.terms.proveSecs,
     },
   };
-  const sent = { deliveries: 0, reports: 0 };
+
   const session = {
     seats: [seat],
     me: seat,
@@ -158,11 +170,69 @@ test("two presses on the report page send one report", async () => {
   expect(sent.reports).toBe(1);
 });
 
+/** The page's state does not survive a static render, so what it says is caught as it is set. */
+function heard() {
+  const said: unknown[] = [];
+  const real = React.useState;
+  stubs.push(
+    spyOn(React, "useState").mockImplementation(((first: unknown) => {
+      const [value, set] = real(first);
+      return [
+        value,
+        (next: unknown) => {
+          if (typeof next === "string" && next) said.push(next);
+          set(next);
+        },
+      ];
+    }) as typeof React.useState),
+  );
+  return said;
+}
+
+test("why nothing was signed is not shown as a thing done", () => {
+  const real = React.useState;
+  stubs.push(
+    spyOn(React, "useState").mockImplementation(((first: unknown) =>
+      real(first === "" ? NOT_THE_LEDGER : first)) as typeof React.useState),
+  );
+  const { html, slip } = open(SignFor);
+  expect(slip.done).toBeNull();
+  expect(html.replaceAll("&#x27;", "'")).toContain(
+    `<p class="saved" role="status">${NOT_THE_LEDGER}</p>`,
+  );
+});
+
+test("a count is not sent again when the ledger has no delivery", async () => {
+  const said = heard();
+  const now = Math.floor(Date.now() / 1000);
+  const { slip, sent } = open(SignFor, false, {
+    trip: { status: "delivered", deliveredAt: now - 10 },
+  });
+  expect(slip.action).toBe("Send the count again");
+  slip.onPress();
+  await settle();
+  expect(sent).toEqual({ deliveries: 0, reports: 0, asked: 0 });
+  expect(said).toEqual([NOT_THE_LEDGER]);
+});
+
+test("a ledger that does not answer gets no signature, and is not called a mismatch", async () => {
+  for (const page of [SignFor, ReportScreen]) {
+    const said = heard();
+    const silent = { kind: "silent", why: "down" } as const;
+    const { slip, sent } = open(page, false, { read: async () => silent });
+    slip.onPress();
+    await settle();
+    expect(sent).toEqual({ deliveries: 0, reports: 0, asked: 0 });
+    expect(said).toEqual([answerWords(silent)]);
+    for (const stub of stubs.splice(0)) stub.mockRestore();
+  }
+});
+
 test("a trip that is not the ledger's gets no signature from either page", async () => {
   for (const page of [SignFor, ReportScreen]) {
     const { slip, sent } = open(page, true);
     slip.onPress();
     await settle();
-    expect(sent).toEqual({ deliveries: 0, reports: 0 });
+    expect(sent).toEqual({ deliveries: 0, reports: 0, asked: 0 });
   }
 });
