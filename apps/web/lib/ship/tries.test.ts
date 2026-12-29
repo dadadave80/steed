@@ -125,6 +125,16 @@ test("signed terms whose pickup time has passed can never land, so the try is fr
   expect(kind(1, { ...refunded, wanted: [nonceOf(1)] })).toBe("open");
 });
 
+test("a lock the ledger once showed holds its try, even when the ledger no longer returns it", () => {
+  const old = { ...signed(0, { pickup_by: 1000n }), landed: true };
+  expect(kind(0, { signed: [old] })).toBe("stop: lost waybill");
+  expect(kind(0, { signed: [old], now: 5_000_000 })).toBe("stop: lost waybill");
+  expect(kind(1, { signed: [old], wanted: [nonceOf(1)] })).toBe("stop: try before");
+  // While the ledger returns it, it is that waybill, in whatever state it is.
+  expect(kind(0, { signed: [old], ledger: [on(0, "Cold")] })).toBe("locked");
+  expect(kind(1, { signed: [old], ledger: [on(0, "Refunded")], wanted: [nonceOf(1)] })).toBe("open");
+});
+
 test("two waybills under one nonce stop the lock", () => {
   expect(kind(0, { ledger: [on(0, "Open"), on(0, "Refunded", "a twin")] })).toBe("stop: twin");
   expect(kind(1, { ledger: [on(0, "Refunded"), on(0, "Refunded", "a twin")] })).toBe("stop: try before");

@@ -84,11 +84,23 @@ async function lock(
   const held = await chain.read([...new Set([...opened.value.ids, ...notes.map((n) => n.id)])]);
   if (held.kind !== "ok") return stopped(held);
   if (held.value.some((w) => w && !sound(w.id, w.terms))) return astray;
+  // A lock the ledger shows is marked as landed, so that it still counts when a node no longer returns it.
+  const mark = (id: string) => {
+    try {
+      signed.keep({ id, landed: true });
+    } catch {
+      // Without the mark the note counts until its pickup time, as before.
+    }
+  };
+  for (const note of notes)
+    if (note.terms && !note.landed && held.value.some((w) => w?.id === note.id)) mark(note.id);
   const seen: Seen = {
     sponsor: signer.address,
     whole: opened.value.complete,
     ledger: held.value,
-    signed: notes.flatMap(({ id, terms }) => (terms && sound(id, terms) ? [{ id, terms }] : [])),
+    signed: notes.flatMap(({ id, terms, landed }) =>
+      terms && sound(id, terms) ? [{ id, terms, landed }] : [],
+    ),
     wanted: notes.flatMap(({ next }) => next ?? []),
     now: time.value.at,
   };
@@ -177,6 +189,7 @@ async function lock(
       const landed = await chain.read([waybill]);
       if (landed.kind === "ok" && landed.value[0]) {
         locked.push(position);
+        mark(waybill);
         continue;
       }
       // A call that certainly did not land leaves no note, if nothing sent before it can still land. A silent one
@@ -184,6 +197,7 @@ async function lock(
       if (fresh && landed.kind === "ok" && sent.kind !== "silent") signed.drop(waybill);
       return { answer: sent, locked, already };
     }
+    mark(waybill);
   }
   return { answer: { kind: "ok", value: null }, locked, already };
 }

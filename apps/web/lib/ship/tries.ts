@@ -8,8 +8,11 @@ export const TRIES = 16;
 export const NOT_THE_WHOLE_LEDGER =
   "Stellar did not give the whole answer. Nothing was signed and nothing was sent. Try again in a minute.";
 
-/** A lock this browser signed. It is kept before it is sent, so it is known where the ledger's search does not reach. */
-export type Signed = { id: string; terms: WaybillTerms };
+/**
+ * A lock this browser signed. It is kept before it is sent, so it is known where the ledger's search does not reach.
+ * landed: the ledger showed this waybill to this browser at least once.
+ */
+export type Signed = { id: string; terms: WaybillTerms; landed?: boolean };
 export type Seen = {
   /** The shipper: the signer's own address. */
   sponsor: string;
@@ -65,7 +68,9 @@ export function nextTry(asked: number, nonceOf: (attempt: number) => string, see
   if (!mine || mine.landed.length > 1) return stop("twin");
   const [waybill] = mine.landed;
   if (waybill) return waybill.state === "Refunded" ? stop("refunded try") : { kind: "locked", waybill };
-  // The contract refuses terms whose pickup time has passed, so such a lock can never land.
+  // A lock the ledger once showed did land. A node that no longer returns it does not make the try free again.
+  if (mine.unseen.some((s) => s.landed)) return stop("lost waybill");
+  // The contract refuses terms whose pickup time has passed, so a lock that never landed can no longer land.
   const alive = mine.unseen.filter((s) => s.terms.pickup_by > BigInt(seen.now));
   if (alive.length > 1) return stop("twin");
   if (alive[0]) return { kind: "again", signed: alive[0] };

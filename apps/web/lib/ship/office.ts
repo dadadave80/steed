@@ -23,8 +23,11 @@ export type Spare = {
   /** Makes the company when it is not there yet: its key, its account and its session. */
   ready(): Promise<Seat>;
 };
-/** What this browser notes about a waybill: the terms of a lock it signed, and the nonce of the try asked for after it. */
-export type Note = { id: string; terms?: WaybillTerms; next?: string };
+/**
+ * What this browser notes about a waybill: the terms of a lock it signed, whether the ledger ever showed that lock, and
+ * the nonce of the try asked for after it.
+ */
+export type Note = { id: string; terms?: WaybillTerms; landed?: boolean; next?: string };
 export type Notes = {
   all(): Note[];
   /** Adds to what is noted about a waybill. Throws StoreFault when the browser did not keep it. */
@@ -99,7 +102,7 @@ export const storeSealed: Sealed = {
 
 type Runs = Store["runs"];
 // The trip screen keeps its own locks under signed, in the same form, so each lock path reads the other's notes.
-type Run = Runs[string] & { signed?: unknown; next?: unknown };
+type Run = Runs[string] & { signed?: unknown; landed?: unknown; next?: unknown };
 function termsOf(signed: unknown): WaybillTerms | undefined {
   try {
     const kept = signed as { [name in keyof WaybillTerms]: string };
@@ -125,9 +128,10 @@ export const notesOf = (runs: () => Runs, edit: (work: (runs: Runs) => void) => 
     Object.entries(runs()).map(([id, run]: [string, Run]) => ({
       id,
       terms: run.signed ? termsOf(run.signed) : undefined,
+      landed: run.landed === true,
       next: typeof run.next === "string" ? run.next : undefined,
     })),
-  keep: ({ id, terms, next }) =>
+  keep: ({ id, terms, landed, next }) =>
     edit((kept) => {
       const run: Run = kept[id] ?? { readings: [], salt: random(), refusals: [] };
       // JSON holds no bigint, so stroops and times are kept as text.
@@ -135,6 +139,7 @@ export const notesOf = (runs: () => Runs, edit: (work: (runs: Runs) => void) => 
         run.signed = JSON.parse(
           JSON.stringify(terms, (_, value) => (typeof value === "bigint" ? String(value) : value)),
         );
+      if (landed) run.landed = true;
       if (next) run.next = next;
       kept[id] = run;
     }),

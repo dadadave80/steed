@@ -758,6 +758,36 @@ test("an answer under another shipment id gets no key of its own and nothing is 
   expect(asked).toEqual([w.id]);
 });
 
+test("a lock the ledger once showed is never free again, even when a node no longer returns it", async () => {
+  const { w, api, office, forgetful, finds, signed, wait } = await ground();
+  const planned = await api.get(w.id);
+  const { send } = w.chain;
+  // The first lock lands, but its answer and the read after it are both lost.
+  w.chain.send = (act, by) => {
+    w.chain.send = send;
+    silence(2, { lands: true });
+    return send(act, by);
+  };
+  expect((await lockTrips(office, planned))?.answer.kind).toBe("silent");
+  expect(office.signed.all().filter((note) => note.landed)).toEqual([]);
+  // The next press reads the ledger, marks that lock as landed, and locks the other two.
+  expect(await lockTrips(office, await api.get(w.id))).toMatchObject({ locked: [2, 3], already: [] });
+  expect(office.signed.all().filter((note) => note.terms && note.landed)).toHaveLength(3);
+
+  // Forty days on the node returns none of them, by search or by id, and the server has forgotten them.
+  wait(40 * 86_400);
+  const nothing = {
+    ...finds([]),
+    read: async (ids: readonly string[]) => ({ kind: "ok", value: ids.map(() => null) }) as const,
+  };
+  const [count, sent] = [signed(), w.chain.sent.length];
+  const lock = await lockTrips({ ...office, api: forgetful(planned), chain: nothing }, planned);
+  expect(lock).toEqual({ answer: { kind: "unmatched", with: "ledger" }, locked: [], already: [] });
+  expect(signed()).toBe(count);
+  expect(w.chain.sent).toHaveLength(sent);
+  expect(w.chain.held()).toBe(2_350_000_000n);
+});
+
 test("a lock that certainly did not land leaves no note behind", async () => {
   const { w, api, office } = await ground();
   const { send } = w.chain;
@@ -808,7 +838,8 @@ test("a lock's note sits with the waybill's run in the browser's store and comes
     const rows = w.chain.dump().rows;
     const notes = storeNotes.all();
     expect(notes.map((note) => note.id).sort()).toEqual([...rows.keys()].sort());
-    for (const { id, terms } of notes) expect(terms).toEqual(rows.get(id)?.terms);
+    for (const { id, terms, landed } of notes)
+      expect([terms, landed]).toEqual([rows.get(id)?.terms, true]);
     // The trip screen keeps its locks in the same place and form, so each lock path reads the other's notes.
     for (const [id, run] of Object.entries(stored().runs))
       expect((run as { signed?: { nonce: string; bonus: string } }).signed).toMatchObject({
@@ -837,6 +868,7 @@ test("a lock's note sits with the waybill's run in the browser's store and comes
     expect(storeNotes.all().find((note) => note.id === id)).toEqual({
       id,
       terms: undefined,
+      landed: false,
       next: "0e".repeat(32),
     });
 
