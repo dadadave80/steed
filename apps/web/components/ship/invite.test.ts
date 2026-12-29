@@ -4,7 +4,8 @@ import { renderToStaticMarkup as render } from "react-dom/server";
 import { fakeSigner, fakeWorld } from "../../lib/ship/fake";
 import { DRAFT } from "../../lib/ship/sample";
 import { ShipFault } from "../../lib/ship/types";
-import { InviteView, inviteFault, keepSeed, takeToken } from "./invite";
+import type { Session } from "./company";
+import { acceptInvite, InviteView, inviteFault, keepSeed, takeToken } from "./invite";
 
 const token = "ab".repeat(32);
 const seed = "cd".repeat(32);
@@ -141,4 +142,110 @@ test("a carrier's logger seed is kept under its shipment and trip, and a browser
     if (before) Object.defineProperty(globalThis, "localStorage", before);
     else Reflect.deleteProperty(globalThis, "localStorage");
   }
+});
+
+/** A session whose join makes a new company each time, as a browser key does. */
+async function joining(lose: unknown[]) {
+  const { world, token: invite } = await open("carrier:2");
+  let made = 0;
+  const session: Pick<Session, "join" | "api"> = {
+    async join() {
+      made++;
+      const signer = fakeSigner(`${70 + made}`.repeat(32));
+      return { n: 9, name: "New company", short: "New", what: "Company", signer };
+    },
+    api(seat) {
+      const api = world.api.as(seat.signer.address);
+      return {
+        ...api,
+        // The server accepts, and only its answer is lost.
+        async accept(token) {
+          const answer = await api.accept(token);
+          if (lose.length) throw lose.shift();
+          return answer;
+        },
+      };
+    },
+  };
+  return { session, invite, made: () => made };
+}
+const noAnswer = new ShipFault(0, "NO_ANSWER", "Steed is not answering.");
+const go = (
+  w: Awaited<ReturnType<typeof joining>>,
+  over: Partial<Parameters<typeof acceptInvite>[0]> = {},
+) =>
+  acceptInvite({
+    how: "key",
+    joined: {},
+    session: w.session,
+    link: { token: w.invite, seed: null },
+    position: 2,
+    shipper: "Alder Vale Medical",
+    ...over,
+  });
+
+test("an accept that lands and loses its answer is retried as the same company", async () => {
+  const w = await joining([noAnswer]);
+  const joined = {};
+  expect(await go(w, { joined })).toEqual([
+    "Steed did not answer.",
+    "The invitation may have been accepted. Try again.",
+  ]);
+  expect(await go(w, { joined })).toBeNull();
+  expect(w.made()).toBe(1);
+});
+
+test("a company the invitation cannot take is not asked again", async () => {
+  const w = await joining([new ShipFault(400, "BAD_REQUEST", "")]);
+  const joined = {};
+  await go(w, { joined });
+  expect(joined).toEqual({});
+});
+
+test("a browser that loses the trip's key after the accept says it is in", async () => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const kept = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      // The check before the accept passes. Keeping the seed does not.
+      setItem: (key: string, value: string) => {
+        if (value.includes(seed)) throw Error("full");
+        kept.set(key, value);
+      },
+      removeItem: (key: string) => void kept.delete(key),
+    },
+  });
+  try {
+    const w = await joining([]);
+    expect(await go(w, { link: { token: w.invite, seed } })).toEqual([
+      "You are in, but this browser could not keep this trip’s key.",
+      "Try again.",
+    ]);
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
+test("a wallet that closes before the accept accepted nothing", async () => {
+  const w = await joining([]);
+  const session = { ...w.session, join: () => Promise.reject(Error("closed")) };
+  expect(await go(w, { session })).toEqual([
+    "No company was connected.",
+    "Nothing was accepted. Try again.",
+  ]);
+});
+
+test("each answer the server gives to an accept has its own words", () => {
+  const said = [401, 403, 429, 503].map((status) =>
+    inviteFault(new ShipFault(status, "X", ""), "Alder Vale Medical").join(" "),
+  );
+  expect(said).toEqual([
+    "Your sign-in ran out. Press accept again.",
+    "This account cannot act as a company. A company is a Stellar address that starts with G. Connect a wallet, or start without one.",
+    "Too many tries. Wait a minute, then try again.",
+    "Busy. Try again in a minute. ",
+  ]);
 });

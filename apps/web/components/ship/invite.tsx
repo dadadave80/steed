@@ -5,9 +5,9 @@ import type { InvitePreview } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { canStore, change, StoreFault } from "../../lib/ship/store";
-import { ShipFault } from "../../lib/ship/types";
+import { type Seat, ShipFault } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
-import { deadlines, Fault, Loading, SignedOut, useSession } from "./company";
+import { deadlines, Fault, Loading, type Session, SignedOut, useSession } from "./company";
 
 type Place = { pathname: string; search: string; hash: string };
 
@@ -31,10 +31,66 @@ export function inviteFault(fault: unknown, shipper: string): [string, string] {
   const status = fault instanceof ShipFault ? fault.status : 0;
   if (fault instanceof ShipFault && fault.code === "EXPIRED")
     return ["This invitation ran out.", `Invitations last 72 hours. Ask ${shipper} for a new one.`];
+  if (status === 401) return ["Your sign-in ran out.", "Press accept again."];
+  if (status === 403)
+    return [
+      "This account cannot act as a company.",
+      "A company is a Stellar address that starts with G. Connect a wallet, or start without one.",
+    ];
   if (status === 404) return ["This invitation was already used, or was taken back.", ""];
+  if (status === 429) return ["Too many tries.", "Wait a minute, then try again."];
+  if (status === 503) return ["Busy. Try again in a minute.", ""];
   if (status === 400)
     return ["A carrier cannot also be the shipper or a stop on its own trip.", "Use another address."];
-  return ["Steed is not answering.", "Nothing was accepted. Try again."];
+  return ["Steed did not answer.", "The invitation may have been accepted. Try again."];
+}
+
+type How = "wallet" | "key";
+
+/**
+ * Accepts an invitation. Null when it worked, else what to say. joined keeps the company each way of accepting made: the
+ * server may have accepted and lost only its answer, and it answers the same company again, but no other one.
+ */
+export async function acceptInvite({
+  how,
+  joined,
+  session,
+  link,
+  position,
+  shipper,
+}: {
+  how: How;
+  joined: Partial<Record<How, Seat>>;
+  session: Pick<Session, "join" | "api">;
+  link: { token: string; seed: string | null };
+  position: number;
+  shipper: string;
+}): Promise<[string, string] | null> {
+  // Before the invitation is used up: a browser that keeps nothing cannot make this trip's record.
+  if (link.seed && !canStore()) return inviteFault(new StoreFault(), shipper);
+  let company: Seat;
+  try {
+    company = joined[how] ?? (await session.join(how));
+    joined[how] = company;
+  } catch (error) {
+    if (error instanceof StoreFault) return inviteFault(error, shipper);
+    return ["No company was connected.", "Nothing was accepted. Try again."];
+  }
+  let id: string;
+  try {
+    ({ id } = await session.api(company).accept(link.token));
+  } catch (error) {
+    // This company cannot take the invitation, so the next press may bring another.
+    if (error instanceof ShipFault && (error.status === 400 || error.status === 403)) delete joined[how];
+    return inviteFault(error, shipper);
+  }
+  try {
+    // The seed never goes to the server. It stays in this browser for the trip's record.
+    if (link.seed) keepSeed(id, position, link.seed);
+  } catch {
+    return ["You are in, but this browser could not keep this trip’s key.", "Try again."];
+  }
+  return null;
 }
 
 const nameOf = ({ name, address }: InvitePreview["shipper"]) =>
@@ -69,7 +125,7 @@ export function InviteView({
   busy: boolean;
   fault: [string, string] | null;
   accepted: boolean;
-  onAccept(how: "wallet" | "key"): void;
+  onAccept(how: How): void;
 }) {
   const shipper = nameOf(preview.shipper);
   const { from, to, terms } = preview;
@@ -161,18 +217,20 @@ export function Invite() {
   const [link, setLink] = useState<ReturnType<typeof takeToken>>();
   const [preview, setPreview] = useState<InvitePreview>();
   const [fault, setFault] = useState<unknown>();
+  const [failed, setFailed] = useState<[string, string] | null>(null);
+  const joined = useRef<Partial<Record<How, Seat>>>({});
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (taken.current === undefined) taken.current = takeToken(location, history);
     setLink(taken.current);
   }, []);
-  const seat = session?.me ?? session?.seats[0];
+  // Asked without a company: a new carrier has none yet.
   useEffect(() => {
-    if (!session || !seat || !link) return;
+    if (!session || !link) return;
     (async () => {
       try {
-        const found = await session.api(seat).preview(link.token);
+        const found = await session.preview(link.token);
         const time = await session.time();
         if (time.kind === "ok" && time.value.at >= found.expiresAt)
           setFault(new ShipFault(409, "EXPIRED", ""));
@@ -181,7 +239,7 @@ export function Invite() {
         setFault(error);
       }
     })();
-  }, [session, seat, link]);
+  }, [session, link]);
 
   if (link === null)
     return (
@@ -194,7 +252,7 @@ export function Invite() {
   const ran = fault instanceof ShipFault && fault.code === "EXPIRED";
   if (fault && (!preview || ran)) {
     const [head, line] = inviteFault(fault, preview ? nameOf(preview.shipper) : "the shipper");
-    return fault instanceof ShipFault ? (
+    return ran || (fault instanceof ShipFault && fault.status === 404) ? (
       <div className="stops invite">
         <h1>{head}</h1>
         <p className="lead">{line}</p>
@@ -204,31 +262,23 @@ export function Invite() {
     );
   }
   if (!session || !link || !preview) return <Loading />;
-  async function accept(how: "wallet" | "key") {
+  async function accept(how: How) {
     if (!session || !link || !preview) return;
     setBusy(true);
-    setFault(undefined);
-    try {
-      // Before the invitation is used up: a browser that keeps nothing cannot make this trip's record.
-      if (link.seed && !canStore()) throw new StoreFault();
-      const company = await session.join(how);
-      const { id } = await session.api(company).accept(link.token);
-      // The seed never goes to the server. It stays in this browser for the trip's record.
-      if (link.seed) keepSeed(id, preview.position, link.seed);
-      setAccepted(true);
-    } catch (error) {
-      setFault(error);
-    } finally {
-      setBusy(false);
-    }
+    setFailed(null);
+    const said = await acceptInvite({
+      how,
+      joined: joined.current,
+      session,
+      link,
+      position: preview.position,
+      shipper: nameOf(preview.shipper),
+    });
+    setFailed(said);
+    setAccepted(!said);
+    setBusy(false);
   }
   return (
-    <InviteView
-      preview={preview}
-      busy={busy}
-      fault={fault ? inviteFault(fault, nameOf(preview.shipper)) : null}
-      accepted={accepted}
-      onAccept={accept}
-    />
+    <InviteView preview={preview} busy={busy} fault={failed} accepted={accepted} onAccept={accept} />
   );
 }
