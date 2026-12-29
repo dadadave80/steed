@@ -247,12 +247,12 @@ export function SignFor({ id, position }: { id: string; position: number }) {
       });
     try {
       if (slip.kind === "resend") {
-        const off = await clockFault(session.time, device, "count");
+        const off = await clockFault(session.chain.time, device, "count");
         if (off) setMessage(off);
         else await file().catch((error: unknown) => setMessage(unsavedWords(error, "count")));
       } else {
         const signed = await signForBox({
-          chainTime: session.time,
+          chainTime: session.chain.time,
           device,
           deliver: () => play.press("deliver", position),
           file,

@@ -2,15 +2,20 @@ import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { fakePlay, fakeWorld } from "../../lib/ship/fake";
+import { SHIPMENT } from "../../lib/ship/sample";
+import { ShipFault } from "../../lib/ship/types";
 import {
+  NoCompany,
   newestOnly,
   pace,
   reportHref,
   reportQuery,
   type Session,
   Standing,
+  screenOf,
   single,
   tripFor,
+  tripsNow,
 } from "./company";
 
 async function session(seat: number): Promise<Session> {
@@ -20,7 +25,9 @@ async function session(seat: number): Promise<Session> {
     seats: made.seats,
     me: made.seats[seat - 1]!,
     api: (s) => made.api.as(s.signer.address),
-    time: () => made.chain.time(),
+    chain: made.chain,
+    waybillId: made.chain.waybillId,
+    own: () => ({}),
     preview: (token) => made.api.as("").preview(token),
     join: async () => made.seats[0]!,
   };
@@ -37,6 +44,54 @@ test("a report is signed by the role in the link, and without one by the company
   expect(await acts(depot, "?refused&as=receiver")).toBe(depot);
   expect(await acts(depot, "?as=giver")).toBe(hub);
   expect(await acts(hub, "?as=giver")).toBe(hub);
+});
+
+test("the company that was on the trip is asked first the next time", async () => {
+  const held = await session(1);
+  const asked: number[] = [];
+  const watched: Session = {
+    ...held,
+    api: (seat) => {
+      asked.push(seat.n);
+      return held.api(seat);
+    },
+  };
+  const found = await tripFor(watched, "fake-1", 3, ["receiver"]);
+  expect(found.seat.n).toBe(8);
+  expect(asked.length).toBeGreaterThan(1);
+  asked.length = 0;
+  await tripFor(watched, "fake-1", 3, ["receiver"], found.seat);
+  expect(asked).toEqual([8]);
+});
+
+test("with no company the page asks for a sign-in, or says why it cannot tell", async () => {
+  const nobody: Session = { ...(await session(1)), seats: [], me: null };
+  const said = (s: Session) => tripFor(s, "fake-1", 1, ["receiver"]).catch((e: ShipFault) => e.status);
+  expect(await said(nobody)).toBe(401);
+  expect(await said({ ...nobody, fault: new ShipFault(0, "NO_ANSWER", "") })).toBe(0);
+  const page = (s: Session | null) => render(createElement(NoCompany, { session: s }));
+  expect(page(nobody)).toContain("Sign in to see this.");
+  expect(page({ ...nobody, fault: new ShipFault(0, "NO_ANSWER", "") })).toContain(
+    "Steed is not answering.",
+  );
+  expect(page(null)).toContain("Try again");
+});
+
+test("the seat menu opens each company's own screen", () => {
+  expect([1, 2, 6, 9].map((n) => screenOf(n as 1))).toEqual([
+    "/board?seat=1",
+    "/work?seat=2",
+    "/arrivals?seat=6",
+    "/work?seat=9",
+  ]);
+});
+
+test("the desk shows what the page has just read over an older play", () => {
+  const moving = SHIPMENT.trips.map((t) => ({ ...t, status: "moving" as const }));
+  const page = { ...SHIPMENT, trips: [{ ...moving[1]!, status: "delivered" as const }] };
+  const states = (id: string) => tripsNow({ ...SHIPMENT, id, trips: moving }, page).map((t) => t.status);
+  expect(states(SHIPMENT.id)).toEqual(["moving", "delivered", "moving"]);
+  expect(states("another")).toEqual(["delivered"]);
 });
 
 test("the links to a report carry the role", () => {

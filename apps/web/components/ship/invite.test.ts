@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { fakeSigner, fakeWorld } from "../../lib/ship/fake";
+import { JoinFault } from "../../lib/ship/join";
 import { DRAFT } from "../../lib/ship/sample";
 import { ShipFault } from "../../lib/ship/types";
 import type { Session } from "./company";
@@ -313,6 +314,15 @@ test("a wallet that closes before the accept accepted nothing", async () => {
     "No company was connected.",
     "Nothing was accepted. Try again.",
   ]);
+});
+
+test("what stopped the company before the accept is said in its own words", async () => {
+  const w = await joining([]);
+  const words: [string, string] = ["The Testnet faucet is not answering.", "Nothing was accepted."];
+  const session = { ...w.session, join: () => Promise.reject(new JoinFault(words)) };
+  const joined = {};
+  expect(await go(w, { session, joined })).toEqual(words);
+  expect(joined).toEqual({});
 });
 
 test("each answer the server gives to an accept has its own words", () => {

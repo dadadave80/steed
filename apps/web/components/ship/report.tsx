@@ -183,7 +183,7 @@ export function ReportScreen({ id, position }: { id: string; position: number })
     // The time on the screen is the time that is signed.
     const time = now;
     try {
-      const off = await clockFault(session.time, time, "report");
+      const off = await clockFault(session.chain.time, time, "report");
       if (off) setMessage(off);
       else
         await fileReport({

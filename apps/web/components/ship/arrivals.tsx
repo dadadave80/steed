@@ -11,11 +11,12 @@ import {
   counted,
   Fault,
   Loading,
+  NoCompany,
   pace,
   reportHref,
-  SignedOut,
   Standing,
   useRead,
+  useSeatHeader,
   useSession,
 } from "./company";
 
@@ -208,7 +209,8 @@ export function Arrivals() {
   const me = session?.me;
   const read = useCallback(() => allShipments(session!.api(me!)), [session, me]);
   const { data, fault, reload } = useRead(me ? read : null, pace);
-  if (session === null || (session && !me)) return <SignedOut />;
+  useSeatHeader(session, me, undefined, !!data?.some((s) => s.ledger.stale));
+  if (session === null || (session && !me)) return <NoCompany session={session} />;
   if (data && me) return <ArrivalsView shipments={data} me={me.signer.address} />;
   if (fault) return <Fault fault={fault} name={me?.name ?? "you"} onRetry={reload} />;
   return <Loading />;

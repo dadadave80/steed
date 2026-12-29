@@ -41,7 +41,7 @@ function open(page: FunctionComponent<{ id: string; position: number }>) {
   const session = {
     seats: [seat],
     me: seat,
-    time: async () => ({ kind: "ok", value: { at: now } }),
+    chain: { time: async () => ({ kind: "ok", value: { at: now } }) },
     api: () => ({
       report: async () => {
         sent.reports++;

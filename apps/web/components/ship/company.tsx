@@ -1,54 +1,15 @@
 "use client";
 
-import type { Company, Ledger, Shipment, Terms } from "@steed/sdk/shipment-wire";
-import type { Chain } from "@steed/sdk/waybill-types";
+import type { Company, Ledger, Shipment, Terms, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Kind, Session } from "../../lib/ship/session";
+import { forget } from "../../lib/ship/store";
 import { type Seat, type ShipApi, ShipFault } from "../../lib/ship/types";
 import { clock } from "../../lib/ship/words";
+import { useShipHeader } from "./frame";
 
-/** What the carrier's and the stop's screens need from the browser: the companies it holds and how each one asks. */
-export type Session = {
-  seats: Seat[];
-  /** The company in the seat. */
-  me: Seat | null;
-  api(seat: Seat): ShipApi;
-  time: Chain["time"];
-  /** What an invitation says. It needs no company. */
-  preview: ShipApi["preview"];
-  /** A company to accept an invitation with. */
-  join(how: "wallet" | "key"): Promise<Seat>;
-};
-
-async function fakeSession(
-  { fakePlay, fakeSigner, pageWorld }: typeof import("../../lib/ship/fake"),
-  kind: "carrier" | "stop",
-): Promise<Session> {
-  const world = await pageWorld();
-  // The browser run and the screenshots move the fake ledger on from here.
-  Object.assign(window, { steedShip: { ...world, play: () => fakePlay(world, world.id) } });
-  const asked = Number(new URLSearchParams(location.search).get("seat"));
-  const n = asked || (kind === "carrier" ? 2 : 6);
-  return {
-    seats: world.seats,
-    me: world.seats.find((seat) => seat.n === n) ?? null,
-    api: (seat) => world.api.as(seat.signer.address),
-    time: () => world.chain.time(),
-    preview: (token) => world.api.as("").preview(token),
-    async join() {
-      const seed = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
-        b.toString(16).padStart(2, "0"),
-      ).join("");
-      return {
-        n: 9,
-        name: "New company",
-        short: "New company",
-        what: "Company",
-        signer: fakeSigner(seed),
-      };
-    },
-  };
-}
+export type { Session };
 
 type Role = "receiver" | "giver";
 
@@ -66,16 +27,62 @@ export function reportQuery(search: string): { roles: Role[]; refused: boolean }
   };
 }
 
-/** undefined while it loads, null when no company is signed in. */
-export function useSession(kind: "carrier" | "stop" = "stop") {
+/** undefined while it loads, null when the page could not load it. */
+export function useSession(kind: Kind = "stop") {
   const [session, setSession] = useState<Session | null>();
   useEffect(() => {
+    let gone = false;
+    const asked = Number(new URLSearchParams(location.search).get("seat"));
+    const show = (opened: Session | null) => {
+      if (!gone) setSession(opened);
+    };
+    const lost = () => show(null);
+    const file = import("../../lib/ship/session");
     // Only a fake build loads the fake. The test is written out here so every other build drops the import.
     if (process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1")
-      import("../../lib/ship/fake").then((fake) => fakeSession(fake, kind)).then(setSession);
-    else setSession(null);
+      import("../../lib/ship/fake")
+        .then(async (fake) => (await file).fakeSession(fake, kind, asked))
+        .then(show, lost);
+    else file.then(({ browserSession }) => browserSession(kind, asked)).then(show, lost);
+    return () => {
+      gone = true;
+    };
   }, [kind]);
   return session;
+}
+
+/** The screen a company starts on when it is chosen in the seat menu. */
+export const screenOf = (n: Seat["n"]) =>
+  `${n === 1 ? "/board" : n >= 5 && n <= 8 ? "/arrivals" : "/work"}?seat=${n}`;
+
+/** Puts the company that acts, and the shipment on screen, in the header. */
+export function useSeatHeader(
+  session: Session | null | undefined,
+  seat: Seat | null | undefined,
+  shipment?: Shipment,
+  silent?: boolean,
+) {
+  useShipHeader({
+    seat: seat ?? null,
+    seats: session?.seats,
+    shipment,
+    silent: silent ?? shipment?.ledger.stale,
+    // Another seat reads everything again, so nothing of the last company stays on the page.
+    onLook: (n) => location.assign(screenOf(n)),
+    onForget: () => {
+      forget();
+      location.assign("/");
+    },
+  });
+}
+
+/** What a page shows when there is no company to act as. */
+export function NoCompany({ session }: { session: Session | null }) {
+  return session && !session.fault ? (
+    <SignedOut />
+  ) : (
+    <Fault fault={session?.fault} name="" onRetry={() => location.reload()} />
+  );
 }
 
 /** Says of each read, when it ends, whether it may be shown: not if one asked after it already was, or was dropped. */
@@ -227,10 +234,10 @@ export async function tripFor(
   id: string,
   position: number,
   roles: readonly ("receiver" | "giver")[],
+  first = session.me,
 ) {
-  const seats = session.me
-    ? [session.me, ...session.seats.filter((seat) => seat !== session.me)]
-    : session.seats;
+  const seats = first ? [first, ...session.seats.filter((seat) => seat !== first)] : session.seats;
+  if (!seats.length) throw session.fault ?? new ShipFault(401, "NO_SESSION", "");
   for (const seat of seats) {
     const shipment = await session
       .api(seat)
@@ -250,13 +257,29 @@ export async function tripFor(
 export function useTrip(id: string, position: number, roles: readonly Role[] | undefined) {
   const session = useSession("stop");
   const which = roles?.join();
-  const read = useCallback(
-    () => tripFor(session!, id, position, which!.split(",") as Role[]),
-    [session, id, position, which],
-  );
+  const read = useMemo(() => {
+    // The company that was on this trip is asked first the next time, so the others are not asked every five seconds.
+    let found: Seat | undefined;
+    return async () => {
+      const answer = await tripFor(session!, id, position, which!.split(",") as Role[], found);
+      found = answer.seat;
+      return answer;
+    };
+  }, [session, id, position, which]);
   const { data, fault, reload } = useRead(session && which ? read : null, 5000);
   return { session, data, fault, reload };
 }
+
+/**
+ * The trips for the desk. The play holds every trip this browser may see, but it reads the ledger in its own time. So
+ * what this page has just read stands in for the trips it shows, and for all of them until the play has loaded.
+ */
+export const tripsNow = (play: Shipment, page: Shipment): Trip[] =>
+  play.id !== page.id
+    ? page.trips
+    : play.trips.map(
+        (t) => page.trips.find((p) => p.position === t.position && p.attempt === t.attempt) ?? t,
+      );
 
 /** Two presses can arrive before the next render. Only this stops the second one. */
 export function single() {

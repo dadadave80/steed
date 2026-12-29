@@ -4,10 +4,19 @@ import "./stops.css";
 import type { InvitePreview } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { JoinFault } from "../../lib/ship/join";
 import { canStore, change, StoreFault } from "../../lib/ship/store";
 import { type Seat, ShipFault } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
-import { deadlines, Fault, Loading, type Session, SignedOut, useSession } from "./company";
+import {
+  deadlines,
+  Fault,
+  Loading,
+  NoCompany,
+  type Session,
+  useSeatHeader,
+  useSession,
+} from "./company";
 
 type Place = { pathname: string; search: string; hash: string };
 
@@ -80,6 +89,7 @@ export async function acceptInvite({
       company = joined.sent ?? joined[how] ?? (await session.join(how));
     } catch (error) {
       if (error instanceof StoreFault) return inviteFault(error, shipper);
+      if (error instanceof JoinFault) return error.words;
       return ["No company was connected.", "Nothing was accepted. Try again."];
     }
     joined[how] ??= company;
@@ -228,6 +238,7 @@ export function InviteView({
 
 export function Invite() {
   const session = useSession();
+  useSeatHeader(session, session?.me);
   const taken = useRef<ReturnType<typeof takeToken> | undefined>(undefined);
   const [link, setLink] = useState<ReturnType<typeof takeToken>>();
   const [preview, setPreview] = useState<InvitePreview>();
@@ -246,7 +257,7 @@ export function Invite() {
     (async () => {
       try {
         const found = await session.preview(link.token);
-        const time = await session.time();
+        const time = await session.chain.time();
         if (time.kind === "ok" && time.value.at >= found.expiresAt)
           setFault(new ShipFault(409, "EXPIRED", ""));
         setPreview(found);
@@ -263,7 +274,7 @@ export function Invite() {
         <p className="lead">Ask for it again, and copy all of it.</p>
       </div>
     );
-  if (session === null) return <SignedOut />;
+  if (session === null) return <NoCompany session={session} />;
   const ran = fault instanceof ShipFault && fault.code === "EXPIRED";
   if (fault && (!preview || ran)) {
     const [head, line] = inviteFault(fault, preview ? nameOf(preview.shipper) : "the shipper");

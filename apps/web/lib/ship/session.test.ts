@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { AccountError } from "@steed/accounts/protocol";
+import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
+import { fakeSigner, fakeWorld } from "./fake";
+import { JoinFault } from "./join";
+import { ORDER_FILE, SHIPMENT } from "./sample";
+import { type Ground, openSession, ownOf } from "./session";
+import { StoreFault, stored } from "./store";
+import { type Seat, ShipFault } from "./types";
+import { browserSeats } from "./wallet";
+
+const kept = new Map<string, string>();
+const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+let full = false;
+beforeEach(() => {
+  kept.clear();
+  full = false;
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem(key: string, value: string) {
+        if (full) throw Error("full");
+        kept.set(key, value);
+      },
+      removeItem: (key: string) => void kept.delete(key),
+    },
+  });
+});
+afterEach(() => {
+  if (before) Object.defineProperty(globalThis, "localStorage", before);
+  else Reflect.deleteProperty(globalThis, "localStorage");
+});
+const hold = (...seats: number[]) =>
+  kept.set(
+    "steed.ship.1",
+    JSON.stringify({ companies: seats.map((seat) => ({ seat, secret: `${seat}${seat}`.repeat(32) })) }),
+  );
+const wallet = fakeSigner("e1".repeat(32)).address;
+
+/** The page's ground with the fake server and ledger, and a list of what was asked. */
+async function ground(over: Partial<Ground> = {}): Promise<Ground & { asked: string[] }> {
+  const { api, chain } = await fakeWorld(() => 1800000000);
+  const asked: string[] = [];
+  const there = new Set([wallet]);
+  return {
+    asked,
+    made: async () => browserSeats(fakeSigner),
+    api: (seat) => api.as(seat.signer.address),
+    preview: (token) => api.as("").preview(token),
+    chain,
+    waybillId: chain.waybillId,
+    signIn: async (seat) => void asked.push(`sign in ${seat.n}`),
+    ninth: async () => null,
+    connect: async () => wallet,
+    onTestnet: async (address) => there.has(address),
+    async faucet(address) {
+      asked.push("faucet");
+      there.add(address);
+    },
+    wait: async () => {},
+    ...over,
+  };
+}
+const open = async (over: Partial<Ground> = {}, kind: "carrier" | "stop" = "stop", asked = 0) =>
+  openSession(await ground(over), kind, asked);
+const numbers = (seats: Seat[]) => seats.map((s) => s.n);
+
+test("a browser with no company has a session with nobody in the seat, and can still read an invitation", async () => {
+  const session = await open();
+  expect(session.seats).toEqual([]);
+  expect(session.me).toBeNull();
+  expect(session.fault).toBeUndefined();
+});
+
+test("each screen opens as the first company of its kind, or as the one the address bar names", async () => {
+  hold(1, 2, 3, 4, 5, 6, 7, 8);
+  expect((await open({}, "carrier")).me?.name).toBe("Brine Line Marine");
+  expect((await open({}, "stop")).me?.n).toBe(6);
+  expect((await open({}, "carrier", 4)).me?.n).toBe(4);
+  hold(1, 5);
+  expect((await open({}, "carrier")).me?.n).toBe(1);
+});
+
+test("a wallet that is signed in holds seat 9 and the seat", async () => {
+  hold(2, 9);
+  const session = await open({ ninth: async () => wallet }, "carrier");
+  expect(numbers(session.seats)).toEqual([2, 9]);
+  expect(session.me?.signer.address).toBe(wallet);
+});
+
+test("a server that does not say who is signed in is not a missing sign-in", async () => {
+  const fault = new ShipFault(0, "NO_ANSWER", "");
+  const session = await open({ ninth: () => Promise.reject(fault) });
+  expect(session.me).toBeNull();
+  expect(session.fault).toBe(fault);
+});
+
+test("a key made for an invitation is kept, paid by the faucet, signed in, and found again by the next page", async () => {
+  hold(2);
+  const g = await ground();
+  const seat = await (await openSession(g, "carrier", 0)).join("key");
+  expect(seat.n).toBe(9);
+  expect(g.asked).toEqual(["faucet", "sign in 9"]);
+  // A second invitation finds the same company.
+  expect((await (await openSession(g, "carrier", 0)).join("key")).signer.address).toBe(
+    seat.signer.address,
+  );
+  expect(g.asked).toEqual(["faucet", "sign in 9", "sign in 9"]);
+  const next = await openSession(g, "carrier", 0);
+  expect(next.me?.signer.address).toBe(seat.signer.address);
+  // It is not the sample's ninth company, so it does not take its name.
+  expect(next.me?.name).toStartWith("G");
+  await g.api(seat).nameCompany("Marlow Haulage");
+  expect((await openSession(g, "carrier", 0)).me?.n).toBe(2);
+});
+
+test("a wallet signs in once it is on Testnet", async () => {
+  const g = await ground();
+  const seat = await (await openSession(g, "carrier", 0)).join("wallet");
+  expect(seat.signer.address).toBe(wallet);
+  expect(g.asked).toEqual(["sign in 9"]);
+  expect(stored().companies).toEqual([]);
+});
+
+test("what stops a company says so, and nobody is signed in", async () => {
+  const stopped = async (how: "wallet" | "key", over: Partial<Ground>) => {
+    const g = await ground(over);
+    const error = await (await openSession(g, "carrier", 0)).join(how).catch((e: unknown) => e);
+    expect(g.asked.filter((a) => a.startsWith("sign in"))).toEqual([]);
+    return error instanceof JoinFault ? error.words[0] : error;
+  };
+  const no = (error: unknown) => () => Promise.reject(error);
+  expect(await stopped("wallet", { connect: no(new AccountError("CANCELLED")) })).toBe(
+    "You closed the wallet.",
+  );
+  expect(await stopped("wallet", { connect: no(Error("x")) })).toBe("No company was connected.");
+  expect(await stopped("wallet", { onTestnet: async () => false })).toBe(
+    "This address is not on Testnet yet.",
+  );
+  expect(await stopped("wallet", { signIn: no(new ShipFault(0, "NO_ANSWER", "")) })).toBe(
+    "Steed is not answering.",
+  );
+  expect(await stopped("key", { faucet: no(Error("x")) })).toBe("The Testnet faucet is not answering.");
+  expect(await stopped("key", { onTestnet: no(Error("x")) })).toBe(
+    "Stellar did not answer. That is not a refusal.",
+  );
+  // The faucet said yes, and the account is still not on the ledger.
+  expect(await stopped("key", { faucet: async () => {} })).toBe(
+    "Stellar did not answer. That is not a refusal.",
+  );
+  kept.clear();
+  full = true;
+  expect(await stopped("key", {})).toBeInstanceOf(StoreFault);
+});
+
+test("this browser's own key and logger are asked of a trip only where it holds them", () => {
+  const shipment = { ...SHIPMENT, shipmentId: "5a".repeat(32) };
+  const trip = { position: 2, attempt: 1 };
+  const [key, box] = ["4b".repeat(32), "b0".repeat(32)];
+  const shipments = { [shipment.id]: { key, box, order: ORDER_FILE } };
+  expect(ownOf({ shipments: {}, loggers: {} }, shipment, trip)).toEqual({});
+  const own = ownOf({ shipments, loggers: {} }, shipment, trip);
+  expect(own.nonce).toBe(tripNonce(key, shipment.shipmentId, 2, 1));
+  expect(own.logger).toHaveLength(64);
+  // A shipment with no id, or with another order, agrees with no waybill.
+  expect(ownOf({ shipments, loggers: {} }, { ...shipment, shipmentId: null }, trip).nonce).toBe("");
+  expect(ownOf({ shipments, loggers: {} }, { ...shipment, goods: [] }, trip).nonce).toBe("");
+  // An invitation's seed is for the first attempt.
+  const loggers = { [`${shipment.id}/2`]: loggerSeed(box, 2, 0) };
+  expect(ownOf({ shipments: {}, loggers }, shipment, { position: 2, attempt: 0 })).toEqual({
+    logger: ownOf({ shipments, loggers: {} }, shipment, { position: 2, attempt: 0 }).logger,
+  });
+  expect(ownOf({ shipments: {}, loggers }, shipment, trip)).toEqual({});
+});
