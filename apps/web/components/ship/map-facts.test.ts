@@ -65,7 +65,7 @@ test("the sample's four stops and three trips are on the map before anything is 
     "Drone · Swift Wing Air",
   ]);
   expect(made.box).toBeNull();
-  expect(made.boxWords).toBe("No pickup is signed yet. No record says where the box is.");
+  expect(made.boxWords).toBe("Trip 1 is not picked up yet, so no signature says where the box is.");
   expect(leg(made, 1).words).toBe("Trip 1, boat, Brine Line Marine. Planned. Not locked.");
 });
 

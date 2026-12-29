@@ -129,7 +129,7 @@ export function mapFacts(given: {
   let boxWords = "";
   if (!held)
     boxWords = whole
-      ? "No pickup is signed yet. No record says where the box is."
+      ? "Trip 1 is not picked up yet, so no signature says where the box is."
       : "Your trip has not started. Your trips do not show where the box is.";
   else if (held.trip.deliveredAt === null) {
     const { trip } = held;
