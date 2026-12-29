@@ -1,0 +1,236 @@
+import { expect, test } from "bun:test";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import { nextOf, nextPress, nextStep } from "./next";
+import { SHIPMENT, START } from "./sample";
+
+const T = START + 600;
+const terms = { pickupBy: T + 900, deliverBy: T + 1800, proveSecs: 300 };
+/** The sample with its id fixed and each trip as the table gives it. */
+function shipment(...changes: Partial<Trip>[]): Shipment {
+  const trips = SHIPMENT.trips.map((trip, n) => {
+    const change = changes[n] ?? {};
+    return { ...trip, ...change, terms: { ...trip.terms, ...terms, ...change.terms } } as Trip;
+  });
+  return { ...SHIPMENT, shipmentId: "ab", trips: [...trips, ...changes.slice(3).map((c) => c as Trip)] };
+}
+const open: Partial<Trip> = { status: "open", waybillId: "w" };
+const moving: Partial<Trip> = { ...open, status: "moving", pickedAt: T };
+const delivered: Partial<Trip> = { ...moving, status: "delivered", deliveredAt: T + 60 };
+const cold: Partial<Trip> = { ...delivered, status: "cold", closedAt: T + 90 };
+const warm: Partial<Trip> = { ...cold, status: "warm" };
+const unpaid: Partial<Trip> = { ...delivered, status: "refunded", closedAt: T + 400 };
+/** The same trip, a number of seconds later: the box is where its last pickup took it. */
+const later = (trip: Partial<Trip>, secs: number): Partial<Trip> => ({
+  ...trip,
+  pickedAt: T + secs,
+  deliveredAt: T + secs + 60,
+});
+const clock = (time: number) => new Date(time * 1000).toISOString().slice(11, 16);
+const home = "/shipments/order-204";
+
+test("one table says what is next in every state of every trip", () => {
+  const first = SHIPMENT.trips[0] as Trip;
+  const table: [string, Shipment, number, string, string, string | null][] = [
+    // what, the shipment, the ledger's time, the line, where the press is, who presses
+    [
+      "a company has not accepted",
+      { ...shipment(), shipmentId: null },
+      T,
+      "Next: Alder Vale Medical finishes the plan. Not every company has accepted.",
+      `${home}/plan`,
+      "Alder Vale Medical",
+    ],
+    [
+      "planned, nothing locked",
+      shipment(),
+      T,
+      "Next: Alder Vale Medical locks 80 XLM for trip 1.",
+      `${home}/plan`,
+      "Alder Vale Medical",
+    ],
+    [
+      "the lock is on its way",
+      shipment({ status: "waiting" }),
+      T,
+      "Next: Alder Vale Medical locks 80 XLM for trip 1.",
+      `${home}/plan`,
+      "Alder Vale Medical",
+    ],
+    [
+      "locked, waiting for its pickup",
+      shipment(open, open, open),
+      T,
+      `Next: Brine Line Marine picks up the box by ${clock(terms.pickupBy)}.`,
+      `${home}/trips/1`,
+      "Brine Line Marine",
+    ],
+    [
+      "moving",
+      shipment(moving, open, open),
+      T + 30,
+      `Next: Pier 9 Cold Store signs for the box by ${clock(terms.deliverBy)}.`,
+      `${home}/trips/1/sign`,
+      "Pier 9 Cold Store",
+    ],
+    [
+      "delivered, a proof is due",
+      shipment(delivered, open, open),
+      T + 90,
+      `Next: Brine Line Marine files the proof for trip 1 by ${clock(T + 360)}.`,
+      `${home}/trips/1`,
+      "Brine Line Marine",
+    ],
+    [
+      "proven, the next trip waits for its pickup",
+      shipment(cold, open, open),
+      T + 120,
+      `Next: Kestrel Freight picks up the box by ${clock(terms.pickupBy)}.`,
+      `${home}/trips/2`,
+      "Kestrel Freight",
+    ],
+    [
+      "proven opened, the next trip is not locked",
+      shipment(warm, {}, {}),
+      T + 120,
+      "Next: Alder Vale Medical locks 115 XLM for trip 2.",
+      `${home}/trips/2`,
+      "Alder Vale Medical",
+    ],
+    [
+      "a late pickup: a refund is due",
+      shipment(open, open, open),
+      terms.pickupBy + 10,
+      `Next: Alder Vale Medical returns 80 XLM. Nobody picked up trip 1 by ${clock(terms.pickupBy)}.`,
+      "/board",
+      "Alder Vale Medical",
+    ],
+    [
+      "a late trip: never signed for",
+      shipment(cold, moving, open),
+      terms.deliverBy + 10,
+      `Next: Alder Vale Medical returns 100 XLM. Nobody signed for trip 2 by ${clock(terms.deliverBy)}.`,
+      "/board",
+      "Alder Vale Medical",
+    ],
+    [
+      "no proof came in time",
+      shipment(delivered, open, open),
+      T + 60 + 300 + 10,
+      `Next: Alder Vale Medical returns 20 XLM. No proof came for trip 1 by ${clock(T + 360)}.`,
+      "/board",
+      "Alder Vale Medical",
+    ],
+    [
+      "the last XLM came back, the box is at the stop",
+      shipment(unpaid, open, open),
+      T + 420,
+      `Next: Kestrel Freight picks up the box by ${clock(terms.pickupBy)}.`,
+      `${home}/trips/2`,
+      "Kestrel Freight",
+    ],
+    [
+      "refunded before the box arrived",
+      shipment(cold, { ...open, status: "refunded", closedAt: T + 700 }, open),
+      T + 800,
+      "Next: Alder Vale Medical plans trip 2 again. Its money came back before the box arrived.",
+      `${home}/plan#trip-2`,
+      "Alder Vale Medical",
+    ],
+    [
+      "a replaced carrier whose first offer is still funded",
+      shipment({ status: "planned", attempt: 1 }, open, open, {
+        ...first,
+        ...open,
+        live: false,
+        terms: { ...first.terms, ...terms },
+      }),
+      T,
+      "Next: Alder Vale Medical takes back 80 XLM from the first carrier of trip 1.",
+      "/board",
+      "Alder Vale Medical",
+    ],
+    [
+      "a replaced carrier, the new try not locked",
+      shipment({ status: "planned", attempt: 1 }, open, open, {
+        ...first,
+        ...open,
+        status: "refunded",
+        live: false,
+      }),
+      T,
+      "Next: Alder Vale Medical locks 80 XLM for trip 1.",
+      `${home}/plan`,
+      "Alder Vale Medical",
+    ],
+    [
+      "arrived, every trip over",
+      shipment(cold, later(warm, 100), later(cold, 200)),
+      T + 600,
+      "Order 204 has arrived.",
+      home,
+      null,
+    ],
+    [
+      "arrived, the last proof is due",
+      shipment(cold, later(warm, 100), later(delivered, 200)),
+      T + 290,
+      `Next: Swift Wing Air files the proof for trip 3 by ${clock(T + 560)}.`,
+      `${home}/trips/3`,
+      "Swift Wing Air",
+    ],
+  ];
+  for (const [what, s, now, line, href, who] of table) {
+    const next = nextStep(s, now);
+    expect([what, next.line, next.href, next.who?.name ?? null]).toEqual([what, line, href, who]);
+    expect(next.line).not.toMatch(/—|undefined|NaN/);
+  }
+});
+
+test("the lists take the newest shipment that still waits for somebody", () => {
+  const done = shipment(cold, cold, cold);
+  const going = { ...shipment(open, open, open), id: "b" };
+  expect(nextOf([done], T)).toBeNull();
+  expect(nextOf([done, going], T)?.shipment.id).toBe("b");
+  expect(nextOf([done, going], T)?.next.who?.name).toBe("Brine Line Marine");
+});
+
+test("a company with no name is called by its short address", () => {
+  const address = `G${"C".repeat(51)}WXYZ`;
+  const s = shipment(open, open, open);
+  s.trips[0] = { ...(s.trips[0] as Trip), carrier: { address, name: null } };
+  expect(nextStep(s, T).line).toStartWith("Next: GCCC…WXYZ picks up the box");
+  s.trips[0] = { ...(s.trips[0] as Trip), carrier: null };
+  expect(nextStep(s, T).line).toStartWith("Next: the carrier picks up the box");
+});
+
+test("the one button steps into the company that is next, and never into one this browser does not hold", () => {
+  const seat = (n: number, address: string) => ({ n, signer: { address } });
+  const s = shipment(open, open, open);
+  const [shipper, carrier] = [s.shipper.address, s.trips[0]?.carrier?.address as string];
+  const next = nextStep(s, T);
+  // The demo: this browser holds the carrier too.
+  expect(nextPress(next, shipper, [seat(1, shipper), seat(2, carrier)])).toEqual({
+    label: "Go on as Brine Line Marine",
+    href: `${home}/trips/1?seat=2`,
+  });
+  // The carrier itself gets its own press, with no seat in the address.
+  expect(nextPress(next, carrier, [seat(2, carrier)])).toEqual({
+    label: "Go to the pickup",
+    href: `${home}/trips/1`,
+  });
+  // A wallet's own shipment: the line stands alone.
+  expect(nextPress(next, shipper, [seat(9, shipper)])).toBeNull();
+  // A seat goes before the part of an address after the "#".
+  const again = nextStep(
+    shipment(cold, { ...open, status: "refunded", closedAt: T + 700 }, open),
+    T + 800,
+  );
+  expect(nextPress(again, carrier, [seat(1, shipper)])?.href).toBe(`${home}/plan?seat=1#trip-2`);
+  // After the last trip the one button is what a stranger sees.
+  const done = nextStep(shipment(cold, later(warm, 100), later(cold, 200)), T + 600);
+  expect(nextPress(done, shipper, [], "/shipment/ab#s1.key")).toEqual({
+    label: "Open the shared link",
+    href: "/shipment/ab#s1.key",
+  });
+  expect(nextPress(done, shipper, [])).toEqual({ label: "Open the shipment", href: home });
+});
