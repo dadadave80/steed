@@ -74,6 +74,10 @@ jobs:
         run: |
           read -ra selection <<< "$CARGO_SELECTION"
           cargo test --frozen "${selection[@]}" -- --ignored
+      # These tests switch to the compiled contracts by a variable, not by #[ignore].
+      - name: Compiled Wasm tests for the waybill contract
+        if: fromJSON(inputs.plan).rust && (contains(env.CARGO_SELECTION, '--workspace') || contains(env.CARGO_SELECTION, 'steed-waybill'))
+        run: CARGO_TARGET_DIR="$PWD/target" WASM=1 cargo test --frozen -p steed-waybill
       - name: Compile local Soroban host
         if: fromJSON(inputs.plan).bundle && (fromJSON(inputs.plan).rust || steps.binaries.outputs.cache-hit != 'true')
         run: cargo build --locked -p steed-host

@@ -1962,6 +1962,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "steed-waybill"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "hex",
+ "serde_json",
+ "soroban-sdk",
+ "steed-verifier",
+]
+
+[[package]]
 name = "stellar-strkey"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

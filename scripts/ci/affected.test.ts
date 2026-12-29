@@ -239,7 +239,9 @@ test("native checks include every Wasm reader and keep test vectors local to the
     "gateway",
     "settlement",
     "verifier",
+    "waybill",
   ]);
+  expect(targets("contracts/waybill/src/lib.rs")).toEqual(["waybill"]);
   expect(targets("contracts/settlement/src/lib.rs", "tools/host/src/main.rs")).toEqual([
     "dispatch",
     "gateway",
