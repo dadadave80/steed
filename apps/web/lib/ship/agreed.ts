@@ -1,7 +1,14 @@
-// The checks made before any key signs. The Steed server is an index, so its answers never decide who is paid, how
-// much or for which trip. Each check answers null when things agree, or names the first thing that does not.
+// The one guard before any key signs. The Steed server is an index, so its answers never decide who is paid, how
+// much, for which trip or how many times. The plan and the trip screen both lock through lockable, and every other
+// press compares the ledger with the screen through agreed.
+import { rawDigest } from "@steed/schema";
+import { loggerSeed, orderHash, shipmentId, tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import { waybillId } from "@steed/sdk/waybill";
 import type { Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
+import { Keypair } from "@stellar/stellar-sdk";
+import { StoreFault } from "./store";
+import type { Stored } from "./types";
 
 /** What the page says when a server answer is not the plan the shipper pressed on. */
 export const NOT_THE_PLAN =
@@ -27,7 +34,7 @@ export const LATE_PLAN = "The plan's times have passed. Nothing was signed and n
 /** What the page says when a new try's giver is none of the three that a server can be asked for. */
 export const NO_SUCH_GIVER =
   "This trip's giver is not the stop before it, the shipper or the carrier before it. Nothing was signed and nothing was sent.";
-/** A trip has at most this many tries, 0 to 15 (protocol/shipments.md, limits). */
+/** A trip has at most this many tries, 0 to 15 (protocol/shipments.md, limits). A reader looks for every one. */
 export const TRIES = 16;
 
 /** A plan's deadline is a number of seconds after the lock until the shipper locks. After that it is a time. */
@@ -122,4 +129,364 @@ export function planAgreed(saw: Shipment, answer: Shipment, now: number): string
     }
   }
   return null;
+}
+
+const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+/** A simulated logger's public key, from its seed. */
+export const loggerKey = (seed: string) =>
+  hex(Keypair.fromRawEd25519Seed(rawDigest(seed) as Buffer).rawPublicKey());
+/** Whether these terms hash to this id. Terms that cannot be read do not. */
+const sound = (id: string, terms: WaybillTerms) => {
+  try {
+    return waybillId(terms) === id;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The shipment's id on the ledger, worked out here from the order, the key, the signer and the first and last stop.
+ * No server answer is taken for it. Null while the order or an end stop is missing.
+ */
+export function wholeId(plan: Shipment, key: string, sponsor: string): string | null {
+  const stops = [...plan.stops].sort((a, b) => a.position - b.position);
+  const [origin, destination] = [stops[0]?.company, stops.at(-1)?.company];
+  if (!plan.orderFile || stops.length < 2 || !origin || !destination) return null;
+  return shipmentId({
+    key,
+    sponsor,
+    origin: origin.address,
+    destination: destination.address,
+    orderHash: orderHash(new TextEncoder().encode(plan.orderFile)),
+  });
+}
+
+/**
+ * Whether a plan's numbers can be signed for. Every live trip has its own whole number from 1 up, and a try from 0 to
+ * 15. A trip number is hashed to the same bytes as 1 and as "1", so text is no number here.
+ */
+export function numbered(plan: Shipment): boolean {
+  const whole = (n: unknown, from: number, to: number): n is number =>
+    typeof n === "number" && Number.isInteger(n) && n >= from && n <= to;
+  const live = plan.trips.filter((trip) => trip.live);
+  return (
+    live.every((t) => whole(t.position, 1, Number.MAX_SAFE_INTEGER) && whole(t.attempt, 0, TRIES - 1)) &&
+    new Set(live.map((t) => t.position)).size === live.length
+  );
+}
+
+/**
+ * Which giver the server is asked for when a trip's deadlines are written: the stop before the trip, the shipper, or
+ * the carrier of the last earlier try that was picked up. Null when the trip on the screen names none of them.
+ */
+export function giverOf(plan: Shipment, t: Trip): "stop" | "shipper" | "carrier" | null {
+  const from = plan.stops.find((stop) => stop.position === t.position - 1)?.company?.address;
+  const last = plan.trips
+    .filter((x) => x.position === t.position && x.attempt < t.attempt && x.pickedAt !== null)
+    .sort((a, b) => a.attempt - b.attempt)
+    .at(-1)?.carrier?.address;
+  const giver = t.giver?.address;
+  if (!giver) return null;
+  return giver === from
+    ? "stop"
+    : giver === plan.shipper.address
+      ? "shipper"
+      : giver === last
+        ? "carrier"
+        : null;
+}
+
+/** A waybill's terms as a store keeps them. Money and times are text, because a store holds no bigint. */
+export type KeptTerms = {
+  [K in keyof WaybillTerms]: WaybillTerms[K] extends bigint ? string : WaybillTerms[K];
+};
+/**
+ * What a browser notes about one waybill, beside its logger's readings. Every screen keeps it in this one shape and
+ * place. signed: the lock this browser signed, written before it is sent. landed: the ledger showed that lock at least
+ * once. next: the nonce of the try the shipper asked for after this one, by pressing Replace.
+ */
+export type Noted = { signed?: KeptTerms; landed?: boolean; next?: string };
+/** What a browser keeps for one shipment. sealed: the shipment id it fixed. order: its own copy of the order. */
+export type Held = { key: string; box: string; order?: string; sealed?: string };
+type Run = Stored["runs"][string] & Noted;
+/** The part of a browser's store that a lock reads and writes. */
+export type Book = {
+  shipment(id: string): Held | undefined;
+  saveShipment(id: string, held: Stored["shipments"][string] & Held): void;
+  runs(): { [waybillId: string]: Run };
+  saveRun(waybillId: string, run: Run): void;
+};
+/** A note as a lock reads it. terms are only those that hash to the note's own waybill id. */
+export type Note = { id: string; terms?: WaybillTerms; landed?: boolean; next?: string };
+export type Notes = {
+  all(): Note[];
+  /** Adds to what is noted about a waybill. Throws StoreFault when the browser did not keep it. */
+  keep(note: Note): void;
+  /** Forgets the terms of a lock that certainly did not land. */
+  drop(id: string): void;
+};
+/** The shipment id a browser fixed for a shipment. Every nonce it signs comes from that id. */
+export type Sealed = {
+  /** id is the shipment the page asked for. */
+  of(id: string): string | undefined;
+  /** Throws StoreFault when the browser did not keep it. */
+  keep(id: string, shipmentId: string): void;
+};
+
+const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
+const asKept = (t: WaybillTerms): KeptTerms => ({
+  ...t,
+  pickup_fee: String(t.pickup_fee),
+  delivery_fee: String(t.delivery_fee),
+  bonus: String(t.bonus),
+  pickup_by: String(t.pickup_by),
+  deliver_by: String(t.deliver_by),
+});
+function fromKept(id: string, t: KeptTerms | undefined): WaybillTerms | undefined {
+  try {
+    if (!t) return undefined;
+    const terms: WaybillTerms = {
+      ...t,
+      prove_secs: Number(t.prove_secs),
+      pickup_fee: BigInt(t.pickup_fee),
+      delivery_fee: BigInt(t.delivery_fee),
+      bonus: BigInt(t.bonus),
+      pickup_by: BigInt(t.pickup_by),
+      deliver_by: BigInt(t.deliver_by),
+    };
+    return sound(id, terms) ? terms : undefined;
+  } catch {
+    return undefined;
+  }
+}
+/**
+ * The notes of a browser, kept with each waybill's run. A waybill gets its run here when its lock is signed, with the
+ * salt its logger's record will use and no readings.
+ */
+export const notesOf = (book: Pick<Book, "runs" | "saveRun">): Notes => ({
+  all: () =>
+    Object.entries(book.runs()).map(([id, run]) => ({
+      id,
+      terms: fromKept(id, run.signed),
+      landed: run.landed === true,
+      next: typeof run.next === "string" ? run.next : undefined,
+    })),
+  keep({ id, terms, landed, next }) {
+    const run: Run = { ...(book.runs()[id] ?? { readings: [], salt: random(), refusals: [] }) };
+    if (terms) run.signed = asKept(terms);
+    if (landed) run.landed = true;
+    if (next) run.next = next;
+    book.saveRun(id, run);
+    const kept = book.runs()[id];
+    if (terms && JSON.stringify(kept?.signed) !== JSON.stringify(run.signed)) throw new StoreFault();
+    if (next && kept?.next !== next) throw new StoreFault();
+  },
+  drop(id) {
+    try {
+      const run = book.runs()[id];
+      if (run) book.saveRun(id, { ...run, signed: undefined });
+    } catch {
+      // A note that stays only makes the next lock more careful.
+    }
+  },
+});
+/** The sealed ids of a browser, each beside its shipment's key. */
+export const sealedOf = (book: Pick<Book, "shipment" | "saveShipment">): Sealed => ({
+  of(id) {
+    const sealed = book.shipment(id)?.sealed;
+    return typeof sealed === "string" ? sealed : undefined;
+  },
+  keep(id, sealed) {
+    const held = book.shipment(id);
+    if (!held) throw new StoreFault();
+    book.saveShipment(id, { order: "", ...held, sealed });
+  },
+});
+
+/** A lock this browser signed. landed: the ledger showed this waybill to this browser at least once. */
+export type Signed = { id: string; terms: WaybillTerms; landed?: boolean };
+export type Seen = {
+  /** The shipper: the signer's own address. */
+  sponsor: string;
+  /** Whether the ledger's search for the shipper's waybills was complete. A half-read ledger is not an empty one. */
+  whole: boolean;
+  /** The waybills read from the ledger: every one the search found and every one this browser keeps a note of. */
+  ledger: readonly (Waybill | null)[];
+  signed: readonly Signed[];
+  /** The nonces of the new tries the shipper asked for by pressing Replace, as this browser noted them. */
+  wanted: readonly string[];
+  /** The close time of the last ledger. */
+  now: number;
+};
+export type Try =
+  /** Sign new terms for this try. */
+  | { kind: "open" }
+  /** Send these very terms again and sign no others: this browser signed them, and they may still land. */
+  | { kind: "again"; signed: Signed }
+  /** The ledger holds this try. Sign nothing for it. */
+  | { kind: "locked"; waybill: Waybill }
+  /** Sign nothing. why names the first thing that does not agree. noted: only this browser's notes know the trip. */
+  | { kind: "stop"; why: string; noted: boolean };
+
+/**
+ * What a lock may do for one trip. asked is the try the screen names, which came from the server. nonceOf gives the
+ * nonce of each try of this trip. Every try from 0 to 15 is looked for among the shipper's waybills and this browser's
+ * own locks. The next try is one more than the highest one found, or 0, and it is signed only when the ledger shows
+ * the one before as Refunded and the shipper pressed Replace. Any other number is a mismatch.
+ */
+export function nextTry(asked: number, nonceOf: (attempt: number) => string, seen: Seen): Try {
+  const landed = new Map<string, Waybill>();
+  for (const w of seen.ledger) if (w && w.terms.sponsor === seen.sponsor) landed.set(w.id, w);
+  const unseen = new Map<string, Signed>();
+  for (const s of seen.signed)
+    if (s.terms.sponsor === seen.sponsor && !landed.has(s.id)) unseen.set(s.id, s);
+  const tries = Array.from({ length: TRIES }, (_, attempt) => {
+    const nonce = nonceOf(attempt);
+    return {
+      nonce,
+      landed: [...landed.values()].filter((w) => w.terms.nonce === nonce),
+      unseen: [...unseen.values()].filter((s) => s.terms.nonce === nonce),
+    };
+  });
+  const noted = tries.some((t) => t.unseen.length) && !tries.some((t) => t.landed.length);
+  const stop = (why: string): Try => ({ kind: "stop", why, noted });
+  if (!seen.whole) return stop("half-read ledger");
+  if (!Number.isInteger(asked) || asked < 0 || asked >= TRIES) return stop("try");
+  let highest = -1;
+  for (const [attempt, found] of tries.entries())
+    if (found.landed.length + found.unseen.length > 0) highest = attempt;
+  if (asked < highest || asked > highest + 1) return stop("try");
+
+  const mine = tries[asked];
+  if (!mine || mine.landed.length > 1) return stop("twin");
+  const [waybill] = mine.landed;
+  if (waybill) return waybill.state === "Refunded" ? stop("refunded try") : { kind: "locked", waybill };
+  // A lock the ledger once showed did land. A node that no longer returns it does not make the try free again.
+  if (mine.unseen.some((s) => s.landed)) return stop("lost waybill");
+  // The contract refuses terms whose pickup time has passed, so a lock that never landed can no longer land.
+  const alive = mine.unseen.filter((s) => s.terms.pickup_by > BigInt(seen.now));
+  if (alive.length > 1) return stop("twin");
+  if (alive[0]) return { kind: "again", signed: alive[0] };
+  if (asked === 0) return { kind: "open" };
+  const before = tries[asked - 1]?.landed ?? [];
+  if (before.length !== 1 || before[0]?.state !== "Refunded") return stop("try before");
+  return seen.wanted.includes(mine.nonce) ? { kind: "open" } : stop("replace");
+}
+
+/** Whether the shipper, on the ledger or in this browser's notes, already has a waybill with one of this box's loggers. */
+function loggedBefore(box: string, stops: number, seen: Seen): boolean {
+  const loggers = new Set([
+    ...seen.ledger.flatMap((w) => (w && w.terms.sponsor === seen.sponsor ? w.terms.logger : [])),
+    ...seen.signed.flatMap((s) => (s.terms.sponsor === seen.sponsor ? s.terms.logger : [])),
+  ]);
+  if (!loggers.size) return false;
+  for (let position = 1; position < stops; position++)
+    for (let attempt = 0; attempt < TRIES; attempt++)
+      if (loggers.has(loggerKey(loggerSeed(box, position, attempt)))) return true;
+  return false;
+}
+
+export type Asked = {
+  /** The shipment the page asked for. */
+  route: string;
+  /** The plan on the screen when the shipper pressed, and the server's newest answer. */
+  saw: Shipment;
+  answer: Shipment;
+  /** The address of the key that signs. */
+  sponsor: string;
+  /** What this browser kept for the shipment when the press began. Without it only the plan itself is judged. */
+  held?: Held;
+  /** The close time of the last ledger. */
+  now: number;
+};
+/** What a lock does for one waiting trip. terms and waybill are null until the trip's deadlines are times. */
+export type Step = { trip: Trip } & (
+  | { kind: "locked"; waybill: string }
+  | { kind: "open" | "again"; terms: WaybillTerms | null; waybill: string | null }
+);
+export type Verdict =
+  /** id is the shipment's id on the ledger. steps is empty until seen is given. */
+  | { kind: "go"; id: string; steps: Step[] }
+  /**
+   * Sign nothing. shipment: the answer is about another shipment. plan: it is not the plan on the screen. sealed: it
+   * is not the shipment this browser sealed. ledger: it does not fit what the ledger holds. note: it does not fit
+   * what this browser signed before.
+   */
+  | { kind: "stop"; with: "shipment" | "plan" | "sealed" | "ledger" | "note" }
+  /** This browser signed other terms for this trip, and they may still land until their pickup time. */
+  | { kind: "pending"; position: number; until: number };
+
+/**
+ * Whether the shipper's key may lock, and what for. It is asked again after every server answer on the way to a lock,
+ * and nothing is signed unless the last answer still gives go. In order: the answer is about the shipment the page
+ * asked for. Its trips and stops are numbered as a plan is. It is the plan on the screen. Its id, worked out here, is
+ * the one this browser sealed. With seen, each waiting trip gets the one try that the ledger and this browser's notes
+ * allow.
+ */
+export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen?: Seen): Verdict {
+  const stop = (what: Extract<Verdict, { kind: "stop" }>["with"]): Verdict => ({
+    kind: "stop",
+    with: what,
+  });
+  try {
+    if (saw.id !== route || answer.id !== route) return stop("shipment");
+    if (!numbered(saw) || !numbered(answer) || saw.shipper.address !== sponsor) return stop("plan");
+    if (planAgreed(saw, answer, now) !== null) return stop("plan");
+    if (!held) return { kind: "go", id: "", steps: [] };
+    if (answer.key !== undefined && answer.key !== held.key) return stop("plan");
+    const id = wholeId(saw, held.key, sponsor);
+    if (!id) return stop("plan");
+    // Every nonce comes from the shipment's id, and that from an order and end stops which the server returns.
+    if (held.sealed !== undefined && held.sealed !== id) return stop("sealed");
+    if (answer.shipmentId ? answer.shipmentId !== id : seen) return stop("plan");
+    if (!seen) return { kind: "go", id, steps: [] };
+
+    if (seen.ledger.some((w) => w && !sound(w.id, w.terms))) return stop("ledger");
+    // Without a sealed id this would be the first lock. A waybill with one of this box's loggers says it is not.
+    if (held.sealed === undefined && loggedBefore(held.box, saw.stops.length, seen))
+      return stop("sealed");
+    const steps: Step[] = [];
+    const waiting = answer.trips
+      .filter((t) => t.live && (t.status === "planned" || t.status === "waiting"))
+      .sort((a, b) => a.position - b.position);
+    for (const trip of waiting) {
+      const nonceOf = (attempt: number) => tripNonce(held.key, id, trip.position, attempt);
+      const next = nextTry(trip.attempt, nonceOf, seen);
+      if (next.kind === "stop") return stop(next.noted ? "note" : "ledger");
+      if (next.kind === "locked") {
+        const own = { nonce: nonceOf(trip.attempt) };
+        if (agreed({ ...trip, waybillId: null }, sponsor, next.waybill, waybillId, own))
+          return stop("ledger");
+        steps.push({ trip, kind: "locked", waybill: next.waybill.id });
+        continue;
+      }
+      const { terms: t } = trip;
+      const terms: WaybillTerms | null =
+        isOffset(t.pickupBy) || isOffset(t.deliverBy)
+          ? null
+          : {
+              nonce: nonceOf(trip.attempt),
+              sponsor,
+              carrier: trip.carrier?.address as string,
+              giver: trip.giver?.address as string,
+              receiver: trip.receiver?.address as string,
+              logger: loggerKey(loggerSeed(held.box, trip.position, trip.attempt)),
+              pickup_fee: BigInt(t.pickupFee),
+              delivery_fee: BigInt(t.deliveryFee),
+              bonus: BigInt(t.bonus),
+              pickup_by: BigInt(t.pickupBy),
+              deliver_by: BigInt(t.deliverBy),
+              prove_secs: t.proveSecs,
+            };
+      const waybill = terms && waybillId(terms);
+      // Other deadlines under the same nonce would be a second lock, if the first one still lands.
+      if (next.kind === "again" && next.signed.id !== waybill)
+        return { kind: "pending", position: trip.position, until: Number(next.signed.terms.pickup_by) };
+      steps.push({ trip, kind: next.kind, terms, waybill });
+    }
+    return { kind: "go", id, steps };
+  } catch {
+    // A field that cannot be read is no plan to sign.
+    return stop("plan");
+  }
 }

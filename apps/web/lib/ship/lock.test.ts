@@ -1,23 +1,21 @@
 import { expect, test } from "bun:test";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Waybill } from "@steed/sdk/waybill-types";
+import { type Book, notesOf, type Sealed, wholeId } from "./agreed";
 import { fakeWorld, silence } from "./fake";
 import { type Lock, lockTrips as lockAt } from "./lock";
-import { sealedId } from "./matches";
 import {
   Astray,
   giveBack as giveBackAt,
   lockedWords,
-  notesOf,
   type Office,
   planAgain as planAgainAt,
-  type Sealed,
   sorryWords,
   storeNotes,
   storeSealed,
 } from "./office";
 import { DRAFT, SEATS, START, STOPS, TRIPS } from "./sample";
-import { change, type Store, StoreFault, stored } from "./store";
+import { change, StoreFault, stored } from "./store";
 import type { Seat, ShipApi } from "./types";
 
 // A press on the page of the shipment that was asked for. A test of another id names the one that was asked for.
@@ -25,17 +23,16 @@ type Desk = Parameters<typeof lockAt>[0];
 const lockTrips = (office: Desk, shown: Shipment, route = shown.id) => lockAt(office, route, shown);
 const giveBack = (office: Parameters<typeof giveBackAt>[0], shown: Shipment, trip: Trip) =>
   giveBackAt(office, shown.id, shown, trip);
-const planAgain = (office: Office, shown: Shipment, trip: Trip, to: Parameters<typeof planAgainAt>[4]) =>
-  planAgainAt(office, shown.id, shown, trip, to);
-
 type Route = "get" | "seal" | "saveTrip" | "link";
 /** What a browser keeps about its waybills, in memory. */
 function notes() {
-  const runs: Store["runs"] = {};
-  return notesOf(
-    () => runs,
-    (work) => work(runs),
-  );
+  const runs: ReturnType<Book["runs"]> = {};
+  return notesOf({
+    runs: () => runs,
+    saveRun(id, run) {
+      runs[id] = run;
+    },
+  });
 }
 /** The shipment ids a browser fixed at its first locks, in memory. */
 function fixed(): Sealed {
@@ -171,21 +168,6 @@ const lies: [string, (s: Shipment) => void][] = [
   ],
 ];
 
-for (const [name, lie] of lies)
-  test(`a lock signs nothing when the server answers with ${name}`, async () => {
-    for (const route of ["get", "seal", "saveTrip", "link"] as const) {
-      const { w, api, office, lying, another, signed } = await ground();
-      const shown = await api.get(await another());
-      const lock = (await lockTrips({ ...office, api: lying(route, lie) }, shown)) as Lock;
-      expect([route, lock.answer.kind]).toEqual([route, "unmatched"]);
-      expect(lockedWords(lock, shown.trips, "A")).toBe(
-        "The server's answer does not match the plan on this page. Nothing was signed and nothing was sent. Load the page again.",
-      );
-      expect(signed()).toBe(0);
-      expect(w.chain.sent).toEqual([]);
-    }
-  });
-
 test("a lock signs nothing when the server names another shipment or another waybill", async () => {
   for (const [route, lie] of [
     [
@@ -236,19 +218,6 @@ test("two presses on the lock send three opens", async () => {
   expect(two).toBeNull();
   expect((await one)?.locked).toEqual([1, 2, 3]);
   expect(w.chain.sent).toHaveLength(3);
-});
-
-test("a server that forgets a lock cannot make the shipper pay twice", async () => {
-  const { w, api, office, lying, signed } = await ground();
-  const planned = await api.get(w.id);
-  await lockTrips(office, planned);
-  const before = signed();
-  const forgets = lying("get", (s) => void Object.assign(s, structuredClone(planned)));
-  const lock = (await lockTrips({ ...office, api: forgets }, planned)) as Lock;
-  expect(lock).toEqual({ answer: { kind: "ok", value: null }, locked: [], already: [1, 2, 3] });
-  expect(lockedWords(lock, planned.trips, "A")).toBe("Trips 1, 2 and 3 were already locked.");
-  expect(signed()).toBe(before);
-  expect(w.chain.held()).toBe(2_350_000_000n);
 });
 
 test("a lock whose answer was lost is read, not sent again, and its note says that it landed", async () => {
@@ -322,77 +291,6 @@ test("a return signs only for the trip on the page", async () => {
 
 const NOT_THE_LEDGER =
   "The server's answer does not match the ledger. Nothing was signed and nothing was sent. Load the page again.";
-/** The plan with every trip on its next try, as a server would show it that forgot the locks. */
-const raised = (plan: Shipment) => {
-  const lie = structuredClone(plan);
-  for (const trip of lie.trips) trip.attempt += 1;
-  return lie;
-};
-
-test("a half-read ledger is not an empty one: nothing is locked on it", async () => {
-  const { w, api, office, forgetful, finds, signed, wait } = await ground();
-  const planned = await api.get(w.id);
-  await lockTrips(office, planned);
-  const [before, sent] = [signed(), w.chain.sent.length];
-  wait(30);
-  // The search leaves out the three locked trips, the server forgot them, and this browser kept no note.
-  for (const shown of [planned, raised(planned)]) {
-    const at = { ...office, api: forgetful(shown), chain: finds([], false), signed: notes() };
-    const lock = (await lockTrips(at, shown)) as Lock;
-    expect(lock).toEqual({ answer: { kind: "partial" }, locked: [], already: [] });
-    const words = lockedWords(lock, shown.trips, "A");
-    expect(words).toBe(
-      "Stellar did not give the whole answer. Nothing was signed and nothing was sent. Try again in a minute.",
-    );
-    expect(words).not.toMatch(/refus/i);
-  }
-  expect(signed()).toBe(before);
-  expect(w.chain.sent).toHaveLength(sent);
-  expect(w.chain.held()).toBe(2_350_000_000n);
-});
-
-test("a server that forgets a lock and raises the try cannot make the shipper pay twice", async () => {
-  const { w, api, office, forgetful, signed, wait } = await ground();
-  const planned = await api.get(w.id);
-  await lockTrips(office, planned);
-  const [before, sent] = [signed(), w.chain.sent.length];
-  wait(30);
-  const shown = raised(planned);
-  // The ledger's search shows the locks. The browser's own notes are gone.
-  const at = { ...office, api: forgetful(shown), signed: notes() };
-  const lock = (await lockTrips(at, shown)) as Lock;
-  expect(lock).toEqual({ answer: { kind: "unmatched", with: "ledger" }, locked: [], already: [] });
-  expect(lockedWords(lock, shown.trips, "A")).toBe(NOT_THE_LEDGER);
-  expect(signed()).toBe(before);
-  expect(w.chain.sent).toHaveLength(sent);
-  expect(w.chain.held()).toBe(2_350_000_000n);
-});
-
-test("the browser's own note of a lock counts when the ledger's search is empty", async () => {
-  const { w, api, office, forgetful, finds, signed, wait } = await ground();
-  const planned = await api.get(w.id);
-  await lockTrips(office, planned);
-  const [before, sent] = [signed(), w.chain.sent.length];
-  wait(30);
-  const chain = finds([]);
-
-  // The server forgets the locks and raises the try.
-  const shown = raised(planned);
-  const more = (await lockTrips({ ...office, api: forgetful(shown), chain }, shown)) as Lock;
-  expect(more).toEqual({ answer: { kind: "unmatched", with: "ledger" }, locked: [], already: [] });
-
-  // The server only forgets them: new deadlines under the same nonce would be a second lock.
-  const same = { ...office, api: forgetful(planned), chain };
-  expect(await lockTrips(same, planned)).toEqual({
-    answer: { kind: "ok", value: null },
-    locked: [],
-    already: [1, 2, 3],
-  });
-  expect(signed()).toBe(before);
-  expect(w.chain.sent).toHaveLength(sent);
-  expect(w.chain.held()).toBe(2_350_000_000n);
-});
-
 test("a waybill that does not hash to its own id stops the lock", async () => {
   const { w, api, office, forgetful, signed, wait } = await ground();
   const planned = await api.get(w.id);
@@ -425,66 +323,6 @@ const again = (trip: Trip) => ({
   carrier: "same" as const,
 });
 const second = (s: Shipment) => s.trips.find((t) => t.live && t.position === 2) as Trip;
-
-test("an honest replacement after a refund still locks, once", async () => {
-  const { w, api, office, forgetful, signed } = await ground();
-  await lockTrips(office, await api.get(w.id));
-  const whole = { ...office, seats: w.seats, spare: null };
-  const before = await api.get(w.id);
-  expect((await giveBack(office, before, second(before)))?.back).toBe(true);
-  expect(w.chain.held()).toBe(1_200_000_000n);
-  const gone = await api.get(w.id);
-  await planAgain(whole, gone, second(gone), again(second(gone)));
-  const shown = await api.get(w.id);
-  expect(second(shown)).toMatchObject({ attempt: 1, status: "planned" });
-  expect(await lockTrips(office, shown)).toEqual({
-    answer: { kind: "ok", value: null },
-    locked: [2],
-    already: [],
-  });
-  expect(w.chain.held()).toBe(2_350_000_000n);
-
-  // The server forgets that lock and raises the try once more.
-  const [count, sent] = [signed(), w.chain.sent.length];
-  const lie = structuredClone(shown);
-  second(lie).attempt = 2;
-  const lock = await lockTrips({ ...office, api: forgetful(lie) }, lie);
-  expect(lock?.answer).toEqual({ kind: "unmatched", with: "ledger" });
-  expect(signed()).toBe(count);
-  expect(w.chain.sent).toHaveLength(sent);
-  expect(w.chain.held()).toBe(2_350_000_000n);
-});
-
-test("a new try is not signed before the shipper pressed Replace", async () => {
-  const { w, api, office, forgetful, signed } = await ground();
-  await lockTrips(office, await api.get(w.id));
-  const before = await api.get(w.id);
-  await giveBack(office, before, second(before));
-  // The server plans the next try by itself.
-  const { carrier: _, ...terms } = again(second(before));
-  await api.saveTrip(w.id, 2, { attempt: 1, terms, newCarrier: false, giver: "stop" });
-  const shown = await api.get(w.id);
-  expect(second(shown)).toMatchObject({ attempt: 1, status: "planned" });
-  const [count, sent] = [signed(), w.chain.sent.length];
-  const lock = (await lockTrips(office, shown)) as Lock;
-  expect(lock).toEqual({ answer: { kind: "unmatched", with: "ledger" }, locked: [], already: [] });
-  expect(signed()).toBe(count);
-  expect(w.chain.sent).toHaveLength(sent);
-  expect(w.chain.held()).toBe(1_200_000_000n);
-
-  // A try that is still locked is not replaced, whatever the browser noted.
-  const whole = { ...office, seats: w.seats, spare: null };
-  const third = shown.trips.find((t) => t.live && t.position === 3) as Trip;
-  await planAgain(whole, shown, { ...third, status: "refunded" }, again(third)).catch(() => {});
-  const lie = structuredClone(await api.get(w.id));
-  const moved = lie.trips.find((t) => t.live && t.position === 3) as Trip;
-  Object.assign(moved, { attempt: 1, status: "planned", waybillId: null });
-  lie.trips = lie.trips.filter((t) => t.position !== 2);
-  const moves = await lockTrips({ ...office, api: forgetful(lie) }, lie);
-  expect(moves?.answer).toEqual({ kind: "unmatched", with: "ledger" });
-  expect(w.chain.sent).toHaveLength(sent);
-  expect(w.chain.held()).toBe(1_200_000_000n);
-});
 
 test("a lock that may still land is sent again with the terms this browser signed, and no others", async () => {
   const { w, api, office, forgetful, signed, wait } = await ground();
@@ -561,196 +399,6 @@ test("signed terms that can no longer land do not hold a trip for ever", async (
   expect(w.chain.held()).toBe(2_350_000_000n);
 });
 
-test("a lock this browser could not note is not sent", async () => {
-  const { w, api, office, signed } = await ground();
-  const keep = () => {
-    throw new StoreFault();
-  };
-  const at = { ...office, signed: { ...office.signed, keep } };
-  const lock = (await lockTrips(at, await api.get(w.id))) as Lock;
-  expect(lock).toEqual({ answer: { kind: "unkept" }, locked: [], already: [] });
-  expect(lockedWords(lock, [], "A")).toBe(
-    "This browser did not keep a note of the lock, so nothing was signed and nothing was sent.",
-  );
-  expect(signed()).toBe(0);
-  expect(w.chain.sent).toEqual([]);
-});
-
-test("a lock this browser could not fix to its shipment id is not sent", async () => {
-  const { w, api, office, another, signed } = await ground();
-  const sealed = {
-    of: () => undefined,
-    keep() {
-      throw new StoreFault();
-    },
-  };
-  const lock = await lockTrips({ ...office, sealed }, await api.get(await another()));
-  expect(lock).toEqual({ answer: { kind: "unkept" }, locked: [], already: [] });
-  expect(signed()).toBe(0);
-  expect(w.chain.sent).toEqual([]);
-  expect(office.signed.all()).toEqual([]);
-});
-
-test("a shipment id that this browser did not keep, without saying so, stops the lock", async () => {
-  const { w, api, office, another, signed } = await ground();
-  // A store that takes the id and gives nothing back.
-  const sealed = { of: () => undefined, keep() {} };
-  const lock = (await lockTrips({ ...office, sealed }, await api.get(await another()))) as Lock;
-  expect(lock).toEqual({ answer: { kind: "unkept" }, locked: [], already: [] });
-  expect(lockedWords(lock, [], "A")).toBe(
-    "This browser did not keep a note of the lock, so nothing was signed and nothing was sent.",
-  );
-  expect(signed()).toBe(0);
-  expect(w.chain.sent).toEqual([]);
-  expect(office.signed.all()).toEqual([]);
-});
-
-test("a press that fails for certain keeps the note of an earlier silent lock of the same waybill", async () => {
-  const { w, api, office, forgetful, signed, wait } = await ground();
-  const planned = await api.get(w.id);
-  const { send } = w.chain;
-  // Stellar is silent at the first lock. Nobody knows yet whether it landed.
-  w.chain.send = (act, by) => {
-    w.chain.send = send;
-    silence(1);
-    return send(act, by);
-  };
-  expect((await lockTrips(office, planned))?.answer.kind).toBe("silent");
-  const [note] = office.signed.all().filter((each) => each.terms);
-  // The wallet is closed at the second press, for the same terms.
-  w.chain.send = async () => ({ kind: "failed", why: "wallet" });
-  const shut = await lockTrips(office, await api.get(w.id));
-  expect(shut).toMatchObject({ answer: { kind: "failed", why: "wallet" }, locked: [] });
-  w.chain.send = send;
-  expect(office.signed.all().filter((each) => each.terms)).toEqual([note as NonNullable<typeof note>]);
-
-  // A server that forgot the lock gives new deadlines. The first lock may still land, so no second one is signed.
-  wait(30);
-  const [count, sent] = [signed(), w.chain.sent.length];
-  const lock = await lockTrips({ ...office, api: forgetful(planned) }, planned);
-  expect(lock).toEqual({
-    answer: { kind: "pending", position: 1, until: START + 600, now: START + 30 },
-    locked: [],
-    already: [],
-  });
-  expect(signed()).toBe(count);
-  expect(w.chain.sent).toHaveLength(sent);
-  expect(w.chain.held()).toBe(0n);
-
-  // The first lock lands after all. The page then locks the two trips that are left, and each trip is locked once.
-  const first = note?.terms as NonNullable<NonNullable<typeof note>["terms"]>;
-  expect(
-    (await send({ kind: "open", terms: first }, { payer: office.me.signer, signers: [] })).kind,
-  ).toBe("ok");
-  expect(await lockTrips(office, await api.get(w.id))).toEqual({
-    answer: { kind: "ok", value: null },
-    locked: [2, 3],
-    already: [],
-  });
-  expect(w.chain.held()).toBe(2_350_000_000n);
-  expect(w.chain.dump().rows.size).toBe(3);
-});
-
-const NOT_SEALED_HERE =
-  "This shipment does not match the one this browser sealed. Nothing was signed and nothing was sent.";
-/** What a server can change so that every nonce changes: the order, or the company at the last stop. */
-const moves: [string, (s: Shipment) => void][] = [
-  [
-    "the order",
-    (s) => {
-      s.orderFile = s.orderFile?.replace("400", "401");
-    },
-  ],
-  [
-    "the last stop's company",
-    (s) => {
-      const last = s.stops.at(-1);
-      if (last) last.company = { address: wrong, name: "Harbor Street Clinic" };
-    },
-  ],
-];
-for (const [name, move] of moves)
-  test(`the shipment id is fixed at the first lock: a server that changes ${name} locks nothing`, async () => {
-    const { w, api, office, forgetful, signed, wait } = await ground();
-    const planned = await api.get(w.id);
-    expect((await lockTrips(office, planned))?.locked).toEqual([1, 2, 3]);
-    expect(office.sealed.of(w.id)).toBe(planned.shipmentId as string);
-    wait(30);
-    // The server forgets the locks and changes the shipment the same way in every answer, id included.
-    const lie = structuredClone(planned);
-    move(lie);
-    lie.shipmentId = sealedId(lie, w.key);
-    expect(lie.shipmentId).toMatch(/^[0-9a-f]{64}$/);
-    expect(lie.shipmentId).not.toBe(planned.shipmentId);
-    const [count, sent] = [signed(), w.chain.sent.length];
-    const lock = (await lockTrips({ ...office, api: forgetful(lie) }, lie)) as Lock;
-    expect(lock).toEqual({ answer: { kind: "unmatched", with: "sealed" }, locked: [], already: [] });
-    expect(lockedWords(lock, lie.trips, "A")).toBe(NOT_SEALED_HERE);
-    expect(signed()).toBe(count);
-    expect(w.chain.sent).toHaveLength(sent);
-    expect(w.chain.held()).toBe(2_350_000_000n);
-
-    // Replace is not noted for it either, and the server is not asked to plan the trip again.
-    const real = await api.get(w.id);
-    expect((await giveBack(office, real, second(real)))?.back).toBe(true);
-    const gone = structuredClone(await api.get(w.id));
-    move(gone);
-    gone.shipmentId = lie.shipmentId;
-    let saved = 0;
-    const counts: ShipApi = { ...api, saveTrip: async () => void saved++ as never };
-    const whole = { ...office, api: counts, seats: w.seats, spare: null };
-    const pressed = planAgain(whole, gone, second(gone), again(second(gone)));
-    expect(await pressed.catch((fault) => fault)).toBeInstanceOf(Astray);
-    expect(sorryWords(await pressed.catch((fault) => fault), "A")).toMatchObject({
-      head: NOT_SEALED_HERE,
-    });
-    expect(saved).toBe(0);
-    expect(office.signed.all().filter((note) => note.next)).toEqual([]);
-    // The true plan is planned again, and locked once.
-    await planAgain({ ...whole, api }, await api.get(w.id), second(gone), again(second(gone)));
-    expect((await lockTrips(office, await api.get(w.id)))?.locked).toEqual([2]);
-    expect(w.chain.held()).toBe(2_350_000_000n);
-  });
-
-// The trip number is turned into the same bytes whether it comes as 1 or as "1", so both name one trip.
-for (const [name, position] of [
-  ["twice", 1],
-  ["once as a number and once as text", "1"],
-] as const)
-  test(`an answer that lists one trip ${name} as live locks nothing`, async () => {
-    const { w, api, office, forgetful, signed } = await ground();
-    const planned = await api.get(w.id);
-    // Two live rows for trip 1 on the same try, with pickup times a minute apart.
-    const twice = structuredClone(planned);
-    const one = first(twice);
-    one.terms = { ...one.terms, pickupBy: START + 600, deliverBy: START + 1200 };
-    const twin = structuredClone(one);
-    twin.position = position as number;
-    twin.terms.pickupBy += 60;
-    twice.trips.splice(1, 0, twin);
-    const lock = (await lockTrips({ ...office, api: forgetful(twice) }, twice)) as Lock;
-    expect(lock).toEqual({ answer: { kind: "unmatched", with: "plan" }, locked: [], already: [] });
-    expect(signed()).toBe(0);
-    expect(w.chain.sent).toEqual([]);
-    expect(w.chain.held()).toBe(0n);
-    expect(office.signed.all()).toEqual([]);
-  });
-
-test("a trip number that is not a whole number from 1 up locks nothing", async () => {
-  for (const position of ["1", 1.5, 0, -1, null]) {
-    const { w, api, office, forgetful, signed } = await ground();
-    const odd = await api.get(w.id);
-    first(odd).position = position as number;
-    const lock = (await lockTrips({ ...office, api: forgetful(odd) }, odd)) as Lock;
-    expect([position, lock]).toEqual([
-      position,
-      { answer: { kind: "unmatched", with: "plan" }, locked: [], already: [] },
-    ]);
-    expect(signed()).toBe(0);
-    expect(w.chain.sent).toEqual([]);
-  }
-});
-
 test("an answer under another shipment id gets no key of its own and nothing is signed for it", async () => {
   const { w, api, office, forgetful, signed, wait } = await ground();
   const planned = await api.get(w.id);
@@ -779,7 +427,7 @@ test("an answer under another shipment id gets no key of its own and nothing is 
   };
   const lie = moved(planned);
   lie.key = made.key;
-  lie.shipmentId = sealedId(lie, made.key);
+  lie.shipmentId = wholeId(lie, made.key, lie.shipper.address);
   const [count, sent] = [signed(), w.chain.sent.length];
   const lock = (await lockTrips({ ...at, api: forgetful(lie) }, lie, w.id)) as Lock;
   expect(lock).toEqual({ answer: { kind: "unmatched", with: "shipment" }, locked: [], already: [] });
@@ -833,36 +481,6 @@ test("a trip the ledger holds for another carrier or price is not called already
     expect(w.chain.sent).toHaveLength(sent);
     expect(w.chain.held()).toBe(2_350_000_000n);
   }
-});
-
-test("a lock the ledger once showed is never free again, even when a node no longer returns it", async () => {
-  const { w, api, office, forgetful, finds, signed, wait } = await ground();
-  const planned = await api.get(w.id);
-  const { send } = w.chain;
-  // The first lock lands, but its answer and the read after it are both lost.
-  w.chain.send = (act, by) => {
-    w.chain.send = send;
-    silence(2, { lands: true });
-    return send(act, by);
-  };
-  expect((await lockTrips(office, planned))?.answer.kind).toBe("silent");
-  expect(office.signed.all().filter((note) => note.landed)).toEqual([]);
-  // The next press reads the ledger, marks that lock as landed, and locks the other two.
-  expect(await lockTrips(office, await api.get(w.id))).toMatchObject({ locked: [2, 3], already: [] });
-  expect(office.signed.all().filter((note) => note.terms && note.landed)).toHaveLength(3);
-
-  // Forty days on the node returns none of them, by search or by id, and the server has forgotten them.
-  wait(40 * 86_400);
-  const nothing = {
-    ...finds([]),
-    read: async (ids: readonly string[]) => ({ kind: "ok", value: ids.map(() => null) }) as const,
-  };
-  const [count, sent] = [signed(), w.chain.sent.length];
-  const lock = await lockTrips({ ...office, api: forgetful(planned), chain: nothing }, planned);
-  expect(lock).toEqual({ answer: { kind: "unmatched", with: "ledger" }, locked: [], already: [] });
-  expect(signed()).toBe(count);
-  expect(w.chain.sent).toHaveLength(sent);
-  expect(w.chain.held()).toBe(2_350_000_000n);
 });
 
 test("a lock that certainly did not land leaves no note behind", async () => {

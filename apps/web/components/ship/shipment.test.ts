@@ -3,19 +3,12 @@ import { decodeLink, moneyOf, readToken } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { notesOf, sealedOf } from "../../lib/ship/agreed";
 import { liveTrips } from "../../lib/ship/board";
 import { fakePlay, fakeWorld, silence } from "../../lib/ship/fake";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
-import {
-  giveBack,
-  notesOf,
-  type Office,
-  planAgain,
-  returnedWords,
-  takeBack,
-} from "../../lib/ship/office";
+import { giveBack, type Office, planAgain, returnedWords, takeBack } from "../../lib/ship/office";
 import { SHIPMENT, START } from "../../lib/ship/sample";
-import type { Store } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { planHead, planSlip } from "./plan";
@@ -43,8 +36,6 @@ async function locked() {
     await play.ready;
     return play.get().press(press, n);
   };
-  const runs: Store["runs"] = {};
-  const fixed = new Map<string, string>();
   const office: Office = {
     me: shipper,
     seats: w.seats,
@@ -52,15 +43,9 @@ async function locked() {
     chain: w.chain,
     spare: null,
     secrets: () => w,
-    sealed: {
-      of: (id: string) => fixed.get(id),
-      keep: (id: string, to: string) => void fixed.set(id, to),
-    },
+    sealed: sealedOf(w.kept),
     held: () => w,
-    signed: notesOf(
-      () => runs,
-      (work) => work(runs),
-    ),
+    signed: notesOf(w.kept),
   };
   const lock = async () => (await lockTrips(office, w.id, await read())) as Lock;
   await lock();

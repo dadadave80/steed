@@ -1169,7 +1169,28 @@ export function withCompanies(world: World): World {
 let page: Promise<World> | undefined;
 /** The fake build's one world. Every screen plays the same shipment, and it lasts as long as the tab, reloads included. */
 export function pageWorld() {
-  page ??= storedWorld(sessionStorage).then(withCompanies);
+  page ??= (async () => {
+    let fresh = false;
+    try {
+      fresh = !sessionStorage.getItem(FAKE_KEY);
+    } catch {
+      // Storage that cannot be read gives a new world, and nothing is kept for it.
+    }
+    const world = await storedWorld(sessionStorage);
+    const { id, key, box } = world;
+    const shipper = world.seats[0]?.signer.address;
+    try {
+      // The plan and the trip screen keep their notes where a real build does, beside these secrets.
+      if (!storeKept.shipment(id)) storeKept.saveShipment(id, { key, box, order: DRAFT.orderFile });
+      // A new fake ledger holds none of the locks of the one before it, so the notes of those locks go with it.
+      for (const [waybill, run] of fresh ? Object.entries(storeKept.runs()) : [])
+        if (run.signed?.sponsor === shipper)
+          storeKept.saveRun(waybill, { ...run, signed: undefined, landed: undefined, next: undefined });
+    } catch {
+      // A browser that keeps nothing can still look at the shipment.
+    }
+    return withCompanies(world);
+  })();
   return page;
 }
 
@@ -1209,13 +1230,6 @@ export const fakePlay = (world: World, id: string, solo = false) =>
 /** The fake build's play. It uses the browser's own clock, timers and locks, and keeps its readings where a real build does. */
 export async function pagePlay(id: string, solo = false) {
   const world = await pageWorld();
-  const { key, box } = world;
-  if (!storeKept.shipment(world.id))
-    try {
-      storeKept.saveShipment(world.id, { key, box, order: DRAFT.orderFile });
-    } catch {
-      // A browser that keeps nothing can still look at the shipment.
-    }
   return makePlay(
     Object.assign(playWorld(world), {
       kept: storeKept,

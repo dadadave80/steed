@@ -1,23 +1,21 @@
-// Locks the trips the shipper sees. Every term that is signed comes from the page at the moment of the press. The
-// server is told and asked, and an answer that differs from the page ends the press before anything is signed. Which
-// try of a trip is locked is decided from the ledger and this browser's own notes, never from the server's number.
-import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
-import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+// The one way to a lock, for the plan and for the trip screen. The server is told and asked, the ledger and this
+// browser's notes are read, and after every answer lockable in agreed.ts says whether anything may still be signed.
+import type { Shipment } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
-import type { Answer, WaybillTerms } from "@steed/sdk/waybill-types";
-import { isClock, liveTrips, unlocked } from "./board";
-import { loggerKey, sameDeal, samePlan, sealedId } from "./matches";
+import type { Answer, Signer, WaybillTerms } from "@steed/sdk/waybill-types";
+import { giverOf, isOffset, lockable, type Note, type Notes, type Seen, type Verdict } from "./agreed";
 import type { Office } from "./office";
-import { nextTry, type Seen } from "./tries";
+import type { ShipApi } from "./types";
 
 export type Lock = {
   answer:
     | Answer<null>
     /**
-     * The server's answer was not the plan on the page, not what the ledger and this browser hold, not about the
-     * shipment the page asked for, or not the shipment this browser sealed at its first lock.
+     * The server's answer was not the plan on the page, not what the ledger holds, not what this browser signed
+     * before, not about the shipment the page asked for, or not the shipment this browser sealed. giver: the trip's
+     * giver is none that a server can be asked for.
      */
-    | { kind: "unmatched"; with: "plan" | "ledger" | "shipment" | "sealed" }
+    | { kind: "unmatched"; with: "plan" | "ledger" | "note" | "shipment" | "sealed" | "giver" }
     /** Stellar gave only part of the shipper's waybills. */
     | { kind: "partial" }
     /** This browser signed other terms for this trip, and they may still land until their pickup time. */
@@ -32,188 +30,205 @@ export type Lock = {
 };
 const stopped = (answer: Lock["answer"]): Lock => ({ answer, locked: [], already: [] });
 
-/** Whether these terms hash to this id. Terms that cannot be read do not. */
-const sound = (id: string, terms: WaybillTerms) => {
-  try {
-    return waybillId(terms) === id;
-  } catch {
-    return false;
-  }
+export type Desk = Pick<Office, "me" | "chain" | "secrets" | "signed" | "sealed"> & {
+  api: Pick<ShipApi, "get" | "seal" | "link" | "saveTrip">;
 };
+type Reader = Pick<Desk, "chain" | "signed">;
+/** A lock the ledger shows is marked as landed, so that it still counts when a node no longer returns it. */
+function mark(signed: Notes, id: string) {
+  try {
+    signed.keep({ id, landed: true });
+  } catch {
+    // Without the mark the note counts until its pickup time.
+  }
+}
 
-type Desk = Pick<Office, "me" | "api" | "chain" | "secrets" | "signed" | "sealed">;
-async function lock(
-  { me, api, chain, secrets, signed, sealed }: Desk,
-  route: string,
-  want: Shipment,
-): Promise<Lock> {
-  const unmatched = stopped({ kind: "unmatched", with: "plan" });
-  const astray = stopped({ kind: "unmatched", with: "ledger" });
-  const { signer } = me;
-  // The keys are those of the shipment the page asked for. An answer under another id would be given a new key, and
-  // with it new nonces for trips that are locked already.
-  if (want.id !== route) return stopped({ kind: "unmatched", with: "shipment" });
-  // Each row is judged alone below, so two live rows for one trip would both be locked. A trip number is hashed to
-  // the same bytes as 1 and as "1", so only whole numbers are compared.
-  const live = liveTrips(want.trips);
-  if (live.some((t) => !Number.isInteger(t.position) || t.position < 1)) return unmatched;
-  if (new Set(live.map((t) => t.position)).size !== live.length) return unmatched;
-  const waiting = live.filter(unlocked);
-  if (want.shipper.address !== signer.address) return unmatched;
-  if (waiting.some((t) => !t.carrier || !t.giver || !t.receiver)) return unmatched;
-  const { key, box } = secrets(route, want);
-  const id = sealedId(want, key);
-  if (!id) return unmatched;
-  // Every nonce comes from the shipment's id, and that from an order and stops the server returns. The id this
-  // browser fixed at its first lock is the only one it signs for.
-  const fixed = sealed.of(route);
-  if (fixed && fixed !== id) return stopped({ kind: "unmatched", with: "sealed" });
+/**
+ * What the ledger and this browser's notes hold of a shipper's locks. The ledger's search reaches back only as far as
+ * the node keeps events, so every waybill this browser keeps a note of is read by its id too. Half a search is no
+ * ground for a lock.
+ */
+export async function known(
+  { chain, signed }: Reader,
+  sponsor: string,
+): Promise<{ seen: Seen; notes: Note[] } | { answer: Lock["answer"] }> {
+  const [time, opened] = await Promise.all([chain.time(), chain.opened(sponsor)]);
+  if (time.kind !== "ok") return { answer: time };
+  if (opened.kind !== "ok") return { answer: opened };
+  if (!opened.value.complete) return { answer: { kind: "partial" } };
+  const notes = signed.all().filter((note) => /^[0-9a-f]{64}$/.test(note.id));
+  const ids = [...new Set([...opened.value.ids, ...notes.map((note) => note.id)])];
+  const held = ids.length ? await chain.read(ids) : ({ kind: "ok", value: [] } as const);
+  if (held.kind !== "ok") return { answer: held };
+  for (const note of notes)
+    if (note.terms && !note.landed && held.value.some((w) => w?.id === note.id)) mark(signed, note.id);
+  return {
+    notes,
+    seen: {
+      sponsor,
+      whole: opened.value.complete,
+      ledger: held.value,
+      signed: notes.flatMap(({ id, terms, landed }) => (terms ? [{ id, terms, landed }] : [])),
+      wanted: notes.flatMap(({ next }) => next ?? []),
+      now: time.value.at,
+    },
+  };
+}
+
+/**
+ * Sends one lock. The browser notes the terms before they go out, and without the note nothing is sent. A lost answer
+ * is looked up before anything else is said. notes are those read before this press. look: read the ledger first.
+ * Answers locked, already when the contract has these very terms, or what stopped the lock.
+ */
+export async function send(
+  { chain, signed }: Reader,
+  payer: Signer,
+  terms: WaybillTerms,
+  notes: readonly Note[],
+  look = false,
+): Promise<"locked" | "already" | Lock["answer"]> {
+  const id = waybillId(terms);
+  // Somebody else is locking these trips too. What the ledger has by now is not sent again.
+  if (look) {
+    const there = await chain.read([id]);
+    if (there.kind === "ok" && there.value[0]) return "already";
+  }
+  // Whether this press makes the note. An earlier send of the same waybill may still land, and its note is not this
+  // press's to take back.
+  const fresh = !notes.some((note) => note.id === id && note.terms);
+  try {
+    signed.keep({ id, terms });
+  } catch {
+    return { kind: "unkept" };
+  }
+  const sent = await chain.send({ kind: "open", terms }, { payer, signers: [] });
+  const has = sent.kind === "refused" && sent.code === 302;
+  if (sent.kind !== "ok" && !has) {
+    const landed = await chain.read([id]);
+    if (landed.kind !== "ok" || !landed.value[0]) {
+      // A call that certainly did not land leaves no note, if nothing sent before it can still land. A silent one
+      // may still land, and its note stays.
+      if (fresh && landed.kind === "ok" && sent.kind !== "silent") signed.drop(id);
+      return sent;
+    }
+  }
+  mark(signed, id);
+  return has ? "already" : "locked";
+}
+
+/**
+ * Seals the shipment if it is new, writes the deadlines, registers each waybill, then opens them one after another.
+ * route is the shipment the page asked for, and shown is the plan on the screen when the shipper pressed. Every
+ * decision is lockable's. The caller holds the browser's lock for this shipment.
+ */
+export async function lock(desk: Desk, route: string, shown: Shipment): Promise<Lock> {
+  const { api, chain, secrets, sealed } = desk;
+  const { signer } = desk.me;
+  const sponsor = signer.address;
+  let saw = shown;
+  let now = 0;
+  const no = (verdict: Exclude<Verdict, { kind: "go" }>) =>
+    stopped(
+      verdict.kind === "pending" ? { ...verdict, now } : { kind: "unmatched", with: verdict.with },
+    );
+  // Before a key is looked up or the server is asked: the page's own plan, for the shipment it asked for.
+  const plain = lockable({ route, saw, answer: saw, sponsor, now });
+  if (plain.kind !== "go") return no(plain);
+  const held = { ...secrets(route, saw), sealed: sealed.of(route) };
+  const time = await chain.time();
+  if (time.kind !== "ok") return stopped(time);
+  now = time.value.at;
 
   let answer = await api.get(route);
-  if (!samePlan(answer, want)) return unmatched;
-  if (!answer.shipmentId) answer = await api.seal(route, key, id);
-  let mine = waiting.map((t) => t.position);
-  const fits = (from: Shipment) => from.shipmentId === id && samePlan(from, want, mine);
-  if (!fits(answer)) return unmatched;
-
-  // The ledger is asked which tries of these trips it holds, whatever the server says about them. Its search reaches
-  // back only as far as the node keeps events, so every waybill this browser keeps a note of is read by its id too.
-  const [time, opened] = await Promise.all([chain.time(), chain.opened(signer.address)]);
-  if (time.kind !== "ok") return stopped(time);
-  if (opened.kind !== "ok") return stopped(opened);
-  if (!opened.value.complete) return stopped({ kind: "partial" });
-  const notes = signed.all().filter((note) => /^[0-9a-f]{64}$/.test(note.id));
-  const held = await chain.read([...new Set([...opened.value.ids, ...notes.map((n) => n.id)])]);
-  if (held.kind !== "ok") return stopped(held);
-  if (held.value.some((w) => w && !sound(w.id, w.terms))) return astray;
-  // A lock the ledger shows is marked as landed, so that it still counts when a node no longer returns it.
-  const mark = (id: string) => {
+  const judge = (seen?: Seen) => lockable({ route, saw, answer, sponsor, held, now }, seen);
+  let verdict = judge();
+  if (verdict.kind === "go" && !answer.shipmentId) {
+    answer = await api.seal(route, held.key, verdict.id);
+    verdict = judge();
+  }
+  if (verdict.kind !== "go") return no(verdict);
+  const found = await known(desk, sponsor);
+  if ("answer" in found) return stopped(found.answer);
+  const { seen, notes } = found;
+  verdict = judge(seen);
+  if (verdict.kind !== "go") return no(verdict);
+  // The shipment id is fixed in this browser, and read back, before anything is written or sent for a lock.
+  if (held.sealed === undefined)
     try {
-      signed.keep({ id, landed: true });
+      sealed.keep(route, verdict.id);
+      if (sealed.of(route) !== verdict.id) throw Error("not kept");
     } catch {
-      // Without the mark the note counts until its pickup time, as before.
+      return stopped({ kind: "unkept" });
     }
-  };
-  for (const note of notes)
-    if (note.terms && !note.landed && held.value.some((w) => w?.id === note.id)) mark(note.id);
-  const seen: Seen = {
-    sponsor: signer.address,
-    whole: opened.value.complete,
-    ledger: held.value,
-    signed: notes.flatMap(({ id, terms, landed }) =>
-      terms && sound(id, terms) ? [{ id, terms, landed }] : [],
-    ),
-    wanted: notes.flatMap(({ next }) => next ?? []),
-    now: time.value.at,
-  };
-  const termsOf = (t: Trip): WaybillTerms => ({
-    nonce: tripNonce(key, id, t.position, t.attempt),
-    sponsor: signer.address,
-    carrier: t.carrier?.address as string,
-    giver: t.giver?.address as string,
-    receiver: t.receiver?.address as string,
-    logger: loggerKey(loggerSeed(box, t.position, t.attempt)),
-    pickup_fee: BigInt(t.terms.pickupFee),
-    delivery_fee: BigInt(t.terms.deliveryFee),
-    bonus: BigInt(t.terms.bonus),
-    pickup_by: BigInt(t.terms.pickupBy),
-    deliver_by: BigInt(t.terms.deliverBy),
-    prove_secs: t.terms.proveSecs,
-  });
-  const found: [Trip, string][] = [];
-  const todo: Trip[] = [];
-  for (const t of waiting) {
-    const next = nextTry(t.attempt, (attempt) => tripNonce(key, id, t.position, attempt), seen);
-    if (next.kind === "stop") return astray;
-    if (next.kind === "locked") {
-      if (!sameDeal(next.waybill.terms, signer.address, t)) return astray;
-      found.push([t, next.waybill.id]);
-      continue;
-    }
-    // Other deadlines under the same nonce would be a second lock, if the first one still lands.
-    if (next.kind === "again" && !sound(next.signed.id, termsOf(t)))
-      return stopped({
-        kind: "pending",
-        position: t.position,
-        until: Number(next.signed.terms.pickup_by),
-        now: time.value.at,
-      });
-    todo.push(t);
-  }
-  for (const [t, waybill] of found)
-    if (t.waybillId !== waybill) await api.link(route, t.position, t.attempt, waybill);
-  const already = found.map(([t]) => t.position);
-  mine = todo.map((t) => t.position);
 
-  // A plan's deadlines count from the lock. The real ones are written down before anything is signed.
-  for (const t of todo) {
-    if (isClock(t.terms.pickupBy)) continue;
-    const { pickupBy, deliverBy } = t.terms;
-    t.terms = {
-      ...t.terms,
-      pickupBy: time.value.at + pickupBy,
-      deliverBy: time.value.at + deliverBy,
-    };
-    const { attempt, terms } = t;
-    const plan = { attempt, terms, newCarrier: false, giver: "stop" } as const;
-    if (!fits(await api.saveTrip(route, t.position, plan))) return unmatched;
+  const already: number[] = [];
+  for (const step of verdict.steps) {
+    if (step.kind !== "locked") continue;
+    already.push(step.trip.position);
+    if (step.trip.waybillId === step.waybill) continue;
+    answer = await api.link(route, step.trip.position, step.trip.attempt, step.waybill);
+    const after = judge();
+    if (after.kind !== "go") return no(after);
   }
-  const opens = todo.map((t) => {
-    const terms = termsOf(t);
-    return { position: t.position, attempt: t.attempt, terms, waybill: waybillId(terms) };
-  });
-  for (const { position, attempt, waybill } of opens) {
-    const linked = await api.link(route, position, attempt, waybill);
-    const trip = liveTrips(linked.trips).find((t) => t.position === position);
-    if (!fits(linked) || trip?.waybillId !== waybill) return unmatched;
+  // A plan's deadlines count from the lock. The real ones are written down before anything is signed.
+  for (const { kind, trip } of verdict.steps) {
+    const { pickupBy, deliverBy } = trip.terms;
+    if (kind === "locked" || !(isOffset(pickupBy) || isOffset(deliverBy))) continue;
+    const giver = giverOf(saw, trip);
+    if (!giver) return stopped({ kind: "unmatched", with: "giver" });
+    const terms = {
+      ...trip.terms,
+      pickupBy: isOffset(pickupBy) ? now + pickupBy : pickupBy,
+      deliverBy: isOffset(deliverBy) ? now + deliverBy : deliverBy,
+    };
+    saw = {
+      ...saw,
+      trips: saw.trips.map((t) => (t.live && t.position === trip.position ? { ...t, terms } : t)),
+    };
+    answer = await api.saveTrip(route, trip.position, {
+      attempt: trip.attempt,
+      terms,
+      newCarrier: false,
+      giver,
+    });
+    const after = judge();
+    if (after.kind !== "go") return no(after);
+  }
+  verdict = judge(seen);
+  for (const step of verdict.kind === "go" ? verdict.steps : []) {
+    if (step.kind === "locked" || !step.waybill || step.trip.waybillId === step.waybill) continue;
+    answer = await api.link(route, step.trip.position, step.trip.attempt, step.waybill);
+    const after = judge();
+    if (after.kind !== "go") return no(after);
+  }
+  // The last answer decides. Each lock is for a waybill that this answer registers under its own trip.
+  verdict = judge(seen);
+  if (verdict.kind !== "go") return no(verdict);
+  const opens: { position: number; terms: WaybillTerms }[] = [];
+  for (const { kind, trip, ...step } of verdict.steps) {
+    if (kind === "locked") continue;
+    if (!("terms" in step) || !step.terms || trip.waybillId !== step.waybill)
+      return stopped({ kind: "unmatched", with: "plan" });
+    opens.push({ position: trip.position, terms: step.terms });
   }
 
   const locked: number[] = [];
-  // The shipment id is fixed in this browser before its first lock. Without that, nothing is sent.
-  if (opens.length && !fixed)
-    try {
-      sealed.keep(route, id);
-      if (sealed.of(route) !== id) throw new Error("not kept");
-    } catch {
-      return { answer: { kind: "unkept" }, locked, already };
-    }
-  for (const { position, terms, waybill } of opens) {
-    // Whether this press makes the note. An earlier send of the same waybill may still land, and its note is not
-    // this press's to take back.
-    const fresh = !notes.some((note) => note.id === waybill && note.terms);
-    // The browser notes what it is about to sign. Without the note, nothing is sent.
-    try {
-      signed.keep({ id: waybill, terms });
-    } catch {
-      return { answer: { kind: "unkept" }, locked, already };
-    }
-    const sent = await chain.send({ kind: "open", terms }, { payer: signer, signers: [] });
-    if (sent.kind === "ok") locked.push(position);
-    // The contract has these very terms, so the trip is locked.
-    else if (sent.kind === "refused" && sent.code === 302) already.push(position);
-    else {
-      // A lost answer is looked up before anything else is sent.
-      const landed = await chain.read([waybill]);
-      if (landed.kind === "ok" && landed.value[0]) {
-        locked.push(position);
-        mark(waybill);
-        continue;
-      }
-      // A call that certainly did not land leaves no note, if nothing sent before it can still land. A silent one
-      // may still land, and its note stays.
-      if (fresh && landed.kind === "ok" && sent.kind !== "silent") signed.drop(waybill);
-      return { answer: sent, locked, already };
-    }
-    mark(waybill);
+  let look = false;
+  for (const { position, terms } of opens) {
+    const landed = await send(desk, signer, terms, notes, look);
+    if (landed === "locked") locked.push(position);
+    else if (landed === "already") {
+      already.push(position);
+      look = true;
+    } else return { answer: landed, locked, already };
   }
   return { answer: { kind: "ok", value: null }, locked, already };
 }
 
 const going = new Set<string>();
 /**
- * Seals the shipment if it is new, writes the deadlines, registers each waybill, then opens them one after another.
- * route is the shipment the page asked for, and shown is the answer on the page when the shipper pressed. Null when
- * this page is already locking it: one press sends once.
+ * One press of the plan's lock. Null when this page is already locking the shipment: one press sends once. Another
+ * tab that is locking it holds the browser's lock, and this one sends nothing.
  */
 export function lockTrips(office: Desk, route: string, shown: Shipment): Promise<Lock> | null {
   if (going.has(route)) return null;

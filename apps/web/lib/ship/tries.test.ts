@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Waybill, WaybillState, WaybillTerms } from "@steed/sdk/waybill-types";
-import { nextTry, type Seen, TRIES } from "./tries";
+import { nextTry, type Seen, TRIES } from "./agreed";
 
 const nonceOf = (attempt: number) => String(attempt).padStart(64, "0");
 const terms = (attempt: number, more: Partial<WaybillTerms> = {}): WaybillTerms => ({

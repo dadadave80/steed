@@ -12,7 +12,7 @@ import {
   shipmentId,
   tripNonce,
 } from "@steed/sdk/shipment";
-import type { Company, Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type {
   Act,
   Answer,
@@ -25,8 +25,8 @@ import type {
 import { useEffect, useState } from "react";
 import {
   agreed,
-  dated,
   isOffset,
+  type KeptTerms,
   LATE_PLAN,
   NO_SUCH_GIVER,
   NOT_ALL_READ,
@@ -35,9 +35,12 @@ import {
   NOT_THE_PLAN,
   NOT_THE_RECORD,
   NOT_THE_SEALED,
-  planAgreed,
-  TRIES,
+  nextTry,
+  notesOf,
+  sealedOf,
+  wholeId,
 } from "./agreed";
+import { known, type Lock, lock as lockBy, send } from "./lock";
 import { ORDER_FILE, SEATS, SHIPMENT } from "./sample";
 import { SOLO } from "./setup";
 import { change, stored } from "./store";
@@ -53,10 +56,6 @@ import {
 import { answerWords, xlm } from "./words";
 
 type Lie = "changeAnswer" | "swapReadings";
-/** A waybill's terms as a store keeps them. Money and times are text, because a store holds no bigint. */
-export type KeptTerms = {
-  [K in keyof WaybillTerms]: WaybillTerms[K] extends bigint ? string : WaybillTerms[K];
-};
 /**
  * A lie the contract refused when asked. hash: the failed transaction that records it on the ledger, or empty.
  * ended: how the recording ended when it left no transaction. silent: Stellar gave no answer. no: it failed for sure,
@@ -69,15 +68,10 @@ export type Refusal = Stored["runs"][string]["refusals"][number] & { ended?: "si
  */
 export type Run = Omit<Stored["runs"][string], "refusals"> & {
   refusals: Refusal[];
-  /**
-   * The lock this browser signed for this waybill. It is written before the lock is sent. The shipper's board keeps
-   * its locks under this name and in this form too, so each screen reads the other's.
-   */
+  /** The lock this browser signed for this waybill, as the guard keeps it for every screen (Noted in agreed.ts). */
   signed?: KeptTerms;
-  /** The ledger showed that lock to this browser at least once. Such a note is never taken back. */
   landed?: boolean;
-  /** How many times that lock was sent. Only a note with one send can be taken back by the press that made it. */
-  sends?: number;
+  next?: string;
   /** The page played this trip, because the visitor asked. */
   byPage?: boolean;
   /** The visitor put this trip's cheat on the slip. */
@@ -213,24 +207,6 @@ const NO_PROOF = "No valid proof came in time.";
 const LIES: readonly Lie[] = ["changeAnswer", "swapReadings"];
 /** Whether a box holds the whole signed record: all 16 readings, as the logger signed them. */
 const hasRecord = (box: Box | undefined): box is Box => !!box && box.signed && box.slots.length === 16;
-const asKept = (t: WaybillTerms): KeptTerms => ({
-  ...t,
-  pickup_fee: String(t.pickup_fee),
-  delivery_fee: String(t.delivery_fee),
-  bonus: String(t.bonus),
-  pickup_by: String(t.pickup_by),
-  deliver_by: String(t.deliver_by),
-});
-const fromKept = (t: KeptTerms): WaybillTerms => ({
-  ...t,
-  prove_secs: Number(t.prove_secs),
-  pickup_fee: BigInt(t.pickup_fee),
-  delivery_fee: BigInt(t.delivery_fee),
-  bonus: BigInt(t.bonus),
-  pickup_by: BigInt(t.pickup_by),
-  deliver_by: BigInt(t.deliver_by),
-});
-
 /** A trip as the ledger has it. The page's own read wins over what the server last saw. */
 function seen(trip: Trip, w: Waybill | undefined, at: number, ledger: number | null): Trip {
   if (!w) return trip;
@@ -466,19 +442,6 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         })()
       : kept.seed(id, trip.position, trip.attempt);
 
-  /** The shipment's id on the ledger, worked out here from its first and last stop. No server answer is taken for it. */
-  function wholeId(plan: Shipment, key: string, sponsor: string, order: string | undefined) {
-    const stops = [...plan.stops].sort((a, b) => a.position - b.position);
-    const [origin, destination] = [stops[0]?.company?.address, stops.at(-1)?.company?.address];
-    if (!origin || !destination || order === undefined) return null;
-    return shipmentId({
-      key,
-      sponsor,
-      origin,
-      destination,
-      orderHash: orderHash(new TextEncoder().encode(order)),
-    });
-  }
   /** The single trip's own shipment id, so its nonce cannot meet another waybill's. */
   function oneNonce(key: string) {
     const [origin, destination] = [base.stops[0]?.company, base.stops[1]?.company];
@@ -496,7 +459,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const [held, seed] = [secrets(), seedOf(t)];
     // The order is this browser's own copy where it kept one. A server that leaves the order out changes nothing.
     const whole =
-      held && !solo ? wholeId(base, held.key, base.shipper.address, held.order || base.orderFile) : null;
+      held && !solo
+        ? wholeId({ ...base, orderFile: held.order || base.orderFile }, held.key, base.shipper.address)
+        : null;
     return {
       // A browser that holds the key and cannot work the nonce out agrees to no waybill.
       nonce: !held
@@ -509,78 +474,23 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       logger: seed ? logger.key(seed) : undefined,
     };
   }
-  /** The locks this browser signed and wrote down, for any of these nonces. A note that does not hash back is no note. */
-  function signedBefore(nonces: readonly string[]) {
-    const found: { id: string; terms: WaybillTerms; landed: boolean }[] = [];
-    for (const [wid, run] of Object.entries(kept.runs())) {
-      if (!run.signed || !nonces.includes(run.signed.nonce)) continue;
-      try {
-        const terms = fromKept(run.signed);
-        if (world.waybillId(terms) === wid) found.push({ id: wid, terms, landed: run.landed === true });
-      } catch {
-        // Not terms at all.
-      }
-    }
-    return found;
-  }
-  /** Writes a lock down before it is sent, and counts the send. False when this browser did not keep it. */
-  function remember(wid: string, terms: WaybillTerms) {
-    try {
-      const run = kept.run(wid) ?? fresh();
-      // A note that is here already stands for at least one send that may still land.
-      const earlier = run.signed ? (run.sends ?? 1) : 0;
-      kept.saveRun(wid, { ...run, signed: asKept(terms), sends: earlier + 1 });
-    } catch {
-      return false;
-    }
-    return signedBefore([terms.nonce]).some((note) => note.id === wid);
-  }
-  /** Takes a lock's note back, once it is certain that the lock is not on the ledger and never can be. */
-  function forgetLock(wid: string) {
-    const run = kept.run(wid);
-    if (!run?.signed) return;
-    try {
-      kept.saveRun(wid, { ...run, signed: undefined });
-    } catch {
-      // The note stays. It can only stop a lock, never cause one.
-    }
-  }
-  /** Marks a lock's note once the ledger has shown the lock, so that it counts when a node no longer returns it. */
-  function sawLock(wid: string) {
-    const run = kept.run(wid);
-    if (!run?.signed || run.landed) return;
-    try {
-      kept.saveRun(wid, { ...run, landed: true });
-    } catch {
-      // Without the mark the note counts until its pickup time.
-    }
-  }
-  type Found = { id: string; nonce: string; there: Waybill | null };
-  /**
-   * Every lock with one of these nonces: what the ledger has among the shipper's waybills, and what this browser
-   * signed. The ledger's search reaches only as far back as the node keeps events, and a note is read by its own id.
-   * A search that is not whole answers nothing, and then nothing is signed.
-   */
-  async function known(sponsor: string, nonces: readonly string[]): Promise<Step | { found: Found[] }> {
-    const scan = await chain.opened(sponsor);
-    if (scan.kind !== "ok") return { answer: scan };
-    if (!scan.value.complete) return { answer: failed("other"), said: NOT_ALL_READ };
-    const notes = signedBefore(nonces);
-    const ids = [...new Set([...scan.value.ids, ...notes.map((note) => note.id)])];
-    const read = ids.length ? await chain.read(ids) : ok([]);
-    if (read.kind !== "ok") return { answer: read };
-    const found: Found[] = [];
-    for (const w of read.value)
-      if (w && w.terms.sponsor === sponsor && nonces.includes(w.terms.nonce))
-        found.push({ id: w.id, nonce: w.terms.nonce, there: w });
-    for (const { id: wid, terms, landed } of notes) {
-      if (found.some((lock) => lock.id === wid)) sawLock(wid);
-      // The ledger does not have these terms, and after their pickup time the contract takes them no more. They
-      // never locked and never can, so the note is spent. A lock the ledger once showed did land, and its note stays.
-      else if (!landed && BigInt(now) >= terms.pickup_by) forgetLock(wid);
-      else found.push({ id: wid, nonce: terms.nonce, there: null });
-    }
-    return { found };
+  /** What the lock keeps in this browser: the notes of what it signed, and the sealed shipment id. */
+  const desk = { chain, signed: notesOf(kept), sealed: sealedOf(kept) };
+  /** What a lock's answer is called on the trip screen. An answer of Stellar's is shown as it is. */
+  function lockStep(answer: Lock["answer"]): Step {
+    const off = (said: string): Step => ({ answer: failed("other"), said });
+    if (answer.kind === "partial") return off(NOT_ALL_READ);
+    if (answer.kind === "pending") return off(NOT_THE_RECORD);
+    if (answer.kind === "unkept") return off(NOT_KEPT);
+    if (answer.kind === "elsewhere") return { answer: failed("other") };
+    if (answer.kind !== "unmatched") return { answer };
+    const words = {
+      ledger: NOT_THE_LEDGER,
+      note: NOT_THE_RECORD,
+      sealed: NOT_THE_SEALED,
+      giver: NO_SUCH_GIVER,
+    };
+    return off(words[answer.with as keyof typeof words] ?? NOT_THE_PLAN);
   }
   /**
    * The single trip's waybill. This browser's own note says which it is. Without a note the shipper's waybills are
@@ -590,7 +500,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   async function findOwn(search: boolean): Promise<Answer<unknown>> {
     const key = secrets()?.key;
     // Another tab may have written the note, or taken a spent one back, since the last read.
-    const notes = key ? signedBefore([oneNonce(key)]) : [];
+    const nonce = key ? oneNonce(key) : "";
+    const notes = desk.signed.all().filter((note) => note.terms?.nonce === nonce);
     own = (notes.find((note) => waybills.has(note.id)) ?? notes[0])?.id ?? searchedOut;
     if (!key || own || searched) {
       half = false;
@@ -598,7 +509,6 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     }
     if (!search) return { kind: "silent", why: "busy" };
     half = false;
-    const nonce = oneNonce(key);
     const opened = await chain.opened(base.shipper.address);
     if (opened.kind !== "ok") return opened;
     if (!opened.value.complete) {
@@ -806,51 +716,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   }
   const trip = (position: number) => play.shipment.trips.find((t) => t.live && t.position === position);
 
-  /** One trip's terms. whole and sponsor are this browser's own: the id worked out here and the address that signs. */
-  function termsOf(
-    t: Trip,
-    key: string,
-    seed: string,
-    whole: string,
-    sponsor: string,
-  ): WaybillTerms | null {
-    if (!t.carrier || !t.giver || !t.receiver) return null;
-    return {
-      nonce: tripNonce(key, whole, t.position, t.attempt),
-      sponsor,
-      carrier: t.carrier.address,
-      giver: t.giver.address,
-      receiver: t.receiver.address,
-      logger: logger.key(seed),
-      pickup_fee: BigInt(t.terms.pickupFee),
-      delivery_fee: BigInt(t.terms.deliveryFee),
-      bonus: BigInt(t.terms.bonus),
-      pickup_by: BigInt(t.terms.pickupBy),
-      deliver_by: BigInt(t.terms.deliverBy),
-      prove_secs: t.terms.proveSecs,
-    };
-  }
-  /**
-   * Sends one open, unless the ledger already has it. 302 after a lock means it is already locked. The lock is written
-   * down in this browser before it goes out, and a browser that will not keep the note sends nothing.
-   */
-  async function open(terms: WaybillTerms, payer: Signer): Promise<Step> {
-    const wid = world.waybillId(terms);
-    if (waybills.has(wid)) return { answer: ok(null) };
-    if (BigInt(now) >= terms.pickup_by) return { answer: failed("other"), said: LATE_PLAN };
-    if (!remember(wid, terms)) return { answer: failed("other"), said: NOT_KEPT };
-    const sent = await chain.send({ kind: "open", terms }, { payer, signers: [] });
-    const fine = sent.kind === "ok" || (sent.kind === "refused" && sent.code === 302);
-    await sync();
-    if (fine || waybills.has(wid)) {
-      sawLock(wid);
-      return { answer: ok(null) };
-    }
-    // A failure or a refusal is certain: nothing of this send landed. Other terms may be signed for this trip only
-    // if no other send of these terms is out, so the note goes only when this press made it and nobody sent it since.
-    if (sent.kind !== "silent" && kept.run(wid)?.sends === 1) forgetLock(wid);
-    return { answer: sent };
-  }
+  /** Locks the single trip, unless the ledger or this browser's own note already has its lock. */
   async function lockOne(payer: Signer): Promise<Step> {
     const t = base.trips[0];
     if (!t?.carrier || !t.giver || !t.receiver) return { answer: failed("other") };
@@ -866,180 +732,94 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     }
     // The ledger and this browser's own note are read again before every lock, whatever this tab saw earlier.
     const nonce = oneNonce(held.key);
-    const before = await known(base.shipper.address, [nonce]);
-    if ("answer" in before) return before;
-    const there = before.found.find((lock) => lock.there);
-    if (there) {
-      own = searchedOut = there.id;
+    const found = await known(desk, base.shipper.address);
+    if ("answer" in found) return lockStep(found.answer);
+    const next = nextTry(0, (attempt) => (attempt ? "" : nonce), found.seen);
+    if (next.kind === "stop")
+      return lockStep({ kind: "unmatched", with: next.noted ? "note" : "ledger" });
+    if (next.kind === "locked") {
+      own = searchedOut = next.waybill.id;
       await sync();
       return { answer: ok(null) };
     }
     const [pickupBy, deliverBy] = LADDER[0];
     // Terms that were sent and not seen to land are sent again as they were, so they cannot lock twice.
-    const terms: WaybillTerms = signedBefore([nonce])[0]?.terms ?? {
-      nonce,
-      sponsor: base.shipper.address,
-      carrier: t.carrier.address,
-      giver: t.giver.address,
-      receiver: t.receiver.address,
-      logger: logger.key(loggerSeed(held.box, 1, 0)),
-      pickup_fee: BigInt(t.terms.pickupFee),
-      delivery_fee: BigInt(t.terms.deliveryFee),
-      bonus: BigInt(t.terms.bonus),
-      pickup_by: BigInt(now + pickupBy),
-      deliver_by: BigInt(now + deliverBy),
-      prove_secs: PROVE_SECS,
-    };
+    const terms: WaybillTerms =
+      next.kind === "again"
+        ? next.signed.terms
+        : {
+            nonce,
+            sponsor: base.shipper.address,
+            carrier: t.carrier.address,
+            giver: t.giver.address,
+            receiver: t.receiver.address,
+            logger: logger.key(loggerSeed(held.box, 1, 0)),
+            pickup_fee: BigInt(t.terms.pickupFee),
+            delivery_fee: BigInt(t.terms.deliveryFee),
+            bonus: BigInt(t.terms.bonus),
+            pickup_by: BigInt(now + pickupBy),
+            deliver_by: BigInt(now + deliverBy),
+            prove_secs: PROVE_SECS,
+          };
     own = world.waybillId(terms);
-    return open(terms, payer);
+    const sent = await send(desk, payer, terms, found.notes);
+    await sync();
+    return sent === "locked" || sent === "already" ? { answer: ok(null) } : lockStep(sent);
   }
   /**
-   * Locks every trip that waits. saw is the plan on the screen when the shipper pressed. Every server answer on the way
-   * must still be that plan, and the terms are built from this browser's own key, seeds and address. Which try of a trip
-   * is locked is for the ledger and this browser's notes to say, never for the server.
+   * Locks every trip that waits, by the one way to a lock that the shipper's plan takes too. saw is the plan on the
+   * screen when the shipper pressed. The trip screen adds only what it says: a plan whose times have passed is not
+   * sent at all.
    */
   async function lock(saw: Shipment): Promise<Step> {
     const no = (why: "signature" | "other" = "other"): Step => ({ answer: failed(why) });
-    const off: Step = { answer: failed("other"), said: NOT_THE_PLAN };
-    const shipper = shipperSeat();
+    // The shipper is the one the screen showed, whoever the server names now.
+    const shipper = seatOf(saw.shipper) ?? shipperSeat();
     if (!shipper) return no("signature");
     if (solo) return own && waybills.has(own) ? { answer: ok(null) } : lockOne(shipper.signer);
     if (!loaded || fault) return no();
-    const sponsor = shipper.signer.address;
-    if (saw.shipper.address !== sponsor) return no("signature");
-    const api = world.api(shipper);
+    if (saw.shipper.address !== shipper.signer.address) return no("signature");
     const held = secrets();
-    const key = held?.key ?? saw.key;
-    const whole = key ? wholeId(saw, key, sponsor, saw.orderFile) : null;
-    if (!key || !whole || !base.shipmentId) return no();
-    // Every nonce comes from the shipment's id, and that from an order and end stops which the server returns. The id
-    // this browser fixed before its first lock is the only one it signs for.
-    if (held?.sealed !== undefined && held.sealed !== whole)
-      return { answer: failed("other"), said: NOT_THE_SEALED };
-    let plan = saw;
-    const wrong = (answer: Shipment) =>
-      planAgreed(plan, answer, now) !== null ||
-      (answer.key !== undefined && answer.key !== key) ||
-      answer.shipmentId !== whole;
-    if (wrong(base)) return off;
-    const waiting = (s: Shipment) =>
-      s.trips.filter((t) => t.live && (t.status === "planned" || t.status === "waiting"));
-    const todo = waiting(base);
-    if (!todo.length) return { answer: ok(null) };
+    if (!held || !base.shipmentId) return no();
     // A lock whose pickup time has passed is not sent. The contract would only answer Terms.
-    if (todo.some((t) => !isOffset(t.terms.pickupBy) && now >= t.terms.pickupBy))
-      return { answer: failed("other"), said: LATE_PLAN };
-
-    // Every try of this shipment's trips that was ever locked, by the ledger and by this browser's own notes.
-    // They are read before anything is written to the server, and half an answer ends the press here.
-    const nonces = new Map(
-      base.trips
-        .filter((t) => t.live)
-        .map((t) => [
-          t.position,
-          Array.from({ length: TRIES }, (_, attempt) => tripNonce(key, whole, t.position, attempt)),
-        ]),
-    );
-    const before = await known(sponsor, [...nonces.values()].flat());
-    if ("answer" in before) return before;
-
-    // The plan's deadlines are offsets until now. The real ones are written before anything is signed.
-    const loose = todo.filter((t) => isOffset(t.terms.pickupBy));
-    if (loose.length) {
-      if (base.orderFile === undefined) return no();
-      const lead = now;
-      if (!base.trips.some((t) => t.waybillId)) {
-        const draft: Draft = {
-          orderFile: base.orderFile,
-          stops: base.stops.map(({ name, place }) => ({ name, place })),
-          trips: dated(base, lead)
-            .trips.filter((t) => t.live)
-            .map((t) => ({ ...t.terms, mode: t.mode })),
-        };
-        base = await api.savePlan(id, base.revision, draft);
-        plan = dated(plan, lead);
-        if (wrong(base)) return off;
-      }
-      // Other trips are on the ledger already, so the whole plan cannot be written again. Each new try is.
-      else
-        for (const t of loose) {
-          const from = base.stops.find((stop) => stop.position === t.position - 1)?.company?.address;
-          // After a pickup the box is with the carrier of the try before, and that carrier hands it on.
-          const last = base.trips
-            .filter((x) => x.position === t.position && x.attempt < t.attempt && x.pickedAt !== null)
-            .sort((a, b) => a.attempt - b.attempt)
-            .at(-1)?.carrier?.address;
-          const giver =
-            t.giver?.address === from
-              ? "stop"
-              : t.giver?.address === sponsor
-                ? "shipper"
-                : last && t.giver?.address === last
-                  ? "carrier"
-                  : null;
-          if (!giver) return { answer: failed("other"), said: NO_SUCH_GIVER };
-          const terms = {
-            ...t.terms,
-            pickupBy: lead + t.terms.pickupBy,
-            deliverBy: lead + t.terms.deliverBy,
-          };
-          base = await api.saveTrip(id, t.position, {
-            attempt: t.attempt,
-            terms,
-            newCarrier: false,
-            giver,
-          });
-          plan = {
-            ...plan,
-            trips: plan.trips.map((x) => (x.live && x.position === t.position ? { ...x, terms } : x)),
-          };
-          if (wrong(base)) return off;
-        }
-    }
-    const plans: WaybillTerms[] = [];
-    for (const t of waiting(base)) {
-      const seed = seedOf(t);
-      const terms = seed ? termsOf(t, key, seed, whole, sponsor) : null;
-      const mine = nonces.get(t.position);
-      if (!terms || !mine) return no();
-      // The id is worked out here from the terms. The server is only told it.
-      const wid = world.waybillId(terms);
-      const tries = before.found
-        .map((lock) => ({ ...lock, attempt: mine.indexOf(lock.nonce) }))
-        .filter((lock) => lock.attempt >= 0);
-      const highest = Math.max(-1, ...tries.map((lock) => lock.attempt));
-      const clash: Step = {
-        answer: failed("other"),
-        said: tries.length && tries.every((lock) => !lock.there) ? NOT_THE_RECORD : NOT_THE_LEDGER,
+    const late = (t: Trip) =>
+      t.live &&
+      (t.status === "planned" || t.status === "waiting") &&
+      !isOffset(t.terms.pickupBy) &&
+      now >= t.terms.pickupBy;
+    if (base.trips.some(late)) return { answer: failed("other"), said: LATE_PLAN };
+    // The screen follows the lock: each answer of the server is the plan it shows, and each send is read back.
+    const api = world.api(shipper);
+    const shows =
+      <A extends unknown[]>(ask: (...given: A) => Promise<Shipment>) =>
+      async (...given: A) => {
+        base = await ask(...given);
+        return base;
       };
-      // The try number is not the server's to choose. It is the highest try ever locked, or one more, or 0.
-      if (t.attempt !== highest && t.attempt !== highest + 1) return clash;
-      // A new try is signed only when the ledger shows that the money of every try before it went back.
-      if (tries.some((lock) => lock.attempt < t.attempt && lock.there?.state !== "Refunded"))
-        return clash;
-      // A try that was locked or sent before is only ever sent again with the very same terms.
-      if (tries.some((lock) => lock.attempt === t.attempt && lock.id !== wid)) return clash;
-      if (t.waybillId !== wid) {
-        base = await api.link(id, t.position, t.attempt, wid);
-        if (wrong(base)) return off;
-      }
-      plans.push(terms);
-    }
-    // The shipment id is fixed in this browser before its first lock. Without that, nothing is sent.
-    if (plans.length && held?.sealed === undefined) {
-      try {
-        if (held) kept.saveShipment(id, { ...held, sealed: whole });
-      } catch {
-        // Not kept. The read below says so.
-      }
-      if (secrets()?.sealed !== whole) return { answer: failed("other"), said: NOT_KEPT };
-    }
+    const sends: Chain["send"] = async (act, by) => {
+      await sync();
+      const sent = await chain.send(act, by);
+      await sync();
+      return sent;
+    };
+    const { answer } = await lockBy(
+      {
+        ...desk,
+        me: shipper,
+        chain: { ...chain, send: sends },
+        api: {
+          get: shows((...given) => api.get(...given)),
+          seal: shows((...given) => api.seal(...given)),
+          link: shows((...given) => api.link(...given)),
+          saveTrip: shows((...given) => api.saveTrip(...given)),
+        },
+        secrets: () => held,
+      },
+      id,
+      saw,
+    );
     await sync();
-    for (const terms of plans) {
-      const step = await open(terms, shipper.signer);
-      if (step.answer.kind !== "ok") return step;
-    }
-    return { answer: ok(null) };
+    return lockStep(answer);
   }
 
   function traceOf(t: Trip, w: Waybill): Trace | null {
