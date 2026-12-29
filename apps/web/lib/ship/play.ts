@@ -868,35 +868,18 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     if (todo.some((t) => !isOffset(t.terms.pickupBy) && now >= t.terms.pickupBy))
       return { answer: failed("other"), said: LATE_PLAN };
 
-    // Every try of these trips that was ever locked, by the ledger and by this browser's own notes.
+    // Every try of this shipment's trips that was ever locked, by the ledger and by this browser's own notes.
+    // They are read before anything is written to the server, and half an answer ends the press here.
     const nonces = new Map(
-      todo.map((t) => [
-        t.position,
-        Array.from({ length: TRIES }, (_, attempt) => tripNonce(key, whole, t.position, attempt)),
-      ]),
+      base.trips
+        .filter((t) => t.live)
+        .map((t) => [
+          t.position,
+          Array.from({ length: TRIES }, (_, attempt) => tripNonce(key, whole, t.position, attempt)),
+        ]),
     );
     const before = await known(sponsor, [...nonces.values()].flat());
     if ("answer" in before) return before;
-    const again = new Map<number, { locks: Found[]; clash: Step }>();
-    for (const t of todo) {
-      const mine = nonces.get(t.position) ?? [];
-      const tries = before.found
-        .map((lock) => ({ ...lock, attempt: mine.indexOf(lock.nonce) }))
-        .filter((lock) => lock.attempt >= 0);
-      const highest = Math.max(-1, ...tries.map((lock) => lock.attempt));
-      const clash: Step = {
-        answer: failed("other"),
-        said: tries.length && tries.every((lock) => !lock.there) ? NOT_THE_RECORD : NOT_THE_LEDGER,
-      };
-      // The next try is one more than the highest ever locked, or 0. The same try again is only ever the same terms.
-      if (t.attempt !== highest && t.attempt !== highest + 1) return clash;
-      // A new try is signed only when the ledger shows that the money of every try before it went back.
-      if (tries.some((lock) => lock.attempt < t.attempt && lock.there?.state !== "Refunded"))
-        return clash;
-      if (t.attempt !== highest) continue;
-      if (isOffset(t.terms.pickupBy)) return clash;
-      again.set(t.position, { locks: tries.filter((lock) => lock.attempt === highest), clash });
-    }
 
     // The plan's deadlines are offsets until now. The real ones are written before anything is signed.
     const loose = todo.filter((t) => isOffset(t.terms.pickupBy));
@@ -942,15 +925,27 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     }
     const plans: WaybillTerms[] = [];
     for (const t of waiting(base)) {
-      // A trip that was not waiting when the ledger was asked has not been checked.
-      if (!nonces.has(t.position)) return off;
       const seed = seedOf(t);
       const terms = seed ? termsOf(t, key, seed, whole, sponsor) : null;
-      if (!terms) return no();
+      const mine = nonces.get(t.position);
+      if (!terms || !mine) return no();
       // The id is worked out here from the terms. The server is only told it.
       const wid = world.waybillId(terms);
-      const same = again.get(t.position);
-      if (same?.locks.some((lock) => lock.id !== wid)) return same.clash;
+      const tries = before.found
+        .map((lock) => ({ ...lock, attempt: mine.indexOf(lock.nonce) }))
+        .filter((lock) => lock.attempt >= 0);
+      const highest = Math.max(-1, ...tries.map((lock) => lock.attempt));
+      const clash: Step = {
+        answer: failed("other"),
+        said: tries.length && tries.every((lock) => !lock.there) ? NOT_THE_RECORD : NOT_THE_LEDGER,
+      };
+      // The try number is not the server's to choose. It is the highest try ever locked, or one more, or 0.
+      if (t.attempt !== highest && t.attempt !== highest + 1) return clash;
+      // A new try is signed only when the ledger shows that the money of every try before it went back.
+      if (tries.some((lock) => lock.attempt < t.attempt && lock.there?.state !== "Refunded"))
+        return clash;
+      // A try that was locked or sent before is only ever sent again with the very same terms.
+      if (tries.some((lock) => lock.attempt === t.attempt && lock.id !== wid)) return clash;
       if (t.waybillId !== wid) {
         base = await api.link(id, t.position, t.attempt, wid);
         if (wrong(base)) return off;

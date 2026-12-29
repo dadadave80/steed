@@ -441,6 +441,29 @@ test("a browser without the readings offers no lie and says nothing of the seal"
   expect(code(await blind.get().press("changeAnswer", 1))).toBe("failed");
   expect(blind.get().done).toBe("This browser does not hold this trip's readings. Nothing was sent.");
   expect([chain.sent.length, blind.get().lies[1]]).toEqual([sent, undefined]);
+
+  // A browser that holds only a part of the readings holds no record either.
+  const part = makePlay(
+    {
+      ...playWorld(world),
+      kept: {
+        ...world.kept,
+        run(id) {
+          const run = world.kept.run(id);
+          return run && { ...run, readings: run.readings.slice(0, 6) };
+        },
+      },
+    },
+    world.id,
+  );
+  await part.ready;
+  expect([part.get().next?.press, tripWords(part.get(), 1).cheat]).toEqual(["prove", null]);
+  expect(page(part.get())).not.toMatch(/stayed shut|seal held|Now say|Seal closed|Seal opened/);
+  for (const press of ["swapReadings", "prove"] as const) {
+    expect(code(await part.get().press(press, 1))).toBe("failed");
+    expect(part.get().done).toBe("This browser does not hold this trip's readings. Nothing was sent.");
+  }
+  expect(chain.sent.length).toBe(sent);
 });
 
 test("a play that starts while Stellar is silent shows no money and no trip as not locked", async () => {

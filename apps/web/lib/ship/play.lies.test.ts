@@ -254,6 +254,11 @@ test("a lock whose answer was lost is not signed again with other terms", async 
   const signed = told.signed;
   expect(code(await again.get().press("lock", 1))).toBe("failed");
   expect([chain.sent, told.signed, again.get().done]).toEqual([[], signed, NOT_THE_RECORD]);
+  // Nor with other times that the server makes up for the same try.
+  const moved = tab(false, { api: () => forgetful(dated(before, START + 31)) });
+  await moved.ready;
+  expect(code(await moved.get().press("lock", 1))).toBe("failed");
+  expect([chain.sent, told.signed, moved.get().done]).toEqual([[], signed, NOT_THE_RECORD]);
   // The honest server still has the times. The very same terms go out again, and the other two after them.
   const honest = tab();
   await honest.ready;
@@ -362,4 +367,27 @@ test("a server that leaves out the order still has the waybill's nonce checked",
   await blank.ready;
   expect(code(await blank.get().press("pickup", 1))).toBe("failed");
   expect([chain.sent.length, told.signed, blank.get().done]).toEqual([calls, signed, NOT_THE_LEDGER]);
+  // An answer that only leaves the order out, and names the right waybill, stops nothing: this browser kept the order.
+  told.lie = (answer) => ({ ...answer, orderFile: undefined });
+  await play.refresh();
+  expect(code(await play.get().press("pickup", 1))).toBe("ok");
+  expect(chain.held()).toBe(305n * XLM);
+});
+
+test("a lock that failed for sure leaves the trip free for other terms", async () => {
+  const { world, chain, tab, pass } = await browser();
+  // The wallet is closed at the single trip's lock. Nothing was signed, so nothing can land.
+  const shut: Chain["send"] = async () => ({ kind: "failed", why: "wallet" });
+  const first = tab(true, { chain: { ...chain, send: shut } });
+  await first.ready;
+  expect(code(await first.get().press("lock", 1))).toBe("failed");
+  expect(Object.values(world.kept.runs()).some((run) => run.signed)).toBe(false);
+  // Half a minute later the lock is pressed again. Its deadlines count from now.
+  pass(30);
+  const again = tab(true);
+  await again.ready;
+  expect(code(await again.get().press("lock", 1))).toBe("ok");
+  const sent = chain.sent.at(-1);
+  expect(sent?.kind === "open" && sent.terms.pickup_by).toBe(BigInt(START + 30 + 600));
+  expect([opens(chain), chain.held()]).toEqual([1, 80n * XLM]);
 });
