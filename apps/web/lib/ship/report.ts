@@ -1,7 +1,9 @@
 // A stop's signed count and its problem reports: one format, the protocol's stop report. It moves no money.
 import { orderHash, parseReport, type ReportFields, reportText } from "@steed/sdk/shipment";
-import type { Report, Trip } from "@steed/sdk/shipment-wire";
-import type { Answer, Chain, Signer } from "@steed/sdk/waybill-types";
+import type { Report, Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Answer, Chain, Signer, Waybill } from "@steed/sdk/waybill-types";
+import { agreed, NOT_THE_LEDGER } from "./agreed";
+import type { Session } from "./session";
 import { type ShipApi, ShipFault } from "./types";
 import { answerWords } from "./words";
 
@@ -57,17 +59,85 @@ export const countFiled = (
       );
 
 class NotSigned extends Error {}
+/** The ledger's waybill is not the trip on the screen, so no key signs. */
+export class NotTheLedger extends Error {
+  constructor() {
+    super(NOT_THE_LEDGER);
+  }
+}
+
+/** A trip as the screen shows it, beside the waybill that the ledger holds for it. */
+export type OnLedger = Pick<Session, "waybillId"> & {
+  trip: Trip;
+  /** The shipper's address on the screen. */
+  sponsor: string;
+  own: ReturnType<Session["own"]>;
+  w: Waybill;
+};
+/** Reads a trip's waybill. The server only says which one it is. Throws NotTheLedger when there is none. */
+export async function onLedger(
+  { chain, waybillId, own }: Pick<Session, "chain" | "waybillId" | "own">,
+  shipment: Pick<Shipment, "id" | "shipmentId" | "goods" | "shipper">,
+  trip: Trip,
+): Promise<Answer<OnLedger>> {
+  if (!trip.waybillId) throw new NotTheLedger();
+  const read = await chain.read([trip.waybillId]);
+  if (read.kind !== "ok") return read;
+  const w = read.value[0];
+  if (!w) throw new NotTheLedger();
+  const value = {
+    trip,
+    sponsor: shipment.shipper.address,
+    waybillId,
+    own: own(shipment, trip),
+    w,
+  };
+  return { kind: "ok", value };
+}
+/** Every signature of a stop comes after this: the ledger's terms are this trip, and the key is the company it acts as. */
+function mustAgree(
+  { trip, sponsor, waybillId, own, w }: OnLedger,
+  as: "receiver" | "giver",
+  signer: Signer,
+) {
+  if (agreed(trip, sponsor, w, waybillId, { ...own, signs: { [as]: signer.address } }))
+    throw new NotTheLedger();
+}
+
+/** The receiver signs for the box, which pays the carrier. A box already signed for is not signed for again. */
+export async function deliverBox(
+  chain: Pick<Chain, "read" | "send">,
+  ledger: OnLedger,
+  signer: Signer,
+): Promise<Answer<null>> {
+  mustAgree(ledger, "receiver", signer);
+  const { w } = ledger;
+  if (w.delivered_at > 0) return { kind: "ok", value: null };
+  if (w.state !== "Moving") return { kind: "failed", why: "other" };
+  const sent = await chain.send({ kind: "deliver", id: w.id }, { payer: signer, signers: [] });
+  if (sent.kind === "ok") return { kind: "ok", value: null };
+  // It may have landed all the same. The ledger says.
+  const after = await chain.read([w.id]);
+  return after.kind === "ok" && after.value[0]?.delivered_at ? { kind: "ok", value: null } : sent;
+}
 
 /** Signs the report and sends it. Nothing here calls the contract. */
 export async function fileReport({
   api,
   shipmentId,
   signer,
-  trip,
+  ledger,
   expected,
   entry,
   time,
-}: Omit<ReportInput, "stop"> & { api: ShipApi; shipmentId: string; signer: Signer }): Promise<Report> {
+}: Omit<ReportInput, "stop" | "trip"> & {
+  api: ShipApi;
+  shipmentId: string;
+  signer: Signer;
+  ledger: OnLedger;
+}): Promise<Report> {
+  const { trip } = ledger;
+  mustAgree(ledger, trip.receiver?.address === signer.address ? "receiver" : "giver", signer);
   const text = draftReport({ trip, stop: signer.address, expected, entry, time });
   const signature = await signer.message(text).catch(() => {
     throw new NotSigned();
@@ -77,6 +147,7 @@ export async function fileReport({
 
 /** what: the sign screen calls it a count, the report screen a report. */
 export function unsavedWords(error: unknown, what: "count" | "report"): string {
+  if (error instanceof NotTheLedger) return error.message;
   // The delivery may already be signed, so the count does not get the words for "Nothing was signed."
   if (error instanceof NotSigned)
     return what === "count"
@@ -127,7 +198,13 @@ export async function signForBox({
 }): Promise<Signed> {
   const off = await clockFault(chainTime, device, "count");
   if (off) return { step: "stopped", words: off };
-  const answer = await deliver();
+  let answer: Answer<unknown>;
+  try {
+    answer = await deliver();
+  } catch (error) {
+    if (error instanceof NotTheLedger) return { step: "stopped", words: error.message };
+    throw error;
+  }
   if (answer.kind !== "ok") return { step: "undelivered", words: answerWords(answer) };
   try {
     await file();

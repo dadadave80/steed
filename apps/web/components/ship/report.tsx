@@ -4,19 +4,28 @@ import "./stops.css";
 import { moneyOf, parseReport } from "@steed/sdk/shipment";
 import type { Report, Trip } from "@steed/sdk/shipment-wire";
 import { useEffect, useState } from "react";
-import { clockFault, draftReport, type Entry, fileReport, unsavedWords } from "../../lib/ship/report";
+import {
+  clockFault,
+  draftReport,
+  type Entry,
+  fileReport,
+  onLedger,
+  unsavedWords,
+} from "../../lib/ship/report";
 import { usePlay } from "../../lib/ship/types";
-import { clock, xlm } from "../../lib/ship/words";
+import { answerWords, clock, xlm } from "../../lib/ship/words";
 import {
   counted,
   Fault,
   Loading,
+  NoCompany,
   reportQuery,
-  SignedOut,
   Standing,
   shortName,
   single,
+  tripsNow,
   useOnline,
+  useSeatHeader,
   useTrip,
   whoYouAre,
 } from "./company";
@@ -155,7 +164,9 @@ export function ReportScreen({ id, position }: { id: string; position: number })
     return () => clearInterval(timer);
   }, []);
 
-  if (session === null) return <SignedOut />;
+  useSeatHeader(session, data?.seat ?? session?.me, data?.shipment);
+
+  if (session === null) return <NoCompany session={session} />;
   if (!session || !data)
     return fault ? (
       <Fault fault={fault} name={session?.me?.name ?? "you"} onRetry={reload} />
@@ -173,7 +184,7 @@ export function ReportScreen({ id, position }: { id: string; position: number })
   const mine = shipment.reports.filter(
     (r) => r.waybillId === trip.waybillId && r.signer.address === address,
   );
-  const trips = play.shipment.id === shipment.id ? play.shipment.trips : shipment.trips;
+  const trips = tripsNow(play.shipment, shipment);
   const ready = valid && !!trip.waybillId && online;
 
   async function sign() {
@@ -184,17 +195,20 @@ export function ReportScreen({ id, position }: { id: string; position: number })
     const time = now;
     try {
       const off = await clockFault(session.chain.time, time, "report");
-      if (off) setMessage(off);
-      else
-        await fileReport({
-          api: session.api(seat),
-          shipmentId: id,
-          signer: seat.signer,
-          trip,
-          expected: total,
-          entry: form,
-          time,
-        }).catch((error: unknown) => setMessage(unsavedWords(error, "report")));
+      if (off) return setMessage(off);
+      const found = await onLedger(session, shipment, trip);
+      if (found.kind !== "ok") return setMessage(answerWords(found));
+      await fileReport({
+        api: session.api(seat),
+        shipmentId: id,
+        signer: seat.signer,
+        ledger: found.value,
+        expected: total,
+        entry: form,
+        time,
+      });
+    } catch (error) {
+      setMessage(unsavedWords(error, "report"));
     } finally {
       await reload();
       setBusy(false);
@@ -220,6 +234,8 @@ export function ReportScreen({ id, position }: { id: string; position: number })
         <Desk
           money={moneyOf(trips)}
           trips={trips}
+          at={position}
+          tripCount={shipment.tripCount}
           slip={{
             who: whoYouAre(seat),
             action: busy ? "Signing the report" : online ? "Sign the report" : "Needs a connection",

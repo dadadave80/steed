@@ -1,9 +1,22 @@
 import { expect, test } from "bun:test";
 import { parseReport } from "@steed/sdk/shipment";
-import type { Answer, Signer } from "@steed/sdk/waybill-types";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Answer, Signer, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
+import { NOT_THE_LEDGER } from "./agreed";
 import { fakePlay, fakeWorld } from "./fake";
-import { countFiled, type Entry, fileReport, signForBox, unsavedWords } from "./report";
+import {
+  countFiled,
+  deliverBox,
+  type Entry,
+  fileReport,
+  type OnLedger,
+  onLedger,
+  signForBox,
+  unsavedWords,
+} from "./report";
+import { ORDER_FILE } from "./sample";
+import { ownOf } from "./session";
 import { ShipFault } from "./types";
 
 const XLM = 10_000_000n;
@@ -18,6 +31,30 @@ async function world() {
   const wait = (seconds: number) => {
     now += seconds;
   };
+  /** What this browser holds of the shipment, as the page's session has it. */
+  const session = {
+    chain: made.chain,
+    waybillId: made.chain.waybillId,
+    own: (shipment: Shipment, trip: Trip) =>
+      ownOf(
+        {
+          shipments: { [made.id]: { key: made.key, box: made.box, order: ORDER_FILE } },
+          loggers: {},
+        },
+        shipment,
+        trip,
+      ),
+  };
+  /** The trip as the server tells it, beside the ledger's waybill. */
+  async function read(position: number, shipment: Shipment): Promise<OnLedger> {
+    const found = await onLedger(
+      session,
+      shipment,
+      shipment.trips.find((t) => t.position === position)!,
+    );
+    if (found.kind !== "ok") throw Error("The fake ledger did not answer.");
+    return found.value;
+  }
   /** What the sign screen does for one trip, as its receiver. */
   async function sign(
     position: number,
@@ -27,19 +64,18 @@ async function world() {
   ) {
     const me = seat(receiver);
     const api = made.api.as(me.signer.address);
-    const view = () => api.get(made.id);
-    const trip = (await view()).trips.find((t) => t.position === position)!;
+    const ledger = await read(position, await api.get(made.id));
     const signer = over.signer ?? me.signer;
     const file = async () =>
-      fileReport({ api, shipmentId: made.id, trip, signer, expected: 400, entry, time: now });
+      fileReport({ api, shipmentId: made.id, ledger, signer, expected: 400, entry, time: now });
     return signForBox({
       chainTime: () => made.chain.time(),
       device: over.device ?? now,
-      deliver: () => play.get().press("deliver", position),
+      deliver: () => deliverBox(made.chain, ledger, signer),
       file,
     });
   }
-  return { made, play, seat, press, wait, sign, now: () => now };
+  return { made, play, seat, press, wait, read, sign, now: () => now };
 }
 type Over = { device: number; signer: Signer };
 const clean = { how: "intact" as const, counted: 400, note: "" };
@@ -79,11 +115,10 @@ test("a report with Opened verifies and moves no money", async () => {
     w.made.chain.balance(carrier),
     w.made.chain.sent.length,
   ];
-  const trip = view.trips.find((t) => t.position === 2)!;
   await fileReport({
     api,
     shipmentId: w.made.id,
-    trip,
+    ledger: await w.read(2, view),
     signer: w.seat(depot).signer,
     expected: 400,
     entry: { ...broken, counted: 379 },
@@ -114,7 +149,7 @@ test("when the second signature fails, the count is asked for again and nothing 
   await fileReport({
     api,
     shipmentId: w.made.id,
-    trip,
+    ledger: await w.read(2, await api.get(w.made.id)),
     signer: me,
     expected: 400,
     entry: broken,
@@ -154,14 +189,13 @@ test("refused at the clinic: the carrier keeps 5 and 35 comes back after the dea
   w.wait(15);
   const me = w.seat(clinic).signer;
   const api = w.made.api.as(me.address);
-  const trip = (await api.get(w.made.id)).trips.find((t) => t.position === 3)!;
   const carrier = w.seat(carrier3).signer.address;
   const shipper = w.seat(1).signer.address;
   const held = w.made.chain.held();
   await fileReport({
     api,
     shipmentId: w.made.id,
-    trip,
+    ledger: await w.read(3, await api.get(w.made.id)),
     signer: me,
     expected: 400,
     entry: { how: "refused", counted: 0, note: "" },
@@ -198,7 +232,7 @@ test("only a count filed after the delivery is the stop's count", async () => {
     fileReport({
       api,
       shipmentId: w.made.id,
-      trip: (await view()).trip,
+      ledger: await w.read(2, (await view()).shipment),
       signer: me,
       expected: 400,
       entry,
@@ -263,4 +297,135 @@ test("with no ledger time nothing is signed", async () => {
     calls: ["time"],
     step: "stopped",
   });
+});
+
+/** Trip 2 on the road, a server that tells it wrong, and a key that counts what it is asked to sign. */
+async function lied(lie: (shipment: Shipment, w: Awaited<ReturnType<typeof toTripTwo>>) => unknown) {
+  const w = await toTripTwo();
+  const { api: as, chain, id } = w.made;
+  const me = w.seat(depot).signer;
+  let asked = 0;
+  const count =
+    <T extends unknown[], R>(sign: (...given: T) => R) =>
+    (...given: T) => {
+      asked++;
+      return sign(...given);
+    };
+  const signer: Signer = {
+    address: me.address,
+    message: count(me.message),
+    authorize: count(me.authorize),
+    transaction: count(me.transaction),
+  };
+  const shipment = structuredClone(await as.as(me.address).get(id));
+  await lie(shipment, w);
+  const before = [chain.sent.length, chain.held()];
+  let filed = 0;
+  const api = {
+    ...as.as(me.address),
+    report: async () => {
+      filed++;
+      throw Error("Nothing may be filed.");
+    },
+  };
+  const words: string[] = [];
+  const file = async () =>
+    fileReport({
+      api,
+      shipmentId: id,
+      ledger: await w.read(2, shipment),
+      signer,
+      expected: 400,
+      entry: clean,
+      time: w.now(),
+    });
+  const signed = await signForBox({
+    chainTime: () => chain.time(),
+    device: w.now(),
+    deliver: async () => deliverBox(chain, await w.read(2, shipment), signer),
+    file,
+  });
+  if (signed.step !== "done") words.push(signed.words);
+  await file().catch((error: unknown) => words.push(unsavedWords(error, "report")));
+  return { words, asked, filed, moved: [chain.sent.length, chain.held()].join() !== before.join() };
+}
+const nothing = { words: [NOT_THE_LEDGER, NOT_THE_LEDGER], asked: 0, filed: 0, moved: false };
+const second = (shipment: Shipment) => shipment.trips.find((t) => t.position === 2)!;
+
+test("a server that lies about a trip gets no delivery and no signed count", async () => {
+  const lies: Record<string, Parameters<typeof lied>[0]> = {
+    "another carrier address": (s, w) => {
+      second(s).carrier!.address = w.seat(carrier3).signer.address;
+    },
+    "a higher fee": (s) => {
+      second(s).terms.deliveryFee = String(700n * XLM);
+    },
+    "a swapped stop": (s) => {
+      const trip = second(s);
+      [trip.giver, trip.receiver] = [trip.receiver, trip.giver];
+    },
+    "a changed order": (s) => {
+      s.goods[0]!.quantity = 40;
+    },
+    "another shipper": (s, w) => {
+      s.shipper.address = w.seat(clinic).signer.address;
+    },
+    "another trip's waybill": async (s, w) => {
+      const whole = await w.made.api.as(w.seat(1).signer.address).get(w.made.id);
+      second(s).waybillId = whole.trips[0]!.waybillId;
+    },
+    "a waybill that is not there": (s) => {
+      second(s).waybillId = "ab".repeat(32);
+    },
+    // The same companies, fees and times. Only the nonce of this browser's key tells the two apart.
+    "a waybill id of another real shipment": async (s, w) => {
+      const { chain } = w.made;
+      const read = await chain.read([second(s).waybillId!]);
+      const real = read.kind === "ok" ? read.value[0]!.terms : null;
+      const terms: WaybillTerms = {
+        ...real!,
+        nonce: "77".repeat(32),
+        pickup_by: BigInt(w.now() + 600),
+        deliver_by: BigInt(w.now() + 1200),
+      };
+      const sent = await chain.send({ kind: "open", terms }, { payer: w.seat(1).signer, signers: [] });
+      expect(sent.kind).toBe("ok");
+      second(s).waybillId = chain.waybillId(terms);
+    },
+  };
+  for (const [name, lie] of Object.entries(lies))
+    expect([name, await lied(lie)]).toEqual([name, nothing]);
+});
+
+test("an honest server gets both", async () => {
+  // The same path with no lie: the delivery lands, and only the stand-in server turns the count away.
+  expect(await lied(() => {})).toMatchObject({ moved: true, filed: 2 });
+});
+
+test("a delivery that lands and loses its answer is looked up, and a second press sends nothing", async () => {
+  const w = await toTripTwo();
+  const me = w.seat(depot).signer;
+  const api = w.made.api.as(me.address);
+  const { chain } = w.made;
+  const before = await w.read(2, await api.get(w.made.id));
+  const lost = {
+    ...chain,
+    send: async (...given: Parameters<typeof chain.send>) => {
+      await chain.send(...given);
+      return { kind: "silent", why: "timeout", hash: "ab" } as const;
+    },
+  };
+  expect((await deliverBox(lost, before, me)).kind).toBe("ok");
+  const sent = chain.sent.length;
+  expect((await deliverBox(chain, await w.read(2, await api.get(w.made.id)), me)).kind).toBe("ok");
+  expect(chain.sent.length).toBe(sent);
+});
+
+test("a delivery with no answer that did not land is still no refusal", async () => {
+  const w = await toTripTwo();
+  const me = w.seat(depot).signer;
+  const { chain } = w.made;
+  const silent = { kind: "silent", why: "down" } as const;
+  const ledger = await w.read(2, await w.made.api.as(me.address).get(w.made.id));
+  expect(await deliverBox({ ...chain, send: async () => silent }, ledger, me)).toEqual(silent);
 });

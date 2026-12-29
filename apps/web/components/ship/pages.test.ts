@@ -18,8 +18,8 @@ afterEach(() => {
   for (const stub of stubs.splice(0)) stub.mockRestore();
 });
 
-/** The page for the receiver of trip 1, with the box on its way. */
-function open(page: FunctionComponent<{ id: string; position: number }>) {
+/** The page for the receiver of trip 1, with the box on its way. lie: the ledger holds another fee than the page shows. */
+function open(page: FunctionComponent<{ id: string; position: number }>, lie = false) {
   const now = Math.floor(Date.now() / 1000);
   const signer = fakeSigner("11".repeat(32));
   const seat = { n: 6 as const, name: "The hub", short: "Hub", what: "Stop", signer };
@@ -29,6 +29,7 @@ function open(page: FunctionComponent<{ id: string; position: number }>) {
     status: "moving",
     waybillId: "ab".repeat(32),
     pickedAt: now - 100,
+    receiver: { address: signer.address, name: "The hub" },
     terms: { ...first.terms, pickupBy: now + 600, deliverBy: now + 1200 },
   };
   const shipment = {
@@ -37,11 +38,35 @@ function open(page: FunctionComponent<{ id: string; position: number }>) {
     trips: [trip],
     ledger: { at: now, stale: false, reason: null, ledger: 1 },
   };
+  const w = {
+    id: trip.waybillId,
+    state: "Moving",
+    delivered_at: 0,
+    terms: {
+      sponsor: SHIPMENT.shipper.address,
+      carrier: trip.carrier?.address,
+      giver: trip.giver?.address,
+      receiver: signer.address,
+      pickup_fee: BigInt(trip.terms.pickupFee),
+      delivery_fee: BigInt(trip.terms.deliveryFee) + (lie ? 1n : 0n),
+      bonus: BigInt(trip.terms.bonus),
+      prove_secs: trip.terms.proveSecs,
+    },
+  };
   const sent = { deliveries: 0, reports: 0 };
   const session = {
     seats: [seat],
     me: seat,
-    chain: { time: async () => ({ kind: "ok", value: { at: now } }) },
+    chain: {
+      time: async () => ({ kind: "ok", value: { at: now } }),
+      read: async () => ({ kind: "ok", value: [w] }),
+      async send() {
+        sent.deliveries++;
+        return { kind: "failed", why: "other" };
+      },
+    },
+    waybillId: () => w.id,
+    own: () => ({}),
     api: () => ({
       report: async () => {
         sent.reports++;
@@ -56,13 +81,7 @@ function open(page: FunctionComponent<{ id: string; position: number }>) {
       fault: undefined,
       reload: async () => {},
     }),
-    spyOn(playing, "usePlay").mockReturnValue({
-      shipment,
-      async press() {
-        sent.deliveries++;
-        return { kind: "failed", why: "other" };
-      },
-    } as unknown as Play),
+    spyOn(playing, "usePlay").mockReturnValue({ shipment } as unknown as Play),
     spyOn(desk, "Desk").mockImplementation((props) => {
       slip = props.slip;
       return createElement("div");
@@ -99,4 +118,13 @@ test("two presses on the report page send one report", async () => {
   slip.onPress();
   await settle();
   expect(sent.reports).toBe(1);
+});
+
+test("a trip that is not the ledger's gets no signature from either page", async () => {
+  for (const page of [SignFor, ReportScreen]) {
+    const { slip, sent } = open(page, true);
+    slip.onPress();
+    await settle();
+    expect(sent).toEqual({ deliveries: 0, reports: 0 });
+  }
 });

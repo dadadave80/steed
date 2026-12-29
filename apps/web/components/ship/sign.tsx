@@ -9,24 +9,30 @@ import { useEffect, useState } from "react";
 import {
   clockFault,
   countFiled,
+  deliverBox,
   type Entry,
   fileReport,
+  NotTheLedger,
   needsNote,
+  type OnLedger,
+  onLedger,
   signForBox,
   unsavedWords,
 } from "../../lib/ship/report";
 import { usePlay } from "../../lib/ship/types";
-import { clock, xlm } from "../../lib/ship/words";
+import { answerWords, clock, xlm } from "../../lib/ship/words";
 import {
   counted,
   Fault,
   Loading,
+  NoCompany,
   reportHref,
-  SignedOut,
   Standing,
   shortName,
   single,
+  tripsNow,
   useOnline,
+  useSeatHeader,
   useTrip,
   whoYouAre,
 } from "./company";
@@ -203,7 +209,9 @@ export function SignFor({ id, position }: { id: string; position: number }) {
     return () => clearTimeout(timer);
   }, [busy]);
 
-  if (session === null) return <SignedOut />;
+  useSeatHeader(session, data?.seat ?? session?.me, data?.shipment);
+
+  if (session === null) return <NoCompany session={session} />;
   if (!session || !data)
     return fault ? (
       <Fault fault={fault} name={session?.me?.name ?? "you"} onRetry={reload} />
@@ -225,8 +233,7 @@ export function SignFor({ id, position }: { id: string; position: number }) {
   const [pickup, delivery, bonus] = [trip.terms.pickupFee, trip.terms.deliveryFee, trip.terms.bonus].map(
     BigInt,
   ) as [bigint, bigint, bigint];
-  // The play holds every trip this browser may see. Until it has loaded, the stop's own view stands in.
-  const trips = play.shipment.id === shipment.id ? play.shipment.trips : shipment.trips;
+  const trips = tripsNow(play.shipment, shipment);
 
   async function press() {
     if (!session) return;
@@ -235,30 +242,38 @@ export function SignFor({ id, position }: { id: string; position: number }) {
     setBusy(true);
     setMessage("");
     const device = Math.floor(Date.now() / 1000);
-    const file = () =>
+    const file = (ledger: OnLedger) =>
       fileReport({
         api: session.api(seat),
         shipmentId: id,
         signer: seat.signer,
-        trip,
+        ledger,
         expected: total,
         entry: form,
         time: Math.floor(Date.now() / 1000),
       });
     try {
+      const found = await onLedger(session, shipment, trip);
+      if (found.kind !== "ok") return setMessage(answerWords(found));
+      const ledger = found.value;
       if (slip.kind === "resend") {
+        // The page says the box is signed for, and so must the ledger.
+        if (!ledger.w.delivered_at) throw new NotTheLedger();
         const off = await clockFault(session.chain.time, device, "count");
         if (off) setMessage(off);
-        else await file().catch((error: unknown) => setMessage(unsavedWords(error, "count")));
+        else await file(ledger).catch((error: unknown) => setMessage(unsavedWords(error, "count")));
       } else {
         const signed = await signForBox({
           chainTime: session.chain.time,
           device,
-          deliver: () => play.press("deliver", position),
-          file,
+          deliver: () => deliverBox(session.chain, ledger, seat.signer),
+          file: () => file(ledger),
         });
         if (signed.step !== "done") setMessage(signed.words);
       }
+    } catch (error) {
+      if (!(error instanceof NotTheLedger)) throw error;
+      setMessage(error.message);
     } finally {
       await reload();
       setBusy(false);
@@ -313,6 +328,8 @@ export function SignFor({ id, position }: { id: string; position: number }) {
         <Desk
           money={moneyOf(trips)}
           trips={trips}
+          at={position}
+          tripCount={shipment.tripCount}
           slip={{
             who: whoYouAre(seat),
             action: busy ? "Signing for the box" : online ? slip.action : "Needs a connection",
