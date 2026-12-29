@@ -470,6 +470,33 @@ test("while Stellar is silent nothing holds and no amount is shown", async () =>
   expect(html.match(/Cannot check now/g)?.length).toBe(9);
 });
 
+const unread = ["Cannot check now", "This needs the waybills from Stellar first."];
+test("when no waybill could be read, no row accuses the link", async () => {
+  const gone = page(await view(all, { chain: stellar([]) }));
+  expect(gone).toContain("Nothing here is confirmed.");
+  expect(claim(gone, six[0]!)?.[1]).toMatch(/^Three waybills in this link are not on Stellar now\./);
+  const failed = async () => ({ kind: "failed", why: "other" }) as const;
+  const other = page(await view(all, { chain: { ...stellar(all), read: failed } }));
+  expect(other).toContain("This page cannot read the contract now. Nothing here is confirmed.");
+  expect(claim(other, six[0]!)).toEqual([
+    "Cannot check now",
+    "Stellar answered, but its contract is not the one this page knows. No waybill was read.",
+  ]);
+  expect(other).not.toMatch(/Do not rely|did not answer|not answering|Does not hold/);
+  for (const html of [gone, other]) {
+    for (const question of [...six.slice(1), "Is anything hidden?"])
+      expect([question, claim(html, question)]).toEqual([question, unread]);
+    expect(html).not.toMatch(/belongs to this shipment|Nobody has picked up/);
+  }
+  // One was read and is a stranger's, so the link is at fault.
+  const strange = trip(3, { swap: { nonce: "11".repeat(32) } });
+  const mixed = page(await view([trip(1), strange], { chain: stellar([strange]) }));
+  expect(claim(mixed, six[1]!)).toEqual([
+    "Does not hold",
+    "None of these waybills belongs to this shipment.",
+  ]);
+});
+
 test("a gap, and two waybills for one trip", async () => {
   const other = trip(2, { swap: { giver: address("factory") } });
   const gap = page(await view([trip(1), other, trip(3)]));

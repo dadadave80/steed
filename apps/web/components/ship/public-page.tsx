@@ -232,6 +232,14 @@ type Paper = ReturnType<typeof shipmentPaper>;
 const moved = (t: PaperTrip) => t.waybill.picked_at > 0;
 const list = (parts: (string | number)[]) =>
   parts.length < 2 ? String(parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+const ABSENT = "Not on the ledger";
+const OTHER_CONTRACT = "The contract is not the one this reader knows";
+/** Why no waybill of the link could be read. Null when one was, or when one was read and does not belong. */
+function blankOf({ check, trips }: Pick<Paper, "check" | "trips">): "absent" | "contract" | null {
+  if (!check || trips.length) return null;
+  if (check.faults.includes(OTHER_CONTRACT)) return "contract";
+  return check.dropped.length && check.dropped.every((d) => d.why === ABSENT) ? "absent" : null;
+}
 const CAREFUL = "Not every trip is proven sealed and cold. Check the goods before anyone uses them.";
 
 const faults: Record<Fault, [string, string]> = {
@@ -288,10 +296,16 @@ function headline(paper: Paper): { title: string; line: string | null; warning?:
       line: "That does not make this shipment false.",
     };
   // Every waybill gone is what a shipment looks like once Stellar has put it away. It is no proof of a false link.
-  if (check.dropped.length && check.dropped.every((d) => d.why === ABSENT) && !trips.length)
+  const blank = blankOf(paper);
+  if (blank === "absent")
     return {
       title: "Stellar does not have these waybills now. This page cannot read them.",
       line: "They were never opened, or their storage has run out. Nothing here is confirmed.",
+    };
+  if (blank === "contract")
+    return {
+      title: "This page cannot read the contract now. Nothing here is confirmed.",
+      line: "Stellar answered, but its contract is not the one this page knows. That does not make this shipment false.",
     };
   if (!trips.length && check.dropped.length)
     return {
@@ -376,10 +390,13 @@ export function shipmentClaims(paper: Paper): Claim[] {
   const unread = !check || check.state === "unread";
   const waiting = !check;
   const wait = waiting ? "Waiting for Stellar." : "Stellar did not answer. Try again in a moment.";
-  const row = (claim: string, key: keyof ShipmentCheck["rows"], why: () => ReactNode): Claim =>
-    unread
-      ? { claim, verdict: waiting ? "" : ends.later, why: wait }
-      : { claim, verdict: marked[check.rows[key]], why: why() };
+  const blank = blankOf(paper);
+  const row = (claim: string, key: keyof ShipmentCheck["rows"], why: () => ReactNode): Claim => {
+    if (unread) return { claim, verdict: waiting ? "" : ends.later, why: wait };
+    if (blank && key !== "onLedger")
+      return { claim, verdict: ends.later, why: "This needs the waybills from Stellar first." };
+    return { claim, verdict: marked[check.rows[key]], why: why() };
+  };
   const no = (key: keyof ShipmentCheck["rows"]) => check?.rows[key] === "does-not-hold";
   const said = (walk: boolean) =>
     (check?.faults ?? [])
@@ -393,11 +410,16 @@ export function shipmentClaims(paper: Paper): Claim[] {
   // A box that is still on its way does not make the claim wrong. It can still arrive.
   const early = !!check && check.rows.destination !== "holds" && check.state === "so-far";
   const rows = [
-    row("Is every trip on Stellar?", "onLedger", () =>
-      no("onLedger")
-        ? foreign || said(false)
-        : `The contract holds ${n} ${n === 1 ? "waybill. Its id fits its" : "waybills. Each id fits its"} own terms.${foreign ? ` ${foreign}` : ""}`,
-    ),
+    {
+      ...row("Is every trip on Stellar?", "onLedger", () =>
+        blank === "contract"
+          ? "Stellar answered, but its contract is not the one this page knows. No waybill was read."
+          : no("onLedger")
+            ? foreign || said(false)
+            : `The contract holds ${n} ${n === 1 ? "waybill. Its id fits its" : "waybills. Each id fits its"} own terms.${foreign ? ` ${foreign}` : ""}`,
+      ),
+      ...(blank === "contract" ? { verdict: ends.later } : {}),
+    },
     row("Are they one shipment?", "oneShipment", () => {
       if (!n) return "None of these waybills belongs to this shipment.";
       if (no("oneShipment")) return said(false);
@@ -518,7 +540,6 @@ export function shipmentClaims(paper: Paper): Claim[] {
   return rows;
 }
 
-const ABSENT = "Not on the ledger";
 /** The link's waybills that take no part, and why. */
 function leftOut({ check }: Paper) {
   const dropped = check?.dropped ?? [];
@@ -723,7 +744,7 @@ function Held({ paper }: { paper: Paper }) {
         </ol>
       ) : (
         <p className="doc-note">
-          {paper.check && paper.check.state !== "unread"
+          {paper.check && paper.check.state !== "unread" && !blankOf(paper)
             ? "Nobody has picked up the box yet."
             : "Not read yet."}
         </p>
@@ -794,6 +815,7 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
   const { title, line, warning } = headline(paper);
   const faulty = view.link !== null && "fault" in view.link;
   const unread = check?.state === "unread";
+  const blank = blankOf(paper);
   const numbers = [...new Set(trips.map((t) => t.index))];
   const rail = numbers.map((n) => trips.filter((t) => t.index === n));
   const blanks = !trips.length && (!check || unread) ? (open?.waybillIds.length ?? 3) : 0;
@@ -805,7 +827,7 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
         <h1 className="doc-title">{title}</h1>
         {!faulty && (
           <div className="doc-act">
-            {(unread || view.stale) && again ? <TryAgain onPress={again} /> : <CopyLink />}
+            {(unread || blank || view.stale) && again ? <TryAgain onPress={again} /> : <CopyLink />}
           </div>
         )}
         {line && <p className={warning ? "doc-story is-warning" : "doc-story"}>{line}</p>}
@@ -816,8 +838,8 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
         )}
         {check && !unread && (state === "down" || state === "none") && (
           <p className="doc-notice" role="status">
-            {state === "down" ? "Steed is not answering." : "Steed has no copy for this link."} The
-            trips, the money and the proofs below still check.
+            {state === "down" ? "Steed is not answering." : "Steed has no copy for this link."}
+            {!blank && " The trips, the money and the proofs below still check."}
           </p>
         )}
       </header>
