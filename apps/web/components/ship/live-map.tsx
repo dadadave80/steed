@@ -613,20 +613,28 @@ async function start(stage: Stage): Promise<Handle> {
       const high = Math.max(12, foot - ((1 - flat.y) / 2) * tall);
       taken.push([x, foot + 4, high * 0.7, high + 8]);
     }
-    // A vehicle's plate hangs under it. Where that would cover a stop's name or the box while the vehicle rests
-    // at a stop, the plate hangs under the trip's line instead, further from the stop, as far as its middle.
+    // A vehicle's plate hangs under it. Where that would cover a stop's name or the box, it hangs lower, under
+    // what it would cover. Where the picture has no room for that and the vehicle rests at a stop, it hangs under
+    // the trip's line instead, further from the stop, as far as the line's middle.
+    type Spot = readonly [number, number, number, number];
+    const over = ([x, y, half, room]: Spot, [ox, oy, oHalf, oHigh]: Spot) =>
+      Math.abs(ox - x) < oHalf + half && y + 20 < oy && oy - oHigh < y + 13 + room;
     for (const leg of legs.values()) {
       if (leg.tag.hidden) continue;
-      const hits = ([x, y, half, room]: readonly [number, number, number, number]) =>
-        taken.some(
-          ([ox, oy, oHalf, oHigh]) =>
-            Math.abs(ox - x) < oHalf + half && y + 20 < oy && oy - oHigh < y + 13 + room,
-        );
-      if (!hits(pin(leg.tag, leg.craft.position)) || leg.t !== leg.goal || leg.goal === REST.way)
+      const under = pin(leg.tag, leg.craft.position);
+      const covered = taken.filter((thing) => over(under, thing));
+      if (!covered.length) continue;
+      const [x, , half, room] = under;
+      const lower = Math.max(...covered.map(([, oy]) => oy)) - 16;
+      if (lower + 13 + room < tall && !taken.some((thing) => over([x, lower, half, room], thing))) {
+        leg.tag.style.transform = `translate(${x}px, ${lower}px)`;
         continue;
+      }
+      if (leg.t !== leg.goal || leg.goal === REST.way) continue;
       const free = [0.1, 0.2, 0.3, 0.4].some((step) => {
         const t = leg.goal + (leg.goal < REST.way ? step : -step);
-        return !hits(pin(leg.tag, pointOn({ ...leg, t }, spare)));
+        const along = pin(leg.tag, pointOn({ ...leg, t }, spare));
+        return !taken.some((thing) => over(along, thing));
       });
       if (!free) pin(leg.tag, leg.craft.position);
     }
