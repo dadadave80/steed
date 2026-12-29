@@ -48,8 +48,14 @@ export function inviteFault(fault: unknown, shipper: string): [string, string] {
 type How = "wallet" | "key";
 
 /**
- * Accepts an invitation. Null when it worked, else what to say. joined keeps the company each way of accepting made: the
- * server may have accepted and lost only its answer, and it answers the same company again, but no other one.
+ * What one visit to the invitation has done: the company each way of accepting made, the company an accept was sent as,
+ * and the shipment once the server said yes.
+ */
+export type Joined = Partial<Record<How, Seat>> & { sent?: Seat; id?: string };
+
+/**
+ * Accepts an invitation. Null when it worked, else what to say. The server may have accepted and lost only its answer,
+ * and it answers the same company again, but no other one. So once an accept is sent, its company is the only one used.
  */
 export async function acceptInvite({
   how,
@@ -60,33 +66,42 @@ export async function acceptInvite({
   shipper,
 }: {
   how: How;
-  joined: Partial<Record<How, Seat>>;
+  joined: Joined;
   session: Pick<Session, "join" | "api">;
   link: { token: string; seed: string | null };
   position: number;
   shipper: string;
 }): Promise<[string, string] | null> {
-  // Before the invitation is used up: a browser that keeps nothing cannot make this trip's record.
-  if (link.seed && !canStore()) return inviteFault(new StoreFault(), shipper);
-  let company: Seat;
-  try {
-    company = joined[how] ?? (await session.join(how));
-    joined[how] = company;
-  } catch (error) {
-    if (error instanceof StoreFault) return inviteFault(error, shipper);
-    return ["No company was connected.", "Nothing was accepted. Try again."];
-  }
-  let id: string;
-  try {
-    ({ id } = await session.api(company).accept(link.token));
-  } catch (error) {
-    // This company cannot take the invitation, so the next press may bring another.
-    if (error instanceof ShipFault && (error.status === 400 || error.status === 403)) delete joined[how];
-    return inviteFault(error, shipper);
+  if (!joined.id) {
+    // Before the invitation is used up: a browser that keeps nothing cannot make this trip's record.
+    if (link.seed && !joined.sent && !canStore()) return inviteFault(new StoreFault(), shipper);
+    let company: Seat;
+    try {
+      company = joined.sent ?? joined[how] ?? (await session.join(how));
+    } catch (error) {
+      if (error instanceof StoreFault) return inviteFault(error, shipper);
+      return ["No company was connected.", "Nothing was accepted. Try again."];
+    }
+    joined[how] ??= company;
+    const sentBefore = !!joined.sent;
+    joined.sent = company;
+    try {
+      joined.id = (await session.api(company).accept(link.token)).id;
+    } catch (error) {
+      const status = error instanceof ShipFault ? error.status : 0;
+      // This company cannot take the invitation, so the next press may bring another.
+      if (status === 400 || status === 403) {
+        delete joined.sent;
+        for (const way of ["wallet", "key"] as const) if (joined[way] === company) delete joined[way];
+      }
+      // The server said no to the only accept there was.
+      else if (!sentBefore && status >= 400 && status < 500) delete joined.sent;
+      return inviteFault(error, shipper);
+    }
   }
   try {
     // The seed never goes to the server. It stays in this browser for the trip's record.
-    if (link.seed) keepSeed(id, position, link.seed);
+    if (link.seed) keepSeed(joined.id, position, link.seed);
   } catch {
     return ["You are in, but this browser could not keep this trip’s key.", "Try again."];
   }
@@ -218,7 +233,7 @@ export function Invite() {
   const [preview, setPreview] = useState<InvitePreview>();
   const [fault, setFault] = useState<unknown>();
   const [failed, setFailed] = useState<[string, string] | null>(null);
-  const joined = useRef<Partial<Record<How, Seat>>>({});
+  const joined = useRef<Joined>({});
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {

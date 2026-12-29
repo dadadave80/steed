@@ -229,6 +229,70 @@ test("a browser that loses the trip's key after the accept says it is in", async
   }
 });
 
+/** Storage that works until the trip's key is first written, and never again after that. */
+async function breaking(run: () => Promise<void>) {
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const kept = new Map<string, string>();
+  let broken = false;
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        broken ||= value.includes(seed);
+        if (broken) throw Error("full");
+        kept.set(key, value);
+      },
+      removeItem: (key: string) => void kept.delete(key),
+    },
+  });
+  try {
+    await run();
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+}
+const inWithoutKey: [string, string] = [
+  "You are in, but this browser could not keep this trip’s key.",
+  "Try again.",
+];
+
+test("storage that stays broken after the accept never says nothing was accepted", () =>
+  breaking(async () => {
+    const w = await joining([]);
+    const over = { joined: {}, link: { token: w.invite, seed } };
+    expect(await go(w, over)).toEqual(inWithoutKey);
+    expect(await go(w, over)).toEqual(inWithoutKey);
+    expect(await go(w, { ...over, how: "wallet" })).toEqual(inWithoutKey);
+    expect(w.made()).toBe(1);
+  }));
+
+test("after an accept with no answer, a broken browser retries it as the same company", () =>
+  breaking(async () => {
+    const w = await joining([noAnswer]);
+    const over = { joined: {}, link: { token: w.invite, seed } };
+    expect((await go(w, over))?.[0]).toBe("Steed did not answer.");
+    // Storage breaks between the two presses.
+    expect(() => keepSeed("fake-9", 1, seed)).toThrow();
+    expect(await go(w, { ...over, how: "wallet" })).toEqual(inWithoutKey);
+    expect(w.made()).toBe(1);
+  }));
+
+test("an invitation refused before anything was accepted still checks the browser first", async () => {
+  const w = await joining([]);
+  const joined = {};
+  const refusing: typeof w.session = {
+    ...w.session,
+    api: (seat) => ({
+      ...w.session.api(seat),
+      accept: () => Promise.reject(new ShipFault(429, "LIMIT", "")),
+    }),
+  };
+  await go(w, { joined, session: refusing });
+  expect(joined).not.toHaveProperty("sent");
+});
+
 test("a wallet that closes before the accept accepted nothing", async () => {
   const w = await joining([]);
   const session = { ...w.session, join: () => Promise.reject(Error("closed")) };
