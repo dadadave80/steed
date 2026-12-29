@@ -1,0 +1,199 @@
+/* The live map of the bay. Until its first frame is drawn the still picture or the strip map stands in its place. */
+.ship {
+  & .live-map {
+    position: relative;
+    min-width: 0;
+  }
+  & .live-map:is([data-state="still"], [data-state="off"]) {
+    display: contents;
+  }
+  /* The picture, the buttons over its lower right corner, and the caption under it. */
+  & .live-map-scene {
+    display: grid;
+    grid-template: "view" auto "said" auto / minmax(0, 1fr);
+    margin: 0;
+  }
+  & .live-map[data-state="trying"] .live-map-scene {
+    position: absolute;
+    inset: 0 0 auto;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  & .live-map-view {
+    grid-area: view;
+    position: relative;
+    aspect-ratio: var(--map-shape, 2 / 1);
+    overflow: hidden;
+    border-radius: 6px;
+  }
+  & .live-map-view canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    /* A swipe up or down scrolls the page. A swipe sideways turns the map. */
+    touch-action: pan-y;
+    cursor: grab;
+    /* The bay fades into the page at its four edges. */
+    mask:
+      linear-gradient(to right, #0000, #000 5%, #000 95%, #0000),
+      linear-gradient(#0000, #000 7%, #000 93%, #0000);
+    mask-composite: intersect;
+  }
+  & .live-map-view canvas:active {
+    cursor: grabbing;
+  }
+  & .live-map-tags {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  & .live-map-tag {
+    position: absolute;
+    left: 0;
+    top: 0;
+    translate: -50% calc(-100% - 5px);
+    margin: 0;
+    padding: 4px 8px 5px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--night), transparent 12%);
+    color: var(--soft);
+    font-size: var(--t-tag);
+    font-weight: 620;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+  & .live-map-tag[hidden] {
+    display: none;
+  }
+  & .live-map-tag b {
+    display: block;
+    color: var(--text);
+    font-weight: 760;
+  }
+  & .live-map-tag span:empty {
+    display: none;
+  }
+  & .live-map-tag[data-here="1"] span {
+    color: var(--lime);
+    font-weight: 720;
+  }
+  & .live-map-tag.plate {
+    translate: -50% 20px;
+  }
+  & .live-map-tag.plate[data-way="moving"],
+  & .live-map-tag.plate[data-way="cold"] {
+    background: var(--lime);
+  }
+  & .live-map-tag.plate:is([data-way="late"], [data-way="warm"]) {
+    background: var(--orange);
+  }
+  & .live-map-tag.plate:is([data-way="moving"], [data-way="cold"]) :is(b, span) {
+    color: var(--ink);
+  }
+  & .live-map-tag.plate:is([data-way="late"], [data-way="warm"]) :is(b, span) {
+    color: var(--orange-ink);
+  }
+  /* Named with its element, so a page's own rule for a fieldset does not space these buttons apart. */
+  & .live-map fieldset.live-map-keys {
+    grid-area: view;
+    place-self: end;
+    position: relative;
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+    margin: 8px;
+    padding: 0;
+    border: 0;
+  }
+  & .live-map-keys button {
+    min-width: 44px;
+    height: 44px;
+    margin: 0;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--night), transparent 10%);
+    color: var(--text);
+    font: inherit;
+    font-size: 1.25rem;
+    font-weight: 640;
+    line-height: 1;
+    cursor: pointer;
+  }
+  & .live-map-keys button:hover {
+    border-color: var(--text);
+  }
+  & .live-map-keys button:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  & .live-map-keys .live-map-back {
+    font-size: var(--t-tag);
+  }
+  /* A mouse or a finger turns the map by dragging. The two turn buttons show once the keyboard is in the group.
+     A tap or a click on Reset view is not the keyboard, and opens nothing. */
+  & .live-map-keys:not(:has(:focus-visible)) .live-map-turn {
+    position: absolute;
+    width: 1px;
+    min-width: 0;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  & .live-map-scene figcaption {
+    grid-area: said;
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: var(--t-tag);
+    line-height: 1.35;
+  }
+  & .live-map-said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    list-style: none;
+  }
+}
+@media (max-width: 759px) {
+  .ship {
+    /* On a phone the one button stands beside the caption, so it never covers a stop. */
+    & .live-map-scene {
+      grid-template: "view view" auto "said keys" auto / minmax(0, 1fr) auto;
+    }
+    & .live-map fieldset.live-map-keys {
+      grid-area: keys;
+      place-self: start end;
+      margin: 8px 0 0 10px;
+    }
+    & .live-map-view {
+      aspect-ratio: var(--map-shape-small, 4 / 3);
+    }
+    & .live-map-tag {
+      padding: 3px 6px 4px;
+    }
+    & .live-map-tag.stop span:not(:empty) {
+      display: none;
+    }
+    & .live-map-tag.stop[data-here="1"] span {
+      display: block;
+    }
+    /* Two fingers zoom on a phone. Its two zoom buttons show once the keyboard is in the group, like the turn buttons. */
+    & .live-map-keys:not(:has(:focus-visible)) .live-map-zoom {
+      position: absolute;
+      width: 1px;
+      min-width: 0;
+      height: 1px;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+}

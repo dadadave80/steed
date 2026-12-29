@@ -484,6 +484,44 @@
   overflow-wrap: anywhere;
 }
 
+/* The live map stands beside the words, in the space above the tickets. The words keep to their half from the first
+   paint, and the map is laid over their row and sized by it, so nothing moves when it arrives. The windows are those
+   where the words at half width still fit their row, so nothing moves either when the map cannot run and they widen. */
+@media (min-width: 1200px) and (min-height: 720px), (min-width: 1081px) and (min-height: 810px) {
+  .home-hero[data-map] {
+    position: relative;
+  }
+  .home-hero[data-map] .home-words {
+    grid-row: 1;
+  }
+  .home-hero[data-map]:not(:has(.home-map[data-state="off"])) .home-words > * {
+    max-width: 50%;
+  }
+  .home-hero > .home-map:is([data-state="trying"], [data-state="on"]) {
+    --map-shape: 1.7 / 1;
+    position: absolute;
+    grid-area: 1 / 1 / 2 / -1;
+    inset: 0 var(--edge) clamp(8px, 2svh, 20px) auto;
+    display: grid;
+    align-content: center;
+    justify-items: end;
+    width: 47%;
+    container-type: size;
+  }
+  .home-hero > .home-map .live-map-scene {
+    width: min(100%, (100cqh - 4.5rem) * 1.7);
+  }
+}
+/* Where the first screen has no room beside the words, the map is a block of its own under the first screen.
+   It is outside the hero, so the tickets and the button stay where they are when it arrives. */
+.home-map-under:is([data-state="trying"], [data-state="on"]) {
+  --map-shape: 1.9 / 1;
+  width: min(100% - (var(--gut) + var(--edge)) * 2, 920px);
+  margin: 0 calc(var(--gut) + var(--edge));
+}
+.home-map-under[data-state="on"] {
+  margin-block: 22px 30px;
+}
 @media (max-width: 1080px) and (min-width: 760px) {
   .home-hero {
     grid-template: 1fr auto auto auto / minmax(0, 1fr);

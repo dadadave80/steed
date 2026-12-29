@@ -8,6 +8,8 @@ import { EXAMPLE_LINK, EXAMPLE_RECEIPT, RELEASE } from "../../lib/ship/release";
 import { isSolo, SOLO, stored, watchStore } from "../../lib/ship/store";
 import { clock, xlm } from "../../lib/ship/words";
 import { CompanyList, Go, PLAYED, PLAYED_SOLO, useOnline, useSetUp } from "./companies";
+import { LiveMap, useFits } from "./live-map";
+import { exampleFacts } from "./map-facts";
 import "./tokens.css";
 import "./home.css";
 
@@ -39,6 +41,12 @@ const chain = [
   },
   { stop: "Clinic", at: "Harbor Street Clinic" },
 ];
+
+// The map on Home draws the same finished example as the three tickets under it.
+const exampleMap = exampleFacts();
+// The same windows as home.css: wide and high enough for the map to stand beside the words.
+const MAP_BESIDE =
+  "(min-width: 1200px) and (min-height: 720px), (min-width: 1081px) and (min-height: 810px)";
 
 function Example() {
   return (
@@ -378,9 +386,20 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
   const setup = useSetUp(solo);
   const working = setup.state !== "idle";
   const finished = example(solo);
+  // Beside the words on a large window, and a block of its own under the first screen on any other.
+  const beside = useFits(MAP_BESIDE);
+  const map =
+    solo || beside === null ? null : (
+      <LiveMap
+        className={beside ? "home-map" : "home-map-under"}
+        facts={exampleMap}
+        note="Example. Order 204."
+        credit
+      />
+    );
   return (
     <div className="home">
-      <div className="home-hero">
+      <div className="home-hero" data-map={solo ? undefined : ""}>
         <div className="home-words">
           {working ? (
             <>
@@ -404,6 +423,7 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
             </>
           )}
         </div>
+        {beside && map}
         {solo ? <OneTrip /> : <Example />}
         <Slip solo={solo} setup={setup} />
       </div>
@@ -414,6 +434,7 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
             ? `Every company is set up. Opening the ${solo ? "trip" : "plan"}.`
             : ""}
       </p>
+      {!beside && map}
       <div className="home-more">
         {solo ? <BelowOne /> : <Below />}
         <p className="home-links">

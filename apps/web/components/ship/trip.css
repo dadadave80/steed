@@ -240,6 +240,20 @@
     font-size: var(--t-tag);
     line-height: 1.3;
   }
+  /* Once the map is drawn its own caption names the map's source. */
+  & .map:has(> .bay-live[data-state="on"]) > .credit {
+    display: none;
+  }
+  /* The live map takes the still picture's place and size. */
+  & .bay-live:is([data-state="trying"], [data-state="on"]) {
+    width: min(56vw, calc((100svh - var(--nav) - var(--strip) - 190px) * 2));
+    min-width: 420px;
+
+    & .bay {
+      width: 100%;
+      min-width: 0;
+    }
+  }
 
   /* The cheat */
   & .stage.lies {
@@ -536,6 +550,29 @@
     }
     & .bay figcaption {
       display: none;
+    }
+    /* The map takes the still picture's room, and its caption stands last where the credit stood, so the seal and the temperature stay above the desk. */
+    & .bay-live:is([data-state="trying"], [data-state="on"]),
+    & .bay-live .live-map-scene {
+      display: contents;
+    }
+    & .bay-live .live-map-view {
+      --map-shape-small: 2 / 1;
+      grid-area: bay;
+    }
+    & .bay-live :is(figcaption, fieldset.live-map-keys) {
+      grid-area: credit;
+      margin: 0;
+    }
+    & .bay-live figcaption {
+      min-height: 44px;
+      padding-right: 118px;
+    }
+    & .bay-live[data-state="trying"] :is(figcaption, .live-map-keys) {
+      display: none;
+    }
+    & .stage:not(:has(.temp)) .bay-live :is(figcaption, fieldset.live-map-keys) {
+      grid-area: temp;
     }
     & .bay .rider i {
       left: -8px;

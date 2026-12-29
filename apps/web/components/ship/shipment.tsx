@@ -42,6 +42,8 @@ import { saidNothing } from "../../lib/ship/store";
 import type { Seat, SlipProps } from "../../lib/ship/types";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
 import { MoneyLine, Slip } from "./desk";
+import { LiveMap } from "./live-map";
+import { mapFacts } from "./map-facts";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { goodsOf, orderLines } from "./order-text";
 import { StripMap } from "./strip-map";
@@ -389,6 +391,7 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, stil
         </p>
       )}
       <div className="map">
+        <LiveMap className="ship-map" facts={mapFacts({ ...shipment, now })} credit />
         <StripMap
           stops={shipment.stops}
           trips={shipment.trips}
