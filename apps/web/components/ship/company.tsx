@@ -69,8 +69,8 @@ export const screenOf = (n: Seat["n"]) =>
 const EVERY_SEAT: Seat["n"][] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 /**
  * Closes the page's client, signs all nine seats out, and deletes the keys once all of them are. The page's own list
- * of companies can be old, so it only gives the names. Answers the ones that may still be signed in, and then nothing
- * is deleted.
+ * of companies can be old, so it only gives the names, and one last item stands for any seat it does not know. Answers
+ * the ones that may still be signed in, and then nothing is deleted.
  */
 export async function leave({
   seats,
@@ -78,18 +78,10 @@ export async function leave({
   signOut,
 }: Pick<Session, "seats" | "close" | "signOut">): Promise<string[]> {
   close();
-  const seatName = (n: Seat["n"]) =>
-    seats.find((seat) => seat.n === n)?.name ??
-    (n === 9 ? "seat 9, if a wallet is signed in" : `seat ${n}`);
-  const still = await Promise.all(
-    EVERY_SEAT.map((n) =>
-      signOut(n).then(
-        () => [],
-        () => [seatName(n)],
-      ),
-    ),
-  );
-  const left = still.flat();
+  const open = new Set<Seat["n"]>();
+  await Promise.all(EVERY_SEAT.map((n) => signOut(n).catch(() => open.add(n))));
+  const left = seats.flatMap((seat) => (open.delete(seat.n) ? [seat.name] : []));
+  if (open.size) left.push("any other company signed in here");
   if (!left.length) forget();
   return left;
 }

@@ -60,8 +60,7 @@ test("every seat is signed out, also the ones that the page does not know", asyn
   };
   expect(await leave({ seats: seats.slice(0, 2), close, signOut })).toEqual([
     seats[1]!.name,
-    "seat 3",
-    "seat 9, if a wallet is signed in",
+    "any other company signed in here",
   ]);
   expect(out.sort()).toEqual(all);
 });
