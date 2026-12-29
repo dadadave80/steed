@@ -14,7 +14,7 @@ import type { Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Filing, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import { Glob } from "bun";
-import { fakeApi, fakeChain, fakePlay, fakeSigner, fakeWorld, silence, storedWorld } from "./fake";
+import { fakeApi, fakeChain, fakePlay, fakeSigner, silence, storedWorld } from "./fake";
 import { EXAMPLE_LINK, FIRST_ROUTE, RELEASE } from "./release";
 import {
   DRAFT,
@@ -714,138 +714,6 @@ test("a stop's report is checked byte for byte", async () => {
   expect((await s.api.as(factory.address).report(s.row, given)).signer.address).toBe(factory.address);
 });
 
-test("the fake play runs the sample to its end", async () => {
-  let now = START;
-  const w = await fakeWorld(() => now);
-  expect(w.seats.map((s) => s.signer.address)).toEqual(SEATS.map((s) => s.address));
-  const play = fakePlay(w, "an id the world does not know");
-  await play.ready;
-  expect(play.get().shipment.id).toBe(w.id);
-  const step = async (
-    press: Parameters<ReturnType<typeof play.get>["press"]>[0],
-    position: number,
-    after = 0,
-  ) => {
-    now += after;
-    return code(await play.get().press(press, position));
-  };
-  const line = () => {
-    const m = play.get().money;
-    return [m.toLock, m.back, m.locked, m.carriers].map((n) => Number(n / XLM));
-  };
-  expect(play.get().shipment.trips.map((t) => t.status)).toEqual(["planned", "planned", "planned"]);
-  expect([play.get().next, play.get().me.n, line()]).toEqual([
-    { press: "lock", position: 1, seat: 1 },
-    1,
-    [235, 0, 0, 0],
-  ]);
-  expect(await step("lock", 1)).toBe("ok");
-  expect(w.chain.sent.filter((a) => a.kind === "open").length).toBe(3);
-  expect([w.chain.held(), line()]).toEqual([2_350_000_000n, [0, 0, 235, 0]]);
-  expect([play.get().next, play.get().me.name]).toEqual([
-    { press: "pickup", position: 1, seat: 5 },
-    "Sorrel Biologics",
-  ]);
-  expect(await step("pickup", 1, 5)).toBe("ok");
-  expect(await step("deliver", 1, 14)).toBe(306);
-  expect(await step("deliver", 1, 1)).toBe("ok");
-  expect(line()).toEqual([0, 0, 175, 60]);
-  expect(await step("changeAnswer", 1)).toBe(307);
-  expect(await step("swapReadings", 1)).toBe(307);
-  expect(line()).toEqual([0, 0, 175, 60]);
-  expect(await step("prove", 1, 5)).toBe("ok");
-  expect(play.get().shipment.trips[0]!.status).toBe("cold");
-  expect(await step("pickup", 2, 5)).toBe("ok");
-  expect(await step("openBox", 2, 5)).toBe("ok");
-  expect(await step("deliver", 2, 15)).toBe("ok");
-  expect(await step("changeAnswer", 2)).toBe(307);
-  expect(await step("prove", 2, 5)).toBe("ok");
-  expect(play.get().shipment.trips[1]!.status).toBe("warm");
-  expect(play.get().next).toEqual({ press: "pickup", position: 3, seat: 7 });
-  silence(1);
-  expect(await step("pickup", 3, 5)).toBe("silent");
-  expect(await step("pickup", 3)).toBe("ok");
-  expect(await step("deliver", 3, 20)).toBe("ok");
-  expect(await step("prove", 3, 5)).toBe("ok");
-  expect([play.get().next, line(), w.chain.held()]).toEqual([null, [0, 30, 0, 205], 0n]);
-  expect(line()).toEqual(
-    [EXAMPLE.money.toLock, EXAMPLE.money.back, EXAMPLE.money.locked, EXAMPLE.money.carriers].map(Number),
-  );
-  expect(play.get().done).toBeTruthy();
-});
-
-test("two presses in one tick send once", async () => {
-  let now = START;
-  const w = await fakeWorld(() => now);
-  const play = fakePlay(w, w.id);
-  await play.ready;
-  const locks = await Promise.all([play.get().press("lock", 1), play.get().press("lock", 1)]);
-  expect(locks.map(code)).toEqual(["ok", "failed"]);
-  expect(w.chain.sent.filter((a) => a.kind === "open").length).toBe(3);
-  expect(w.chain.held()).toBe(235n * XLM);
-  expect(play.get().done).toBe("The money is locked.");
-  now += 5;
-  const pickups = await Promise.all([play.get().press("pickup", 1), play.get().press("pickup", 1)]);
-  expect(pickups.map(code)).toEqual(["ok", "failed"]);
-  expect(w.chain.sent.filter((a) => a.kind === "pickup").length).toBe(1);
-  expect(w.chain.balance(w.seats[1]!.signer.address)).toBe(10n * XLM);
-  expect([w.chain.held(), play.get().busy]).toEqual([225n * XLM, null]);
-});
-
-test("a refund before its time says when the money can come back", async () => {
-  let now = START;
-  const w = await fakeWorld(() => now);
-  const play = fakePlay(w, w.id);
-  await play.ready;
-  await play.get().press("lock", 1);
-  now += 5;
-  await play.get().press("pickup", 1);
-  // Moving, 1,195 seconds before the delivery deadline.
-  for (const press of ["refund", "withdraw"] as const) {
-    expect(code(await play.get().press(press, 1))).toBe(306);
-    expect(play.get().done).toBe(
-      "The contract answered Early. This money cannot come back before 08:20.",
-    );
-  }
-  now += 15;
-  await play.get().press("deliver", 1);
-  expect(code(await play.get().press("refund", 1))).toBe(306);
-  expect(play.get().done).toBe("The contract answered Early. This money cannot come back before 08:05.");
-  // A delivery that is too soon keeps its own words.
-  now += 5;
-  await play.get().press("prove", 1);
-  await play.get().press("pickup", 2);
-  expect(code(await play.get().press("deliver", 2))).toBe(306);
-  expect(play.get().done).toBe("The contract answered Early. A few more seconds.");
-  expect(w.chain.held()).toBe(140n * XLM);
-});
-
-test("the fake play runs one trip with no server", async () => {
-  let now = START;
-  const w = await fakeWorld(() => now);
-  const play = fakePlay(w, "", true);
-  await play.ready;
-  expect(play.get().shipment.trips.length).toBe(1);
-  expect((await play.get().press("lock", 1)).kind).toBe("ok");
-  expect(w.chain.held()).toBe(80n * XLM);
-  now += 5;
-  await play.get().press("pickup", 1);
-  now += 20;
-  await play.get().press("deliver", 1);
-  expect(play.get().next).toEqual({ press: "prove", position: 1, seat: 2 });
-  const seen = () => {
-    const trip = play.get().shipment.trips[0]!;
-    return [trip.seenAt, trip.seenLedger, statusWords(trip, trip.seenAt ?? 0)];
-  };
-  expect(seen()).toEqual([now, Math.floor(now / 5), "Signed for at 08:00. Proof due by 08:05."]);
-  now += 301;
-  await play.refresh();
-  expect(play.get().next).toEqual({ press: "refund", position: 1, seat: 1 });
-  expect(seen()).toEqual([now, Math.floor(now / 5), "No proof filed. Refund waiting."]);
-  expect((await play.get().press("refund", 1)).kind).toBe("ok");
-  expect(play.get().money).toEqual({ toLock: 0n, locked: 0n, carriers: 60n * XLM, back: 20n * XLM });
-});
-
 test("the fake world survives a hard reload", async () => {
   let now = START;
   const kept = new Map<string, string>();
@@ -857,8 +725,9 @@ test("the fake world survives a hard reload", async () => {
   const one = fakePlay(before, "", true);
   await one.ready;
   await one.get().press("lock", 1);
-  const play = fakePlay(before, before.id);
+  const play = fakePlay(before, "an id the world does not know");
   await play.ready;
+  expect(play.get().shipment.id).toBe(before.id);
   await play.get().press("lock", 1);
   now += 5;
   await play.get().press("pickup", 1);

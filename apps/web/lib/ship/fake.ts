@@ -3,7 +3,6 @@
 import { hashParts, rawDigest, unsigned } from "@steed/schema";
 import {
   loggerSeed,
-  moneyOf,
   orderHash,
   parseReport,
   readToken,
@@ -35,9 +34,19 @@ import {
   type WaybillTerms,
 } from "@steed/sdk/waybill-types";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
+import {
+  alone,
+  type Kept,
+  type Logger,
+  makePlay,
+  type PlayWorld,
+  type Run,
+  type Secrets,
+  storeKept,
+} from "./play";
+import { readings } from "./prove";
 import { DRAFT, SEATS, STOPS, TRIPS } from "./sample";
-import { type Play, type Press, type Seat, type ShipApi, ShipFault } from "./types";
-import { answerWords } from "./words";
+import { type Seat, type ShipApi, ShipFault } from "./types";
 
 export type Clock = () => number;
 type Code = Extract<Answer<never>, { kind: "refused" }>["code"];
@@ -959,8 +968,51 @@ export function fakeSeats(): Seat[] {
   }));
 }
 
-/** What one fake play keeps between presses: the single trip's waybill, the opened boxes and the terms it is locking. */
-type Memory = { own: string | null; opened: number[]; pending: [number, WaybillTerms][] };
+const mark = (root: string, cold: boolean): Filing => ({
+  root,
+  signature: root + root,
+  cold,
+  binding: hashParts("steed/fake/binding", rawDigest(root)),
+  proof: hashParts("steed/fake/proof", rawDigest(root)).repeat(8),
+});
+/** A logger with no prover. Its proof is a mark that only fits its own record and answer. */
+export const fakeLogger: Logger = {
+  ...readings,
+  async file(trace) {
+    const sixteen = readings.slots(trace);
+    const root = hashParts(
+      "steed/fake/record",
+      rawDigest(trace.id),
+      rawDigest(trace.salt),
+      text(JSON.stringify(sixteen)),
+    );
+    return mark(root, !sixteen.some(readings.fails));
+  },
+  forge: async (trace, cold) =>
+    mark(hashParts("steed/fake/invented", rawDigest(trace.id), u32(cold ? 0 : 100)), cold),
+};
+
+/** What a browser keeps about its shipments and its waybills. */
+export type KeptState = { shipments: { [id: string]: Secrets }; runs: { [waybillId: string]: Run } };
+function fakeKept(state: KeptState, changed: () => void): Kept {
+  return {
+    shipment: (id) => state.shipments[id],
+    saveShipment(id, secrets) {
+      state.shipments[id] = secrets;
+      changed();
+    },
+    seed(id, position, attempt) {
+      const box = state.shipments[id]?.box;
+      return box ? loggerSeed(box, position, attempt) : undefined;
+    },
+    run: (id) => state.runs[id],
+    saveRun(id, run) {
+      state.runs[id] = run;
+      changed();
+    },
+  };
+}
+
 export type World = {
   chain: FakeChain;
   api: FakeApi;
@@ -969,11 +1021,19 @@ export type World = {
   id: string;
   key: string;
   box: string;
-  plays: { [play: string]: Memory };
-  /** Tells the keeper that a play's memory changed. */
-  changed(): void;
+  /** What the play keeps in this browser: each shipment's secrets, and each waybill's readings and lies. */
+  kept: Kept;
+  /** A logger that tells the chain the truth, because the fake chain cannot check a proof. */
+  logger: Logger;
+  /** The work going on in any tab of this browser. */
+  locks: Set<string>;
+  dump(): WorldState;
 };
-type WorldState = Pick<World, "id" | "key" | "box" | "plays"> & { chain: ChainState; api: ApiState };
+type WorldState = Pick<World, "id" | "key" | "box"> & {
+  chain: ChainState;
+  api: ApiState;
+  kept: KeptState;
+};
 
 /** A new world with the sample shipment ready to lock. The shipper holds 10,000 XLM, as from the faucet. */
 export async function fakeWorld(
@@ -982,14 +1042,29 @@ export async function fakeWorld(
 ): Promise<World> {
   const changed = keep.changed ?? (() => {});
   const seats = fakeSeats();
-  if (keep.state) {
-    const { id, key, box, plays } = keep.state;
-    const chain = fakeChain(clock, undefined, { state: keep.state.chain, changed });
-    const api = fakeApi(chain, { state: keep.state.api, changed });
-    return { chain, api, seats, id, key, box, plays, changed };
-  }
-  const chain = fakeChain(clock, undefined, { changed });
-  const api = fakeApi(chain, { changed });
+  const chain = fakeChain(clock, undefined, { state: keep.state?.chain, changed });
+  const api = fakeApi(chain, { state: keep.state?.api, changed });
+  const state: KeptState = keep.state?.kept ?? { shipments: {}, runs: {} };
+  const whole = (id: string, key: string, box: string): World => ({
+    chain,
+    api,
+    seats,
+    id,
+    key,
+    box,
+    kept: fakeKept(state, changed),
+    logger: {
+      ...fakeLogger,
+      async file(trace) {
+        const filing = await fakeLogger.file(trace);
+        chain.truth(trace.id, filing);
+        return filing;
+      },
+    },
+    locks: new Set(),
+    dump: () => ({ id, key, box, chain: chain.dump(), api: api.dump(), kept: state }),
+  });
+  if (keep.state) return whole(keep.state.id, keep.state.key, keep.state.box);
   const of = (key: string) => seats[SEATS.findIndex((s) => s.key === key)] as Seat;
   const shipper = of("shipper").signer.address;
   chain.fund(shipper, 10_000n * XLM);
@@ -1014,7 +1089,8 @@ export async function fakeWorld(
     orderHash: orderHash(text(DRAFT.orderFile)),
   });
   await api.as(shipper).seal(id, key, sealed);
-  return { chain, api, seats, id, key, box, plays: {}, changed };
+  state.shipments[id] = { key, box, order: DRAFT.orderFile };
+  return whole(id, key, box);
 }
 
 /** Session storage has this one key, and only a fake build writes it. */
@@ -1042,10 +1118,8 @@ export async function storedWorld(
 ): Promise<World> {
   let world: World | undefined;
   const changed = () => {
-    if (!world) return;
-    const { chain, api, id, key, box, plays } = world;
     try {
-      storage.setItem(FAKE_KEY, pack({ id, key, box, plays, chain: chain.dump(), api: api.dump() }));
+      if (world) storage.setItem(FAKE_KEY, pack(world.dump()));
     } catch {
       // A full or blocked storage only costs the reload.
     }
@@ -1069,248 +1143,56 @@ export function pageWorld() {
   return page;
 }
 
-const did: Record<Press, string> = {
-  lock: "The money is locked.",
-  pickup: "Both signed the pickup.",
-  openBox: "The box was opened. Its seal is broken.",
-  deliver: "The receiver signed for the box.",
-  changeAnswer: "",
-  swapReadings: "",
-  prove: "The proof is filed.",
-  refund: "What was left in the waybill went back to the shipper.",
-  withdraw: "The trip was withdrawn.",
-};
-
-/**
- * Plays a shipment in a fake world, one trip after another. solo plays the sample's trip 1 alone and calls no server.
- * An id the world does not know plays the world's own shipment.
- */
-export function fakePlay(world: World, id: string, solo = false) {
-  const { chain, api, seats } = world;
-  const shipperSeat = seats[0] as Seat;
-  const shipper = shipperSeat.signer.address;
-  const seat = (c: Company | null) => seats.find((s) => s.signer.address === c?.address) ?? shipperSeat;
-  const heard = new Set<(play: Play) => void>();
-  const memory = world.plays[solo ? "one trip" : id];
-  const opened = new Set(memory?.opened);
-  const pending = new Map(memory?.pending);
-  let own = memory?.own ?? null;
-  const remember = () => {
-    world.plays[solo ? "one trip" : id] = { own, opened: [...opened], pending: [...pending] };
-    world.changed();
-  };
-  let busy: Press | null = null;
-  let done: string | null = null;
-  let play: Play;
-
-  async function load(): Promise<Shipment> {
-    if (!solo)
-      return api
-        .as(shipper)
-        .get(id)
-        .catch(() => api.as(shipper).get(world.id));
-    const whole = await api.as(shipper).get(world.id);
-    const read = own ? await chain.read([own]) : ok([]);
-    const w = read.kind === "ok" ? (read.value[0] ?? null) : null;
-    const base = whole.trips[0] as Trip;
-    const one: Trip = !w
-      ? {
-          ...base,
-          status: "planned",
-          waybillId: null,
-          pickedAt: null,
-          deliveredAt: null,
-          closedAt: null,
-        }
-      : {
-          ...base,
-          terms: {
-            ...base.terms,
-            pickupBy: Number(w.terms.pickup_by),
-            deliverBy: Number(w.terms.deliver_by),
-          },
-          waybillId: w.id,
-          status: w.state.toLowerCase() as Trip["status"],
-          pickedAt: w.picked_at || null,
-          deliveredAt: w.delivered_at || null,
-          closedAt: w.closed_at || null,
-          seenLedger: Math.floor(chain.now() / 5),
-          seenAt: chain.now(),
-        };
-    return {
-      ...whole,
-      id: "",
-      shipmentId: null,
-      tripCount: 1,
-      stops: whole.stops.slice(0, 2),
-      trips: [one],
-      reports: [],
-    };
-  }
-  function next(shipment: Shipment, now: number): Play["next"] {
-    const trips = shipment.trips.filter((t) => t.live);
-    const unlocked = trips.find((t) => t.status === "planned" || t.status === "waiting");
-    if (unlocked) return { press: "lock", position: unlocked.position, seat: 1 };
-    for (const t of trips) {
-      const step = (press: Press, by: Company | null, due: number): Play["next"] =>
-        now < due
-          ? { press, position: t.position, seat: seat(by).n }
-          : { press: "refund", position: t.position, seat: 1 };
-      if (t.status === "open") return step("pickup", t.giver, t.terms.pickupBy);
-      if (t.status === "moving") return step("deliver", t.receiver, t.terms.deliverBy);
-      if (t.status === "delivered")
-        return step("prove", t.carrier, (t.deliveredAt ?? 0) + t.terms.proveSecs);
-    }
-    return null;
-  }
-  async function refresh() {
-    const shipment = await load();
-    const turn = next(shipment, chain.now());
-    play = {
-      shipment,
-      me: seats.find((s) => s.n === turn?.seat) ?? shipperSeat,
-      money: moneyOf(shipment.trips),
-      next: turn,
-      busy,
-      done,
-      press,
-    };
-    for (const hear of heard) hear(play);
-  }
-  function termsOf(t: Trip, from: number): WaybillTerms {
-    const kept = pending.get(t.position);
-    if (kept) return kept;
-    const logger = Keypair.fromRawEd25519Seed(rawDigest(loggerSeed(world.box, t.position, t.attempt)));
-    const made: WaybillTerms = {
-      nonce: solo
-        ? hashParts("steed/fake/solo", unsigned(from, 8))
-        : tripNonce(world.key, play.shipment.shipmentId as string, t.position, t.attempt),
-      sponsor: shipper,
-      carrier: (t.carrier as Company).address,
-      giver: (t.giver as Company).address,
-      receiver: (t.receiver as Company).address,
-      logger: hex(logger.rawPublicKey()),
-      pickup_fee: BigInt(t.terms.pickupFee),
-      delivery_fee: BigInt(t.terms.deliveryFee),
-      bonus: BigInt(t.terms.bonus),
-      pickup_by: BigInt(from + t.terms.pickupBy),
-      deliver_by: BigInt(from + t.terms.deliverBy),
-      prove_secs: t.terms.proveSecs,
-    };
-    pending.set(t.position, made);
-    return made;
-  }
-  /** What the simulated logger recorded. The fake has no prover, so the proof is a mark that only fits this answer. */
-  function honest(t: Trip): Filing {
-    const cold = !opened.has(t.position);
-    const root = hashParts("steed/fake/record", rawDigest(t.waybillId as string), u32(cold ? 0 : 100));
-    const filing = {
-      root,
-      signature: root + root,
-      cold,
-      binding: root,
-      proof: hashParts("steed/fake/proof", rawDigest(root)).repeat(8),
-    };
-    chain.truth(t.waybillId as string, filing);
-    return filing;
-  }
-  async function act(p: Press, position: number): Promise<Answer<unknown>> {
-    const trips = play.shipment.trips.filter((t) => t.live);
-    const t = trips.find((x) => x.position === position);
-    if (!t) return failed("other");
-    if (p === "lock") {
-      const time = await chain.time();
-      if (time.kind !== "ok") return time;
-      for (const each of trips.filter((x) => x.status === "planned" || x.status === "waiting")) {
-        const terms = termsOf(each, time.value.at);
-        if (solo) own = chain.waybillId(terms);
-        else
-          await api
-            .as(shipper)
-            .link(play.shipment.id, each.position, each.attempt, chain.waybillId(terms));
-        const sent = await chain.send(
-          { kind: "open", terms },
-          { payer: shipperSeat.signer, signers: [] },
-        );
-        // 302 after a lock means it is already locked.
-        if (sent.kind !== "ok" && !(sent.kind === "refused" && sent.code === 302)) return sent;
-      }
-      return ok(null);
-    }
-    const waybill = t.waybillId;
-    if (!waybill) return failed("other");
-    const carrier = seat(t.carrier).signer;
-    if (p === "openBox") {
-      if (t.status !== "moving") return failed("other");
-      opened.add(position);
-      return ok(null);
-    }
-    if (p === "pickup")
-      return chain.send(
-        { kind: "pickup", id: waybill },
-        { payer: carrier, signers: [seat(t.giver).signer] },
-      );
-    if (p === "deliver")
-      return chain.send(
-        { kind: "deliver", id: waybill },
-        { payer: seat(t.receiver).signer, signers: [] },
-      );
-    if (p === "refund" || p === "withdraw")
-      return chain.send({ kind: "refund", id: waybill }, { payer: shipperSeat.signer, signers: [] });
-    const truth = honest(t);
-    if (p === "prove")
-      return chain.send({ kind: "prove", id: waybill, ...truth }, { payer: carrier, signers: [] });
-    // A lie goes on the ledger with the honest call's limits, taken before it.
-    const lie: Act =
-      p === "changeAnswer"
-        ? { kind: "prove", id: waybill, ...truth, cold: !truth.cold }
-        : {
-            kind: "prove",
-            id: waybill,
-            ...truth,
-            cold: true,
-            binding: "00".repeat(32),
-            proof: "00".repeat(256),
-          };
-    const [limits, asked] = [
-      await chain.ask({ kind: "prove", id: waybill, ...truth }),
-      await chain.ask(lie),
-    ];
-    if (limits.kind !== "ok") return limits;
-    if (asked.kind !== "refused") return asked.kind === "ok" ? failed("other") : asked;
-    const recorded = await chain.recordRefusal(lie, { payer: carrier, limits: limits.value.limits });
-    return recorded.kind === "ok" ? asked : recorded;
-  }
-  async function press(p: Press, position: number): Promise<Answer<null>> {
-    // One press sends once. A second press while the first is on its way sends nothing.
-    if (busy) return failed("other");
-    busy = p;
-    play = { ...play, busy };
-    for (const hear of heard) hear(play);
-    const t = play.shipment.trips.find((x) => x.live && x.position === position);
-    const due =
-      !t || (p !== "refund" && p !== "withdraw")
-        ? undefined
-        : t.status === "open"
-          ? t.terms.pickupBy
-          : t.status === "moving"
-            ? t.terms.deliverBy
-            : (t.deliveredAt ?? 0) + t.terms.proveSecs;
-    const answer = await act(p, position);
-    remember();
-    busy = null;
-    done = answer.kind === "ok" ? did[p] : answerWords(answer, due);
-    await refresh();
-    return answer.kind === "ok" ? ok(null) : answer;
-  }
+/** A fake world as the play takes it. Its clock is the chain's, and waiting takes no time. */
+export function playWorld(world: World): PlayWorld {
+  const { chain, seats, kept, logger, locks } = world;
   return {
-    get: () => play,
-    refresh,
-    ready: refresh(),
-    subscribe(hear: (play: Play) => void) {
-      heard.add(hear);
-      if (play) hear(play);
-      return () => void heard.delete(hear);
+    chain,
+    seats,
+    api: (seat) => world.api.as(seat.signer.address),
+    kept,
+    logger,
+    waybillId: chain.waybillId,
+    clock: () => chain.now() * 1000,
+    wait: async () => {},
+    async alone(name, work) {
+      if (locks.has(name)) return null;
+      locks.add(name);
+      try {
+        return await work();
+      } finally {
+        locks.delete(name);
+      }
     },
   };
+}
+const known = (world: World, id: string) =>
+  world.api.dump().rows.some((row) => row.id === id) ? id : world.id;
+/**
+ * Plays a shipment in a fake world. solo plays the sample's trip 1 alone and calls no server.
+ * An id the world does not know plays the world's own shipment.
+ */
+export const fakePlay = (world: World, id: string, solo = false) =>
+  makePlay(playWorld(world), known(world, id), solo);
+/** The fake build's play. It uses the browser's own clock, timers and locks, and keeps its readings where a real build does. */
+export async function pagePlay(id: string, solo = false) {
+  const world = await pageWorld();
+  const { key, box } = world;
+  if (!storeKept.shipment(world.id))
+    try {
+      storeKept.saveShipment(world.id, { key, box, order: DRAFT.orderFile });
+    } catch {
+      // A browser that keeps nothing can still look at the shipment.
+    }
+  return makePlay(
+    {
+      ...playWorld(world),
+      kept: storeKept,
+      clock: Date.now,
+      wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+      alone,
+    },
+    known(world, id),
+    solo,
+  );
 }
