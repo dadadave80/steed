@@ -57,10 +57,20 @@ export type Signer = {
   address: string;
   /** A Stellar signed message (SEP-53). Answers the 64-byte signature in base64. */
   message(text: string): Promise<string>;
+  /**
+   * Signs one Soroban authorization for this address. Takes the entry's HashIdPreimage (envelopeTypeSorobanAuthorization)
+   * as base64 XDR. Answers the 64-byte ed25519 signature over the SHA-256 of those bytes, in base64.
+   */
   authorize(preimage: string): Promise<string>;
+  /** Signs as the payer. Takes a transaction envelope as base64 XDR and answers the signed envelope as base64 XDR. */
   transaction(xdr: string): Promise<string>;
 };
-/** The logger's record and one answer about it: 64 hex digits each, and the proof as the contract takes it. */
+/**
+ * The logger's record and one answer about it. Every field but cold is lower-case hex with no prefix.
+ * root: the record's root, 32 bytes, 64 digits. signature: the logger's ed25519 signature, 64 bytes, 128 digits.
+ * binding: 32 bytes, 64 digits. proof: the contract's Proof struct as a (64 bytes), b (128 bytes) and c (64 bytes)
+ * joined in that order, 256 bytes, 512 digits.
+ */
 export type Filing = { root: string; signature: string; cold: boolean; binding: string; proof: string };
 export type Act =
   | { kind: "open"; terms: WaybillTerms }
