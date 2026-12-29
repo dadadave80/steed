@@ -528,6 +528,25 @@ export function PlanView(props: PlanProps) {
   );
 }
 
+/**
+ * Whether the server shows every trip that was locked. It may answer from a copy that is a few seconds old, so an old
+ * answer is asked for again, and the page still says that it is locking. Nothing is sent.
+ */
+export async function locksSeen(
+  get: () => Promise<Shipment>,
+  locked: readonly number[],
+  wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms)),
+): Promise<boolean> {
+  for (let again = 5; ; again--) {
+    const answer = await get().catch(() => null);
+    if (!answer) return false;
+    const shown = liveTrips(answer.trips).filter((t) => !unlocked(t));
+    if (locked.every((position) => shown.some((t) => t.position === position))) return true;
+    if (!again) return false;
+    await wait(1000);
+  }
+}
+
 type PlanDeskProps = {
   office: Office;
   shipment: Shipment;
@@ -709,9 +728,7 @@ export function Plan({ id }: { id: string }) {
         }}
         onFault={(error) => setSorry(sorryWords(error, who, online).head)}
         onLocked={async (lock, trips) => {
-          const after = await office.api.get(shipment.id).catch(() => null);
-          const seen = liveTrips(after?.trips ?? shipment.trips).filter((t) => !unlocked(t));
-          const read = lock.locked.every((n) => seen.some((t) => t.position === n));
+          const read = await locksSeen(() => office.api.get(shipment.id), lock.locked);
           const words = lockedWords(lock, trips, who, read);
           const all = lock.answer.kind === "ok";
           setWrong(!all);

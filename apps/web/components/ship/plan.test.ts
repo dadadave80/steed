@@ -16,6 +16,7 @@ import {
   addTrip,
   draftOf,
   dropTrip,
+  locksSeen,
   mostTrips,
   type PlanProps,
   PlanView,
@@ -353,4 +354,32 @@ test("an answer Stellar never gave is not a refusal, and an early one says when"
   expect(returnedWords(early, moving, "")).toBe(
     "The contract answered Early. This money cannot come back before 08:20. Nothing moved.",
   );
+});
+
+test("the plan reads again until it has every trip that was locked", async () => {
+  const { lock, read } = await world();
+  const before = await read();
+  await lock();
+  const after = await read();
+  const asked = (...answers: (Shipment | null)[]) => {
+    const waits: number[] = [];
+    const get = async () => {
+      const answer = answers.length > 1 ? answers.shift() : answers[0];
+      if (!answer) throw Error("No answer");
+      return answer;
+    };
+    const wait = async (ms: number) => void waits.push(ms);
+    return { waits, seen: locksSeen(get, [1, 2, 3], wait) };
+  };
+  // The server may answer from a copy that is a few seconds old.
+  const old = asked(before, before, after);
+  expect(await old.seen).toBe(true);
+  expect(old.waits).toEqual([1000, 1000]);
+  const lost = asked(before);
+  expect(await lost.seen).toBe(false);
+  expect(lost.waits).toHaveLength(5);
+  // A server that does not answer is not asked again and again.
+  const down = asked(null);
+  expect(await down.seen).toBe(false);
+  expect(down.waits).toEqual([]);
 });
