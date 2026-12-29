@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
-import type { Act, Answer, Chain } from "@steed/sdk/waybill-types";
+import type { Act, Answer, Chain, WaybillTerms } from "@steed/sdk/waybill-types";
 import { LATE_PLAN, NOT_ALL_READ, NOT_THE_PLAN } from "./agreed";
 import { type FakeChain, fakeWorld, playWorld, storedWorld } from "./fake";
 import { type LivePlay, makePlay, nextPress, type PlayWorld } from "./play";
@@ -1020,6 +1020,97 @@ test("a single trip that the contract holds by the time of the send is told as a
   await play.ready;
   expect(code(await play.get().press("lock", 1))).toBe("ok");
   expect([play.get().done, chain.held()]).toEqual(["Trip 1 was already locked.", 80n * XLM]);
+});
+
+/**
+ * A shipment with its first locks on the ledger, and a server that then calls every trip open and names the waybills it
+ * likes. press: a page that was read while the server was honest presses Lock.
+ */
+async function misnamed(locks: number) {
+  const { world, chain, tab } = await browser();
+  let opens = 0;
+  const send: Chain["send"] = async (act, by) =>
+    act.kind === "open" && ++opens > locks ? { kind: "silent", why: "down" } : chain.send(act, by);
+  const first = tab({ chain: { ...chain, send } });
+  await first.ready;
+  await first.get().press("lock", 1);
+  expect(count(chain, "open")).toBe(locks);
+  let named: string[] | null = null;
+  const api: PlayWorld["api"] = (seat) => {
+    const real = world.api.as(seat.signer.address);
+    return new Proxy(real, {
+      get: (from, name) =>
+        name !== "get"
+          ? Reflect.get(from, name)
+          : async (id: string) => {
+              const answer = await from.get(id);
+              const open = (t: Trip, n: number): Trip => ({
+                ...t,
+                status: "open",
+                waybillId: named?.[n] ?? t.waybillId,
+              });
+              return named ? { ...answer, trips: answer.trips.map(open) } : answer;
+            },
+    });
+  };
+  const play = tab({ api });
+  await play.ready;
+  return {
+    world,
+    chain,
+    trips: play.get().shipment.trips,
+    async press(ids: string[]) {
+      named = ids;
+      const sent = chain.sent.length;
+      const answer = await play.get().press("lock", 1);
+      expect(chain.sent.length).toBe(sent);
+      return [code(answer), play.get().done];
+    },
+  };
+}
+const ids = (trips: Trip[]) => trips.map((t) => t.waybillId as string);
+
+test("a real waybill of another shipment does not make a trip already locked", async () => {
+  const { world, chain, trips, press } = await misnamed(1);
+  // The same companies, money and times, under another shipment's nonces.
+  const strays: string[] = [];
+  for (const [n, t] of trips.slice(1).entries()) {
+    const terms: WaybillTerms = {
+      nonce: `${n + 1}`.repeat(64),
+      sponsor: world.seats[0]!.signer.address,
+      carrier: t.carrier!.address,
+      giver: t.giver!.address,
+      receiver: t.receiver!.address,
+      logger: t.logger ?? "ab".repeat(32),
+      pickup_fee: BigInt(t.terms.pickupFee),
+      delivery_fee: BigInt(t.terms.deliveryFee),
+      bonus: BigInt(t.terms.bonus),
+      pickup_by: BigInt(t.terms.pickupBy),
+      deliver_by: BigInt(t.terms.deliverBy),
+      prove_secs: t.terms.proveSecs,
+    };
+    const by = { payer: world.seats[0]!.signer, signers: [] };
+    expect(code(await chain.send({ kind: "open", terms }, by))).toBe("ok");
+    strays.push(chain.waybillId(terms));
+  }
+  expect((await press([ids(trips)[0]!, ...strays]))[1] ?? "").not.toMatch(/locked/);
+});
+
+test("a waybill of another trip of this shipment does not make a trip already locked", async () => {
+  const { trips, press } = await misnamed(3);
+  const [one, two, three] = ids(trips) as [string, string, string];
+  expect((await press([one, three, two]))[1] ?? "").not.toMatch(/locked/);
+});
+
+test("one waybill named for every trip does not make them already locked", async () => {
+  const { trips, press } = await misnamed(1);
+  const [one] = ids(trips) as [string];
+  expect((await press([one, one, one]))[1] ?? "").not.toMatch(/locked/);
+});
+
+test("trips whose own waybills are on the ledger are still already locked", async () => {
+  const { trips, press } = await misnamed(3);
+  expect(await press(ids(trips))).toEqual(["ok", "Trips 1, 2 and 3 were already locked."]);
 });
 
 test("two_single_trips_opened_before_the_lock_lock_once", async () => {

@@ -813,16 +813,18 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       if (lock.locked.length || lock.already.length)
         return { ...step, said: lockedWords(lock, live.filter(waits), shipper.name, !quiet) };
       if (step.answer.kind !== "ok") return step;
-      // Every trip on the screen was locked before this press, if the ledger that this page read holds each trip's
-      // own waybill: the same companies and money, under the nonce of this browser's key. A server only names it.
-      const lockedBefore = (shown: Trip) => {
-        const t = base.trips.find(
-          (t) => t.live && t.position === shown.position && t.attempt === shown.attempt,
-        );
-        const w = t?.waybillId ? waybills.get(t.waybillId) : undefined;
-        return !!t && !!w && !agreed(t, base.shipper.address, w, world.waybillId, ownOf(t));
+      // Every trip on the screen was locked before this press, if the ledger that this page read holds a waybill of
+      // each one's own. The server only names a waybill, so its terms have to be this trip's and this key's.
+      const rows = base.trips.filter((t) => t.live);
+      const own = (t: Trip) => {
+        const row = rows.find((x) => x.position === t.position && x.attempt === t.attempt);
+        const w = row?.waybillId ? waybills.get(row.waybillId) : undefined;
+        if (!row || !w || agreed(row, base.shipper.address, w, world.waybillId, ownOf(row))) return null;
+        // The companies and the money that the screen showed at the press, too.
+        return agreed({ ...t, waybillId: w.id }, saw.shipper.address, w, world.waybillId) ? null : w.id;
       };
-      if (!live.every(lockedBefore)) return step;
+      const ids = new Set(live.map(own));
+      if (ids.has(null) || ids.size !== live.length || rows.length !== live.length) return step;
       const already = live.map((t) => t.position);
       return { ...step, said: lockedWords({ ...lock, already }, live, shipper.name) };
     };
