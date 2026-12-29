@@ -74,6 +74,7 @@ class Visitor {
     /** How long a step may take, and how the fake ledger's clock is moved on. */
     readonly patience: number,
     readonly pass: (seconds: number) => Promise<void>,
+    readonly fake: boolean,
   ) {}
 
   /** Answers whether the check held. The journey decides whether it can go on without it. */
@@ -221,6 +222,34 @@ async function openCheat(v: Visitor) {
   await v.until("The link did not open the cheat", shown);
 }
 
+/** What the fake ledger holds, from the copy that outlives a reload. */
+async function fakeLedger(v: Visitor) {
+  const words = await v.page.evaluate(() => sessionStorage.getItem("steed.ship.fake.1"));
+  const { chain } = JSON.parse(words ?? "{}");
+  const [, held] = chain.balances.$map.find(([who]: [string]) => who === WAYBILL_PIN.contract) ?? [];
+  return {
+    held: xlm(BigInt(held?.$big ?? 0)),
+    opens: chain.sent.flatMap((act: { kind: string; terms: { nonce: string } }) =>
+      act.kind === "open" ? [act.terms.nonce] : [],
+    ) as string[],
+  };
+}
+/** The page's Locked is what the fake contract holds. */
+const agrees = (v: Visitor, when: string) =>
+  v.must(`the ledger holds what the page says, ${when}`, () =>
+    v.until("Locked is not what the contract holds", async () => {
+      const { held } = await fakeLedger(v);
+      return (await v.page.locator("dl.tally").count()) > 0 && (await v.money()).locked === held;
+    }),
+  );
+/** Every trip was locked by one transaction of its own. */
+const lockedOnce = (v: Visitor, trips: number) =>
+  v.must(trips === 1 ? "one lock was sent" : `${trips} locks were sent, one a trip`, async () => {
+    const { opens } = await fakeLedger(v);
+    assert.equal(opens.length, trips);
+    assert.equal(new Set(opens).size, trips);
+  });
+
 /** Plays one route, press by press. Before each press the screen, the money and the button have to be right. */
 async function play(v: Visitor, steps: readonly Step[], id: string) {
   const { page } = v;
@@ -263,7 +292,10 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
       await v.must(`press ${step.button} again`, pressed);
     }
     if (step.button.startsWith("or let the page")) await v.pass(40);
-    if (v.way.reload) await page.reload();
+    if (v.way.reload) {
+      await page.reload();
+      if (v.fake && step.button !== "Open the receipt") await agrees(v, `after ${step.button}`);
+    }
     if (step.button === "Open the box")
       await v.check(sealWords(true), () =>
         v.until("No opened seal", () => page.getByText(sealWords(true)).first().isVisible()),
@@ -387,7 +419,7 @@ async function profile(site: Site, name: string, way: Way, { steed, others, fake
   const pass = async (seconds: number) => {
     if (fake) await context.clock.runFor(seconds * 1000);
   };
-  return new Visitor(name, page, way, fake ? 6000 : 60_000, pass);
+  return new Visitor(name, page, way, fake ? 6000 : 60_000, pass, fake);
 }
 async function journey(made: Promise<Visitor>, work: (v: Visitor) => Promise<void>) {
   const v = await made;
@@ -434,6 +466,10 @@ async function shipment(v: Visitor, name: keyof typeof PLAY): Promise<string> {
   await play(v, steps, id);
   await arrive(v, last, id);
   const link = await finish(v, name);
+  if (v.fake) {
+    await agrees(v, "at the end");
+    await lockedOnce(v, 3);
+  }
   await v.must(`${last.button} opens the shared link`, async () => {
     await v.press(v.button(last.button));
     await v.until("The shared link did not open", async () => at("/shipment/[id]").test(v.path()));
@@ -500,6 +536,40 @@ async function firstPickup(v: Visitor) {
   await v.must("trip 1 waits for its pickup", () =>
     v.until("No pickup", () => v.button("Sign the pickup").isVisible()),
   );
+}
+/** The tab goes away while the second of three locks is on its way. */
+async function tabClosed(v: Visitor) {
+  const { page } = v;
+  await page.goto("/work");
+  await world(v);
+  await page.evaluate(() => {
+    const { chain } = (window as unknown as FakeWindow).steedShip;
+    const { send } = chain;
+    let opens = 0;
+    chain.send = (...given) =>
+      (given[0] as { kind: string }).kind === "open" && ++opens === 2
+        ? new Promise(() => {})
+        : send(...given);
+  });
+  await v.must("the plan opens from the board", async () => {
+    await v.press(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Board" }));
+    await v.press(page.getByRole("link", { name: "Open the plan" }));
+    await v.until("No plan", () => v.button("Lock 235 XLM").isVisible());
+  });
+  await v.must("the tab closes after one lock", async () => {
+    await v.press(v.button("Lock 235 XLM"));
+    await v.until("Not one lock", () => v.holds(money(80, 0, 0, 155)));
+    await page.reload();
+    await v.until("The first lock is lost", () => v.holds(money(80, 0, 0, 155)));
+  });
+  await agrees(v, "after one lock");
+  await v.must("the next press sends the two locks that are missing", async () => {
+    await v.press(v.slip().getByRole("button", { name: /^Lock / }));
+    await v.until("The money line is wrong", () => v.holds(money(235, 0)));
+    await page.reload();
+  });
+  await agrees(v, "after three locks");
+  await lockedOnce(v, 3);
 }
 async function stellarDown(v: Visitor) {
   await firstPickup(v);
@@ -606,6 +676,7 @@ async function fake(site: Site) {
       await v.page.goto("/waybill");
       await play(v, SOLO, "");
       await receipt(v);
+      await lockedOnce(v, 1);
     });
   if (RELEASE === "trip") {
     said("left out: the shipments and the outages. This release has one trip and no shipment screens");
@@ -619,6 +690,7 @@ async function fake(site: Site) {
       whole("shut"),
     ),
     oneTrip(),
+    journey(open("tab closed after one lock", {}), tabClosed),
     journey(open("faucet down", {}), faucetDown),
     journey(open("Stellar down", {}), stellarDown),
     journey(open("Steed down", {}), steedDown),
