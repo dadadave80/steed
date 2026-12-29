@@ -140,6 +140,13 @@ function stopWords({ position, tripCount }: InvitePreview) {
   return `${first} A report you sign moves no money.`;
 }
 
+/** A pickup takes two signatures in one browser. Null for the last stop, which only signs for the box. */
+function together({ role, position, tripCount, from }: InvitePreview): string | null {
+  if (role === "stop" && position === tripCount) return null;
+  const other = role === "carrier" ? (from?.name ?? "the stop before") : "the carrier";
+  return `In this version both companies sign on one device. You and ${other} sign the pickup in the same browser. If you cannot, the trip cannot start.`;
+}
+
 export function InviteView({
   preview,
   busy,
@@ -155,6 +162,7 @@ export function InviteView({
 }) {
   const shipper = nameOf(preview.shipper);
   const { from, to, terms } = preview;
+  const pair = together(preview);
   if (accepted) {
     const carrier = preview.role === "carrier";
     return (
@@ -203,6 +211,7 @@ export function InviteView({
           </p>
         </section>
       )}
+      {pair && <p className="open pair">{pair}</p>}
       <div className="who-asks">
         <p className="address">{preview.shipper.address}</p>
         <p className="hint">This name is what they call themselves. Check the address.</p>

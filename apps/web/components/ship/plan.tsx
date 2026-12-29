@@ -126,6 +126,23 @@ export function planHead(shipment: Shipment, locking: boolean): [string, string]
   return [plan[0], fixed];
 }
 
+/**
+ * What a shipper has to know before it locks: a pickup takes two signatures, and this version collects both in one
+ * browser. Null when this browser holds both keys of every pickup that is still to come.
+ */
+export function signTogether(
+  shipment: Shipment,
+  seats: readonly { signer: { address: string } }[],
+): string | null {
+  const here = (company: Company | null) =>
+    !!company && seats.some((seat) => seat.signer.address === company.address);
+  const apart = liveTrips(shipment.trips).filter(
+    (t) => (unlocked(t) || t.status === "open") && !(here(t.giver) && here(t.carrier)),
+  );
+  if (!apart.length) return null;
+  return `In this version both companies sign on one device. On trip${apart.length === 1 ? "" : "s"} ${listed(apart.map((t) => t.position))}, the stop that hands the box over and the carrier sign the pickup together, and this browser does not hold both keys. If they cannot sign in the same browser, the trip cannot start, and you can take its money back.`;
+}
+
 export type PlanState = {
   locking: boolean;
   /** Another change is on its way. */
@@ -238,6 +255,8 @@ export type PlanProps = PlanActions & {
   /** What the last change that did not work said. */
   sorry?: string;
   stale?: string;
+  /** Which pickups need two companies on one device (signTogether). */
+  together?: string | null;
   /** What a trip that has been locked offers under its terms. */
   extra?(trip: Trip): ReactNode;
 };
@@ -354,7 +373,7 @@ function StopForm(props: {
 
 /** The plan as a list: a stop, the trip that leaves it, the next stop. */
 export function PlanView(props: PlanProps) {
-  const { shipment, me, now, at, links, sorry, stale, extra, onDraft, onInvite } = props;
+  const { shipment, me, now, at, links, sorry, stale, together, extra, onDraft, onInvite } = props;
   const [editing, setEditing] = useState<string | null>(null);
   const trips = liveTrips(shipment.trips);
   const [head, line] = planHead(shipment, at.locking);
@@ -379,6 +398,7 @@ export function PlanView(props: PlanProps) {
           <p key={words}>{words}</p>
         ))}
       </div>
+      {together && <p className="you">{together}</p>}
       {sorry && (
         <p className="fault" role="alert">
           {sorry}
@@ -725,6 +745,7 @@ export function Plan({ id }: { id: string }) {
         links={links}
         sorry={sorry}
         stale={shipment.ledger.stale ? staleWords(shipment.ledger) : undefined}
+        together={signTogether(shipment, office.seats)}
         onDraft={(draft) => run(({ api }) => api.savePlan(id, shipment.revision, draft))}
         onInvite={async (slot, label) => void (await run((at) => invite(at, shipment, slot, label)))}
         extra={(trip) =>

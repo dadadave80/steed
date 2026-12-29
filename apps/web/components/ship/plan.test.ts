@@ -25,6 +25,7 @@ import {
   PlanView,
   planHead,
   planSlip,
+  signTogether,
 } from "./plan";
 import { readTerms } from "./trip-form";
 
@@ -523,4 +524,30 @@ test("the plan reads again until it has every trip that was locked", async () =>
   const down = asked(null);
   expect(await down.seen).toBe(false);
   expect(down.waits).toEqual([]);
+});
+
+test("the plan says before the lock which trips need two companies on one device", async () => {
+  const { read, seats } = await world();
+  const shipment = await read();
+  const why =
+    "the stop that hands the box over and the carrier sign the pickup together, and this browser does not hold both keys. If they cannot sign in the same browser, the trip cannot start, and you can take its money back.";
+  // Every company is in this browser, as in the sample. There is nothing to say.
+  expect(signTogether(shipment, seats)).toBeNull();
+  expect(page(shipment)).not.toContain("on one device");
+  // Kestrel Freight's key is somewhere else.
+  const some = signTogether(
+    shipment,
+    seats.filter((seat) => seat.n !== 3),
+  );
+  expect(some).toBe(`In this version both companies sign on one device. On trip 2, ${why}`);
+  expect(page(shipment, { together: some })).toContain(some as string);
+  // Only the shipper is here, and a place that nobody has taken is not here either.
+  const empty = { ...shipment, trips: shipment.trips.map((t) => ({ ...t, carrier: null })) };
+  for (const plan of [shipment, empty])
+    expect(signTogether(plan, plan === empty ? seats : seats.slice(0, 1))).toBe(
+      `In this version both companies sign on one device. On trips 1, 2 and 3, ${why}`,
+    );
+  // A trip that is over needs no pickup any more.
+  const over = shipment.trips.map((t) => ({ ...t, status: "cold" as const, pickedAt: START }));
+  expect(signTogether({ ...shipment, trips: over }, seats.slice(0, 1))).toBeNull();
 });

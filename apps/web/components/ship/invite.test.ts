@@ -80,6 +80,22 @@ test("a stop's invitation says what its signature does", async () => {
   expect(html).not.toContain("XLM");
 });
 
+test("an invitation says before accepting that a pickup is signed on one device", async () => {
+  const one = "In this version both companies sign on one device.";
+  const carrier = view((await open("carrier:2")).preview);
+  expect(carrier).toContain(
+    `${one} You and Pier 9 Cold Store sign the pickup in the same browser. If you cannot, the trip cannot start.`,
+  );
+  // It stands before the buttons.
+  expect(carrier.indexOf(one)).toBeLessThan(carrier.indexOf("Connect a wallet and accept"));
+  for (const slot of ["stop:0", "stop:1"])
+    expect(view((await open(slot)).preview)).toContain(
+      `${one} You and the carrier sign the pickup in the same browser. If you cannot, the trip cannot start.`,
+    );
+  // The last stop only signs for the box, and it signs alone.
+  expect(view((await open("stop:3")).preview)).not.toContain(one);
+});
+
 test("a used invitation says so", async () => {
   const { world, token: used } = await open("carrier:2");
   await world.api.as(fakeSigner("71".repeat(32)).address).accept(used);

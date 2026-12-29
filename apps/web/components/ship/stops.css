@@ -197,6 +197,9 @@
 .ship .invite .open {
   font-weight: 700;
 }
+.ship .invite .pair {
+  margin-top: 14px;
+}
 .ship .invite .who-asks {
   margin-top: 24px;
 }
