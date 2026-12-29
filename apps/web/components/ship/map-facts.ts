@@ -86,9 +86,12 @@ function moneyWords(trip: Trip): string {
 
 /**
  * The map's facts, or null when a stop is not one of the sample's four places. Then the page keeps its strip map.
- * A carrier or a stop is given only its own trips' stops, and gets those. now is the last closed ledger's time.
+ * A carrier or a stop is given only its own trips and their stops, and the map says no more than those show.
+ * now is the last closed ledger's time.
  */
 export function mapFacts(given: {
+  role: Shipment["role"];
+  tripCount: number;
   stops: Shipment["stops"];
   trips: Trip[];
   now: number;
@@ -119,10 +122,15 @@ export function mapFacts(given: {
     });
   if (legs.length === 0) return null;
 
+  // The shipper is given every trip. Anyone else's last signature need not be the box's last.
+  const whole = given.role === "shipper";
   const held = boxAt({ stops, trips: given.trips });
   let box: MapFacts["box"] = null;
   let boxWords = "";
-  if (!held) boxWords = "No pickup is signed yet. No record says where the box is.";
+  if (!held)
+    boxWords = whole
+      ? "No pickup is signed yet. No record says where the box is."
+      : "Your trip has not started. Your trips do not show where the box is.";
   else if (held.trip.deliveredAt === null) {
     const { trip } = held;
     const carrier = nameOf(trip.carrier, "the carrier");
@@ -132,10 +140,15 @@ export function mapFacts(given: {
     boxWords =
       trip.status === "moving"
         ? `The box is on trip ${trip.position} with ${carrier} since ${clock(held.since)}. No record says where on the way.`
-        : `The box left with ${carrier} at ${clock(held.since)}. It was never signed for. No record says where it is.`;
+        : `The box left with ${carrier} at ${clock(held.since)}. It was never signed for. ${whole ? "No record says where it is." : "Your trips do not show where it is."}`;
   } else if (held.stop) {
-    box = { stop: held.stop.position };
-    boxWords = `The box is at ${held.stop.name}, ${held.stop.place}, since ${clock(held.since)}.`;
+    const next = held.trip.position + 1;
+    const last = held.trip.position >= given.tripCount;
+    if (whole || last || given.trips.some((trip) => trip.live && trip.position === next)) {
+      box = { stop: held.stop.position };
+      boxWords = `The box is at ${held.stop.name}, ${held.stop.place}, since ${clock(held.since)}.`;
+    } else
+      boxWords = `${held.stop.name} signed for the box at ${clock(held.since)}. Your trips do not show where it went after that.`;
   }
   const places = stops.map(({ position, name, place }) => ({
     position,
@@ -176,7 +189,13 @@ export function exampleFacts(): MapFacts {
       closedAt: picked + 420,
     };
   });
-  const facts = mapFacts({ stops: SHIPMENT.stops, trips, now: START + 2040 });
+  const facts = mapFacts({
+    role: "shipper",
+    tripCount: SHIPMENT.tripCount,
+    stops: SHIPMENT.stops,
+    trips,
+    now: START + 2040,
+  });
   if (!facts) throw Error("The sample is on the map");
   return facts;
 }

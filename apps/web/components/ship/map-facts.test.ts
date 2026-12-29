@@ -32,8 +32,10 @@ const ended = (trip: Trip, status: "cold" | "warm" | "refunded", closed: number)
   status,
   closedAt: closed,
 });
+const whole = { role: "shipper", tripCount: 3 } as const;
+const member = { role: "member", tripCount: 3 } as const;
 const facts = (trips: Trip[], now = at(1), focus?: number): MapFacts => {
-  const made = mapFacts({ stops, trips, now, focus });
+  const made = mapFacts({ ...whole, stops, trips, now, focus });
   if (!made) throw Error("The sample's stops must give a map");
   return made;
 };
@@ -235,6 +237,55 @@ test("a carrier replaced after its pickup: the box is not put on the new carrier
   );
 });
 
+test("a member is told only what its own trips show", () => {
+  const first = ended(delivered(one, at(6), at(12)), "cold", at(13));
+  // Brine Line Marine carries trip 1 and is given nothing else. Trip 2 has been picked up since.
+  const brine = mapFacts({ ...member, stops: stops.slice(0, 2), trips: [first], now: at(17), focus: 1 });
+  expect(brine?.box).toBeNull();
+  expect(brine?.boxWords).toBe(
+    "Pier 9 Cold Store signed for the box at 08:12. Your trips do not show where it went after that.",
+  );
+  expect(brine?.summary.at(-1)).toBe(brine?.boxWords);
+  expect(brine?.legs.map((l) => [l.position, l.at, l.tag])).toEqual([[1, "to", "Signed for 08:12"]]);
+
+  // Pier 9 Cold Store is on trips 1 and 2, so its trips do show whether the box has left.
+  const pier = { ...member, stops: stops.slice(0, 3), now: at(17) };
+  const resting = mapFacts({ ...pier, trips: [first, open(two)] });
+  expect(resting?.box).toEqual({ stop: 1 });
+  expect(resting?.boxWords).toBe("The box is at Pier 9 Cold Store, East dock, since 08:12.");
+  expect(mapFacts({ ...pier, trips: [first, moving(two, at(16))] })?.box).toEqual({ leg: 2 });
+
+  // A try that was replaced does not show what the next carrier did.
+  const dead: Trip = { ...ended(open(two), "refunded", at(14)), live: false };
+  expect(mapFacts({ ...pier, trips: [first, dead] })?.box).toBeNull();
+
+  // The last stop: no trip follows, so the box is there.
+  const clinic = mapFacts({
+    ...member,
+    stops: stops.slice(2, 4),
+    trips: [ended(delivered(three, at(26), at(32)), "cold", at(33))],
+    now: at(34),
+  });
+  expect(clinic?.box).toEqual({ stop: 3 });
+
+  // Swift Wing Air waits for trip 3 while trip 2 is on the way.
+  const swift = mapFacts({ ...member, stops: stops.slice(2, 4), trips: [open(three)], now: at(17) });
+  expect(swift?.box).toBeNull();
+  expect(swift?.boxWords).toBe("Your trip has not started. Your trips do not show where the box is.");
+
+  // Its own trip was never signed for: other trips may know more.
+  const lost = mapFacts({
+    ...member,
+    stops: stops.slice(0, 2),
+    trips: [ended(moving(one, at(6)), "refunded", at(21))],
+    now: at(22),
+  });
+  expect(lost?.box).toBeNull();
+  expect(lost?.boxWords).toBe(
+    "The box left with Brine Line Marine at 08:06. It was never signed for. Your trips do not show where it is.",
+  );
+});
+
 test("a replaced carrier: only the live try is drawn, with the new carrier's name", () => {
   const marlow = SEATS.find((s) => s.n === 9);
   if (!marlow) throw Error("The sample has seat 9");
@@ -268,17 +319,18 @@ test("a refund is said on the trip it belongs to and nowhere else", () => {
 
 test("stops that are not the sample's give no map", () => {
   const elsewhere = stops.map((s) => (s.position === 2 ? { ...s, place: "Rotterdam" } : s));
-  expect(mapFacts({ stops: elsewhere, trips: [one, two, three], now: at(1) })).toBeNull();
+  expect(mapFacts({ ...whole, stops: elsewhere, trips: [one, two, three], now: at(1) })).toBeNull();
   const moved = stops.map((s) => ({ ...s, position: 3 - s.position }));
-  expect(mapFacts({ stops: moved, trips: [one, two, three], now: at(1) })).toBeNull();
-  expect(mapFacts({ stops: [], trips: [], now: at(1) })).toBeNull();
-  expect(mapFacts({ stops: stops.slice(0, 1), trips: [one], now: at(1) })).toBeNull();
+  expect(mapFacts({ ...whole, stops: moved, trips: [one, two, three], now: at(1) })).toBeNull();
+  expect(mapFacts({ ...whole, stops: [], trips: [], now: at(1) })).toBeNull();
+  expect(mapFacts({ ...whole, stops: stops.slice(0, 1), trips: [one], now: at(1) })).toBeNull();
   const five = [...stops, { position: 4, name: "Far Clinic", place: "South gate", company: null }];
-  expect(mapFacts({ stops: five, trips: [one, two, three], now: at(1) })).toBeNull();
+  expect(mapFacts({ ...whole, stops: five, trips: [one, two, three], now: at(1) })).toBeNull();
 });
 
 test("a carrier that is given only its own trip's two stops gets those two and that trip", () => {
   const made = mapFacts({
+    ...member,
     stops: stops.slice(1, 3),
     trips: [moving(two, at(16))],
     now: at(17),
@@ -292,6 +344,7 @@ test("a carrier that is given only its own trip's two stops gets those two and t
 
 test("a box that rests at a stop this company was not given is not drawn", () => {
   const made = mapFacts({
+    ...member,
     stops: stops.slice(2, 4),
     trips: [ended(delivered(one, at(6), at(12)), "cold", at(13)), open(three)],
     now: at(14),
