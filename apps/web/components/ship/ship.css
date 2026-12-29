@@ -739,6 +739,10 @@
       --stroke: #7f9a2b;
       --style: solid;
     }
+    & [data-way="unproven"] {
+      --stroke: var(--muted);
+      --style: solid;
+    }
     & [data-way="cold"] {
       --stroke: var(--good);
       --style: solid;

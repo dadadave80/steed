@@ -160,18 +160,84 @@ test("a press is spoken as what was done, who you are now and what is next", () 
   expect(spoken(after, after)).toBe("");
 });
 
+const live = (position: number, state: Partial<Trip>) =>
+  ({
+    ...SHIPMENT.trips.find((t) => t.position === position),
+    terms: locked,
+    ...state,
+  }) as Trip;
 test("the strip map reads as an ordered list and says where the box is", () => {
   const trips = SHIPMENT.trips.map((t) =>
     t.position === 1 ? ({ ...t, terms: locked, ...ends.cold } as Trip) : t,
   );
   const box = { with: SHIPMENT.stops[1]?.company?.address ?? "", since: START + 395 };
-  const html = render(createElement(StripMap, { stops: SHIPMENT.stops, trips, box }));
+  const html = render(createElement(StripMap, { stops: SHIPMENT.stops, trips, box, tripCount: 3 }));
   expect(html).toStartWith("<ol");
   expect(words(html)).toContain(
     "Stop 2 of 4, Pier 9 Cold Store, East dock. The box is here since 08:06.",
   );
   const moving = { with: SHIPMENT.trips[0]?.carrier?.address ?? "", since: START + 250 };
+  const out = [live(1, { status: "moving", pickedAt: START + 250 }), ...SHIPMENT.trips.slice(1)];
   expect(
-    words(render(createElement(StripMap, { stops: SHIPMENT.stops, trips, box: moving }))),
+    words(render(createElement(StripMap, { stops: SHIPMENT.stops, trips: out, box: moving }))),
   ).toContain("The box is on this trip since 08:04.");
+});
+
+const strip = (props: Parameters<typeof StripMap>[0]) => render(createElement(StripMap, props));
+const times = (html: string, text: string) => html.split(text).length - 1;
+
+test("one box is drawn once, whoever has more than one trip or stop", () => {
+  const carrier = SHIPMENT.trips[0]?.carrier as NonNullable<Trip["carrier"]>;
+  const box = { with: carrier.address, since: START + 250 };
+  const first = [
+    live(1, { status: "moving", pickedAt: START + 250 }),
+    live(2, {}),
+    live(3, { carrier, status: "open" }),
+  ];
+  const one = strip({ stops: SHIPMENT.stops, trips: first, box });
+  expect(times(one, 'class="box"')).toBe(1);
+  expect(times(one, "Has the box since")).toBe(1);
+  expect(words(one)).toContain("Then trip 1 with Brine Line Marine. The box is on this trip");
+  const third = [
+    live(1, { ...at, status: "cold" }),
+    live(2, { ...at, status: "cold" }),
+    live(3, { carrier, status: "moving", pickedAt: START + 250 }),
+  ];
+  const later = strip({ stops: SHIPMENT.stops, trips: third, box });
+  expect(times(later, 'class="box"')).toBe(1);
+  expect(words(later)).toContain("Then trip 3 with Brine Line Marine. The box is on this trip");
+  // It kept the box of a replaced trip 1, and has not picked up trip 3.
+  const kept = [live(1, { carrier: null }), live(2, {}), live(3, { carrier, status: "open" })];
+  expect(strip({ stops: SHIPMENT.stops, trips: kept, box })).not.toContain('class="box"');
+
+  const hub = SHIPMENT.stops[1]?.company as NonNullable<Trip["carrier"]>;
+  const stops = SHIPMENT.stops.map((s) => (s.position === 3 ? { ...s, company: hub } : s));
+  const held = { with: hub.address, since: START + 395 };
+  const at1 = strip({
+    stops,
+    trips: [live(1, { ...at, status: "cold" }), live(2, {}), live(3, {})],
+    box: held,
+  });
+  expect(times(at1, "data-here")).toBe(1);
+  expect(words(at1)).toContain("Stop 2, Pier 9 Cold Store, East dock. The box is here since");
+  const done = [1, 2, 3].map((n) => live(n, { ...at, status: "cold" }));
+  const at3 = strip({ stops, trips: done, box: held });
+  expect(times(at3, "data-here")).toBe(1);
+  expect(words(at3)).toContain("Stop 4, Harbor Street Clinic, North point. The box is here since");
+});
+
+test("a member hears the stop's own number, and the total only when it is known", () => {
+  const stops = SHIPMENT.stops.slice(1, 3);
+  const trips = SHIPMENT.trips.slice(1, 2);
+  const known = words(strip({ stops, trips, box: null, tripCount: 3 }));
+  expect(known).toContain("Stop 2 of 4, Pier 9 Cold Store");
+  expect(known).toContain("Stop 3 of 4, Bayline Depot");
+  expect(words(strip({ stops, trips, box: null }))).toContain("Stop 2, Pier 9 Cold Store");
+});
+
+test("a delivered trip with no proof is not drawn as never travelled", () => {
+  const ways = (state: Partial<Trip>) =>
+    strip({ stops: SHIPMENT.stops, trips: [live(1, state)], box: null }).match(/data-way="(\w+)"/)?.[1];
+  expect(ways(ends.noproof as Partial<Trip>)).toBe("unproven");
+  expect(ways(ends.unstarted as Partial<Trip>)).toBe("plan");
 });

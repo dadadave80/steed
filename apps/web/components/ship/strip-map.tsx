@@ -10,6 +10,7 @@ function way(trip: Trip | undefined): string {
   if (trip.status === "moving") return tone === "orange" ? "late" : "moving";
   if (trip.status === "cold" || trip.status === "warm") return trip.status;
   if (tone === "orange") return "late";
+  if (trip.status === "refunded" && trip.deliveredAt !== null) return "unproven";
   if (trip.status === "open" || trip.status === "delivered") return "open";
   return "plan";
 }
@@ -17,20 +18,41 @@ function way(trip: Trip | undefined): string {
 /**
  * The stops in order, the trips between them, and where the box is. box.with is a company's address.
  * mini draws the line only, for a row in a list. A screen reader still hears every stop.
+ * tripCount is the shipment's own count, because a member gets only its own trips' stops.
  */
-export function StripMap({ stops, trips, box, mini = false }: StripMapProps & { mini?: boolean }) {
+export function StripMap({
+  stops,
+  trips,
+  box,
+  mini = false,
+  tripCount,
+}: StripMapProps & { mini?: boolean; tripCount?: number }) {
+  // One company can carry two trips or keep two stops. The box is in one place.
+  const live = trips.filter((trip) => trip.live);
+  const held =
+    box &&
+    live.find(
+      (trip) =>
+        trip.carrier?.address === box.with && trip.pickedAt !== null && trip.deliveredAt === null,
+    );
+  const reached = Math.max(
+    0,
+    ...live.filter((trip) => trip.deliveredAt !== null).map((trip) => trip.position),
+  );
+  const theirs = box && !held ? stops.filter((stop) => stop.company?.address === box.with) : [];
+  const rest = theirs.find((stop) => stop.position === reached) ?? theirs[0];
   return (
     <ol className={mini ? "strip mini" : "strip"} aria-label="The way the box travels">
       {stops.map((stop, n) => {
-        const out = trips.find((trip) => trip.live && trip.position === stop.position + 1);
+        const out = live.find((trip) => trip.position === stop.position + 1);
         const last = n === stops.length - 1;
-        const here = !!box && box.with === stop.company?.address;
-        const aboard = !!box && !!out && box.with === out.carrier?.address;
+        const here = stop === rest;
+        const aboard = !!out && out === held;
         const since = box ? clock(box.since) : "";
         return (
           <li key={stop.position} data-way={last ? undefined : way(out)} data-here={here || undefined}>
             <p className="vh">
-              {`Stop ${n + 1} of ${stops.length}, ${stop.name}, ${stop.place}.`}
+              {`Stop ${stop.position + 1}${tripCount ? ` of ${tripCount + 1}` : ""}, ${stop.name}, ${stop.place}.`}
               {here && ` The box is here since ${since}.`}
               {out && ` Then trip ${out.position} with ${nameOf(out.carrier, "no carrier yet")}.`}
               {aboard && ` The box is on this trip since ${since}.`}
