@@ -35,6 +35,7 @@ import {
   tripsNow,
   useOnline,
   useSeatHeader,
+  useSeen,
   useTrip,
   whoYouAre,
 } from "./company";
@@ -204,6 +205,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
   const [once] = useState(single);
   const [slow, setSlow] = useState(false);
   const [message, setMessage] = useState("");
+  const line = useSeen(message);
   useEffect(() => {
     setSlow(false);
     if (!busy) return;
@@ -299,7 +301,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
             {shipment.goods.map((g) => g.name.charAt(0).toLowerCase() + g.name.slice(1)).join(" and ")}.
             Keep between 2 and 8 °C.
           </p>
-          <p className="saved" role="status">
+          <p className="saved" role="status" ref={line}>
             {message ||
               (slip.kind === "resend" && !busy
                 ? "The box is signed for. Your count was not saved."

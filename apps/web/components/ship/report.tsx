@@ -28,6 +28,7 @@ import {
   tripsNow,
   useOnline,
   useSeatHeader,
+  useSeen,
   useTrip,
   whoYouAre,
 } from "./company";
@@ -79,6 +80,7 @@ export function ReportView({
   onChange(entry: Entry): void;
 }) {
   const last = mine[mine.length - 1];
+  const line = useSeen(message);
   const refused = last && trip.deliveredAt === null && parseReport(last.text)?.condition === "refused";
   const pickup = BigInt(trip.terms.pickupFee);
   const fullName = called(trip.carrier, carrier);
@@ -87,7 +89,11 @@ export function ReportView({
       <div className="head">
         <h1>Report a problem with trip {trip.position}.</h1>
         <div role="status">
-          {message && <p className="saved">{message}</p>}
+          {message && (
+            <p className="saved" ref={line}>
+              {message}
+            </p>
+          )}
           {last && (
             <div className="saved">
               {refused ? (

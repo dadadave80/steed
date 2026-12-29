@@ -48,6 +48,7 @@
   text-decoration: none;
 }
 .ship .notice .go {
+  width: auto;
   margin-top: 20px;
 }
 .ship .notice .ways {
@@ -239,6 +240,7 @@
 }
 .ship .sign .saved {
   margin-top: 12px;
+  scroll-margin: 96px;
   max-width: 52ch;
 }
 .ship .sign .saved a {

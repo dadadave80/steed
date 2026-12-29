@@ -9,6 +9,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { about } from "../../lib/ship/asked";
@@ -414,6 +415,15 @@ export function single() {
       busy = false;
     }
   };
+}
+
+/** Why nothing was sent stands above the form. On a phone the button is far below it, so the page goes to the words. */
+export function useSeen(words: string) {
+  const line = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (words) line.current?.scrollIntoView({ block: "nearest" });
+  }, [words]);
+  return line;
 }
 
 /** What a page with a send button says when what it shows may be old. */
