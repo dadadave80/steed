@@ -132,8 +132,9 @@
   & .live-map-keys .live-map-back {
     font-size: var(--t-tag);
   }
-  /* A mouse or a finger turns the map by dragging. The two turn buttons show once the keyboard is in the group. */
-  & .live-map-keys:not(:focus-within) .live-map-turn {
+  /* A mouse or a finger turns the map by dragging. The two turn buttons show once the keyboard is in the group.
+     A tap or a click on Reset view is not the keyboard, and opens nothing. */
+  & .live-map-keys:not(:has(:focus-visible)) .live-map-turn {
     position: absolute;
     width: 1px;
     min-width: 0;
@@ -185,7 +186,7 @@
       display: block;
     }
     /* Two fingers zoom on a phone. Its two zoom buttons show once the keyboard is in the group, like the turn buttons. */
-    & .live-map-keys:not(:focus-within) .live-map-zoom {
+    & .live-map-keys:not(:has(:focus-visible)) .live-map-zoom {
       position: absolute;
       width: 1px;
       min-width: 0;
