@@ -4,6 +4,7 @@ import type { Shipment } from "@steed/sdk/shipment-wire";
 // The pieces the shipper's four screens share.
 import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
+import { screenOf } from "../../lib/ship/acting";
 import { type Office, type Sorry, sorryWords } from "../../lib/ship/office";
 import { ShipFault } from "../../lib/ship/types";
 import { useShipHeader } from "./frame";
@@ -21,8 +22,13 @@ export function useHeader(
     seats: office?.seats,
     shipment,
     silent,
-    // Another seat reads everything again, so nothing of the last company stays on the page.
-    onLook: (n) => location.assign(`${location.pathname}?seat=${n}`),
+    // Another seat reads everything again, so nothing of the last company stays on the page. From the board the
+    // company goes to the list that is its own. A shipment stays on screen, as that company sees it.
+    onLook: (n) => {
+      const next = office?.seats.find((s) => s.n === n);
+      const to = location.pathname === "/board" && next ? screenOf(next) : location.pathname;
+      location.assign(`${to}?seat=${n}`);
+    },
   });
 }
 
