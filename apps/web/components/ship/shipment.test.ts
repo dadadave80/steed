@@ -44,6 +44,7 @@ async function locked() {
     return play.get().press(press, n);
   };
   const runs: Store["runs"] = {};
+  const fixed = new Map<string, string>();
   const office: Office = {
     me: shipper,
     seats: w.seats,
@@ -51,6 +52,10 @@ async function locked() {
     chain: w.chain,
     spare: null,
     secrets: () => w,
+    sealed: {
+      of: (id: string) => fixed.get(id),
+      keep: (id: string, to: string) => void fixed.set(id, to),
+    },
     held: () => w,
     signed: notesOf(
       () => runs,

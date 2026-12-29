@@ -11,8 +11,10 @@ import {
   notesOf,
   type Office,
   planAgain as planAgainAt,
+  type Sealed,
   sorryWords,
   storeNotes,
+  storeSealed,
 } from "./office";
 import { DRAFT, SEATS, START, STOPS, TRIPS } from "./sample";
 import { change, type Store, StoreFault, stored } from "./store";
@@ -34,6 +36,11 @@ function notes() {
     () => runs,
     (work) => work(runs),
   );
+}
+/** The shipment ids a browser fixed at its first locks, in memory. */
+function fixed(): Sealed {
+  const ids = new Map<string, string>();
+  return { of: (id) => ids.get(id), keep: (id, to) => void ids.set(id, to) };
 }
 async function ground() {
   let now = START;
@@ -62,6 +69,7 @@ async function ground() {
     secrets: () => secrets,
     held: () => secrets as typeof secrets | undefined,
     signed: notes(),
+    sealed: fixed(),
   } satisfies Partial<Office>;
   /** The Steed server, with one route's answers changed. */
   const lying = (route: Route, lie: (s: Shipment) => void): ShipApi => ({
@@ -217,6 +225,8 @@ test("one press seals a new order, registers its waybills and opens all three", 
   expect(after.trips.map((t) => t.status)).toEqual(["open", "open", "open"]);
   expect(first(after).terms).toMatchObject({ pickupBy: START + 600, deliverBy: START + 1200 });
   expect(w.chain.held()).toBe(2_350_000_000n);
+  // The id every nonce came from is fixed in this browser from now on.
+  expect(office.sealed.of(id)).toBe(after.shipmentId as string);
 });
 
 test("two presses on the lock send three opens", async () => {
@@ -550,6 +560,82 @@ test("a lock this browser could not note is not sent", async () => {
   expect(w.chain.sent).toEqual([]);
 });
 
+test("a lock this browser could not fix to its shipment id is not sent", async () => {
+  const { w, api, office, another, signed } = await ground();
+  const sealed = {
+    of: () => undefined,
+    keep() {
+      throw new StoreFault();
+    },
+  };
+  const lock = await lockTrips({ ...office, sealed }, await api.get(await another()));
+  expect(lock).toEqual({ answer: { kind: "unkept" }, locked: [], already: [] });
+  expect(signed()).toBe(0);
+  expect(w.chain.sent).toEqual([]);
+  expect(office.signed.all()).toEqual([]);
+});
+
+const NOT_SEALED_HERE =
+  "This shipment does not match the one this browser sealed. Nothing was signed and nothing was sent.";
+/** What a server can change so that every nonce changes: the order, or the company at the last stop. */
+const moves: [string, (s: Shipment) => void][] = [
+  [
+    "the order",
+    (s) => {
+      s.orderFile = s.orderFile?.replace("400", "401");
+    },
+  ],
+  [
+    "the last stop's company",
+    (s) => {
+      const last = s.stops.at(-1);
+      if (last) last.company = { address: wrong, name: "Harbor Street Clinic" };
+    },
+  ],
+];
+for (const [name, move] of moves)
+  test(`the shipment id is fixed at the first lock: a server that changes ${name} locks nothing`, async () => {
+    const { w, api, office, forgetful, signed, wait } = await ground();
+    const planned = await api.get(w.id);
+    expect((await lockTrips(office, planned))?.locked).toEqual([1, 2, 3]);
+    expect(office.sealed.of(w.id)).toBe(planned.shipmentId as string);
+    wait(30);
+    // The server forgets the locks and changes the shipment the same way in every answer, id included.
+    const lie = structuredClone(planned);
+    move(lie);
+    lie.shipmentId = sealedId(lie, w.key);
+    expect(lie.shipmentId).toMatch(/^[0-9a-f]{64}$/);
+    expect(lie.shipmentId).not.toBe(planned.shipmentId);
+    const [count, sent] = [signed(), w.chain.sent.length];
+    const lock = (await lockTrips({ ...office, api: forgetful(lie) }, lie)) as Lock;
+    expect(lock).toEqual({ answer: { kind: "unmatched", with: "sealed" }, locked: [], already: [] });
+    expect(lockedWords(lock, lie.trips, "A")).toBe(NOT_SEALED_HERE);
+    expect(signed()).toBe(count);
+    expect(w.chain.sent).toHaveLength(sent);
+    expect(w.chain.held()).toBe(2_350_000_000n);
+
+    // Replace is not noted for it either, and the server is not asked to plan the trip again.
+    const real = await api.get(w.id);
+    expect((await giveBack(office, real, second(real)))?.back).toBe(true);
+    const gone = structuredClone(await api.get(w.id));
+    move(gone);
+    gone.shipmentId = lie.shipmentId;
+    let saved = 0;
+    const counts: ShipApi = { ...api, saveTrip: async () => void saved++ as never };
+    const whole = { ...office, api: counts, seats: w.seats, spare: null };
+    const pressed = planAgain(whole, gone, second(gone), again(second(gone)));
+    expect(await pressed.catch((fault) => fault)).toBeInstanceOf(Astray);
+    expect(sorryWords(await pressed.catch((fault) => fault), "A")).toMatchObject({
+      head: NOT_SEALED_HERE,
+    });
+    expect(saved).toBe(0);
+    expect(office.signed.all().filter((note) => note.next)).toEqual([]);
+    // The true plan is planned again, and locked once.
+    await planAgain({ ...whole, api }, await api.get(w.id), second(gone), again(second(gone)));
+    expect((await lockTrips(office, await api.get(w.id)))?.locked).toEqual([2]);
+    expect(w.chain.held()).toBe(2_350_000_000n);
+  });
+
 test("an answer under another shipment id gets no key of its own and nothing is signed for it", async () => {
   const { w, api, office, forgetful, signed, wait } = await ground();
   const planned = await api.get(w.id);
@@ -642,8 +728,24 @@ test("a lock's note sits with the waybill's run in the browser's store and comes
   });
   try {
     const { w, api, office } = await ground();
-    const at = { ...office, signed: storeNotes };
-    expect((await lockTrips(at, await api.get(w.id)))?.locked).toEqual([1, 2, 3]);
+    // The shipment's key is in the store before a lock, and the sealed id is kept beside it.
+    change((store) => {
+      store.shipments[w.id] = { key: w.key, box: w.box, order: "" };
+    });
+    const at = { ...office, signed: storeNotes, sealed: storeSealed };
+    const planned = await api.get(w.id);
+    expect((await lockTrips(at, planned))?.locked).toEqual([1, 2, 3]);
+    expect(storeSealed.of(w.id)).toBe(planned.shipmentId as string);
+    expect(stored().shipments[w.id]).toEqual({
+      key: w.key,
+      box: w.box,
+      order: "",
+      sealed: planned.shipmentId,
+    } as never);
+    expect(storeSealed.of("a shipment this browser never saw")).toBeUndefined();
+    expect(() => storeSealed.keep("a shipment this browser never saw", "ab".repeat(32))).toThrow(
+      StoreFault,
+    );
     const rows = w.chain.dump().rows;
     const notes = storeNotes.all();
     expect(notes.map((note) => note.id).sort()).toEqual([...rows.keys()].sort());

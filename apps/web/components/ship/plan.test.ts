@@ -56,6 +56,7 @@ async function world() {
   const api = w.api.as(w.seats[0]?.signer.address as string);
   const read = () => api.get(w.id);
   const runs: Store["runs"] = {};
+  const fixed = new Map<string, string>();
   const signed = notesOf(
     () => runs,
     (work) => work(runs),
@@ -65,6 +66,10 @@ async function world() {
     api,
     chain: w.chain,
     secrets: () => w,
+    sealed: {
+      of: (id: string) => fixed.get(id),
+      keep: (id: string, to: string) => void fixed.set(id, to),
+    },
     held: () => w,
     signed,
   };

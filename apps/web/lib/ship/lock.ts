@@ -14,10 +14,10 @@ export type Lock = {
   answer:
     | Answer<null>
     /**
-     * The server's answer was not the plan on the page, not what the ledger and this browser hold, or not about the
-     * shipment the page asked for.
+     * The server's answer was not the plan on the page, not what the ledger and this browser hold, not about the
+     * shipment the page asked for, or not the shipment this browser sealed at its first lock.
      */
-    | { kind: "unmatched"; with: "plan" | "ledger" | "shipment" }
+    | { kind: "unmatched"; with: "plan" | "ledger" | "shipment" | "sealed" }
     /** Stellar gave only part of the shipper's waybills. */
     | { kind: "partial" }
     /** This browser signed other terms for this trip, and they may still land. */
@@ -41,9 +41,9 @@ const sound = (id: string, terms: WaybillTerms) => {
   }
 };
 
-type Desk = Pick<Office, "me" | "api" | "chain" | "secrets" | "signed">;
+type Desk = Pick<Office, "me" | "api" | "chain" | "secrets" | "signed" | "sealed">;
 async function lock(
-  { me, api, chain, secrets, signed }: Desk,
+  { me, api, chain, secrets, signed, sealed }: Desk,
   route: string,
   want: Shipment,
 ): Promise<Lock> {
@@ -59,6 +59,10 @@ async function lock(
   const { key, box } = secrets(route, want);
   const id = sealedId(want, key);
   if (!id) return unmatched;
+  // Every nonce comes from the shipment's id, and that from an order and stops the server returns. The id this
+  // browser fixed at its first lock is the only one it signs for.
+  const fixed = sealed.of(route);
+  if (fixed && fixed !== id) return stopped({ kind: "unmatched", with: "sealed" });
 
   let answer = await api.get(route);
   if (!samePlan(answer, want)) return unmatched;
@@ -143,6 +147,14 @@ async function lock(
   }
 
   const locked: number[] = [];
+  // The shipment id is fixed in this browser before its first lock. Without that, nothing is sent.
+  if (opens.length && !fixed)
+    try {
+      sealed.keep(route, id);
+      if (sealed.of(route) !== id) throw new Error("not kept");
+    } catch {
+      return { answer: { kind: "unkept" }, locked, already };
+    }
   for (const { position, terms, waybill } of opens) {
     // The browser notes what it is about to sign. Without the note, nothing is sent.
     try {

@@ -32,10 +32,19 @@ export type Notes = {
   /** Forgets the terms of a lock that certainly did not land. */
   drop(id: string): void;
 };
-/** Thrown before anything is signed, when an answer is not about the shipment this browser asked for. */
+/** The shipment id this browser fixed at its first lock of a shipment. Every nonce it signs comes from that id. */
+export type Sealed = {
+  /** id is the shipment the page asked for. */
+  of(id: string): string | undefined;
+  /** Throws StoreFault when the browser did not keep it. */
+  keep(id: string, shipmentId: string): void;
+};
+/** Thrown before anything is signed, when an answer is not about the shipment this browser asked for or sealed. */
 export class Astray extends Error {}
 export const NOT_THE_SHIPMENT =
   "The server answered about another shipment. Nothing was signed and nothing was sent. Load the page again.";
+export const NOT_WHAT_WAS_SEALED =
+  "This shipment does not match the one this browser sealed. Nothing was signed and nothing was sent.";
 export type Office = {
   me: Seat;
   /** Every company this browser holds. */
@@ -53,6 +62,7 @@ export type Office = {
   held(id: string): { key: string; box: string } | undefined;
   /** The locks this browser signed and the new tries its shipper asked for. A lock reads them beside the ledger. */
   signed: Notes;
+  sealed: Sealed;
 };
 
 const random = () =>
@@ -72,6 +82,20 @@ export function keep(id: string, shipment: Pick<Shipment, "key" | "orderFile">) 
   });
   return stored().shipments[id] ?? made;
 }
+type Held = Store["shipments"][string] & { sealed?: unknown };
+/** The sealed ids of this browser, each beside its shipment's key in the one store. */
+export const storeSealed: Sealed = {
+  of(id) {
+    const held: Held | undefined = stored().shipments[id];
+    return typeof held?.sealed === "string" ? held.sealed : undefined;
+  },
+  keep: (id, shipmentId) =>
+    void change((store) => {
+      const held: Held | undefined = store.shipments[id];
+      if (!held) throw new StoreFault();
+      held.sealed = shipmentId;
+    }),
+};
 
 type Runs = Store["runs"];
 type Run = Runs[string] & { lock?: unknown; next?: unknown };
@@ -136,23 +160,36 @@ const seated = (seats: Seat[]) => {
   return seats.find((s) => s.n === asked) ?? seats.find((s) => s.n === 1) ?? seats[0];
 };
 // The fake ledger lasts as long as the tab. The notes about it are kept there too, so that they end with it.
-const FAKE_NOTES = "steed.ship.fake.notes.1";
-function tabRuns(): Runs {
+const FAKE_NOTES = "steed.ship.fake.notes.2";
+type Tab = { runs: Runs; sealed: { [id: string]: string } };
+function tab(): Tab {
   try {
-    return JSON.parse(sessionStorage.getItem(FAKE_NOTES) ?? "{}");
+    const kept = JSON.parse(sessionStorage.getItem(FAKE_NOTES) ?? "{}");
+    return { runs: kept?.runs ?? {}, sealed: kept?.sealed ?? {} };
   } catch {
-    return {};
+    return { runs: {}, sealed: {} };
   }
 }
-const tabNotes = notesOf(tabRuns, (work) => {
-  const runs = tabRuns();
-  work(runs);
+function tabChange(work: (kept: Tab) => void) {
+  const kept = tab();
+  work(kept);
   try {
-    sessionStorage.setItem(FAKE_NOTES, JSON.stringify(runs));
+    sessionStorage.setItem(FAKE_NOTES, JSON.stringify(kept));
   } catch {
     throw new StoreFault();
   }
-});
+}
+const tabNotes = notesOf(
+  () => tab().runs,
+  (work) => tabChange((kept) => work(kept.runs)),
+);
+const tabSealed: Sealed = {
+  of: (id) => tab().sealed[id],
+  keep: (id, shipmentId) =>
+    tabChange((kept) => {
+      kept.sealed[id] = shipmentId;
+    }),
+};
 async function fakeOffice({ pageWorld }: typeof import("./fake")): Promise<Office> {
   const world = await pageWorld();
   const me = seated(world.seats) as Seat;
@@ -166,6 +203,7 @@ async function fakeOffice({ pageWorld }: typeof import("./fake")): Promise<Offic
     secrets: (id, shipment) => (id === world.id ? world : keep(id, shipment)),
     held: (id) => (id === world.id ? world : stored().shipments[id]),
     signed: tabNotes,
+    sealed: tabSealed,
   };
 }
 
@@ -218,6 +256,7 @@ async function browserOffice(): Promise<Office | null> {
     secrets: keep,
     held: (id) => stored().shipments[id],
     signed: storeNotes,
+    sealed: storeSealed,
   };
 }
 
@@ -443,6 +482,7 @@ export function lockedWords(
   if (answer.kind === "unmatched") {
     if (answer.with === "ledger") return NOT_THE_LEDGER;
     if (answer.with === "shipment") return NOT_THE_SHIPMENT;
+    if (answer.with === "sealed") return NOT_WHAT_WAS_SEALED;
     return "The server's answer does not match the plan on this page. Nothing was signed and nothing was sent. Load the page again.";
   }
   if (answer.kind === "partial") return NOT_THE_WHOLE_LEDGER;
@@ -503,7 +543,7 @@ export async function seatSpare(office: Pick<Office, "api" | "spare">, id: strin
 /**
  * Plans a trip again: a new try when the last one was refunded, or new terms for one that was never locked. route is
  * the shipment the page asked for. Throws Astray, with nothing noted or saved, when the answer on the page is about
- * another shipment.
+ * another shipment or not the one this browser sealed.
  */
 export async function planAgain(
   office: Office,
@@ -519,6 +559,9 @@ export async function planAgain(
   const before = shipment.trips.find((t) => t.position === position && t.attempt === attempt - 1);
   const key = office.held(route)?.key;
   const id = key ? sealedId(shipment, key) : null;
+  // A note under another shipment id would open a try that the first id's waybills do not hold back.
+  const fixed = office.sealed.of(route);
+  if (fixed && fixed !== id) throw new Astray(NOT_WHAT_WAS_SEALED);
   // This press asks for a try after the first. It is noted in this browser before anything else is done, because a
   // lock signs a new try only where it finds that note beside a refund on the ledger.
   if (key && id && before?.waybillId)
