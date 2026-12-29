@@ -1013,6 +1013,26 @@ async function goOnAs(v: Visitor) {
   });
 }
 
+/**
+ * An address that is no page. The server builds that page once, without the address, and the browser has the address.
+ * Both show the product's header, so the page does not break while it loads: a page that broke fails the run.
+ */
+async function noPage(v: Visitor) {
+  for (const path of ["/nope", "/missions/none/at/all", "/board/none"]) {
+    await v.page.goto(path);
+    await v.check(`${path} is no page and has the product's menu`, async () => {
+      // The menu button works once the browser has the whole page. A page that broke on the way has said so by then.
+      await v.until("The page is not whole", () => v.page.locator(".compact-menu").isEnabled());
+      const menu = await v.page.locator("nav.wide-nav a").allTextContents();
+      assert.deepEqual(menu, ["Shipments", "Check a link", "Docs"]);
+      assert.equal(await v.page.getByRole("link", { name: "Steed home" }).count(), 1);
+      await v.layout();
+    });
+  }
+  await v.picture("no-page");
+  await Bun.sleep(300);
+}
+
 async function fake(site: Site) {
   const open = (name: string, way: Way) =>
     profile(site, name, way, { steed: "off", others: [], fake: true });
@@ -1064,6 +1084,11 @@ async function fake(site: Site) {
     journey(open("the carrier says nothing, phone", { size: [390, 844], touch: true }), sayNothing),
     journey(open("Steed down", {}), steedDown),
     journey(open("go on as the next company", {}), goOnAs),
+    // The header of that page is the earlier demos' and asks Steed for its network. This run has no server.
+    journey(
+      profile(site, "an address that is no page", {}, { steed: "blocked", others: [], fake: true }),
+      noPage,
+    ),
   ]);
 }
 /** A receipt's address with a whole proof and at least four transactions after the "#": lock, pickup, delivery, proof. */
