@@ -1009,6 +1009,19 @@ for (const [what, held, setUp] of [
     expect([play.get().done, chain.sent.length - sent, chain.held()]).toEqual([before, 0, held * XLM]);
   });
 
+test("a single trip that the contract holds by the time of the send is told as already locked", async () => {
+  const { chain, tab } = await browser();
+  // The same lock lands from elsewhere between this press's read of the ledger and its own send.
+  const send: Chain["send"] = async (act, by) => {
+    if (act.kind === "open") await chain.send(act, by);
+    return chain.send(act, by);
+  };
+  const play = tab({ chain: { ...chain, send } }, true);
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  expect([play.get().done, chain.held()]).toEqual(["Trip 1 was already locked.", 80n * XLM]);
+});
+
 test("two_single_trips_opened_before_the_lock_lock_once", async () => {
   const { world, chain, tab, pass } = await browser();
   const hidden = { kept: { ...world.kept, runs: () => ({}) } };
