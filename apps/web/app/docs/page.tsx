@@ -152,27 +152,39 @@ export default function Guide() {
                 10.
               </li>
               <li>
-                <strong>Open the box.</strong> The seal breaks and warm air gets in. Or leave it shut.
+                <strong>Open the box</strong> within about 15 seconds of the pickup. The seal breaks and
+                warm air gets in. If you miss that, the box stays shut, the cheat is the shipper’s, and
+                the real proof pays the carrier all 80.
               </li>
               <li>
-                <strong>Sign for 400 doses</strong>, 15 seconds or more after the pickup. The port hub
-                signs, and the carrier gets 50.
+                <strong>Sign for 400 doses.</strong> 15 seconds after the pickup, the next stop’s screen
+                opens by itself. The port hub signs, and the carrier gets 50.
+              </li>
+              <li>
+                Wait about five seconds, go back in your browser, then press{" "}
+                <strong>Go to the next step</strong>. It leads to the cheat.
               </li>
               <li>
                 <strong>Change the answer.</strong> You send the real proof with another answer. The
-                contract refuses it with error 307.
+                contract refuses it with error 307. Wait until the page says{" "}
+                <strong>It failed on the public ledger too</strong>. A press made sooner may do nothing.
+                If so, press again.
               </li>
               <li>
                 <strong>Swap the readings.</strong> You send a real proof of 16 invented readings. The
-                contract refuses that too.
+                contract refuses that too. Wait again.
               </li>
               <li>
-                <strong>Settle with the real proof.</strong> An opened box sends the last 20 back to the
-                shipper. A box that stayed sealed and cold pays them to the carrier.
+                <strong>Settle with the real proof</strong> within five minutes of the delivery. An
+                opened box sends the last 20 back to the shipper. A box that stayed sealed and cold pays
+                them to the carrier.
               </li>
               <li>
-                <strong>Go to the next step</strong> takes you through trips 2 and 3. The shipment page
-                then gives you a link that anyone can open and check.
+                For trips 2 and 3, press <strong>Go to the next step</strong>,{" "}
+                <strong>Sign the pickup</strong> and <strong>Sign for 400 doses</strong>. Go back as
+                before, press <strong>Go to the next step</strong>, then <strong>File the proof</strong>.{" "}
+                <strong>Open the shipment page</strong> then gives you a link that anyone can open and
+                check.
               </li>
             </ol>
             <p>
@@ -199,8 +211,9 @@ export default function Guide() {
               <div>
                 <dt>No proof filed</dt>
                 <dd>
-                  No valid proof came in time. The bonus goes back, and nobody knows more than that. A
-                  carrier with a bad record gains nothing by filing it, so most bad trips will end here.
+                  No valid proof came in time. Anyone can then send the bonus back to the shipper. Only
+                  the carrier knows more than that. A carrier with a bad record gains nothing by filing
+                  it, so most bad trips will end here.
                 </dd>
               </div>
             </dl>
@@ -241,8 +254,8 @@ export default function Guide() {
             </p>
             <Snippet label="Stellar CLI · read one waybill">{readWaybill}</Snippet>
             <p>
-              These are single trips. Our scripts rehearsed whole shipments on a throwaway copy of the
-              same contract, before the seal was added. No whole shipment is recorded here yet.
+              These are single trips. We link no whole shipment here. Our scripts rehearsed whole
+              shipments on a throwaway copy of the same contract, before the seal was added.
             </p>
           </section>
           <section id="proof-limits">
@@ -269,17 +282,19 @@ export default function Guide() {
               </li>
               <li>
                 A broken seal does not say who opened the box, why, or what was taken. A customs check
-                costs the carrier the bonus.
+                costs the carrier the bonus. Nothing here stops a person opening a box.
               </li>
               <li>
-                The trips, the seal and the logger are simulated. In the demo the shipper and that trip’s
-                carrier both know the logger’s key, so either could forge its record.
+                Whoever holds a logger’s key can sign “sealed” for an opened box. In the demo the shipper
+                and that trip’s carrier both know that key.
               </li>
+              <li>The trips, the seal and the logger are simulated.</li>
             </ul>
             <p>
               Every trip has the 2 to 8 °C rule, and we claim no support for other goods. Addresses,
-              amounts and times are public. The money is worthless Testnet XLM, the contract is
-              unaudited, and the proving key came from a test setup with one contributor.
+              amounts and times are public, so an outsider can guess which trips belong together. The
+              money is worthless Testnet XLM, the contract is unaudited, and the proving key came from a
+              test setup with one contributor.
             </p>
           </section>
           <section id="fresh-delivery">

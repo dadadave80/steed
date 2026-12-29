@@ -8,6 +8,8 @@ Goods pass through several companies before they arrive. When a box was opened o
 
 **Steed is supply chain and delivery on Stellar. It pays each carrier for its own trip, and shows which trip has no proof that the box stayed sealed and cold.** It is meant for a medicine distributor that hires several carriers for one order. That is our guess. No customer has been interviewed.
 
+**A Testnet demo. The seal and the logger are simulated.** We found no count of how often an opened or warm box leads to a dispute or a late payment. That is a hypothesis. Paying by temperature is not new: people do it by hand, and test-network prototypes exist.
+
 [Open Steed](https://usesteed.vercel.app) · [Try to cheat it](#try-to-cheat-it) · [Check it yourself](#check-it-yourself) · [What it does not prove](#what-it-does-not-prove) · [Earlier demos](#earlier-demos) · [SDK](packages/sdk/README.md)
 
 ## How a trip is paid
@@ -20,7 +22,7 @@ An order is split into trips. Each trip is a **waybill**: a small agreement on a
 | 50 XLM                     | the next stop signs for the box                                                         |
 | 20 XLM                     | a proof shows the seal was closed and the box was between 2 and 8 °C in all 16 readings |
 
-Without that proof, the last 20 XLM goes back to the shipper. So a box that arrives ends in one of three ways: **Proven sealed and cold**, **Proven opened or out of range**, or **No proof filed**.
+If a proof shows that the box was opened or out of range, the last 20 XLM goes back to the shipper at once. If no proof comes in time, anyone can press **Return the 20 XLM** to send it back. So a box that arrives ends in one of three ways: **Proven sealed and cold**, **Proven opened or out of range**, or **No proof filed**.
 
 **Why a proof?** A seal is worth little if somebody can lie about it.
 
@@ -34,18 +36,23 @@ For a seal alone, a signed "yes" would do. The private temperatures, and the mom
 
 Open [Steed](https://usesteed.vercel.app). You need no wallet, account or money. You play all eight companies, and their keys stay in your browser. The transactions are real, on Stellar Testnet.
 
-| Press                          | What happens                                                                                          |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| **Ship Order 204**             | Eight companies get Testnet accounts. The order is 400 vaccine doses, in three trips                  |
-| **Lock 235 XLM**               | The shipper locks the money, one waybill for each trip. Then press **Go to the next step**            |
-| **Sign the pickup**            | The factory and the carrier sign. The carrier gets 10                                                 |
-| **Open the box**               | The seal breaks and warm air gets in. The carrier's screen says **Seal opened**                       |
-| **Sign for 400 doses**         | Offered 15 seconds after the pickup. The port hub signs, and the carrier gets 50                      |
-| **Change the answer**          | You send the real proof with "sealed and cold" written over the answer. **REFUSED. Proof, error 307** |
-| **Swap the readings**          | You send a real proof of 16 invented readings. **REFUSED** again                                      |
-| **Settle with the real proof** | The carrier keeps 60. The shipper gets 20 back                                                        |
+| Press                          | What happens                                                                                                                |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| **Ship Order 204**             | Eight companies get Testnet accounts. The order is 400 vaccine doses, in three trips                                        |
+| **Lock 235 XLM**               | The shipper locks the money, one waybill for each trip. Then press **Go to the next step**                                  |
+| **Sign the pickup**            | The factory and the carrier sign. The carrier gets 10                                                                       |
+| **Open the box**               | You have about 15 seconds after the pickup. The seal breaks and warm air gets in. The carrier's screen says **Seal opened** |
+| **Sign for 400 doses**         | 15 seconds after the pickup, the next stop's screen opens by itself. The port hub signs, and the carrier gets 50            |
+| **Go to the next step**        | The page stays with the stop. Wait about five seconds, go back in your browser, then press this. It leads to the cheat      |
+| **Change the answer**          | You send the real proof with "sealed and cold" written over the answer. **REFUSED Proof, error 307**                        |
+| **Swap the readings**          | You send a real proof of 16 invented readings. **REFUSED** again                                                            |
+| **Settle with the real proof** | The carrier keeps 60. The shipper gets 20 back                                                                              |
 
-**Go to the next step** takes you through trips 2 and 3. If you leave those boxes shut and file their proofs, the carriers end with 215 XLM and the shipper with 20 back. The shipment page then gives you a link that anyone can open.
+**After each refusal,** wait until the page says **It failed on the public ledger too**. A press made sooner may do nothing. If so, press again.
+
+**If you miss the 15 seconds,** the box stays shut and cannot be opened on that trip. The cheat is then the shipper's, who says that the box was opened. The contract refuses that too, and the real proof pays the carrier all 80. Either way, the real proof has to come within five minutes of the delivery.
+
+**Trips 2 and 3.** Press **Go to the next step**, then **Sign the pickup**. Leave the box shut. On the next stop's screen press **Sign for 400 doses**. Go back as before, press **Go to the next step**, then **File the proof**. After both trips the carriers have 215 XLM and the shipper has 20 back. **Open the shipment page** then gives you a link that anyone can open.
 
 ## Check it yourself
 
@@ -58,7 +65,7 @@ Open [Steed](https://usesteed.vercel.app). You need no wallet, account or money.
 | Sealed, but 9.40 °C from halfway           | [Proven opened or out of range][out-of-range] |      60 |                  20 | [Refused, ledger 6501965](https://stellar.expert/explorer/testnet/tx/6df0ad606cf74c3dc5c54c39ae4871f268471197b385459bc1e05f1c43b2e63a) | [Refused, ledger 6501966](https://stellar.expert/explorer/testnet/tx/a982697457fedf0856c2cda19bbc9af0056b7ce71e51f9481957a98e85fc6aa5) |
 | Sealed and in range, but no proof was sent | [No proof filed][unproven]                    |      60 |                  20 | [Refused, ledger 6501963](https://stellar.expert/explorer/testnet/tx/5d8d23234f182950df7895db17ea0507d1ced767ca6c423ffb5c1facecb7c642) | [Refused, ledger 6501964](https://stellar.expert/explorer/testnet/tx/50c3234fd2e5a1eca2f23c82594ec6bbbdb60e3c3b02aa335eb11ae7c1ab8d9f) |
 
-Open a result to read its receipt. The page asks Stellar for the waybill and checks the proof in your browser. No Steed server is asked. The contract answers only passed or failed. We know which box was opened because our script wrote the readings.
+Open a result to read its receipt. The page asks Stellar for the waybill and checks the proof, where one was filed, in your browser. No Steed server is asked. The contract answers only passed or failed. We know which box was opened because our script wrote the readings.
 
 **A shipment link** opens a page that reads every trip from Stellar. It checks that the trips belong to one order, that the box changed hands with no gap and that the money adds up. Company names are only Steed's word.
 
@@ -76,7 +83,7 @@ stellar contract invoke --network testnet --send no \
 
 State 3 is proven sealed and cold, 4 is proven opened or out of range, and 5 is refunded. `root` is the fingerprint of the logger's record.
 
-The [waybill contract](https://stellar.expert/explorer/testnet/contract/CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ) is `CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ`. Its Wasm SHA-256 is `84c7652eea14959a8df48db8c56ac5cb8c63dc6340a422f9b7ae277afe491fde`, and its source is in [contracts/waybill](contracts/waybill/src/lib.rs). Public Testnet servers keep transactions for about seven days. The contract keeps each waybill longer, until its storage runs out.
+The [waybill contract](https://stellar.expert/explorer/testnet/contract/CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ) is `CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ`. Its Wasm SHA-256 is `84c7652eea14959a8df48db8c56ac5cb8c63dc6340a422f9b7ae277afe491fde`, and its source is in [contracts/waybill](contracts/waybill/src/lib.rs). Stellar's public RPC keeps transactions for about seven days. After that the receipt page can no longer check them, but Stellar Expert keeps them longer. The contract holds these four waybills until about 28 January 2027.
 
 </details>
 
@@ -89,12 +96,13 @@ The [waybill contract](https://stellar.expert/explorer/testnet/contract/CCHE6UQZ
 
 - **A proof covers the record, not the box.** Fool the sensor, or cut into the box without opening the seal, and the proof still passes.
 - **Goods can be swapped before the box is sealed, or while it sits at a stop.** One seal covers one trip. No seal and no record covers a box at a stop.
-- **A broken seal does not say who opened the box, why, or what was taken.** A customs check costs the carrier the bonus.
-- **The trips, the seal and the logger are simulated.** In the demo the shipper and that trip's carrier both know the logger's key, so either could forge its record.
+- **A broken seal does not say who opened the box, why, or what was taken.** A customs check costs the carrier the bonus. Nothing here stops a person opening a box.
+- **Whoever holds a logger's key can sign "sealed" for an opened box.** In the demo the shipper and that trip's carrier both know that key.
+- **The trips, the seal and the logger are simulated.** The seal sensor is part of the simulated logger.
 - **A carrier with a bad record can stay silent.** It gains nothing by filing, so most bad trips will read "No proof filed".
 - **Every trip has the 2 to 8 °C rule.** We claim no support for other goods.
-- **Addresses, amounts and times are public.** Names, goods and counts are not on the ledger, but Steed's server can read them. A stop's problem report is signed, and moves no money.
-- **The four samples are single trips.** Our scripts rehearsed whole shipments on a throwaway copy of the same contract, before the seal was added. No whole shipment is recorded here yet.
+- **Addresses, amounts and times are public,** so an outsider can guess which trips belong together. Names, goods and counts are not on the ledger, but Steed's server can read them. A stop's problem report is signed, and moves no money.
+- **The four samples are single trips.** We link no whole shipment here. Our scripts rehearsed whole shipments on a throwaway copy of the same contract, before the seal was added.
 - **Testnet only.** The money is worthless. The contract is unaudited, and the proving key came from a test setup with one contributor.
 
 ## Earlier demos
