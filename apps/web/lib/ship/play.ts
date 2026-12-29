@@ -61,8 +61,13 @@ export type KeptTerms = {
  * The rest is kept beside them under the same waybill id, because the store has no other place for it.
  */
 export type Run = Stored["runs"][string] & {
-  /** The lock this browser signed for this waybill. It is written before the lock is sent. */
+  /**
+   * The lock this browser signed for this waybill. It is written before the lock is sent. The shipper's board keeps
+   * its locks under this name and in this form too, so each screen reads the other's.
+   */
   signed?: KeptTerms;
+  /** The ledger showed that lock to this browser at least once. Such a note is never taken back. */
+  landed?: boolean;
   /** How many times that lock was sent. Only a note with one send can be taken back by the press that made it. */
   sends?: number;
   /** The page played this trip, because the visitor asked. */
@@ -204,6 +209,7 @@ const asKept = (t: WaybillTerms): KeptTerms => ({
 });
 const fromKept = (t: KeptTerms): WaybillTerms => ({
   ...t,
+  prove_secs: Number(t.prove_secs),
   pickup_fee: BigInt(t.pickup_fee),
   delivery_fee: BigInt(t.delivery_fee),
   bonus: BigInt(t.bonus),
@@ -486,12 +492,12 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   }
   /** The locks this browser signed and wrote down, for any of these nonces. A note that does not hash back is no note. */
   function signedBefore(nonces: readonly string[]) {
-    const found: { id: string; terms: WaybillTerms }[] = [];
+    const found: { id: string; terms: WaybillTerms; landed: boolean }[] = [];
     for (const [wid, run] of Object.entries(kept.runs())) {
       if (!run.signed || !nonces.includes(run.signed.nonce)) continue;
       try {
         const terms = fromKept(run.signed);
-        if (world.waybillId(terms) === wid) found.push({ id: wid, terms });
+        if (world.waybillId(terms) === wid) found.push({ id: wid, terms, landed: run.landed === true });
       } catch {
         // Not terms at all.
       }
@@ -520,6 +526,16 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       // The note stays. It can only stop a lock, never cause one.
     }
   }
+  /** Marks a lock's note once the ledger has shown the lock, so that it counts when a node no longer returns it. */
+  function sawLock(wid: string) {
+    const run = kept.run(wid);
+    if (!run?.signed || run.landed) return;
+    try {
+      kept.saveRun(wid, { ...run, landed: true });
+    } catch {
+      // Without the mark the note counts until its pickup time.
+    }
+  }
   type Found = { id: string; nonce: string; there: Waybill | null };
   /**
    * Every lock with one of these nonces: what the ledger has among the shipper's waybills, and what this browser
@@ -538,11 +554,11 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     for (const w of read.value)
       if (w && w.terms.sponsor === sponsor && nonces.includes(w.terms.nonce))
         found.push({ id: w.id, nonce: w.terms.nonce, there: w });
-    for (const { id: wid, terms } of notes) {
-      if (found.some((lock) => lock.id === wid)) continue;
-      // The ledger does not have these terms, and after their pickup time the contract takes them no more.
-      // They never locked and never can, so the note is spent.
-      if (BigInt(now) >= terms.pickup_by) forgetLock(wid);
+    for (const { id: wid, terms, landed } of notes) {
+      if (found.some((lock) => lock.id === wid)) sawLock(wid);
+      // The ledger does not have these terms, and after their pickup time the contract takes them no more. They
+      // never locked and never can, so the note is spent. A lock the ledger once showed did land, and its note stays.
+      else if (!landed && BigInt(now) >= terms.pickup_by) forgetLock(wid);
       else found.push({ id: wid, nonce: terms.nonce, there: null });
     }
     return { found };
@@ -798,7 +814,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const sent = await chain.send({ kind: "open", terms }, { payer, signers: [] });
     const fine = sent.kind === "ok" || (sent.kind === "refused" && sent.code === 302);
     await sync();
-    if (fine || waybills.has(wid)) return { answer: ok(null) };
+    if (fine || waybills.has(wid)) {
+      sawLock(wid);
+      return { answer: ok(null) };
+    }
     // A failure or a refusal is certain: nothing of this send landed. Other terms may be signed for this trip only
     // if no other send of these terms is out, so the note goes only when this press made it and nobody sent it since.
     if (sent.kind !== "silent" && kept.run(wid)?.sends === 1) forgetLock(wid);

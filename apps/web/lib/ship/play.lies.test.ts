@@ -12,7 +12,7 @@ import {
   NOT_THE_SEALED,
 } from "./agreed";
 import { fakeWorld, playWorld } from "./fake";
-import { makePlay, type PlayWorld } from "./play";
+import { makePlay, type PlayWorld, type Run } from "./play";
 import { START } from "./sample";
 import type { Seat, ShipApi } from "./types";
 
@@ -532,4 +532,59 @@ test("a browser that will not keep the shipment id it seals locks nothing", asyn
   await play.ready;
   expect(code(await play.get().press("lock", 1))).toBe("failed");
   expect([told.signed, chain.sent, play.get().done]).toEqual([0, [], NOT_KEPT]);
+});
+
+/** A lock's terms as the shipper's board notes them: every bigint as text, under the waybill's id. */
+const boardForm = (terms: unknown) =>
+  JSON.parse(JSON.stringify(terms, (_, value) => (typeof value === "bigint" ? String(value) : value)));
+
+test("a lock that the shipper's board noted is known to the trip screen", async () => {
+  const { world, chain, seats, told, tab, pass } = await browser();
+  const before = await world.api.as((seats[0] as Seat).signer.address).get(world.id);
+  const { tried, send } = unanswered();
+  const first = tab(false, { chain: { ...chain, send } });
+  await first.ready;
+  expect(code(await first.get().press("lock", 1))).toBe("silent");
+  // Both screens keep a lock in one form, under one name, so each reads the other's.
+  const [wid, run] = Object.entries(world.kept.runs()).find(([, kept]) => kept.signed) as [string, Run];
+  const open = tried[0] as Extract<Act, { kind: "open" }>;
+  expect(run.signed).toEqual(boardForm(open.terms));
+  // The note as the board leaves it after a send without an answer: the terms, and nothing the trip screen adds.
+  world.kept.saveRun(wid, { readings: [], salt: run.salt, refusals: [], signed: boardForm(open.terms) });
+  // A press here that fails for sure did not make that note, and does not take it back.
+  const second = tab(false, { chain: { ...chain, send: shut } });
+  await second.ready;
+  expect(code(await second.get().press("lock", 1))).toBe("failed");
+  pass(30);
+  const third = tab(false, { api: () => forgetful(before) });
+  await third.ready;
+  const signed = told.signed;
+  expect(code(await third.get().press("lock", 1))).toBe("failed");
+  expect([chain.sent, told.signed, third.get().done]).toEqual([[], signed, NOT_THE_RECORD]);
+});
+
+test("a lock the ledger once showed still counts when a node no longer returns it", async () => {
+  const { world, chain, seats, told, tab, pass } = await browser();
+  const before = await world.api.as((seats[0] as Seat).signer.address).get(world.id);
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  // Each lock was seen on the ledger, and its note says so.
+  const notes = () => Object.values(world.kept.runs()).filter((run) => run.signed);
+  expect(notes().map((run) => run.landed)).toEqual([true, true, true]);
+
+  // An hour later every pickup time has passed. The node lists no waybill of the shipper and returns none by its id.
+  pass(3600);
+  const gone: Partial<Chain> = {
+    opened: async () => ({ kind: "ok", value: { ids: [], complete: true } }),
+    read: async (ids) => ({ kind: "ok", value: ids.map(() => null) }),
+  };
+  const again = tab(false, { api: () => forgetful(before), chain: { ...chain, ...gone } });
+  await again.ready;
+  expect(again.get().next).toEqual({ press: "lock", position: 1, seat: 1 });
+  const signed = told.signed;
+  expect(code(await again.get().press("lock", 1))).toBe("failed");
+  expect([opens(chain), told.signed, chain.held()]).toEqual([3, signed, 235n * XLM]);
+  expect(again.get().done).toBe(NOT_THE_RECORD);
+  expect(notes().length).toBe(3);
 });
