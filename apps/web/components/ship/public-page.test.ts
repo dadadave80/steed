@@ -15,6 +15,7 @@ import { WAYBILL_PIN, type Waybill, type WaybillState } from "@steed/sdk/waybill
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fakeSeats } from "../../lib/ship/fake";
+import { EXAMPLE_LINK } from "../../lib/ship/release";
 import { EXAMPLE, ORDER_FILE, SEATS, SHIPMENT, START, TRIPS } from "../../lib/ship/sample";
 import type { Reader } from "./paper";
 import {
@@ -513,6 +514,30 @@ test("the page says what it does not check, and whose names these are", async ()
   expect(down).toContain(proofs);
   expect(down).not.toContain("Names and places are Steed's copy.");
   expect(page(await view([started(1)]))).not.toContain("accepted a proof");
+});
+
+test("our own sample says that it is ours, with simulated loggers", async () => {
+  const ours =
+    "This is Steed's own sample shipment. One script of ours held every company's key. The money is test money, and the trips, seals and loggers are simulated.";
+  const [path = "", fragment = ""] = (EXAMPLE_LINK ?? "").split("#");
+  const id = path.replace("/shipment/", "");
+  const link = openLink(id, fragment);
+  expect(link).not.toHaveProperty("fault");
+  for (const sent of ["waiting", "down", "none"] as const) {
+    const html = page({ shipmentId: id, link, found: null, sent });
+    expect(html).toContain(`\n${ours}\n`);
+    expect(html).toContain("In this sample one script of ours played every company.");
+    expect(html).not.toContain("one person played every company");
+  }
+  // Any other shipment is not called ours.
+  const other = page(await view(all, { sent: "down" }));
+  expect(other).not.toContain("Steed's own sample");
+  expect(other).toContain("In this demo one person played every company.");
+  // Our id with a link that does not open it is not our sample.
+  for (const broken of ["", fragment.slice(0, -4), fragment.replace("s1.", "s2.")])
+    expect(
+      page({ shipmentId: id, link: openLink(id, broken), found: null, sent: "waiting" }),
+    ).not.toContain("Steed's own sample");
 });
 
 test("a gap, and two waybills for one trip", async () => {

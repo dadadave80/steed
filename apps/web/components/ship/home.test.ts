@@ -49,8 +49,34 @@ test("home says the signed words before any script runs", () => {
   ])
     expect(page).toContain(words);
   expect(page).not.toMatch(banned);
-  // The link waits for a finished shipment to exist.
-  expect(page.includes("Read a finished shipment")).toBe(EXAMPLE_LINK !== null);
+  // The link waits for a finished shipment to exist, and it is named as ours.
+  expect(page.includes("Read our own finished sample shipment")).toBe(EXAMPLE_LINK !== null);
+  expect(page).not.toContain("Read a finished shipment");
+  expect(page).toContain("Trips, seals and loggers are simulated.");
+});
+
+test("only the shipments home links to our sample, with the whole link", () => {
+  const links = (solo: boolean) =>
+    [
+      ...renderToStaticMarkup(
+        createElement(AppRouterContext.Provider, { value: router }, createElement(Home, { solo })),
+      ).matchAll(/<a href="(\/shipment\/[^"]*)"[^>]*>([^<]*)<\/a>/g),
+    ].map(([, href, words]) => [href, words]);
+  const sample = EXAMPLE_LINK ?? "";
+  expect(sample).toMatch(/^\/shipment\/[a-f0-9]{64}#s1\.[A-Za-z0-9_-]+$/);
+  expect(links(false)).toEqual([[sample, "Read our own finished sample shipment"]]);
+  // The single trip's build answers "not found" on a shipment page.
+  expect(links(true)).toEqual([]);
+  // While the faucet is down the slip offers the same sample, by the same name.
+  const stopped: [string, string, string] = [
+    "The Testnet faucet is not answering.",
+    "No money has moved.",
+    "Try the faucet again",
+  ];
+  const setup = { state: "idle", rows: [], addresses: new Map(), stopped, begin: unexpected } as const;
+  const slip = (solo: boolean) => text(createElement(Slip, { solo, setup: { ...setup, rows: [] } }));
+  expect(slip(false)).toContain("You can read our own finished sample shipment while it recovers.");
+  expect(slip(true)).not.toContain("finished");
 });
 
 test("the single trip's home has the same promise and starts one waybill of 80", () => {

@@ -16,6 +16,7 @@ import type { Waybill } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
+import { EXAMPLE_LINK } from "../../lib/ship/release";
 import { type ShipApi, ShipFault } from "../../lib/ship/types";
 import { clock, statusWords, xlm } from "../../lib/ship/words";
 import {
@@ -830,6 +831,8 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
   const blanks = !trips.length && (!check || unread) ? (open?.waybillIds.length ?? 3) : 0;
   const notes = check && !unread ? notesOf(paper) : [];
   const money = trips.length ? moneyWords(paper) : null;
+  // The id is a hash over the link's key, so only a link that opens can carry our sample's id.
+  const ours = !!open && !!EXAMPLE_LINK?.startsWith(`/shipment/${view.shipmentId}#`);
   return (
     <div className="on-paper doc" aria-busy={!faulty && !check}>
       <header className="doc-head">
@@ -840,6 +843,12 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
           </div>
         )}
         {line && <p className={warning ? "doc-story is-warning" : "doc-story"}>{line}</p>}
+        {ours && (
+          <p className="doc-notice">
+            This is Steed's own sample shipment. One script of ours held every company's key. The money
+            is test money, and the trips, seals and loggers are simulated.
+          </p>
+        )}
         {view.stale && (
           <p className="doc-notice" role="status">
             Stellar is slow to answer. This is what we saw at {clock(paper.now)} UTC.
@@ -924,8 +933,11 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
         </>
       )}
       <PaperEnd>
-        Testnet money, simulated trips, simulated seals and simulated loggers. In this demo one person
-        played every company. The contract is unaudited.
+        Testnet money, simulated trips, simulated seals and simulated loggers.{" "}
+        {ours
+          ? "In this sample one script of ours played every company."
+          : "In this demo one person played every company."}{" "}
+        The contract is unaudited.
       </PaperEnd>
     </div>
   );

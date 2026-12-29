@@ -265,17 +265,16 @@ export function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof 
             </button>
           </>
         )}
-        {stopped && action === stopped[2] && EXAMPLE_LINK && (
+        {stopped && action === stopped[2] && !solo && EXAMPLE_LINK && (
           <>
             {" "}
             {action === "Try the faucet again" ? (
               <>
-                You can read{" "}
-                <a href={EXAMPLE_LINK}>{solo ? "a finished receipt" : "a finished shipment"}</a> while it
+                You can read <a href={EXAMPLE_LINK}>our own finished sample shipment</a> while it
                 recovers.
               </>
             ) : (
-              <a href={EXAMPLE_LINK}>{solo ? "Read a finished receipt" : "Read a finished shipment"}</a>
+              <a href={EXAMPLE_LINK}>Read our own finished sample shipment</a>
             )}
           </>
         )}
@@ -386,9 +385,7 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
       <div className="home-more">
         {solo ? <BelowOne /> : <Below />}
         <p className="home-links">
-          {EXAMPLE_LINK && (
-            <a href={EXAMPLE_LINK}>{solo ? "Read a finished receipt" : "Read a finished shipment"}</a>
-          )}
+          {!solo && EXAMPLE_LINK && <a href={EXAMPLE_LINK}>Read our own finished sample shipment</a>}
           {!solo && <Link href="/start">Sign in as your company</Link>}
           <Link href="/docs">How the contract works</Link>
           <Link href="/app">Earlier demos</Link>
