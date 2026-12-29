@@ -1,6 +1,7 @@
 // The plan and the trip screen lock through one guard. Every server that lies is tried against both, and each is
 // pressed after the other has locked.
 import { expect, test } from "bun:test";
+import { tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Chain, Signer, Waybill } from "@steed/sdk/waybill-types";
 import {
@@ -18,11 +19,11 @@ import {
   sealedOf,
   wholeId,
 } from "./agreed";
-import { fakeSigner, fakeWorld, playWorld } from "./fake";
+import { fakeSigner, fakeWorld, playWorld, silence } from "./fake";
 import { type Lock, lockTrips } from "./lock";
 import { giveBack, lockedWords, type Office, planAgain } from "./office";
 import { alone, makePlay } from "./play";
-import { START } from "./sample";
+import { DRAFT, SEATS, START, STOPS, TRIPS } from "./sample";
 import { StoreFault } from "./store";
 import type { Seat, ShipApi } from "./types";
 
@@ -1351,3 +1352,131 @@ for (const path of PATHS) {
     }
   });
 }
+
+// One answer on the way to the lock is another plan. The table above holds this for a sealed shipment.
+const longerDue = (part: "pickupBy" | "deliverBy") => (answer: Shipment) =>
+  withTrip(answer, 1, (trip) => ({
+    ...trip,
+    terms: { ...trip.terms, [part]: trip.terms[part] + 60 },
+  }));
+const due: [string, (answer: Shipment) => Shipment][] = [
+  ["a longer time to deliver", longerDue("deliverBy")],
+  ["a longer time to pick up", longerDue("pickupBy")],
+];
+/** A second shipment, written in this browser, with every place taken and nothing sealed. */
+async function another(b: Browser) {
+  const orderFile = DRAFT.orderFile.replace("204", "205");
+  const { id, key } = await b.honest.create({ ...DRAFT, orderFile }, "two");
+  b.world.kept.saveShipment(id, { key: key ?? b.world.key, box: b.world.box, order: orderFile });
+  const seat = (name: string) => b.world.seats[SEATS.findIndex((s) => s.key === name)] as Seat;
+  const places = [
+    ...STOPS.map((s) => [`stop:${s.position}`, seat(s.company)] as const),
+    ...TRIPS.map((t) => [`carrier:${t.position}`, seat(t.carrier)] as const),
+  ];
+  for (const [slot, who] of places) {
+    const [invite] = await b.honest.invite(id, [{ slot, label: who.name }]);
+    await b.world.api.as(who.signer.address).accept(invite?.token as string);
+  }
+  return id;
+}
+const wanted = ["another carrier address", "a higher fee", "a swapped stop", "a changed order"];
+for (const [name, lie] of [...lies.filter(([name]) => wanted.includes(name)), ...due])
+  for (const on of ["get", "seal", "saveTrip", "link"])
+    test(`the plan screen signs nothing for a new order when the server answers ${on} with ${name}`, async () => {
+      const b = await browser();
+      const id = await another(b);
+      expect((await b.honest.get(id)).shipmentId).toBeNull();
+      const page = await b.open("plan", {}, id);
+      b.told.lie = (answer) => lie(answer, b);
+      b.told.on = [on];
+      const { ok, said } = await page.press();
+      expect([ok, said]).toEqual([false, SAID.plan.plan as string]);
+      expect([b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([0, [], 0n]);
+    });
+for (const path of PATHS)
+  for (const [name, lie] of due)
+    for (const on of ["get", "saveTrip", "link"])
+      test(`the ${path} screen signs nothing for a sealed shipment when the server answers ${on} with ${name}`, async () => {
+        const b = await browser();
+        const page = await b.open(path);
+        b.told.lie = lie;
+        b.told.on = [on];
+        const { ok, said } = await page.press();
+        expect([ok, said]).toEqual([false, SAID[path].plan as string]);
+        expect([b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([0, [], 0n]);
+      });
+
+for (const path of PATHS) {
+  test(`a lock from the ${path} screen whose answer was lost and that landed is read, not sent again`, async () => {
+    const b = await browser();
+    let sends = 0;
+    b.told.chain.send = (act, by) => {
+      if (++sends === 2) silence(1, { lands: true });
+      return b.world.chain.send(act, by);
+    };
+    expect((await (await b.open(path)).press()).ok).toBe(true);
+    expect([sends, b.opens(), b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([
+      3,
+      3,
+      3,
+      235n * XLM,
+    ]);
+    const signed = Object.values(b.world.kept.runs()).filter((run) => run.signed);
+    expect(signed.map((run) => run.landed)).toEqual([true, true, true]);
+  });
+  test(`with every trip locked, the ${path} screen says that half a search is not the whole answer, and signs nothing`, async () => {
+    const b = await browser();
+    await b.lockFrom("plan", 3);
+    // The server is honest. Only Stellar's search stops halfway.
+    b.told.chain.opened = async () => ({ kind: "ok", value: { ids: [], complete: false } });
+    expect(SAID[path].partial).toContain("Stellar did not give the whole answer.");
+    await b.refused(path, "partial");
+    expect([b.opens(), b.world.chain.held()]).toEqual([3, 235n * XLM]);
+  });
+  test(`the ${path} screen locks a replacement under the nonce of try 1`, async () => {
+    const b = await browser();
+    await b.lockFrom(path, 3);
+    const { id, key } = b.world;
+    const second = (s: Shipment) => s.trips.find((t) => t.live && t.position === 2) as Trip;
+    const shown = await b.honest.get(id);
+    expect((await giveBack(b.office, id, shown, second(shown)))?.back).toBe(true);
+    b.pass(30);
+    const gone = await b.honest.get(id);
+    const to = { ...second(gone).terms, pickupBy: 600, deliverBy: 1200, carrier: "same" } as const;
+    await planAgain(b.office, id, gone, second(gone), to);
+    expect((await (await b.open(path)).press()).ok).toBe(true);
+    const open = b.world.chain.sent.findLast((act) => act.kind === "open");
+    expect(open?.kind === "open" && open.terms.nonce).toBe(
+      tripNonce(key, shown.shipmentId as string, 2, 1),
+    );
+    expect([b.opens(), b.world.chain.held()]).toEqual([4, 235n * XLM]);
+  });
+  test(`a server that forgets the locks and raises the try gets no signature on the ${path} screen when only the notes know the locks`, async () => {
+    const b = await browser();
+    const before = await b.honest.get(b.world.id);
+    await b.lockFrom("plan", 3);
+    b.pass(30);
+    b.told.api = forgetful(raised(before));
+    // The ledger's search is whole and finds nothing. The browser's own notes name the waybills.
+    b.told.chain.opened = async () => ({ kind: "ok", value: { ids: [], complete: true } });
+    await b.refused(path, "ledger");
+    expect([b.opens(), b.world.chain.held()]).toEqual([3, 235n * XLM]);
+  });
+}
+for (const first of PATHS)
+  for (const then of PATHS)
+    test(`terms sent from the ${first} screen without an answer go out again from the ${then} screen as they were`, async () => {
+      const b = await browser();
+      const { tried, send } = unanswered();
+      b.told.chain.send = send;
+      expect((await (await b.open(first)).press()).ok).toBe(false);
+      b.mend();
+      b.pass(30);
+      expect((await (await b.open(then)).press()).ok).toBe(true);
+      expect([tried.length, b.world.chain.sent[0]]).toEqual([1, tried[0] as Act]);
+      expect([b.opens(), b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([
+        3,
+        3,
+        235n * XLM,
+      ]);
+    });
