@@ -17,7 +17,7 @@ export type SetupRow = {
 };
 /** Why set-up stopped. All of these come before any money is locked. */
 export class SetupFault extends Error {
-  constructor(readonly why: "storage" | "faucet" | "stellar") {
+  constructor(readonly why: "storage" | "faucet" | "accounts" | "stellar") {
     super(why);
   }
 }
@@ -74,7 +74,7 @@ async function accounts(ground: Ground, seats: Seat[], done: (seat: Seat["n"]) =
       if (!left.includes(payer.signer.address)) break;
       await ground.wait(500);
     }
-    if (left.includes(payer.signer.address)) throw new SetupFault("faucet");
+    if (left.includes(payer.signer.address)) throw new SetupFault(answered ? "stellar" : "faucet");
   }
   return async () => {
     if (!left.length) return;
@@ -85,7 +85,7 @@ async function accounts(ground: Ground, seats: Seat[], done: (seat: Seat["n"]) =
       if (!left.length) return;
       await ground.wait(500);
     }
-    throw new SetupFault("stellar");
+    throw new SetupFault(sent.kind === "failed" ? "accounts" : "stellar");
   };
 }
 
@@ -316,6 +316,11 @@ const setupSaid: Record<SetupFault["why"], readonly [string, string, string]> = 
     reload,
   ],
   faucet: ["The Testnet faucet is not answering.", "No money has moved.", "Try the faucet again"],
+  accounts: [
+    "Stellar did not make the accounts.",
+    "No money is locked. This browser kept the companies it made.",
+    reload,
+  ],
   stellar: [
     "Stellar did not answer. That is not a refusal.",
     "No money is locked. This browser kept the companies it made.",
@@ -325,7 +330,13 @@ const setupSaid: Record<SetupFault["why"], readonly [string, string, string]> = 
 /** The headline, the line under it and the button for a set-up that stopped. */
 export function setupWords(error: unknown): readonly [string, string, string] {
   if (error instanceof SetupFault) return setupSaid[error.why];
-  if (error instanceof StoreFault) return setupSaid.storage;
+  // This one can come after the faucet paid, so it does not say that nothing happened.
+  if (error instanceof StoreFault)
+    return [
+      "This browser stopped keeping what it is given.",
+      "No money is locked. Free some space, then try again.",
+      reload,
+    ];
   const [title, more] = faultWords(error);
   return [title, more || "No money is locked. This browser kept the companies it made.", reload];
 }

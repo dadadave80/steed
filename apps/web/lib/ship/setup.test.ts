@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { moneyOf } from "@steed/sdk/shipment";
 import { type FakeChain, fakeApi, fakeChain, fakeSigner, silence } from "./fake";
 import { DRAFT, SEATS } from "./sample";
-import { type Ground, SetupFault, type SetupRow, setUp } from "./setup";
-import { stored } from "./store";
+import { type Ground, SetupFault, type SetupRow, setUp, setupWords } from "./setup";
+import { StoreFault, stored } from "./store";
 import { type Seat, ShipFault } from "./types";
 
 const XLM = 10_000_000n;
@@ -207,11 +207,31 @@ test("a_dead_faucet_says_no_money_has_moved", async () => {
   };
   const error = await caught(all(setUp(false, async () => dead)));
   expect(error instanceof SetupFault && error.why).toBe("faucet");
+  expect(setupWords(error)).toEqual([
+    "The Testnet faucet is not answering.",
+    "No money has moved.",
+    "Try the faucet again",
+  ]);
   expect([count.signIn, count.api, count.created, chain.held()]).toEqual([0, 0, 0, 0n]);
   // The keys are kept, so trying the faucet again goes on with the same companies.
   const keys = stored().companies;
   await all(setUp(false, async () => ground));
   expect(stored().companies).toEqual(keys);
+});
+
+test("a faucet that answered is not called silent, and accounts that were not made are not called silence", async () => {
+  const { ground } = land();
+  const late = await caught(all(setUp(true, async () => ({ ...ground, faucet: async () => {} }))));
+  expect(setupWords(late)[0]).toBe("Stellar did not answer. That is not a refusal.");
+  const failed: Ground = {
+    ...ground,
+    chain: { createAccounts: async () => ({ kind: "failed", why: "other" }) },
+  };
+  expect(setupWords(await caught(all(setUp(true, async () => failed))))).toEqual([
+    "Stellar did not make the accounts.",
+    "No money is locked. This browser kept the companies it made.",
+    "Try again",
+  ]);
 });
 
 test("a_blocked_or_full_local_storage_stops_before_any_money_moves", async () => {
@@ -221,6 +241,12 @@ test("a_blocked_or_full_local_storage_stops_before_any_money_moves", async () =>
   const stores = [
     { getItem: () => null, setItem: quota, removeItem() {} },
     { getItem: () => null, setItem() {}, removeItem() {} },
+    // Room for the keys, and none for a shipment.
+    {
+      getItem: (key: string) => held.get(key) ?? null,
+      setItem: (key: string, value: string) => (value.length > 4_000 ? quota() : held.set(key, value)),
+      removeItem: (key: string) => void held.delete(key),
+    },
     undefined,
   ];
   for (const solo of [false, true])
@@ -237,6 +263,7 @@ test("a_blocked_or_full_local_storage_stops_before_any_money_moves", async () =>
         ),
       );
       expect(error instanceof SetupFault && error.why).toBe("storage");
+      expect(setupWords(error)[0]).toBe("This browser cannot keep keys.");
       expect([reached, count.faucet, count.created]).toEqual([false, 0, 0]);
     }
 });
