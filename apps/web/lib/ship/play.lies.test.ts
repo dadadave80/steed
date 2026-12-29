@@ -241,3 +241,37 @@ test("a new try whose giver is the carrier before it is dated and locked", async
   expect(code(await play.get().press("pickup", 1))).toBe("ok");
   expect(chain.held()).toBe(225n * XLM);
 });
+
+test("a note kept at a lock is no record of the trip: a browser that saw none of it makes up no readings", async () => {
+  const { world, chain, tab, pass } = await browser();
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  const waybill = play.get().shipment.trips[0]?.waybillId as string;
+  // The lock left a note under the waybill, beside the place for its readings.
+  expect(world.kept.run(waybill)).toMatchObject({ readings: [], landed: true });
+  // The trip is picked up and delivered from another browser, which keeps its own readings.
+  const runs: ReturnType<PlayWorld["kept"]["runs"]> = {};
+  const elsewhere = tab(false, {
+    kept: {
+      ...world.kept,
+      run: (id) => runs[id],
+      runs: () => runs,
+      saveRun(id, run) {
+        runs[id] = run;
+      },
+    },
+  });
+  await elsewhere.ready;
+  pass(5);
+  expect(code(await elsewhere.get().press("pickup", 1))).toBe("ok");
+  pass(20);
+  expect(code(await elsewhere.get().press("deliver", 1))).toBe("ok");
+  expect(runs[waybill]?.readings.length).toBeGreaterThan(10);
+  // This browser sees the trip only after it was delivered. Its note is not a sign that it watched the box.
+  await play.refresh();
+  expect(play.get().shipment.trips[0]?.status).toBe("delivered");
+  expect(world.kept.run(waybill)?.readings).toEqual([]);
+  expect(code(await play.get().press("prove", 1))).not.toBe("ok");
+  expect(chain.sent.filter((act) => act.kind === "prove")).toEqual([]);
+});
