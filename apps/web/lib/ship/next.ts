@@ -164,16 +164,24 @@ export function nextStep(s: Shipment, now: number): Next {
   return end(arrived(s) ? `${order} has arrived.` : `${order} has ended.`);
 }
 
-/** The newest shipment that still has a next step for somebody, and that step. */
+/** Money that sits in the contract until its shipper takes it back: past its deadline, or with a carrier that was replaced. */
+export const owes = (trips: readonly Trip[], now: number) =>
+  trips.some((t) => refundWaiting(t, now) || (!t.live && t.status === "open"));
+/**
+ * The shipment that waits for somebody, and its step. It is the newest one. When that one is over, an older shipment
+ * comes before its end only if it has money to return: after "start again" both are Order 204, and a pickup left half
+ * way in the old one must not hide that the new one has arrived. shipments: newest first.
+ */
 export function nextOf(
   shipments: readonly Shipment[],
   now: number,
 ): { shipment: Shipment; next: Next } | null {
-  for (const shipment of shipments) {
-    const next = nextStep(shipment, now);
-    if (next.who) return { shipment, next };
-  }
-  return null;
+  const [newest, ...older] = shipments;
+  if (!newest) return null;
+  const next = nextStep(newest, now);
+  if (next.who) return { shipment: newest, next };
+  const owing = older.find((s) => owes(s.trips, now));
+  return owing ? { shipment: owing, next: nextStep(owing, now) } : null;
 }
 
 /**
@@ -206,8 +214,8 @@ export type Step = {
   mine?: boolean;
 };
 /**
- * The step a list shows. It takes the newest shipment that waits for somebody, and after the last trip the newest
- * one, so that the end is said too. Null when there is no shipment.
+ * The step a list shows: the one of the shipment that waits for somebody, and after the last trip the end of the
+ * newest one. Null when there is no shipment.
  */
 export function stepOf(
   shipments: readonly Shipment[],

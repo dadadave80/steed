@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
-import { carryOn, nextOf, nextPress, nextStep } from "./next";
+import { carryOn, nextOf, nextPress, nextStep, stepOf } from "./next";
 import { SHIPMENT, START } from "./sample";
 
 const T = START + 600;
@@ -186,12 +186,13 @@ test("one table says what is next in every state of every trip", () => {
   }
 });
 
-test("the lists take the newest shipment that still waits for somebody", () => {
+test("the lists speak of the newest shipment while it waits for somebody", () => {
   const done = shipment(cold, cold, cold);
   const going = { ...shipment(open, open, open), id: "b" };
+  expect(nextOf([], T)).toBeNull();
   expect(nextOf([done], T)).toBeNull();
-  expect(nextOf([done, going], T)?.shipment.id).toBe("b");
-  expect(nextOf([done, going], T)?.next.who?.name).toBe("Brine Line Marine");
+  expect(nextOf([going, done], T)?.shipment.id).toBe("b");
+  expect(nextOf([going, done], T)?.next.who?.name).toBe("Brine Line Marine");
 });
 
 test("a company with no name is called by its short address", () => {
@@ -258,4 +259,30 @@ test("Home's one button opens the next press as the company whose press it is, w
   // A press of a company this browser does not hold, and a shipment that is over: Home keeps its own link.
   expect(carryOn(shipment(open, open, open), T, [seat(1, shipper)])).toBeNull();
   expect(carryOn(shipment(cold, later(warm, 100), later(cold, 200)), T + 600, demo)).toBeNull();
+});
+
+test("after starting again the newest shipment's end is said, unless an older one has money to return", () => {
+  const ended = { ...shipment(cold, later(warm, 100), later(cold, 200)), id: "new" };
+  const half = { ...shipment(cold, open, open), id: "old" };
+  // Both are Order 204. The older one was left half way: its next pickup does not hide the end of the newest.
+  expect(stepOf([ended, half], T + 600, "", [])?.line).toBe("Order 204 has arrived.");
+  expect(nextOf([ended, half], T + 600)).toBeNull();
+  // Money that waits in the contract is said first, whichever shipment it is in.
+  const late = stepOf([ended, half], terms.pickupBy + 10, "", []);
+  expect(late?.shipment.id).toBe("old");
+  expect(late?.line).toStartWith("Next: Alder Vale Medical returns 115 XLM. Nobody picked up trip 2");
+  // The newest is still under way: it is the one that is said, also over an older one with a pickup to do.
+  const going = { ...shipment(moving, open, open), id: "new" };
+  expect(stepOf([going, half], T + 30, "", [])?.shipment.id).toBe("new");
+  // A carrier that was replaced still holds a funded offer in the older one.
+  const first = SHIPMENT.trips[0] as Trip;
+  const replaced = shipment({ status: "planned", attempt: 1 }, open, open, {
+    ...first,
+    ...open,
+    live: false,
+    terms: { ...first.terms, ...terms },
+  });
+  expect(stepOf([ended, { ...replaced, id: "old" }], T + 600, "", [])?.line).toBe(
+    "Next: Alder Vale Medical takes back 80 XLM from the first carrier of trip 1.",
+  );
 });

@@ -15,7 +15,7 @@ import {
 import { isDemo, SIGN_IN_ENDED, screenOf as screenFor, wayBack } from "../../lib/ship/acting";
 import { about } from "../../lib/ship/asked";
 import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
-import { type Step, stepOf } from "../../lib/ship/next";
+import { owes, type Step, stepOf } from "../../lib/ship/next";
 import type { Kind, Session } from "../../lib/ship/session";
 import { forget } from "../../lib/ship/store";
 import { type Seat, type ShipApi, ShipFault } from "../../lib/ship/types";
@@ -99,16 +99,18 @@ export function useStep(seats: Seat[] | undefined, me: Seat | null | undefined):
   const read = useCallback(async () => {
     const api = shipApi(shipper!);
     const { shipments, ledger } = await api.list();
-    const mine = shipments.filter((s) => s.role === "shipper");
-    const over = (s: (typeof mine)[number]) =>
-      s.trips.filter((t) => t.live).every((t) => ["cold", "warm", "refunded"].includes(t.status));
-    const row = mine.find((s) => !over(s)) ?? mine[0];
-    if (!row) return null;
-    const whole = about(row.id, await api.get(row.id));
-    const now = whole.ledger.at ?? ledger.at ?? 0;
-    const end = stepOf([whole], now, "", []);
-    const shared = end && !end.next.who ? await sharedPath(whole).catch(() => null) : null;
-    return stepOf([whole], now, me!.signer.address, seats!, () => shared);
+    const [newest, ...older] = shipments.filter((s) => s.role === "shipper");
+    if (!newest) return null;
+    // The same choice as the board's: the newest shipment, and an older one only when it has money to return. The
+    // list's own trips say that, so no other shipment is read whole.
+    const owing = older.find((s) => owes(s.trips, ledger.at ?? 0));
+    const whole = await Promise.all(
+      [newest, ...(owing ? [owing] : [])].map(async ({ id }) => about(id, await api.get(id))),
+    );
+    const now = whole[0]?.ledger.at ?? ledger.at ?? 0;
+    const end = stepOf(whole, now, "", []);
+    const shared = end && !end.next.who ? await sharedPath(end.shipment).catch(() => null) : null;
+    return stepOf(whole, now, me!.signer.address, seats!, () => shared);
   }, [seats, shipper, me]);
   const { data } = useRead(shipper ? read : null, 10_000);
   if (!data?.next || !me) return null;
