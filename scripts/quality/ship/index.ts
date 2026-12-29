@@ -955,6 +955,64 @@ async function steedDown(v: Visitor) {
   await v.picture("steed-board");
 }
 
+/** Who the header says acts now: "Demo, Brine Line Marine, carrier of trip 1. Change company." */
+const acting = async (v: Visitor) =>
+  (await v.page.locator("header.top .chip .seat").getAttribute("aria-label")) ?? "";
+/**
+ * One acting company on every screen. A carrier acts, and Home's one button still opens the shipper's plan. Then the
+ * board's "Go on as" opens the pickup as the company in the button, and the next plain link shows the same one.
+ */
+async function goOnAs(v: Visitor) {
+  await v.must("Ship Order 204 opens a plan that can be locked", () => setUp(v));
+  await v.page.goto("/work?seat=2");
+  await v.must("a carrier chosen by its address acts on its work list", () =>
+    v.until("The header does not name it", async () =>
+      (await acting(v)).startsWith("Demo, Brine Line Marine"),
+    ),
+  );
+  await v.page.goto("/");
+  await v.must("Carry on with Order 204 opens the plan while a carrier acts", async () => {
+    const slip = v.page.locator(".home-slip").first();
+    await v.until("Home does not say who is next", async () =>
+      (await slip.innerText()).includes("Next: Alder Vale Medical locks 235 XLM"),
+    );
+    await v.press(slip.getByRole("button", { name: "Carry on with Order 204" }));
+    await v.until("The plan did not open", async () => at("/shipments/[id]/plan").test(v.path()));
+    await v.until("The plan has no Lock button", () => v.button("Lock 235 XLM").isVisible());
+  });
+  await v.must("the money is locked", async () => {
+    await v.press(v.button("Lock 235 XLM"));
+    await v.until("The money line is wrong", () => v.holds(money(235, 0)));
+  });
+  // The plan opens trip 1 by itself after the lock, and that screen names the stop that hands over. The shipper's
+  // board is asked for by its seat, as the company menu does.
+  await v.page.goto("/board?seat=1");
+  const press = v.page.locator("main").getByRole("link", { name: "Go on as Brine Line Marine" });
+  await v.must("the board says who is next and offers to go on as them", async () => {
+    await v.until("No next step on the board", async () =>
+      (await v.headline()).startsWith("Next: Brine Line Marine picks up the box by"),
+    );
+    await v.until("No button to go on", () => press.isVisible());
+  });
+  await v.picture("go-on-board");
+  await v.must("Go on as Brine Line Marine opens the pickup as Brine Line Marine", async () => {
+    await v.press(press);
+    await v.until("The trip did not open", async () => at("/shipments/[id]/trips/1").test(v.path()));
+    await v.until("No pickup to sign", () => v.button("Sign the pickup").isVisible());
+    await v.until("The header names another company", async () =>
+      (await acting(v)).startsWith("Demo, Brine Line Marine"),
+    );
+  });
+  await v.picture("go-on-trip");
+  await v.must("the next plain link shows the same company", async () => {
+    await v.page.goto("/work");
+    await v.until("The work list is another company's", async () =>
+      (await acting(v)).startsWith("Demo, Brine Line Marine"),
+    );
+    assert.equal(await v.headline(), "Your work");
+  });
+}
+
 async function fake(site: Site) {
   const open = (name: string, way: Way) =>
     profile(site, name, way, { steed: "off", others: [], fake: true });
@@ -1005,6 +1063,7 @@ async function fake(site: Site) {
     journey(open("the carrier says nothing", {}), sayNothing),
     journey(open("the carrier says nothing, phone", { size: [390, 844], touch: true }), sayNothing),
     journey(open("Steed down", {}), steedDown),
+    journey(open("go on as the next company", {}), goOnAs),
   ]);
 }
 /** A receipt's address with a whole proof and at least four transactions after the "#": lock, pickup, delivery, proof. */
