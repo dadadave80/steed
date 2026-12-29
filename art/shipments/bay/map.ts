@@ -1,4 +1,4 @@
-import { WebGLRenderer } from "../../../packages/bay-scene/node_modules/three";
+import { WebGLRenderer } from "three";
 import { framing } from "../../../packages/bay-scene/src/projection";
 import { terrain } from "../../../packages/bay-scene/src/terrain";
 import { REFERENCE } from "../../../packages/mission/src/index";

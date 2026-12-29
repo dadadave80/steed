@@ -7,7 +7,20 @@ import { chromium } from "@playwright/test";
 
 const out = resolve(process.argv[2] ?? ".");
 const assets = resolve(import.meta.dir, "../../../packages/bay-scene/assets");
-const bundle = await Bun.build({ entrypoints: [join(import.meta.dir, "map.ts")], target: "browser" });
+// three is installed for bay-scene only, so map.ts takes the copy that package uses.
+const scene = resolve(assets, "..");
+const bundle = await Bun.build({
+  entrypoints: [join(import.meta.dir, "map.ts")],
+  target: "browser",
+  plugins: [
+    {
+      name: "three",
+      setup(build) {
+        build.onResolve({ filter: /^three$/ }, () => ({ path: Bun.resolveSync("three", scene) }));
+      },
+    },
+  ],
+});
 const script = await bundle.outputs[0].text();
 const server = Bun.serve({
   port: 0,
