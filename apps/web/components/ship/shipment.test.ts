@@ -6,8 +6,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { liveTrips } from "../../lib/ship/board";
 import { fakePlay, fakeWorld, silence } from "../../lib/ship/fake";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
-import { giveBack, type Office, planAgain, returnedWords, takeBack } from "../../lib/ship/office";
+import {
+  giveBack,
+  notesOf,
+  type Office,
+  planAgain,
+  returnedWords,
+  takeBack,
+} from "../../lib/ship/office";
 import { SHIPMENT, START } from "../../lib/ship/sample";
+import type { Store } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { planHead, planSlip } from "./plan";
@@ -35,6 +43,7 @@ async function locked() {
     await play.ready;
     return play.get().press(press, n);
   };
+  const runs: Store["runs"] = {};
   const office: Office = {
     me: shipper,
     seats: w.seats,
@@ -43,6 +52,10 @@ async function locked() {
     spare: null,
     secrets: () => w,
     held: () => w,
+    signed: notesOf(
+      () => runs,
+      (work) => work(runs),
+    ),
   };
   const lock = async () => (await lockTrips(office, await read())) as Lock;
   await lock();

@@ -2,16 +2,17 @@
 
 // How the shipper's screens reach the server and the ledger: one company in the seat, its shipments, and its presses.
 import { TESTNET } from "@steed/accounts/protocol";
-import { loggerSeed } from "@steed/sdk/shipment";
+import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
 import type { Ledger, Shipment, Trip } from "@steed/sdk/shipment-wire";
-import type { Answer, Chain, Landed, Waybill } from "@steed/sdk/waybill-types";
+import type { Answer, Chain, Landed, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { carrierName, listed, plural, tripTotal } from "./board";
 import { shipApi, signedIn, signIn } from "./client";
 import type { Lock } from "./lock";
-import { isThisTrip } from "./matches";
+import { isThisTrip, sealedId } from "./matches";
 import { SEATS } from "./sample";
-import { change, stored } from "./store";
+import { change, type Store, StoreFault, stored } from "./store";
+import { NOT_THE_WHOLE_LEDGER } from "./tries";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { answerWords, clock, STATE_WORDS, xlm } from "./words";
 
@@ -21,6 +22,15 @@ export type Spare = {
   address: string | null;
   /** Makes the company when it is not there yet: its key, its account and its session. */
   ready(): Promise<Seat>;
+};
+/** What this browser notes about a waybill: the terms of a lock it signed, and the nonce of the try asked for after it. */
+export type Note = { id: string; terms?: WaybillTerms; next?: string };
+export type Notes = {
+  all(): Note[];
+  /** Adds to what is noted about a waybill. Throws StoreFault when the browser did not keep it. */
+  keep(note: Note): void;
+  /** Forgets the terms of a lock that certainly did not land. */
+  drop(id: string): void;
 };
 export type Office = {
   me: Seat;
@@ -34,6 +44,8 @@ export type Office = {
   secrets(shipment: Shipment): { key: string; box: string };
   /** The same secrets, only if this browser holds them already. */
   held(id: string): { key: string; box: string } | undefined;
+  /** The locks this browser signed and the new tries its shipper asked for. A lock reads them beside the ledger. */
+  signed: Notes;
 };
 
 const random = () =>
@@ -51,11 +63,86 @@ export function keep(shipment: Pick<Shipment, "id" | "key" | "orderFile">) {
   return stored().shipments[shipment.id] ?? made;
 }
 
+type Runs = Store["runs"];
+type Run = Runs[string] & { lock?: unknown; next?: unknown };
+function termsOf(lock: unknown): WaybillTerms | undefined {
+  try {
+    const kept = lock as { [name in keyof WaybillTerms]: string };
+    return {
+      ...kept,
+      pickup_fee: BigInt(kept.pickup_fee),
+      delivery_fee: BigInt(kept.delivery_fee),
+      bonus: BigInt(kept.bonus),
+      pickup_by: BigInt(kept.pickup_by),
+      deliver_by: BigInt(kept.deliver_by),
+      prove_secs: Number(kept.prove_secs),
+    };
+  } catch {
+    return undefined;
+  }
+}
+/**
+ * The notes kept with a browser's runs, under each waybill's id. A waybill gets its run here when its lock is signed,
+ * with the salt its logger's record will use. edit changes the runs where they live.
+ */
+export const notesOf = (runs: () => Runs, edit: (work: (runs: Runs) => void) => void): Notes => ({
+  all: () =>
+    Object.entries(runs()).map(([id, run]: [string, Run]) => ({
+      id,
+      terms: run.lock ? termsOf(run.lock) : undefined,
+      next: typeof run.next === "string" ? run.next : undefined,
+    })),
+  keep: ({ id, terms, next }) =>
+    edit((kept) => {
+      const run: Run = kept[id] ?? { readings: [], salt: random(), refusals: [] };
+      // JSON holds no bigint, so stroops and times are kept as text.
+      if (terms)
+        run.lock = JSON.parse(
+          JSON.stringify(terms, (_, value) => (typeof value === "bigint" ? String(value) : value)),
+        );
+      if (next) run.next = next;
+      kept[id] = run;
+    }),
+  drop(id) {
+    try {
+      edit((kept) => {
+        const run: Run | undefined = kept[id];
+        if (run) run.lock = undefined;
+      });
+    } catch {
+      // A note that stays only makes the next lock more careful.
+    }
+  },
+});
+/** The notes of this browser, in its one store. */
+export const storeNotes = notesOf(
+  () => stored().runs,
+  (work) => void change((store) => work(store.runs)),
+);
+
 /** The seat the address bar asks for. The shipper holds seat 1. */
 const seated = (seats: Seat[]) => {
   const asked = Number(new URLSearchParams(location.search).get("seat"));
   return seats.find((s) => s.n === asked) ?? seats.find((s) => s.n === 1) ?? seats[0];
 };
+// The fake ledger lasts as long as the tab. The notes about it are kept there too, so that they end with it.
+const FAKE_NOTES = "steed.ship.fake.notes.1";
+function tabRuns(): Runs {
+  try {
+    return JSON.parse(sessionStorage.getItem(FAKE_NOTES) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+const tabNotes = notesOf(tabRuns, (work) => {
+  const runs = tabRuns();
+  work(runs);
+  try {
+    sessionStorage.setItem(FAKE_NOTES, JSON.stringify(runs));
+  } catch {
+    throw new StoreFault();
+  }
+});
 async function fakeOffice({ pageWorld }: typeof import("./fake")): Promise<Office> {
   const world = await pageWorld();
   const me = seated(world.seats) as Seat;
@@ -68,6 +155,7 @@ async function fakeOffice({ pageWorld }: typeof import("./fake")): Promise<Offic
     spare: spare ? { name: spare.name, address: spare.signer.address, ready: async () => spare } : null,
     secrets: (shipment) => (shipment.id === world.id ? world : keep(shipment)),
     held: (id) => (id === world.id ? world : stored().shipments[id]),
+    signed: tabNotes,
   };
 }
 
@@ -119,6 +207,7 @@ async function browserOffice(): Promise<Office | null> {
     spare: me.n === 1 ? spare : null,
     secrets: keep,
     held: (id) => stored().shipments[id],
+    signed: storeNotes,
   };
 }
 
@@ -275,12 +364,13 @@ export async function takeBack(
     return { answer, money, early: now.delivered_at + now.terms.prove_secs };
   return { answer, money };
 }
+const NOT_THE_LEDGER =
+  "The server's answer does not match the ledger. Nothing was signed and nothing was sent. Load the page again.";
 /** What to say after takeBack. trip is the trip as the page showed it when the button was pressed. */
 export function returnedWords({ answer, money, early }: Returned, trip: Trip, who: string): string {
   const { position } = trip;
   const bonus = `${xlm(BigInt(trip.terms.bonus))} XLM`;
-  if (answer.kind === "unmatched")
-    return "The server's answer does not match the ledger. Nothing was signed and nothing was sent. Load the page again.";
+  if (answer.kind === "unmatched") return NOT_THE_LEDGER;
   if (answer.kind === "ok") return `Done as ${who}: ${xlm(money)} XLM is back from trip ${position}.`;
   if (answer.kind === "over") {
     if (answer.state === "Refunded") return "Somebody already returned it.";
@@ -337,7 +427,12 @@ export function lockedWords(
   read = true,
 ): string {
   if (answer.kind === "unmatched")
-    return "The server's answer does not match the plan on this page. Nothing was signed and nothing was sent. Load the page again.";
+    return answer.with === "ledger"
+      ? NOT_THE_LEDGER
+      : "The server's answer does not match the plan on this page. Nothing was signed and nothing was sent. Load the page again.";
+  if (answer.kind === "partial") return NOT_THE_WHOLE_LEDGER;
+  if (answer.kind === "pending")
+    return `This browser signed other terms for trip ${answer.position} a moment ago, and they may still land. Nothing was signed and nothing was sent. Load the page again.`;
   if (answer.kind === "elsewhere")
     return "Another tab is locking this shipment. Nothing was sent from this one.";
   const name = (positions: number[], words: [string, string]) =>
@@ -357,7 +452,11 @@ export function lockedWords(
     );
   }
   if (already.length) parts.push(name(already, ["was already locked.", "were already locked."]));
-  if (left.length && answer.kind !== "ok") {
+  if (answer.kind === "unkept")
+    parts.push(
+      "This browser did not keep a note of the lock, so nothing was signed and nothing was sent.",
+    );
+  else if (left.length && answer.kind !== "ok") {
     const not = name(left, ["was not locked.", "were not locked."]);
     const why = answerWords(answer);
     if (answer.kind === "refused" && answer.code === 301)
@@ -389,10 +488,19 @@ export async function seatSpare(office: Pick<Office, "api" | "spare">, id: strin
 /** Plans a trip again: a new try when the last one was refunded, or new terms for one that was never locked. */
 export async function planAgain(office: Office, shipment: Shipment, trip: Trip, to: Again) {
   const { carrier, ...terms } = to;
+  const attempt = trip.status === "refunded" ? trip.attempt + 1 : trip.attempt;
+  // This press asks for a try after the first. It is noted in this browser before anything else is done, because a
+  // lock signs a new try only where it finds that note beside a refund on the ledger.
+  const { position } = trip;
+  const before = shipment.trips.find((t) => t.position === position && t.attempt === attempt - 1);
+  const key = office.held(shipment.id)?.key;
+  const id = key ? sealedId(shipment, key) : null;
+  if (key && id && before?.waybillId)
+    office.signed.keep({ id: before.waybillId, next: tripNonce(key, id, position, attempt) });
   // A company that cannot be made must not leave the trip without a carrier.
   if (carrier === "spare") await office.spare?.ready();
   await office.api.saveTrip(shipment.id, trip.position, {
-    attempt: trip.status === "refunded" ? trip.attempt + 1 : trip.attempt,
+    attempt,
     terms,
     newCarrier: carrier !== "same",
     giver: "stop",
@@ -420,6 +528,7 @@ const sorry = (head: string, line = "", go?: [string, string]): Sorry => ({ head
 /** What a screen says when the server gave no shipment. None of it is a refusal by the contract. */
 export function sorryWords(fault: unknown, who: string, online = true): Sorry {
   if (!online) return sorry("You are offline.", "Nothing is sent while you are.");
+  if (fault instanceof StoreFault) return sorry(fault.message, "Nothing was sent.");
   if (!(fault instanceof ShipFault))
     return sorry("Something broke on this page.", "Nothing was sent. Load it again.");
   const { code, message, status } = fault;

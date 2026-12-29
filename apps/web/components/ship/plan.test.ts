@@ -7,8 +7,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { liveTrips, needsYou, totalOf, unlocked } from "../../lib/ship/board";
 import { fakePlay, fakeWorld, silence, type World } from "../../lib/ship/fake";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
-import { inviteLink, lockedWords, returnedWords, takeBack } from "../../lib/ship/office";
+import { inviteLink, lockedWords, notesOf, returnedWords, takeBack } from "../../lib/ship/office";
 import { DRAFT, SHIPMENT, START } from "../../lib/ship/sample";
+import type { Store } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { BoardView } from "./board";
@@ -54,7 +55,19 @@ async function world() {
   const w = await fakeWorld(() => now);
   const api = w.api.as(w.seats[0]?.signer.address as string);
   const read = () => api.get(w.id);
-  const office = { me: w.seats[0] as Seat, api, chain: w.chain, secrets: () => w, held: () => w };
+  const runs: Store["runs"] = {};
+  const signed = notesOf(
+    () => runs,
+    (work) => work(runs),
+  );
+  const office = {
+    me: w.seats[0] as Seat,
+    api,
+    chain: w.chain,
+    secrets: () => w,
+    held: () => w,
+    signed,
+  };
   const lock = async () => (await lockTrips(office, await read())) as Lock;
   return { ...w, w, office, lock, read, wait: (secs: number) => (now += secs) };
 }
