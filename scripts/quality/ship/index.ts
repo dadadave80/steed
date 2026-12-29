@@ -307,20 +307,46 @@ async function finish(v: Visitor, name: keyof typeof PLAY): Promise<string> {
   await v.picture("shipment");
   return link;
 }
-/** The page behind the shared link. order is how it names the order, which only Steed's copy can tell. */
-async function stranger(v: Visitor, name: keyof typeof PLAY, order: string) {
+/** Waits until the questions of a paper page have the right verdicts. An empty verdict is a check still at work. */
+async function claims(v: Visitor, right: (rows: string[][]) => boolean) {
+  let rows: string[][] = [];
+  try {
+    await v.until("A verdict is wrong, or does not come", async () => {
+      rows = await v.page
+        .locator(".doc-claims > div")
+        .evaluateAll((all) =>
+          all.map((row) =>
+            ["dt", "dd.doc-verdict"].map((part) => row.querySelector(part)?.textContent ?? ""),
+          ),
+        );
+      return right(rows);
+    });
+  } catch (error) {
+    throw Error(`${rows.map((row) => row.join(" ")).join(". ")}. ${reason(error)}`);
+  }
+}
+/** What the shared page has to answer. Only the order and the reports need Steed. */
+const answers = (steed: boolean) => [
+  ["Is every trip on Stellar?", "Holds"],
+  ["Are they one shipment?", "Holds"],
+  ["Did the box change hands with no gap?", "Holds"],
+  ["Did it reach the last stop the shipper named?", "Holds"],
+  ["Does the money add up?", "Holds"],
+  ["Is each trip's result the contract's own?", "Holds"],
+  ["Is this the order they were opened for?", steed ? "Holds" : "Cannot check now"],
+  ["Did the stops sign these reports?", steed ? "Holds" : "Cannot check now"],
+  ["Is anything hidden?", "Holds"],
+  ["Did the loggers tell the truth?", "Cannot be checked"],
+];
+/** The page behind the shared link. steed: whether the server answers. Only its copy can tell the order's number. */
+async function stranger(v: Visitor, name: keyof typeof PLAY, steed: boolean) {
   await v.must("the shared link checks", async () => {
     const bad = PLAY[name].at(-1)!.states.indexOf("warm") + 1;
-    const title = `${order} arrived. ${
+    const title = `${steed ? "Order 204" : "This shipment"} arrived. ${
       bad ? `Trip ${bad} was proven opened or out of range.` : "Every trip is proven sealed and cold."
     }`;
     await v.until(`The headline is not: ${title}`, async () => (await v.headline()) === title);
-    await v.until("A check does not hold, or does not end", async () => {
-      const rows = await v.page.locator(".doc-claims").innerText();
-      return (
-        !rows.includes("Does not hold") && !/Waiting for|Searching/.test(rows) && rows.includes("Holds")
-      );
-    });
+    await claims(v, (rows) => Bun.deepEquals(rows, answers(steed)));
   });
   await v.check("the layout of the shared link", () => v.layout());
   await v.picture("shared-link");
@@ -413,7 +439,7 @@ async function shipment(v: Visitor, name: keyof typeof PLAY): Promise<string> {
     await v.press(v.button(last.button));
     await v.until("The shared link did not open", async () => at("/shipment/[id]").test(v.path()));
   });
-  await stranger(v, name, "Order 204");
+  await stranger(v, name, true);
   return link;
 }
 
@@ -600,6 +626,16 @@ async function receipt(v: Visitor) {
       (await v.page.locator("main").innerText()).includes(STATE_WORDS.warm),
     );
   });
+  await v.must("the receipt checks", () =>
+    claims(v, (rows) => {
+      const verdicts = new Map(rows.map(([claim, verdict]) => [claim, verdict]));
+      return (
+        ["This waybill is on Stellar", "The money adds up", "The limit was 2 to 8 °C"].every(
+          (claim) => verdicts.get(claim) === "Holds",
+        ) && rows.every(([, verdict]) => verdict && verdict !== "Does not hold")
+      );
+    }),
+  );
   await v.picture("receipt");
 }
 
@@ -677,7 +713,7 @@ async function testnet(site: Site, solo: boolean) {
     async (v) => {
       await v.page.goto(link);
       if (solo) await receipt(v);
-      else await stranger(v, "pagePlaysTrip1", "This shipment");
+      else await stranger(v, "pagePlaysTrip1", false);
     },
   );
 }
