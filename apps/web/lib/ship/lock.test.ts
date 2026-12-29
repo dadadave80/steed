@@ -503,10 +503,17 @@ test("a lock that may still land is sent again with the terms this browser signe
   wait(30);
   const count = signed();
   const lock = (await lockTrips({ ...office, api: forgetful(planned) }, planned)) as Lock;
-  expect(lock).toEqual({ answer: { kind: "pending", position: 1 }, locked: [], already: [] });
+  expect(lock).toEqual({
+    answer: { kind: "pending", position: 1, until: START + 600 },
+    locked: [],
+    already: [],
+  });
+  // The first terms cannot be put back by hand, and a lock is not "a moment ago" for the ten minutes it can land in.
   expect(lockedWords(lock, planned.trips, "A")).toBe(
-    "This browser signed other terms for trip 1 a moment ago, and they may still land. Nothing was signed and nothing was sent. Load the page again.",
+    "This browser already signed trip 1 with other terms, and that lock may still land. Nothing was signed and nothing was sent. Trip 1 can be locked with new terms from 08:10, when the first pickup time has passed.",
   );
+  const late = { ...lock, answer: { kind: "pending", position: 1, until: START + 601 } } as const;
+  expect(lockedWords(late, planned.trips, "A")).toContain("from 08:11, when");
   expect(signed()).toBe(count);
   expect(w.chain.sent).toHaveLength(1);
 
@@ -598,7 +605,11 @@ test("a press that fails for certain keeps the note of an earlier silent lock of
   wait(30);
   const [count, sent] = [signed(), w.chain.sent.length];
   const lock = await lockTrips({ ...office, api: forgetful(planned) }, planned);
-  expect(lock).toEqual({ answer: { kind: "pending", position: 1 }, locked: [], already: [] });
+  expect(lock).toEqual({
+    answer: { kind: "pending", position: 1, until: START + 600 },
+    locked: [],
+    already: [],
+  });
   expect(signed()).toBe(count);
   expect(w.chain.sent).toHaveLength(sent);
   expect(w.chain.held()).toBe(0n);

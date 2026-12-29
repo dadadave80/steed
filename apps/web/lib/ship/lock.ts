@@ -21,7 +21,7 @@ export type Lock = {
     /** Stellar gave only part of the shipper's waybills. */
     | { kind: "partial" }
     /** This browser signed other terms for this trip, and they may still land. */
-    | { kind: "pending"; position: number }
+    | { kind: "pending"; position: number; until: number }
     /** This browser did not keep its note of a lock, so the lock was not sent. */
     | { kind: "unkept" }
     /** Another tab is locking. */
@@ -130,7 +130,11 @@ async function lock(
     }
     // Other deadlines under the same nonce would be a second lock, if the first one still lands.
     if (next.kind === "again" && !sound(next.signed.id, termsOf(t)))
-      return stopped({ kind: "pending", position: t.position });
+      return stopped({
+        kind: "pending",
+        position: t.position,
+        until: Number(next.signed.terms.pickup_by),
+      });
     todo.push(t);
   }
   for (const [t, waybill] of found)

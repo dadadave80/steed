@@ -492,8 +492,11 @@ export function lockedWords(
     return "The server's answer does not match the plan on this page. Nothing was signed and nothing was sent. Load the page again.";
   }
   if (answer.kind === "partial") return NOT_THE_WHOLE_LEDGER;
-  if (answer.kind === "pending")
-    return `This browser signed other terms for trip ${answer.position} a moment ago, and they may still land. Nothing was signed and nothing was sent. Load the page again.`;
+  if (answer.kind === "pending") {
+    // The form counts a trip's deadlines from the lock, so the first ones cannot be put back. They can only run out.
+    const free = clock(Math.ceil(answer.until / 60) * 60);
+    return `This browser already signed trip ${answer.position} with other terms, and that lock may still land. Nothing was signed and nothing was sent. Trip ${answer.position} can be locked with new terms from ${free}, when the first pickup time has passed.`;
+  }
   if (answer.kind === "elsewhere")
     return "Another tab is locking this shipment. Nothing was sent from this one.";
   const name = (positions: number[], words: [string, string]) =>
