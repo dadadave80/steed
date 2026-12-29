@@ -159,39 +159,40 @@ async function company(ground: Ground, seats: Seat[], tell: (row: SetupRow) => v
     }
     shipment = await api.get(shipment.id);
   }
-  if (!shipment.shipmentId) {
-    const kept = stored().shipments[shipment.id];
-    if (!kept) throw new StoreFault();
-    // The order that is sealed is the one this browser kept. The server must show that very text.
-    if (shipment.orderFile !== kept.order)
-      throw new ShipFault(409, "STALE_REVISION", "This plan changed somewhere else.", true);
-    // The two ends are this browser's own companies, whatever the server names.
-    const address = (at: number) => {
-      const place = places.find((p) => p.slot === `stop:${at}`);
-      const own = seats.find((s) => s.n === place?.seat)?.signer.address;
-      if (!own || holder(`stop:${at}`)?.address !== own)
-        throw new ShipFault(409, "STALE_REVISION", "This plan changed somewhere else.", true);
-      return own;
-    };
-    const id = shipmentId({
-      key: kept.key,
-      sponsor: shipper.signer.address,
-      origin: address(0),
-      destination: address(STOPS.length - 1),
-      orderHash: orderHash(new TextEncoder().encode(kept.order)),
-    });
-    await api.seal(shipment.id, kept.key, id);
-    // Every lock's nonce comes from this id. It is kept from now on, so no later answer can put another in its place.
-    const sealed = sealedOf({
-      shipment: (at) => stored().shipments[at],
-      saveShipment: (at, held) =>
-        void change((s) => {
-          s.shipments[at] = held;
-        }),
-    });
-    sealed.keep(shipment.id, id);
-    if (sealed.of(shipment.id) !== id) throw new StoreFault();
-  }
+  const kept = stored().shipments[shipment.id];
+  if (!kept) throw new StoreFault();
+  const stale = () => new ShipFault(409, "STALE_REVISION", "This plan changed somewhere else.", true);
+  // The order that is sealed is the one this browser kept. The server must show that very text.
+  if (shipment.orderFile !== kept.order) throw stale();
+  // The two ends are this browser's own companies, whatever the server names.
+  const address = (at: number) => {
+    const place = places.find((p) => p.slot === `stop:${at}`);
+    const own = seats.find((s) => s.n === place?.seat)?.signer.address;
+    if (!own || holder(`stop:${at}`)?.address !== own) throw stale();
+    return own;
+  };
+  const id = shipmentId({
+    key: kept.key,
+    sponsor: shipper.signer.address,
+    origin: address(0),
+    destination: address(STOPS.length - 1),
+    orderHash: orderHash(new TextEncoder().encode(kept.order)),
+  });
+  // A server that calls the shipment sealed must name this very id.
+  if (shipment.shipmentId && shipment.shipmentId !== id) throw stale();
+  // Every lock's nonce comes from this id. It is kept, and read back, before the server is asked to seal, so a lost
+  // answer or a later one cannot put another in its place.
+  const sealed = sealedOf({
+    shipment: (at) => stored().shipments[at],
+    saveShipment: (at, held) =>
+      void change((s) => {
+        s.shipments[at] = held;
+      }),
+  });
+  if ((sealed.of(shipment.id) ?? id) !== id) throw stale();
+  sealed.keep(shipment.id, id);
+  if (sealed.of(shipment.id) !== id) throw new StoreFault();
+  if (!shipment.shipmentId) await api.seal(shipment.id, kept.key, id);
   return shipment.id;
 }
 

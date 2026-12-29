@@ -395,6 +395,54 @@ test("a shipment is sealed only with the order this browser kept", async () => {
   expect((stored().shipments[id] as Held).sealed).toMatch(/^[a-f0-9]{64}$/);
 });
 
+test("a server that calls a new shipment sealed, under an id that is not this browser's, stops the set-up", async () => {
+  const { ground } = land();
+  let sealed = 0;
+  const said = <S extends { shipmentId?: string | null }>(shipment: S): S => ({
+    ...shipment,
+    shipmentId: "ab".repeat(32),
+  });
+  const lying: Ground = {
+    ...ground,
+    api: (seat) => ({
+      ...ground.api(seat),
+      create: async (...given) => said(await ground.api(seat).create(...given)),
+      get: async (id) => said(await ground.api(seat).get(id)),
+      seal: async (...given) => {
+        sealed++;
+        return ground.api(seat).seal(...given);
+      },
+    }),
+  };
+  expect(await caught(all(setUp(false, async () => lying)))).toMatchObject({ code: "STALE_REVISION" });
+  expect(sealed).toBe(0);
+  expect(Object.values(stored().shipments).some((held: Held) => held.sealed)).toBe(false);
+});
+
+test("a seal whose answer is lost leaves the id kept, and the next press does not seal again", async () => {
+  const { api, ground } = land();
+  let sealed = 0;
+  const deaf: Ground = {
+    ...ground,
+    api: (seat) => ({
+      ...ground.api(seat),
+      seal: async (...given) => {
+        sealed++;
+        await ground.api(seat).seal(...given);
+        throw new ShipFault(503, "UNAVAILABLE", "No answer.", true);
+      },
+    }),
+  };
+  expect(await caught(all(setUp(false, async () => deaf)))).toMatchObject({ code: "UNAVAILABLE" });
+  const [[id, held]] = Object.entries(stored().shipments) as [[string, Held]];
+  // The id was kept before the server was asked, so the lost answer changes nothing in this browser.
+  expect(held.sealed).toBe((await api.as(shipperOf()).get(id)).shipmentId as string);
+  expect(held.sealed).toMatch(/^[a-f0-9]{64}$/);
+  expect((await all(setUp(false, async () => deaf))).id).toBe(id);
+  expect(sealed).toBe(1);
+  expect((stored().shipments[id] as Held).sealed).toBe(held.sealed);
+});
+
 test("a_dead_faucet_says_no_money_has_moved", async () => {
   const { chain, count, ground } = land();
   const dead: Ground = {
