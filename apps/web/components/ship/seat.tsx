@@ -4,7 +4,7 @@ import { moneyOf } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import { ChevronDown } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { SEATS } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
@@ -82,6 +82,17 @@ export function seatKeys(
   event.preventDefault();
 }
 
+/** The menu opens on the company you are now, and a question asked before is gone. */
+export function seatsToggled(
+  event: { newState?: string },
+  rows: readonly { focus(options?: FocusOptions): void; hasAttribute(name: string): boolean }[],
+  clear: () => void,
+) {
+  clear();
+  if (event.newState !== "open") return;
+  (rows.find((row) => row.hasAttribute("aria-current")) ?? rows[0])?.focus({ preventScroll: true });
+}
+
 type MenuProps = {
   seat: Seat;
   seats: Seat[];
@@ -139,19 +150,17 @@ export function SeatChip(props: MenuProps) {
   const menu = useRef<HTMLDivElement>(null);
   const [sure, setSure] = useState(false);
   const close = () => menu.current?.hidePopover();
-  const rows = () => [...(menu.current?.querySelectorAll<HTMLElement>("[data-seat]") ?? [])];
+  const rows = useCallback(
+    () => [...(menu.current?.querySelectorAll<HTMLElement>("[data-seat]") ?? [])],
+    [],
+  );
   useEffect(() => {
-    // The focus goes to the company you are now. React does not pass on a popover's own toggle event.
+    // React does not pass on a popover's own toggle event.
     const box = menu.current;
-    const toggled = (event: Event) => {
-      setSure(false);
-      if ((event as ToggleEvent).newState !== "open") return;
-      const all = [...(box?.querySelectorAll<HTMLElement>("[data-seat]") ?? [])];
-      (all.find((row) => row.hasAttribute("aria-current")) ?? all[0])?.focus({ preventScroll: true });
-    };
+    const toggled = (event: Event) => seatsToggled(event as ToggleEvent, rows(), () => setSure(false));
     box?.addEventListener("toggle", toggled);
     return () => box?.removeEventListener("toggle", toggled);
-  }, []);
+  }, [rows]);
   const mine = played(seat);
   const how = mine ? "Playing" : "Signed in";
   const address = nameOf({ address: seat.signer.address, name: null });

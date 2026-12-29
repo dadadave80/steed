@@ -5,7 +5,7 @@ import { renderToStaticMarkup as render } from "react-dom/server";
 import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { current, destinations, ShipFrame } from "./frame";
-import { partOf, SeatChip, SeatMenu, seatKeys } from "./seat";
+import { partOf, SeatChip, SeatMenu, seatKeys, seatsToggled } from "./seat";
 
 let asked = 0;
 const never = () => {
@@ -83,6 +83,34 @@ test("Up and Down move through the companies, and Escape gives the focus back", 
   expect(closed).toBe(0);
   expect(press("Escape")).toBe(true);
   expect(closed).toBe(1);
+});
+
+test("the menu opens on the company you are, and asks again before it forgets", () => {
+  let on = "";
+  let cleared = 0;
+  const row = (name: string, here: boolean) => ({
+    focus: () => (on = name),
+    hasAttribute: (key: string) => here && key === "aria-current",
+  });
+  const rows = [row("first", false), row("current", true)];
+  seatsToggled({ newState: "open" }, rows, () => cleared++);
+  expect(on).toBe("current");
+  expect(cleared).toBe(1);
+  seatsToggled({ newState: "open" }, rows.slice(0, 1), () => cleared++);
+  expect(on).toBe("first");
+  on = "";
+  seatsToggled({ newState: "closed" }, rows, () => cleared++);
+  expect(on).toBe("");
+  expect(cleared).toBe(3);
+});
+
+test("the chip opens a popover that the browser closes on Escape", () => {
+  const html = render(createElement(SeatChip, { seat, seats, onLook() {} }));
+  const target = html.match(/<button[^>]*popovertarget="([^"]+)"/i)?.[1];
+  const menu = html.match(/<div[^>]*role="dialog"[^>]*>/)?.[0] ?? "";
+  expect(target).toBeTruthy();
+  expect(menu).toContain(`id="${target}"`);
+  expect(menu).toContain('popover="auto"');
 });
 
 test("a member's menu does not say who else is in the shipment", () => {
