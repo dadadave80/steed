@@ -26,6 +26,7 @@ import {
   tripTotal,
   unlocked,
 } from "../../lib/ship/board";
+import { nextStep } from "../../lib/ship/next";
 import {
   giveBack,
   pause,
@@ -143,7 +144,7 @@ export function shipmentSlip(
 ): ShipmentSlip {
   const shipper = shipment.role === "shipper";
   const live = liveTrips(shipment.trips);
-  const home = `/shipments/${shipment.id}`;
+  const home = `/shipments/${encodeURIComponent(shipment.id)}`;
   const slip = (
     who: string,
     action: string,
@@ -239,7 +240,12 @@ export function shipmentSlip(
       : open.status === "moving"
         ? { by: open.receiver, does: "signs for the box", href: `${at2}/sign` }
         : { by: open.carrier, does: `files the proof of trip ${open.position}`, href: at2 };
-  const next = `Next: ${nameOf(step.by)} ${step.does}.`;
+  // The shipper's answer has every trip, so the one function that the board and the lists use says who is next and
+  // until when. It is taken when it speaks of the press this slip leads to. A member's answer holds its own trips
+  // only, and keeps its own words.
+  const said = shipper ? nextStep(shipment, now) : null;
+  const one = said?.who && said.href === step.href ? { line: said.line, who: said.who.name } : null;
+  const next = one?.line ?? `Next: ${nameOf(step.by)} ${step.does}.`;
   const mine = [step.by?.address, open.status === "open" ? open.carrier?.address : undefined].includes(
     shipment.me,
   );
@@ -247,8 +253,10 @@ export function shipmentSlip(
   if (me.n === 9 && !mine)
     return slip(
       you,
-      `Waiting for ${nameOf(step.by)}`,
-      `${capital(open.status === "moving" ? "they sign for the box." : open.status === "open" ? "they hand over the box." : "they file the proof.")} You do not need to do anything.`,
+      `Waiting for ${one?.who ?? nameOf(step.by)}`,
+      one
+        ? `${one.line} You do not need to do anything.`
+        : `${capital(open.status === "moving" ? "they sign for the box." : open.status === "open" ? "they hand over the box." : "they file the proof.")} You do not need to do anything.`,
       null,
       open,
     );

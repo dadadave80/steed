@@ -364,3 +364,50 @@ test("two presses on a return button send once", async () => {
   expect((await one)?.back).toBe(true);
   expect(w.chain.sent).toHaveLength(sent + 1);
 });
+
+test("the shipper's slip says who is next and until when, in the words of the one next step", async () => {
+  const { w, shipper, press, read, time, wait } = await locked();
+  const hour = (at: number) => new Date(at * 1000).toISOString().slice(11, 16);
+  const slip = async (me: Pick<Seat, "n" | "name" | "what"> = shipper) =>
+    shipmentSlip(await read(), me, time(), at);
+  const own = { n: 9, name: "North Pier Foods", what: "Connected wallet" } as const;
+  const [first] = (await read()).trips;
+  // Locked and waiting for the pickup: the board's sentence, with its time.
+  const pickup = `Next: Brine Line Marine picks up the box by ${hour(first?.terms.pickupBy ?? 0)}.`;
+  expect(await slip()).toMatchObject({
+    action: "Go to the next step",
+    small: pickup,
+    does: "next",
+    href: `/shipments/${w.id}/trips/1`,
+  });
+  // A wallet's own shipment: the same line says who is next and until when, and there is no button to be them.
+  expect(await slip(own)).toMatchObject({
+    action: "Waiting for Brine Line Marine",
+    small: `${pickup} You do not need to do anything.`,
+    does: null,
+    busy: true,
+  });
+  wait(15);
+  await press("pickup", 1);
+  const signs = `Next: Pier 9 Cold Store signs for the box by ${hour(first?.terms.deliverBy ?? 0)}.`;
+  expect(await slip()).toMatchObject({
+    action: "Go to the next step",
+    small: signs,
+    href: `/shipments/${w.id}/trips/1/sign`,
+  });
+  expect((await slip(own)).small).toBe(`${signs} You do not need to do anything.`);
+  wait(15);
+  await press("deliver", 1);
+  const trip = (await read()).trips[0];
+  const due = (trip?.deliveredAt ?? 0) + (trip?.terms.proveSecs ?? 0);
+  expect((await slip()).small).toBe(
+    `Next: Brine Line Marine files the proof for trip 1 by ${hour(due)}.`,
+  );
+
+  // A carrier's answer holds its own trips only, so its slip keeps its own words.
+  const carrier = w.seats[1] as Seat;
+  const member = await w.api.as(carrier.signer.address).get(w.id);
+  expect(shipmentSlip(member, carrier, time(), at).small).toBe(
+    "Next: Brine Line Marine files the proof of trip 1.",
+  );
+});
