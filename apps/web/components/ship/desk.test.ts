@@ -166,6 +166,48 @@ const live = (position: number, state: Partial<Trip>) =>
     terms: locked,
     ...state,
   }) as Trip;
+const desk = (trips: Trip[], more: object = {}) =>
+  render(createElement(Desk, { money: moneyOf(trips), trips, slip, ...more }));
+/** The ticket that is open, in words. */
+const opened = (html: string) =>
+  words(html.match(/<article class="ticket open">.*?<\/article>/s)?.[0] ?? "");
+
+test("a member's desk counts the shipment's trips, not its own", () => {
+  const depot = SHIPMENT.trips.filter((t) => t.position > 1);
+  expect(opened(desk(depot, { tripCount: 3 }))).toStartWith("Trip 2 of 3 ·");
+  const carrier = SHIPMENT.trips.filter((t) => t.position !== 2);
+  expect(opened(desk(carrier, { tripCount: 3 }))).toStartWith("Trip 1 of 3 ·");
+  expect(opened(desk(depot))).toStartWith("Trip 2 ·");
+  expect(opened(desk(depot.slice(0, 1), { tripCount: 1 }))).toStartWith("Trip 2 ·");
+});
+
+test("the trip that moves is open while an earlier proof is still out", () => {
+  const trips = [
+    live(1, { ...at, status: "cold" }),
+    live(2, {
+      status: "delivered",
+      pickedAt: START + 150,
+      deliveredAt: START + 200,
+      seenAt: START + 259,
+    }),
+    live(3, { status: "moving", pickedAt: START + 250, seenAt: START + 259 }),
+  ];
+  expect(opened(desk(trips))).toStartWith("Trip 3 ·");
+  expect(opened(desk(trips))).toContain("9 of 15 s");
+  // The slip can act on another trip, such as the proof of trip 2.
+  expect(opened(desk(trips, { at: 2 }))).toStartWith("Trip 2 ·");
+  expect(opened(desk(trips, { at: 9 }))).toStartWith("Trip 3 ·");
+  expect(opened(desk(trips.slice(0, 2)))).toStartWith("Trip 2 ·");
+  expect(opened(desk(trips.slice(0, 1)))).toStartWith("Trip 1 ·");
+});
+
+test("a replaced try is not one more mark", () => {
+  const old = { ...live(2, { ...ends.unstarted }), live: false };
+  const trips = [live(1, { ...at, status: "cold" }), old, { ...live(2, {}), attempt: 1 }, live(3, {})];
+  const marks = desk(trips).match(/<p class="marks".*?<\/p>/s)?.[0] ?? "";
+  expect(marks.match(/<i /g)?.length).toBe(3);
+});
+
 test("the strip map reads as an ordered list and says where the box is", () => {
   const trips = SHIPMENT.trips.map((t) =>
     t.position === 1 ? ({ ...t, terms: locked, ...ends.cold } as Trip) : t,

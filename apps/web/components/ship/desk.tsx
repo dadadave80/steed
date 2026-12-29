@@ -141,27 +141,34 @@ export function MoneyLine({ money, as }: { money: Money; as?: "shipper" | "carri
 }
 
 /**
- * The money line, the trips and the slip. The trip in play is open and the others are folded. When every trip is over,
- * the last one stays open. as says whose words the money line uses.
+ * The money line, the trips and the slip. One trip is open and the others are folded: the one at position at, which the
+ * slip acts on. Without it, the trip that moves, else the first that is not over, else the last. as says whose words the
+ * money line uses. tripCount is the shipment's own count, because a member's list holds only its own trips.
  */
 export function Desk({
   money,
   trips,
   slip,
   as,
-}: DeskProps & { slip: SlipMore; as?: "shipper" | "carrier" }) {
+  at,
+  tripCount,
+}: DeskProps & { slip: SlipMore; as?: "shipper" | "carrier"; at?: number; tripCount?: number }) {
   const over = ["cold", "warm", "refunded"];
   const live = trips.filter((trip) => trip.live);
-  const open = live.find((trip) => !over.includes(trip.status)) ?? live.at(-1);
+  const open =
+    live.find((trip) => trip.position === at) ??
+    live.find((trip) => trip.status === "moving") ??
+    live.find((trip) => !over.includes(trip.status)) ??
+    live.at(-1);
   const many = trips.length > 4;
   const rail = useRef<HTMLOListElement>(null);
-  const at = open && trips.indexOf(open);
+  const row = open && trips.indexOf(open);
   useEffect(() => {
     // A long rail scrolls sideways. The trip in play starts in view.
     const box = rail.current;
-    const row = at === undefined ? null : (box?.children[at] as HTMLElement | undefined);
-    if (box && row) box.scrollLeft = row.offsetLeft - box.offsetLeft;
-  }, [at]);
+    const item = row === undefined ? null : (box?.children[row] as HTMLElement | undefined);
+    if (box && item) box.scrollLeft = item.offsetLeft - box.offsetLeft;
+  }, [row]);
   return (
     <section className="desk" aria-label="This shipment">
       <MoneyLine money={money} as={as} />
@@ -178,14 +185,14 @@ export function Desk({
               <Ticket
                 trip={trip}
                 folded={trip !== open}
-                of={live.length > 1 ? live.length : undefined}
+                of={tripCount && tripCount > 1 ? tripCount : undefined}
               />
             </li>
           ))}
         </ol>
-        {trips.length > 1 && (
+        {live.length > 1 && (
           <p className="marks" aria-hidden="true">
-            {trips.map((trip) => (
+            {live.map((trip) => (
               <i
                 key={`${trip.position}.${trip.attempt}`}
                 data-now={trip === open || undefined}
