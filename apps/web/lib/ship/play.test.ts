@@ -830,6 +830,50 @@ for (const [why, words] of [
       expect([play.get().done, play.get().wrong, chain.held()]).toEqual([words, true, held]);
     });
 
+test("a refund found on the ledger after a lost answer is this press's only if this press sent one", async () => {
+  for (const [lost, words] of [
+    [
+      { kind: "silent", why: "timeout", hash: "ab".repeat(32) },
+      "Done as Alder Vale Medical: 80 XLM went back to the shipper.",
+    ],
+    [{ kind: "silent", why: "down" }, "Somebody already returned it."],
+  ] as const) {
+    const { chain, tab, pass } = await browser();
+    // A refund lands, and this press hears only what the network says about its own.
+    const send: Chain["send"] = async (act, by) => {
+      if (act.kind !== "refund") return chain.send(act, by);
+      await chain.send(act, by);
+      return lost;
+    };
+    const play = tab({ chain: { ...chain, send } });
+    await play.ready;
+    expect(code(await play.get().press("lock", 1))).toBe("ok");
+    pass(3600);
+    await play.refresh();
+    expect(code(await play.get().press("refund", 1))).toBe("ok");
+    expect([play.get().done, chain.held()]).toEqual([words, 155n * XLM]);
+  }
+});
+
+test("a trip that somebody else locked first is named before the lock that got no answer", async () => {
+  const { chain, tab } = await browser();
+  // Trip 1 is on the ledger when this press's own lock arrives, and nothing answers after that.
+  let opens = 0;
+  const send: Chain["send"] = async (act, by) => {
+    if (act.kind !== "open") return chain.send(act, by);
+    if (++opens > 1) return { kind: "silent", why: "down" };
+    await chain.send(act, by);
+    return chain.send(act, by);
+  };
+  const play = tab({ chain: { ...chain, send } });
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("silent");
+  expect([play.get().done, chain.held()]).toEqual([
+    "Trip 1 was already locked. Stellar did not answer. That is not a refusal. Trips 2 and 3 were not locked. Send it again.",
+    80n * XLM,
+  ]);
+});
+
 test("a lock stops at an answer that this page cannot read, wherever the bad amount sits", async () => {
   const { world, chain, tab } = await browser();
   // After the press's own read, every answer carries a dead row with an amount that is no whole number.
@@ -899,9 +943,14 @@ test("two_single_trips_opened_before_the_lock_lock_once", async () => {
   // The second tab reads this browser's note and the ledger before it signs, and finds the trip locked.
   expect(code(await two.get().press("lock", 1))).toBe("ok");
   expect([count(chain, "open"), chain.held(), states(two.get())]).toEqual([1, 80n * XLM, ["open"]]);
+  expect(two.get().done).toBe("Trip 1 was already locked.");
   pass(7);
   expect(code(await three.get().press("lock", 1))).toBe("ok");
   expect([count(chain, "open"), chain.held(), states(three.get())]).toEqual([1, 80n * XLM, ["open"]]);
+  expect(three.get().done).toBe("Trip 1 was already locked.");
+  // A tab that has read the lock says the same, and names no money as locked by this press.
+  expect(code(await one.get().press("lock", 1))).toBe("ok");
+  expect(one.get().done).toBe("Trip 1 was already locked.");
   // With no press at all, the next read shows it.
   const four = tab({}, true);
   await four.ready;
