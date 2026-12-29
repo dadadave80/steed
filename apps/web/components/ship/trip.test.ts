@@ -270,7 +270,9 @@ test("opening_the_box_breaks_the_seal", async () => {
     hot: false,
   });
   expect(markup(play.get())).toMatch(/data-seal="opened"[^>]*>(<[^>]+>)*<\/svg>Seal opened/);
-  expect(page(play.get())).toContain("Seal opened, from reading 5. Simulated seal and logger.");
+  // The readings on the way are not the record's, so their number is not said.
+  expect(page(play.get())).toContain("Seal opened. Simulated seal and logger.");
+  expect(page(play.get())).not.toContain("from reading");
   expect(page(play.get())).not.toContain("Seal closed");
   await pass(2);
   expect(tripWords(play.get(), 1).box).toMatchObject({ reads: "8.3 °C", word: "Too warm", bad: true });

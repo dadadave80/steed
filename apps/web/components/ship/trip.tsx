@@ -104,7 +104,10 @@ function boxWords(box: LivePlay["boxes"][number] | undefined): NonNullable<TripW
       : `${n} of 16 readings so far. `;
   const outside = slots.filter((slot) => out(slot.centi)).length;
   const seal = opened
-    ? `Seal opened, from reading ${openedFrom || n}. `
+    ? // On the way the readings are not yet the record's, and the 16 it takes can move the number.
+      signed
+      ? `Seal opened, from reading ${openedFrom}. `
+      : "Seal opened. "
     : !n
       ? ""
       : outside
