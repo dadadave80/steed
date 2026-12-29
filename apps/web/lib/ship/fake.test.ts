@@ -772,6 +772,34 @@ test("two presses in one tick send once", async () => {
   expect([w.chain.held(), play.get().busy]).toEqual([225n * XLM, null]);
 });
 
+test("a refund before its time says when the money can come back", async () => {
+  let now = START;
+  const w = await fakeWorld(() => now);
+  const play = fakePlay(w, w.id);
+  await play.ready;
+  await play.get().press("lock", 1);
+  now += 5;
+  await play.get().press("pickup", 1);
+  // Moving, 1,195 seconds before the delivery deadline.
+  for (const press of ["refund", "withdraw"] as const) {
+    expect(code(await play.get().press(press, 1))).toBe(306);
+    expect(play.get().done).toBe(
+      "The contract answered Early. This money cannot come back before 08:20.",
+    );
+  }
+  now += 15;
+  await play.get().press("deliver", 1);
+  expect(code(await play.get().press("refund", 1))).toBe(306);
+  expect(play.get().done).toBe("The contract answered Early. This money cannot come back before 08:05.");
+  // A delivery that is too soon keeps its own words.
+  now += 5;
+  await play.get().press("prove", 1);
+  await play.get().press("pickup", 2);
+  expect(code(await play.get().press("deliver", 2))).toBe(306);
+  expect(play.get().done).toBe("The contract answered Early. A few more seconds.");
+  expect(w.chain.held()).toBe(140n * XLM);
+});
+
 test("the fake play runs one trip with no server", async () => {
   let now = START;
   const w = await fakeWorld(() => now);
@@ -972,9 +1000,18 @@ test("only a refusal says refused", () => {
   expect(answerWords({ kind: "refused", code: 306 })).toBe(
     "The contract answered Early. A few more seconds.",
   );
+  // A refund before its time is Early too, and a few seconds would not be true there.
+  expect(answerWords({ kind: "refused", code: 306 }, START + 1200)).toBe(
+    "The contract answered Early. This money cannot come back before 08:20.",
+  );
   for (const refusal of [301, 302, 303, 304, 305, 307] as const)
-    expect(answerWords({ kind: "refused", code: refusal })).toMatch(
-      /^The contract refused\. It answered [A-Z][a-z]+, code 30\d\.$/,
-    );
+    for (const words of [
+      answerWords({ kind: "refused", code: refusal }),
+      answerWords({ kind: "refused", code: refusal }, START + 1200),
+    ])
+      expect(words).toMatch(/^The contract refused\. It answered [A-Z][a-z]+, code 30\d\.$/);
+  expect(answerWords({ kind: "silent", why: "down" }, START)).toBe(
+    answerWords({ kind: "silent", why: "down" }),
+  );
   expect(answerWords({ kind: "ok", value: null })).toBe("");
 });

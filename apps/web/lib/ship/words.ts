@@ -78,8 +78,12 @@ const silent = {
   timeout: "Stellar took too long to answer.",
 } as const;
 
-/** What to say for an answer that is not a plain yes. Only a refusal the contract returned says so. */
-export function answerWords(answer: Answer<unknown>): string {
+/**
+ * What to say for an answer that is not a plain yes. Only a refusal the contract returned says so.
+ * notBefore: for a refund or a withdrawal, the ledger time the money can first come back. The contract answers Early
+ * to those too, and there the wait is not a few seconds.
+ */
+export function answerWords(answer: Answer<unknown>, notBefore?: number): string {
   if (answer.kind === "ok") return "";
   if (answer.kind === "failed") return failed[answer.why];
   if (answer.kind === "silent")
@@ -89,7 +93,8 @@ export function answerWords(answer: Answer<unknown>): string {
         : "Nothing moved. Send it again."
     }`;
   const name = WAYBILL_ERRORS[answer.code];
-  return answer.code === 306
+  if (answer.code !== 306) return `The contract refused. It answered ${name}, code ${answer.code}.`;
+  return notBefore === undefined
     ? "The contract answered Early. A few more seconds."
-    : `The contract refused. It answered ${name}, code ${answer.code}.`;
+    : `The contract answered Early. This money cannot come back before ${clock(notBefore)}.`;
 }

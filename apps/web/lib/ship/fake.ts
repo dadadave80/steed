@@ -1147,9 +1147,18 @@ export function fakePlay(world: World, id: string, solo = false) {
     busy = p;
     play = { ...play, busy };
     for (const hear of heard) hear(play);
+    const t = play.shipment.trips.find((x) => x.live && x.position === position);
+    const due =
+      !t || (p !== "refund" && p !== "withdraw")
+        ? undefined
+        : t.status === "open"
+          ? t.terms.pickupBy
+          : t.status === "moving"
+            ? t.terms.deliverBy
+            : (t.deliveredAt ?? 0) + t.terms.proveSecs;
     const answer = await act(p, position);
     busy = null;
-    done = answer.kind === "ok" ? did[p] : answerWords(answer);
+    done = answer.kind === "ok" ? did[p] : answerWords(answer, due);
     await refresh();
     return answer.kind === "ok" ? ok(null) : answer;
   }
