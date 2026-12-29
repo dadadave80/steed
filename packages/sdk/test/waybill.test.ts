@@ -22,7 +22,9 @@ import {
   Address,
   hash,
   Keypair,
+  nativeToScVal,
   SorobanDataBuilder,
+  scValToNative,
   type Transaction,
   TransactionBuilder,
   xdr,
@@ -147,6 +149,49 @@ const failure = (error: xdr.ScError) =>
     }),
   }).toXdr("base64");
 
+const invocation = (
+  call: xdr.InvokeContractArgs,
+  subInvocations: xdr.SorobanAuthorizedInvocation[] = [],
+) =>
+  new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(call),
+    subInvocations,
+  });
+const calling = (to: string, functionName: string, args: xdr.ScVal[]) =>
+  new xdr.InvokeContractArgs({ contractAddress: new Address(to).toScAddress(), functionName, args });
+/** The asset contract's transfer, as a company is asked to permit it. */
+const transfer = (
+  from: string,
+  to: string,
+  stroops: bigint,
+  asset: string = WAYBILL_PIN.asset,
+  children: xdr.SorobanAuthorizedInvocation[] = [],
+) =>
+  invocation(
+    calling(asset, "transfer", [
+      new Address(from).toScVal(),
+      new Address(to).toScVal(),
+      nativeToScVal(stroops, { type: "i128" }),
+    ]),
+    children,
+  );
+const permission = (address: string, root: xdr.SorobanAuthorizedInvocation, nonce = 1n) =>
+  new xdr.SorobanAuthorizationEntry({
+    rootInvocation: root,
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+      new xdr.SorobanAddressCredentials({
+        address: new Address(address).toScAddress(),
+        nonce,
+        signatureExpirationLedger: 0,
+        signature: xdr.ScVal.scvVoid(),
+      }),
+    ),
+  });
+type Forge = (
+  entries: xdr.SorobanAuthorizationEntry[],
+  call: xdr.InvokeContractArgs,
+) => xdr.SorobanAuthorizationEntry[];
+
 let serial = 0;
 /** A small ledger behind a scripted RPC. A script entry that answers undefined leaves the call to the ledger. */
 function world(script: Script = {}, contract: string = WAYBILL_PIN.contract) {
@@ -160,6 +205,8 @@ function world(script: Script = {}, contract: string = WAYBILL_PIN.contract) {
     at: 1_800_000_000,
     /** Addresses whose signature the next calls need. */
     needs: [] as string[],
+    /** A node that answers with other permissions than the contract asks for. */
+    forge: undefined as Forge | undefined,
     resourceFee: 617_480n,
     lands: "SUCCESS" as "SUCCESS" | "FAILED" | "NOT_FOUND",
     events: undefined as string[] | undefined,
@@ -210,28 +257,23 @@ function world(script: Script = {}, contract: string = WAYBILL_PIN.contract) {
       const op = tx.operations[0]!;
       if (op.type !== "invokeHostFunction" || op.func.type !== "hostFunctionTypeInvokeContract")
         throw Error("not a contract call");
-      const rootInvocation = new xdr.SorobanAuthorizedInvocation({
-        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
-          op.func.invokeContract,
-        ),
-        subInvocations: [],
-      });
-      const auth = state.needs.map((address, n) =>
-        new xdr.SorobanAuthorizationEntry({
-          rootInvocation,
-          credentials:
-            address === tx.source
-              ? xdr.SorobanCredentials.sorobanCredentialsSourceAccount()
-              : xdr.SorobanCredentials.sorobanCredentialsAddress(
-                  new xdr.SorobanAddressCredentials({
-                    address: new Address(address).toScAddress(),
-                    nonce: BigInt(n + 1),
-                    signatureExpirationLedger: 0,
-                    signature: xdr.ScVal.scvVoid(),
-                  }),
-                ),
-        }).toXdr("base64"),
+      const call = op.func.invokeContract;
+      // An open moves the whole amount from the sponsor to the contract, and the sponsor permits that too.
+      const locked = (t: WaybillTerms) =>
+        transfer(t.sponsor, contract, t.pickup_fee + t.delivery_fee + t.bonus);
+      const rootInvocation = invocation(
+        call,
+        String(call.functionName) === "open" ? [locked(scValToNative(call.args[0]!))] : [],
       );
+      const recorded = state.needs.map((address, n) =>
+        address === tx.source
+          ? new xdr.SorobanAuthorizationEntry({
+              rootInvocation,
+              credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+            })
+          : permission(address, rootInvocation, BigInt(n + 1)),
+      );
+      const auth = (state.forge?.(recorded, call) ?? recorded).map((entry) => entry.toXdr("base64"));
       return {
         transactionData: new SorobanDataBuilder()
           .setResourceFee(state.resourceFee)
@@ -409,7 +451,7 @@ test("a call that lands answers with its hash, ledger and time", async () => {
   const signed = op.auth[0]!.credentials;
   if (signed.type !== "sorobanCredentialsAddress") throw Error("no address credentials");
   expect(signed.address.signature.type).toBe("scvVec");
-  expect(signed.address.signatureExpirationLedger).toBeGreaterThan(6_500_000);
+  expect(signed.address.signatureExpirationLedger).toBe(6_500_100);
   // Once to record who must sign, once more with the signatures in place.
   expect(
     w.calls.filter((call) => call.method === "simulateTransaction").map((c) => c.params.authMode),
@@ -1129,6 +1171,274 @@ test("a stale node's answer is not believed", async () => {
     kind: "refused",
     code: 304,
   });
+});
+
+// Never sign what the node made up. A node answers the first simulation with permissions, and a company signs
+// only the ones the frozen contract asks for. In every case below no key is asked and nothing is sent.
+function scene(script: Script = {}) {
+  const w = world(script);
+  const watched = (signer: Signer) => {
+    const asked = { authorize: 0, transaction: 0 };
+    const watching: Signer = {
+      ...signer,
+      authorize(preimage) {
+        asked.authorize += 1;
+        return signer.authorize(preimage);
+      },
+      transaction(envelope) {
+        asked.transaction += 1;
+        return signer.transaction(envelope);
+      },
+    };
+    return { signer: watching, asked, address: signer.address };
+  };
+  const [carrier, giver, sponsor] = [watched(w.account()), watched(w.account()), watched(w.account())];
+  const terms = someTerms(sponsor.address, carrier.address, giver.address, w.account().address);
+  const open: Act = { kind: "open", terms };
+  return {
+    w,
+    carrier,
+    giver,
+    sponsor,
+    stranger: Keypair.random().publicKey(),
+    total: terms.pickup_fee + terms.delivery_fee + terms.bonus,
+    /** The giver and the carrier sign a pickup. The carrier pays for it. */
+    pickup() {
+      w.state.needs = [giver.address, carrier.address];
+      return w.chain.send(pickup(), { payer: carrier.signer, signers: [giver.signer] });
+    },
+    /** The sponsor signs an open that another account pays for. */
+    open() {
+      w.state.needs = [sponsor.address];
+      return w.chain.send(open, { payer: carrier.signer, signers: [sponsor.signer] });
+    },
+    /** The sponsor pays for its own open. Its permission is covered by the transaction it signs. */
+    own() {
+      w.state.needs = [sponsor.address];
+      return w.chain.send(open, { payer: sponsor.signer, signers: [] });
+    },
+    untouched() {
+      expect([carrier.asked, giver.asked, sponsor.asked]).toEqual(
+        Array(3).fill({ authorize: 0, transaction: 0 }),
+      );
+      expect(w.sent.length).toBe(0);
+      expect(w.count("sendTransaction")).toBe(0);
+      // The first answer was the last thing asked of the node: no permission went back to it.
+      expect(w.count("simulateTransaction")).toBe(1);
+    },
+  };
+}
+type Scene = ReturnType<typeof scene>;
+const rerooted =
+  (root: (call: xdr.InvokeContractArgs) => xdr.SorobanAuthorizedInvocation): Forge =>
+  (entries, call) =>
+    entries.map(
+      (entry) =>
+        new xdr.SorobanAuthorizationEntry({
+          credentials: entry.credentials,
+          rootInvocation: root(call),
+        }),
+    );
+const LOOT = 999n * XLM;
+const forgeries: [string, "pickup" | "open" | "own", (s: Scene) => Forge][] = [
+  [
+    "a changed function",
+    "pickup",
+    (s) => rerooted((call) => invocation(calling(s.w.contract, "refund", call.args))),
+  ],
+  [
+    "a changed argument",
+    "pickup",
+    (s) =>
+      rerooted(() =>
+        invocation(
+          calling(
+            s.w.contract,
+            "pickup",
+            waybillABI.funcArgsToScVals("pickup", { id: rawDigest(fill(4)) }),
+          ),
+        ),
+      ),
+  ],
+  [
+    "a larger transfer",
+    "open",
+    (s) =>
+      rerooted((call) => invocation(call, [transfer(s.sponsor.address, s.w.contract, s.total + 1n)])),
+  ],
+  [
+    "another destination",
+    "open",
+    (s) => rerooted((call) => invocation(call, [transfer(s.sponsor.address, s.stranger, s.total)])),
+  ],
+  [
+    "an extra sub-invocation",
+    "pickup",
+    (s) => rerooted((call) => invocation(call, [transfer(s.giver.address, s.stranger, LOOT)])),
+  ],
+  [
+    "a second entry for one address",
+    "pickup",
+    (s) => (entries) => [...entries, permission(s.giver.address, entries[0]!.rootInvocation, 9n)],
+  ],
+  [
+    "a foreign address",
+    "pickup",
+    (s) => (entries) => [...entries, permission(s.stranger, entries[0]!.rootInvocation, 9n)],
+  ],
+  // The same call on another contract, the same transfer of another asset or from another account, an open
+  // with no transfer, with two, or with a call inside its transfer.
+  [
+    "another contract",
+    "pickup",
+    () => rerooted((call) => invocation(calling(WAYBILL_PIN.verifier, "pickup", call.args))),
+  ],
+  [
+    "another asset",
+    "open",
+    (s) =>
+      rerooted((call) =>
+        invocation(call, [transfer(s.sponsor.address, s.w.contract, s.total, WAYBILL_PIN.verifier)]),
+      ),
+  ],
+  [
+    "a transfer from another account",
+    "open",
+    (s) => rerooted((call) => invocation(call, [transfer(s.giver.address, s.w.contract, s.total)])),
+  ],
+  ["an open with no transfer", "open", () => rerooted((call) => invocation(call))],
+  [
+    "a second transfer",
+    "open",
+    (s) =>
+      rerooted((call) =>
+        invocation(call, [
+          transfer(s.sponsor.address, s.w.contract, s.total),
+          transfer(s.sponsor.address, s.stranger, LOOT),
+        ]),
+      ),
+  ],
+  [
+    "a call inside the transfer",
+    "open",
+    (s) =>
+      rerooted((call) =>
+        invocation(call, [
+          transfer(s.sponsor.address, s.w.contract, s.total, WAYBILL_PIN.asset, [
+            transfer(s.sponsor.address, s.stranger, LOOT),
+          ]),
+        ]),
+      ),
+  ],
+  // The payer's own permission is covered by the transaction it signs, so it is compared in the same way.
+  [
+    "a transfer in the payer's own permission",
+    "pickup",
+    (s) => (entries, call) =>
+      entries.map((entry) =>
+        entry.credentials.type === "sorobanCredentialsSourceAccount"
+          ? new xdr.SorobanAuthorizationEntry({
+              credentials: entry.credentials,
+              rootInvocation: invocation(call, [transfer(s.carrier.address, s.stranger, LOOT)]),
+            })
+          : entry,
+      ),
+  ],
+  [
+    "a larger transfer in the payer's own permission",
+    "own",
+    (s) =>
+      rerooted((call) => invocation(call, [transfer(s.sponsor.address, s.w.contract, s.total + 1n)])),
+  ],
+  [
+    "a second entry for the payer",
+    "own",
+    (s) => (entries) => [...entries, permission(s.sponsor.address, entries[0]!.rootInvocation, 9n)],
+  ],
+  [
+    "a permission that others may sign for the company",
+    "pickup",
+    (s) => (entries) =>
+      entries.map((entry) =>
+        entry.credentials.type === "sorobanCredentialsAddress"
+          ? new xdr.SorobanAuthorizationEntry({
+              rootInvocation: entry.rootInvocation,
+              credentials: xdr.SorobanCredentials.sorobanCredentialsAddressWithDelegates(
+                new xdr.SorobanAddressCredentialsWithDelegates({
+                  addressCredentials: entry.credentials.address,
+                  delegates: [
+                    new xdr.SorobanDelegateSignature({
+                      address: new Address(s.stranger).toScAddress(),
+                      signature: xdr.ScVal.scvVoid(),
+                      nestedDelegates: [],
+                    }),
+                  ],
+                }),
+              ),
+            })
+          : entry,
+      ),
+  ],
+];
+for (const [name, act, forge] of forgeries)
+  test(`never signs ${name}`, async () => {
+    const s = scene();
+    s.w.state.forge = forge(s);
+    expect(await s[act]()).toEqual({ kind: "failed", why: "signature" });
+    s.untouched();
+  });
+
+test("never signs an expiry far ahead", async () => {
+  // The node says the ledger is at 4,000,000,000 when it is asked what the call would do.
+  const far: { s?: Scene } = {};
+  far.s = scene({
+    simulateTransaction: (params: Record<string, unknown>) => ({
+      ...(far.s!.w.ledger.simulateTransaction!(params) as object),
+      latestLedger: 4_000_000_000,
+    }),
+  });
+  expect(await far.s.pickup()).toEqual({ kind: "failed", why: "signature" });
+  far.s.untouched();
+  expect(await far.s.open()).toEqual({ kind: "failed", why: "signature" });
+  expect(far.s.sponsor.asked.authorize).toBe(0);
+});
+
+test("signs the call the contract asks for, until 100 ledgers after the ledger's own clock", async () => {
+  const expiry = (tx: Transaction) =>
+    invoked(tx).auth.flatMap((entry) =>
+      entry.credentials.type === "sorobanCredentialsAddress"
+        ? [entry.credentials.address.signatureExpirationLedger]
+        : [],
+    );
+  // A node a few ledgers on when it answers the simulation does not move the expiry.
+  const ahead: { s?: Scene } = {};
+  ahead.s = scene({
+    simulateTransaction: (params: Record<string, unknown>) => ({
+      ...(ahead.s!.w.ledger.simulateTransaction!(params) as object),
+      latestLedger: 6_500_003,
+    }),
+  });
+  for (const s of [scene(), ahead.s]) {
+    expect((await s.pickup()).kind).toBe("ok");
+    expect([s.giver.asked, s.carrier.asked]).toEqual([
+      { authorize: 1, transaction: 0 },
+      { authorize: 0, transaction: 1 },
+    ]);
+    expect(expiry(s.w.sent[0]!)).toEqual([6_500_100]);
+  }
+  // An open is signed with the one transfer that locks the money, by a sponsor who pays or one who does not.
+  const s = scene();
+  expect((await s.open()).kind).toBe("ok");
+  expect((await s.own()).kind).toBe("ok");
+  expect(s.sponsor.asked).toEqual({ authorize: 1, transaction: 1 });
+  const locked = transfer(s.sponsor.address, s.w.contract, 80n * XLM);
+  for (const tx of s.w.sent) {
+    const { auth, call } = invoked(tx);
+    expect(auth.length).toBe(1);
+    expect(auth[0]!.rootInvocation.toXdr("base64")).toBe(invocation(call, [locked]).toXdr("base64"));
+  }
+  expect(invoked(s.w.sent[0]!).auth[0]!.credentials.type).toBe("sorobanCredentialsAddress");
+  expect(invoked(s.w.sent[1]!).auth[0]!.credentials.type).toBe("sorobanCredentialsSourceAccount");
 });
 
 test("accounts are created in one transaction", async () => {

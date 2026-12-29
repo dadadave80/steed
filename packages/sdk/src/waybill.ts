@@ -8,6 +8,7 @@ import {
   authorizeEntry,
   hash,
   Keypair,
+  nativeToScVal,
   Operation,
   StrKey,
   scValToNative,
@@ -164,6 +165,7 @@ function turnedAway(result: unknown): Certain {
   } catch {}
   return fail("other");
 }
+/** The one address a permission is signed by. Null for the payer's own, and for a kind no company here signs. */
 function signerOf(entry: xdr.SorobanAuthorizationEntry): string | null {
   const c = entry.credentials;
   const held =
@@ -171,9 +173,7 @@ function signerOf(entry: xdr.SorobanAuthorizationEntry): string | null {
       ? c.address
       : c.type === "sorobanCredentialsAddressV2"
         ? c.addressV2
-        : c.type === "sorobanCredentialsAddressWithDelegates"
-          ? c.addressWithDelegates.addressCredentials
-          : null;
+        : null;
   return held && Address.fromScAddress(held.address).toString();
 }
 
@@ -229,6 +229,8 @@ const CALL_CAP = XLM;
 const ACCOUNT_FEE = 1_000n;
 // Seconds a signed transaction can still land, on the ledger's clock.
 const VALID = 300;
+// Ledgers a signed permission stays good for: about eight minutes, a little longer than its transaction.
+const EXPIRY = 100;
 const NOBODY = StrKey.encodeEd25519PublicKey(new Uint8Array(32) as Buffer);
 // The RPC reads 10,000 ledgers of events a request.
 const SPAN = 10_000;
@@ -355,6 +357,29 @@ export function waybillChain(
       args: waybillABI.funcArgsToScVals(act.kind, args),
     });
   }
+  /**
+   * What the frozen contract asks a company to permit: the call itself and, for an open, the one transfer that
+   * locks the whole amount. pickup, deliver and refund ask for nothing inside the call, and prove for nothing.
+   */
+  function permitted(act: Act, target: xdr.InvokeContractArgs) {
+    const call = (to: xdr.InvokeContractArgs, inside: xdr.SorobanAuthorizedInvocation[] = []) =>
+      new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(to),
+        subInvocations: inside,
+      });
+    if (act.kind !== "open") return call(target).toXdr("base64");
+    const { sponsor, pickup_fee, delivery_fee, bonus } = act.terms;
+    const lock = new xdr.InvokeContractArgs({
+      contractAddress: new Address(WAYBILL_PIN.asset).toScAddress(),
+      functionName: "transfer",
+      args: [
+        new Address(sponsor).toScVal(),
+        new Address(contract).toScVal(),
+        nativeToScVal(pickup_fee + delivery_fee + bonus, { type: "i128" }),
+      ],
+    });
+    return call(target, [call(lock)]).toXdr("base64");
+  }
   const invoke = (target: xdr.InvokeContractArgs, auth: xdr.SorobanAuthorizationEntry[] = []) =>
     Operation.invokeHostFunction({
       func: xdr.HostFunction.hostFunctionTypeInvokeContract(target),
@@ -399,14 +424,39 @@ export function waybillChain(
       ledger: whole(result.latestLedger),
     };
   }
-  /** Each company named by the call signs its own permission. The payer's is covered by the transaction it signs. */
-  async function permit(entries: xdr.SorobanAuthorizationEntry[], signers: Signer[], until: number) {
+  /**
+   * Each company named by the call signs its own permission. The payer's is covered by the transaction it signs.
+   * The entries come from the node, so all of them are compared with the call this file built before any key is
+   * asked: the same call with the same parts inside, one entry an address, and no address but the signers'.
+   * asked: what the contract asks for, as permitted() gives it. until: the last ledger a signature is good for.
+   */
+  async function permit(
+    entries: xdr.SorobanAuthorizationEntry[],
+    asked: string,
+    payer: Signer,
+    signers: Signer[],
+    until: number,
+  ) {
+    const all = [payer, ...signers];
+    let names: (string | null)[];
+    try {
+      names = entries.map((entry) =>
+        entry.credentials.type === "sorobanCredentialsSourceAccount" ? payer.address : signerOf(entry),
+      );
+    } catch {
+      throw stop("signature");
+    }
+    const ours = entries.every(
+      (entry, n) =>
+        entry.rootInvocation.toXdr("base64") === asked &&
+        all.some((each) => each.address === names[n]) &&
+        names.indexOf(names[n]!) === n,
+    );
+    if (!ours) throw stop("signature");
     const signed: xdr.SorobanAuthorizationEntry[] = [];
-    for (const entry of entries) {
-      const address = signerOf(entry);
-      const signer = signers.find((each) => each.address === address);
-      if (address === null) signed.push(entry);
-      else if (!signer) throw stop("signature");
+    for (const [n, entry] of entries.entries()) {
+      const signer = all.find((each) => each.address === names[n])!;
+      if (entry.credentials.type === "sorobanCredentialsSourceAccount") signed.push(entry);
       else
         try {
           signed.push(
@@ -498,23 +548,28 @@ export function waybillChain(
   ): Promise<Answer<Landed>> {
     const payer = by.payer.address;
     let target: xdr.InvokeContractArgs;
+    let asked: string;
     try {
       if (!StrKey.isValidEd25519PublicKey(payer)) throw Error("Invalid payer");
       target = callOf(act);
+      asked = permitted(act, target);
     } catch {
       return Promise.resolve(fail("other"));
     }
     return inLane(payer, async () => {
       let tx: Transaction;
       try {
-        const [sequence, { at }] = await Promise.all([sequenceOf(payer), clock()]);
+        const [sequence, { at, ledger }] = await Promise.all([sequenceOf(payer), clock()]);
         const draft = (auth: xdr.SorobanAuthorizationEntry[], limits?: string) =>
           envelope(payer, sequence, at + VALID, [invoke(target, auth)], INCLUSION, limits);
         let auth: xdr.SorobanAuthorizationEntry[] = [];
         let limits = by.limits;
         if (limits === undefined) {
           const recorded = await simulate(draft([]));
-          auth = await permit(recorded.auth, [by.payer, ...by.signers], recorded.ledger + 100);
+          // The expiry is counted from the clock read above, not from this answer. A node whose two answers
+          // are that far apart is not believed.
+          if (recorded.ledger > ledger + EXPIRY) throw stop("signature");
+          auth = await permit(recorded.auth, asked, by.payer, by.signers, ledger + EXPIRY);
           // Checking a signature costs resources the first answer did not count.
           limits = auth.some(signerOf) ? (await simulate(draft(auth), true)).limits : recorded.limits;
         }
