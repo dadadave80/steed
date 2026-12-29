@@ -5,6 +5,7 @@ import { waybillId } from "@steed/sdk/waybill";
 import { WAYBILL_PIN, type Waybill } from "@steed/sdk/waybill-types";
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { EXAMPLE_RECEIPT } from "../../lib/ship/release";
 import { fragmentOf } from "../../lib/ship/sent";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
 import {
@@ -31,6 +32,8 @@ import {
 } from "./receipt-link";
 import { type Place, placeOf } from "./shipment-place";
 
+/** The sample that Home links to in the one-trip release. */
+const SAMPLE = EXAMPLE_RECEIPT.slice("/waybill/".length).split("#")[0];
 /** Whether there is a proof to check: the link carries one, and as far as this page knows the contract accepted one. */
 const checksProof = ({ link, reading }: ReceiptView) =>
   !!link.proof && link.proof !== "damaged" && (reading.kind !== "read" || !!reading.waybill.root);
@@ -556,6 +559,12 @@ export function ReceiptPaper({ view, again }: { view: ReceiptView; again?: () =>
           </div>
         )}
         <p className="doc-story">{line}</p>
+        {id === SAMPLE && (
+          <p className="doc-notice">
+            This is Steed’s own sample. We made this waybill on Testnet with made-up companies and a
+            simulated logger.
+          </p>
+        )}
       </header>
       {!nothing && (
         <ol

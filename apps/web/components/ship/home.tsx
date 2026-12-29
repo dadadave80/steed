@@ -4,7 +4,7 @@ import type { Shipment } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { EXAMPLE_LINK, RELEASE } from "../../lib/ship/release";
+import { EXAMPLE_LINK, EXAMPLE_RECEIPT, RELEASE } from "../../lib/ship/release";
 import { isSolo, SOLO, stored, watchStore } from "../../lib/ship/store";
 import { clock, xlm } from "../../lib/ship/words";
 import { CompanyList, Go, PLAYED, PLAYED_SOLO, useOnline, useSetUp } from "./companies";
@@ -159,6 +159,17 @@ export const lastHeld = (solo: boolean) => {
   const ids = Object.keys(stored().shipments);
   return solo ? (ids.includes(SOLO) ? SOLO : null) : (ids.filter((id) => !isSolo(id)).at(-1) ?? null);
 };
+/** Our own finished sample to read: one receipt, or a whole shipment. Both are on Testnet, where a fake build does not look. */
+function example(solo: boolean) {
+  if (process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1") return null;
+  if (solo)
+    return {
+      href: EXAMPLE_RECEIPT,
+      name: "our own finished sample receipt",
+      note: " Its logger is simulated.",
+    };
+  return EXAMPLE_LINK && { href: EXAMPLE_LINK, name: "our own finished sample shipment", note: "" };
+}
 type Back = { id: string; who: string; where: string; href: string | null; number: string };
 /** The shipment this browser has under way, read again from the Steed server. */
 function useBack(solo: boolean): Back | null {
@@ -221,6 +232,7 @@ export function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof 
   const online = useOnline();
   const back = useBack(solo);
   const { state, stopped, begin } = setup;
+  const finished = example(solo);
   let who = solo ? "80 XLM to move one box" : "235 XLM for three trips";
   let action = solo ? "Move the box" : "Ship Order 204";
   let press = begin;
@@ -265,17 +277,17 @@ export function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof 
             </button>
           </>
         )}
-        {stopped && action === stopped[2] && !solo && EXAMPLE_LINK && (
+        {stopped && action === stopped[2] && finished && (
           <>
             {" "}
             {action === "Try the faucet again" ? (
               <>
-                You can read <a href={EXAMPLE_LINK}>our own finished sample shipment</a> while it
-                recovers.
+                You can read <a href={finished.href}>{finished.name}</a> while it recovers.
               </>
             ) : (
-              <a href={EXAMPLE_LINK}>Read our own finished sample shipment</a>
+              <a href={finished.href}>Read {finished.name}</a>
             )}
+            {finished.note}
           </>
         )}
       </p>
@@ -346,6 +358,7 @@ function BelowOne() {
 export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
   const setup = useSetUp(solo);
   const working = setup.state !== "idle";
+  const finished = example(solo);
   return (
     <div className="home">
       <div className="home-hero">
@@ -385,7 +398,12 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
       <div className="home-more">
         {solo ? <BelowOne /> : <Below />}
         <p className="home-links">
-          {!solo && EXAMPLE_LINK && <a href={EXAMPLE_LINK}>Read our own finished sample shipment</a>}
+          {finished && (
+            <span>
+              <a href={finished.href}>Read {finished.name}</a>
+              {finished.note && <small>{finished.note}</small>}
+            </span>
+          )}
           {!solo && <Link href="/start">Sign in as your company</Link>}
           <Link href="/docs">How the contract works</Link>
           <Link href="/app">Earlier demos</Link>

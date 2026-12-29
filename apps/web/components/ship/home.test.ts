@@ -6,7 +6,7 @@ import {
 } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { EXAMPLE_LINK } from "../../lib/ship/release";
+import { EXAMPLE_LINK, EXAMPLE_RECEIPT } from "../../lib/ship/release";
 import { SHIPMENT, START } from "../../lib/ship/sample";
 import { latest } from "./companies";
 import { Home, lastHeld, Slip, underWay } from "./home";
@@ -55,18 +55,19 @@ test("home says the signed words before any script runs", () => {
   expect(page).toContain("Trips, seals and loggers are simulated.");
 });
 
-test("only the shipments home links to our sample, with the whole link", () => {
+test("each release links to its own sample, with the whole link", () => {
   const links = (solo: boolean) =>
     [
       ...renderToStaticMarkup(
         createElement(AppRouterContext.Provider, { value: router }, createElement(Home, { solo })),
-      ).matchAll(/<a href="(\/shipment\/[^"]*)"[^>]*>([^<]*)<\/a>/g),
+      ).matchAll(/<a href="(\/(?:shipment|waybill)\/[^"]*)"[^>]*>([^<]*)<\/a>/g),
     ].map(([, href, words]) => [href, words]);
   const sample = EXAMPLE_LINK ?? "";
   expect(sample).toMatch(/^\/shipment\/[a-f0-9]{64}#s1\.[A-Za-z0-9_-]+$/);
   expect(links(false)).toEqual([[sample, "Read our own finished sample shipment"]]);
-  // The single trip's build answers "not found" on a shipment page.
-  expect(links(true)).toEqual([]);
+  // The single trip's build answers "not found" on a shipment page, so it has a sample of its own.
+  const own = [EXAMPLE_RECEIPT, "Read our own finished sample receipt"];
+  expect(links(true)).toEqual([own]);
   // While the faucet is down the slip offers the same sample, by the same name.
   const stopped: [string, string, string] = [
     "The Testnet faucet is not answering.",
@@ -76,7 +77,19 @@ test("only the shipments home links to our sample, with the whole link", () => {
   const setup = { state: "idle", rows: [], addresses: new Map(), stopped, begin: unexpected } as const;
   const slip = (solo: boolean) => text(createElement(Slip, { solo, setup: { ...setup, rows: [] } }));
   expect(slip(false)).toContain("You can read our own finished sample shipment while it recovers.");
-  expect(slip(true)).not.toContain("finished");
+  expect(slip(true)).toContain(
+    "You can read our own finished sample receipt while it recovers. Its logger is simulated.",
+  );
+  // The samples are on Testnet, and a fake build reads a ledger of its own.
+  const { NEXT_PUBLIC_STEED_SHIP_FAKE: before } = process.env;
+  process.env.NEXT_PUBLIC_STEED_SHIP_FAKE = "1";
+  try {
+    expect([...links(false), ...links(true)]).toEqual([]);
+    expect(slip(false) + slip(true)).not.toContain("sample");
+  } finally {
+    if (before === undefined) delete process.env.NEXT_PUBLIC_STEED_SHIP_FAKE;
+    else process.env.NEXT_PUBLIC_STEED_SHIP_FAKE = before;
+  }
 });
 
 test("the single trip's home has the same promise and starts one waybill of 80", () => {
@@ -87,6 +100,7 @@ test("the single trip's home has the same promise and starts one waybill of 80",
     lime,
     "80 XLM to move one box Move the box You play every role, including the cheat. No account, no wallet. About two minutes.",
     "if the box stays sealed, and between 2 and 8 °C",
+    "Read our own finished sample receipt Its logger is simulated.",
   ])
     expect(page).toContain(words);
   expect(page).not.toMatch(banned);

@@ -6,7 +6,7 @@ import type { Chain, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import { scValToNative, xdr } from "@stellar/stellar-sdk";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RELEASE } from "../../lib/ship/release";
+import { EXAMPLE_RECEIPT, RELEASE } from "../../lib/ship/release";
 import { checkLimit, checkLinkedProof, ReceiptPaper, type ReceiptView, readReceipt } from "./receipt";
 import {
   decodeReceiptLink,
@@ -173,6 +173,18 @@ test("the page says that it checks a proof only when it has one to check", async
     expect(html).toContain("This page reads the contract on Stellar in your browser. No Steed server");
   }
 }, 20_000);
+
+test("our own sample is a whole receipt and says whose it is", async () => {
+  const [path, fragment] = EXAMPLE_RECEIPT.split("#") as [string, string];
+  const sample = decodeReceiptLink(fragment);
+  expect(path).toMatch(/^\/waybill\/[0-9a-f]{64}$/);
+  expect(sample.proof).toMatchObject({ proof: expect.stringMatching(/^[0-9a-f]{512}$/) });
+  expect(sample.hashes).toHaveLength(6);
+  const words = "This is Steed’s own sample.";
+  const view = await receipt(coldBox);
+  expect(page(view)).not.toContain(words);
+  expect(page({ ...view, id: path.slice(9) })).toContain(words);
+});
 
 test("the end of a receipt offers what this release has", async () => {
   const html = page(await receipt(coldBox));
