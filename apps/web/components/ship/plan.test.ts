@@ -15,6 +15,7 @@ import { xlm } from "../../lib/ship/words";
 import { BoardView } from "./board";
 import {
   addTrip,
+  afterBack,
   afterLock,
   backSeen,
   deskSlip,
@@ -566,12 +567,23 @@ test("the plan has read that a trip's money is back before it says so", async ()
   const get = async () => (answers.length > 1 ? answers.shift() : answers[0]) as Shipment;
   expect(await backSeen(get, trip, 5, async (ms) => void waits.push(ms))).toBe(true);
   expect(waits).toEqual([1000, 1000]);
-  expect(
-    await backSeen(
-      async () => before,
-      trip,
+  const never = (shown: Shipment, of = trip) =>
+    backSeen(
+      async () => shown,
+      of,
       2,
       async () => {},
-    ),
-  ).toBe(false);
+    );
+  expect(await never(before)).toBe(false);
+  // Money that came back from another try of the same trip is not this one's.
+  expect(await never(after, { ...trip, attempt: 1 })).toBe(false);
+
+  // With a server further behind, the words stand under the trip and not over a headline that says it is locked.
+  const words = "Done as Alder Vale Medical: 80 XLM came back.";
+  const back = { words, back: true };
+  expect(await afterBack(back, () => never(after))).toEqual({ done: words, said: "" });
+  expect(await afterBack(back, () => never(before))).toEqual({ done: null, said: words });
+  // Money that did not come back is not waited for.
+  const unasked = () => Promise.reject(Error("asked"));
+  expect(await afterBack({ words, back: false }, unasked)).toEqual({ done: null, said: words });
 });

@@ -30,6 +30,7 @@ import {
   type Office,
   pause,
   planAgain,
+  type Said,
   seatSpare,
   sorryWords,
   staleWords,
@@ -615,6 +616,18 @@ export function backSeen(
   return shows(get, there, again, wait);
 }
 
+/**
+ * What the page says after a press that takes a trip's money back. The headline and the money line come from the
+ * server, so the slip says that it is done only when the server shows it. Until then the trip itself says it.
+ */
+export async function afterBack(
+  { words, back }: Pick<Said, "words" | "back">,
+  seen: () => Promise<boolean>,
+) {
+  const shown = back && (await seen());
+  return { done: shown ? words : null, said: shown ? "" : words };
+}
+
 /** What the page says after a press on Lock. */
 export function afterLock(lock: Lock, trips: Trip[], who: string, read: boolean) {
   const wrong = lock.answer.kind !== "ok";
@@ -751,13 +764,11 @@ export function Plan({ id }: { id: string }) {
     if (!press) return;
     setReturning(trip.position);
     setDone(null);
-    const now = await press;
-    // The headline and the money line come from the server, so they are read before the slip says that it is done.
-    if (now.back) await backSeen(() => (office as Office).api.get(id), trip);
+    const now = await afterBack(await press, () => backSeen(() => (office as Office).api.get(id), trip));
     await reload();
     setWrong(false);
-    if (now.back) setDone(now.words);
-    setSaid((last) => ({ ...last, [trip.position]: now.back ? "" : now.words }));
+    setDone(now.done);
+    setSaid((last) => ({ ...last, [trip.position]: now.said }));
     setReturning(null);
   }
   const at = { locking, busy: busy || returning !== null, online, done, wrong };
