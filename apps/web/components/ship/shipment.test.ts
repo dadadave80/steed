@@ -157,7 +157,7 @@ test("a pickup that landed first refuses the withdrawal, and the page says why",
 });
 
 test("all three withdrawn leaves 235 with the shipper and nothing in the contract", async () => {
-  const { w, back, read, time } = await locked();
+  const { w, back, read, time, trip, office } = await locked();
   for (const n of [1, 2, 3]) await back(n);
   expect(w.chain.held()).toBe(0n);
   const shipment = await read();
@@ -167,6 +167,15 @@ test("all three withdrawn leaves 235 with the shipper and nothing in the contrac
     href: `/shipments/${w.id}/plan#trip-1`,
   });
   expect(amounts(shipment)).toEqual(["0", "0", "0", "235"]);
+  expect(planHead(shipment, false)[0]).toBe("Trips 1, 2 and 3 are not locked now. 235 XLM came back.");
+  // Trip 1 planned again: the other two came back too, so the contract holds nothing.
+  await planAgain(office, shipment, await trip(1), {
+    ...termsAgain(await trip(1), time()),
+    carrier: "same",
+  });
+  expect(planHead(await read(), false)[0]).toBe(
+    "0 of 3 trips are locked. Trip 1 is not locked yet. Trips 2 and 3 are not locked. The money came back.",
+  );
   expect(show(shipment, time())).toContain("Trip 1, Brine Line Marine: 0 paid, 80 back, 0 locked.");
 });
 

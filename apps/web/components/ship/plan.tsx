@@ -97,21 +97,25 @@ export function planHead(shipment: Shipment, locking: boolean): [string, string]
   ];
   if (open.length === trips.length || locking) return plan;
   const fixed = "Locked terms cannot be edited. To change a trip that has not started, replace it.";
+  const gone = trips.filter((t) => t.status === "refunded" && t.pickedAt === null);
+  const named = (some: Trip[]) =>
+    `Trip${some.length === 1 ? "" : "s"} ${listed(some.map((t) => t.position))} ${some.length === 1 ? "is" : "are"}`;
   if (open.length) {
-    const done = trips.length - open.length;
-    const which = `Trip${open.length === 1 ? "" : "s"} ${listed(open.map((t) => t.position))}`;
+    const held = trips.filter((t) => ["open", "moving", "delivered"].includes(t.status)).length;
     // A trip that is planned again has not been tried yet.
     const why = open.some((t) => t.attempt > 0)
-      ? `${open.length === 1 ? "is" : "are"} not locked yet`
-      : "did not go through";
+      ? `${named(open)} not locked yet.`
+      : `Trip${open.length === 1 ? "" : "s"} ${listed(open.map((t) => t.position))} did not go through.`;
+    const back = gone.length ? ` ${named(gone)} not locked. The money came back.` : "";
     return [
-      `${done} of ${trips.length} trips ${done === 1 ? "is" : "are"} locked. ${which} ${why}.`,
+      `${held} of ${trips.length} trips ${held === 1 ? "is" : "are"} locked. ${why}${back}`,
       fixed,
     ];
   }
-  const back = trips.find((t) => t.status === "refunded" && t.pickedAt === null);
-  if (back)
-    return [`Trip ${back.position} is not locked now. ${xlm(tripTotal(back))} XLM came back.`, fixed];
+  if (gone.length) {
+    const back = gone.reduce((sum, t) => sum + tripTotal(t), 0n);
+    return [`${named(gone)} not locked now. ${xlm(back)} XLM came back.`, fixed];
+  }
   if (trips.every((t) => t.status === "open"))
     return [
       `${xlm(moneyOf(trips).locked)} XLM is locked in ${number(trips.length)} ${trips.length === 1 ? "waybill" : "waybills"}.`,
