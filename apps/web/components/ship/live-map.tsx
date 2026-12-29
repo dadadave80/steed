@@ -602,6 +602,7 @@ async function start(stage: Stage): Promise<Handle> {
       taken.push([x, down, half, high]);
     }
     // The box is kept clear too. Its place on the screen is worked out from its foot and its lid.
+    let boxSpot: (typeof taken)[number] | null = null;
     if (cold.visible && boxSet) {
       flat.copy(cold.position).project(camera);
       const foot = ((1 - flat.y) / 2) * tall;
@@ -611,11 +612,13 @@ async function start(stage: Stage): Promise<Handle> {
         .setZ(cold.position.z + 0.22)
         .project(camera);
       const high = Math.max(12, foot - ((1 - flat.y) / 2) * tall);
-      taken.push([x, foot + 4, high * 0.7, high + 8]);
+      boxSpot = [x, foot + 4, high * 0.7, high + 8];
+      taken.push(boxSpot);
     }
     // A vehicle's plate hangs under it. Where that would cover a stop's name or the box, it hangs lower, under
     // what it would cover. Where the picture has no room for that and the vehicle rests at a stop, it hangs under
-    // the trip's line instead, further from the stop, as far as the line's middle.
+    // the trip's line instead, further from the stop, as far as the line's middle. Where a small picture has no
+    // free place at all, the box is shown and not the plate: the page prints the plate's words beside the map.
     type Spot = readonly [number, number, number, number];
     const over = ([x, y, half, room]: Spot, [ox, oy, oHalf, oHigh]: Spot) =>
       Math.abs(ox - x) < oHalf + half && y + 20 < oy && oy - oHigh < y + 13 + room;
@@ -630,13 +633,17 @@ async function start(stage: Stage): Promise<Handle> {
         leg.tag.style.transform = `translate(${x}px, ${lower}px)`;
         continue;
       }
-      if (leg.t !== leg.goal || leg.goal === REST.way) continue;
-      const free = [0.1, 0.2, 0.3, 0.4].some((step) => {
-        const t = leg.goal + (leg.goal < REST.way ? step : -step);
-        const along = pin(leg.tag, pointOn({ ...leg, t }, spare));
-        return !taken.some((thing) => over(along, thing));
-      });
-      if (!free) pin(leg.tag, leg.craft.position);
+      const resting = leg.t === leg.goal && leg.goal !== REST.way;
+      const free =
+        resting &&
+        [0.1, 0.2, 0.3, 0.4].some((step) => {
+          const t = leg.goal + (leg.goal < REST.way ? step : -step);
+          const along = pin(leg.tag, pointOn({ ...leg, t }, spare));
+          return !taken.some((thing) => over(along, thing));
+        });
+      if (free) continue;
+      if (resting) pin(leg.tag, leg.craft.position);
+      if (boxSpot && covered.includes(boxSpot)) leg.tag.style.visibility = "hidden";
     }
     if (first) {
       first = false;
