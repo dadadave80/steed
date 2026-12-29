@@ -708,12 +708,23 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       if (!quiet) sampleAll();
       if (!quiet && server) await findLost();
       emit();
+      resume();
       return answer;
     });
     turn = mine;
     return mine;
   }
   const refresh = async () => void (await sync(true));
+  let resumed = false;
+  /** A trip the page was playing when the tab went away is played to its end, from the first read that has the plan. */
+  function resume() {
+    if (resumed || !ready || busy) return;
+    resumed = true;
+    const asked = liveTrips().find(
+      (t) => t.waybillId && kept.run(t.waybillId)?.byPage && !closed.includes(t.status),
+    );
+    if (asked) void playItself(asked.position);
+  }
   function told(words: string) {
     done = words;
     wrong = false;
@@ -1274,13 +1285,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   return {
     get: () => play,
     refresh,
-    ready: sync(true).then(() => {
-      // A trip the page was playing when the tab went away is played to its end.
-      const asked = liveTrips().find(
-        (t) => t.waybillId && kept.run(t.waybillId)?.byPage && !closed.includes(t.status),
-      );
-      if (asked) void playItself(asked.position);
-    }),
+    ready: sync(true).then(() => {}),
     subscribe(hear: (play: LivePlay) => void) {
       heard.add(hear);
       hear(play);

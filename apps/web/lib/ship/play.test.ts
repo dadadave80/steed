@@ -1023,6 +1023,76 @@ test("a_reload_while_the_page_plays_a_trip_goes_on_playing_it", async () => {
   expect(later.get().pagePlays).toBeNull();
 });
 
+test("a_reload_goes_on_playing_the_trip_when_steed_misses_the_first_read", async () => {
+  const { world, tab } = await browser();
+  const gone = tab({ wait: () => new Promise(() => {}) });
+  await gone.ready;
+  await gone.get().press("lock", 1);
+  void gone.get().playItself(1);
+  for (let n = 0; n < 200 && states(gone.get())[0] !== "moving"; n++) await tick();
+  expect(states(gone.get())[0]).toBe("moving");
+
+  let gets = 0;
+  const base = playWorld(world);
+  const again = tab({
+    api: (seat) => {
+      const real = base.api(seat);
+      return {
+        ...real,
+        async get(id) {
+          if (++gets === 1) throw new ShipFault(503, "UNAVAILABLE", "down", true);
+          return real.get(id);
+        },
+      };
+    },
+  });
+  await again.ready;
+  expect(again.get().pagePlays).toBeNull();
+  await again.get().refresh();
+  expect(again.get().pagePlays).toBe(1);
+  for (let n = 0; n < 2000 && again.get().pagePlays; n++) await tick();
+  expect([states(again.get())[0], again.get().pagePlayed]).toEqual(["cold", [1]]);
+});
+
+test("what_another_screen_did_is_on_the_slip_with_its_check_mark", async () => {
+  const { chain, tab } = await browser();
+  const silent: Chain["send"] = async () => ({ kind: "silent", why: "down" });
+  const play = tab({ chain: { ...chain, send: silent } });
+  await play.ready;
+  await play.get().press("lock", 1);
+  expect(play.get().wrong).toBe(true);
+  const words = "Done as Pier 9 Cold Store: box signed for. Brine Line has 60.";
+  play.get().told(words);
+  expect([play.get().done, play.get().wrong]).toEqual([words, false]);
+});
+
+test("a_second_tab_that_steps_aside_leaves_the_trip_the_pages", async () => {
+  const { chain, tab, pass } = await browser();
+  const wait = async (ms: number) => {
+    for (let n = 0; n < 3; n++) await tick();
+    pass(Math.ceil(ms / 1000));
+  };
+  // Every send takes a while, so the second tab finds the first one at the same step.
+  const send: Chain["send"] = async (act, by) => {
+    for (let n = 0; n < 20; n++) await tick();
+    return chain.send(act, by);
+  };
+  const slow = { wait, chain: { ...chain, send } };
+  const one = tab(slow);
+  await one.ready;
+  await one.get().press("lock", 1);
+  const playing = one.get().playItself(1);
+  for (let n = 0; n < 5; n++) await tick();
+  const two = tab(slow);
+  await two.ready;
+  await playing;
+  for (let n = 0; n < 4000 && (one.get().pagePlays || two.get().pagePlays); n++) await tick();
+  const later = tab();
+  await later.ready;
+  expect([states(later.get())[0], later.get().pagePlayed]).toEqual(["cold", [1]]);
+  for (const kind of ["pickup", "deliver", "prove"] as const) expect(count(chain, kind)).toBe(1);
+});
+
 test("a_trip_the_page_gave_up_is_the_visitors_also_after_a_reload", async () => {
   const { chain, tab } = await browser();
   const play = tab({
