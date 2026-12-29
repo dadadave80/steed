@@ -49,7 +49,7 @@ async function open(slot: string) {
 const bare = (html: string) => html.replace(/<\/?(b|span)>/g, "");
 const view = (preview: Parameters<typeof InviteView>[0]["preview"]) =>
   render(
-    createElement(InviteView, { preview, busy: false, fault: null, accepted: false, onAccept() {} }),
+    createElement(InviteView, { preview, busy: null, fault: null, accepted: false, onAccept() {} }),
   );
 
 test("a carrier's invitation says the three amounts, the deadlines and that nothing is locked", async () => {
@@ -96,6 +96,15 @@ test("an invitation says before accepting that a pickup is signed on one device"
   expect(view((await open("stop:3")).preview)).not.toContain(one);
 });
 
+test("an accept on its way says what the page is doing", async () => {
+  const { preview } = await open("carrier:2");
+  const at = (busy: "wallet" | "key" | null) =>
+    render(createElement(InviteView, { preview, busy, fault: null, accepted: false, onAccept() {} }));
+  expect(at(null)).not.toMatch(/Setting up|Waiting for your wallet/);
+  expect(at("key")).toContain("Setting up your company. This takes a few seconds.");
+  expect(at("wallet")).toContain("Waiting for your wallet.");
+});
+
 test("a used invitation says so", async () => {
   const { world, token: used } = await open("carrier:2");
   await world.api.as(fakeSigner("71".repeat(32)).address).accept(used);
@@ -122,7 +131,7 @@ test("an accepted carrier goes to its work and a stop to its arrivals", async ()
   ] as const) {
     const { preview } = await open(slot);
     const html = render(
-      createElement(InviteView, { preview, busy: false, fault: null, accepted: true, onAccept() {} }),
+      createElement(InviteView, { preview, busy: null, fault: null, accepted: true, onAccept() {} }),
     );
     expect(html).toContain("You are in.");
     expect(html).toContain("will see your address before it locks any money.");

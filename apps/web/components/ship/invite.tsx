@@ -155,7 +155,8 @@ export function InviteView({
   onAccept,
 }: {
   preview: InvitePreview;
-  busy: boolean;
+  /** The way of accepting that is on its way. */
+  busy: How | null;
   fault: [string, string] | null;
   accepted: boolean;
   onAccept(how: How): void;
@@ -218,7 +219,7 @@ export function InviteView({
         <button
           type="button"
           className="go"
-          aria-disabled={busy}
+          aria-disabled={!!busy}
           onClick={busy ? undefined : () => onAccept("wallet")}
         >
           Connect a wallet and accept
@@ -228,13 +229,20 @@ export function InviteView({
           <button
             type="button"
             className="link"
-            aria-disabled={busy}
+            aria-disabled={!!busy}
             onClick={busy ? undefined : () => onAccept("key")}
           >
             accept with a key made in this browser
           </button>
         </p>
         <div role="status">
+          {busy && (
+            <p>
+              {busy === "key"
+                ? "Setting up your company. This takes a few seconds."
+                : "Waiting for your wallet."}
+            </p>
+          )}
           {fault && (
             <p className="open">
               <b>{fault[0]}</b> {fault[1]}
@@ -256,7 +264,7 @@ export const Invite = forgettable(function Invite() {
   const [failed, setFailed] = useState<[string, string] | null>(null);
   const joined = useRef<Joined>({});
   const [accepted, setAccepted] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<How | null>(null);
   useEffect(() => {
     if (taken.current === undefined) taken.current = takeToken(location, history);
     setLink(taken.current);
@@ -300,7 +308,7 @@ export const Invite = forgettable(function Invite() {
   if (!session || !link || !preview) return <Loading />;
   async function accept(how: How) {
     if (!session || !link || !preview) return;
-    setBusy(true);
+    setBusy(how);
     setFailed(null);
     const said = await acceptInvite({
       how,
@@ -312,7 +320,7 @@ export const Invite = forgettable(function Invite() {
     });
     setFailed(said);
     setAccepted(!said);
-    setBusy(false);
+    setBusy(null);
   }
   return (
     <InviteView preview={preview} busy={busy} fault={failed} accepted={accepted} onAccept={accept} />
