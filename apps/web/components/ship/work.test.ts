@@ -83,6 +83,13 @@ test("a trip moves from do now to done with the ledger", async () => {
     action: "File the proof",
     line: "20 XLM waits for a proof until 08:22.",
   });
+  // A carrier that chose to file none is not told to. It can still open the trip and file one.
+  const { shipments, me } = await w.read(2);
+  expect(workRows(shipments, me, 2, () => true)[0]).toMatchObject({
+    group: "coming",
+    action: "Open the trip",
+    line: "You filed no proof. After 08:22 the 20 XLM can go back to Alder Vale Medical.",
+  });
   await w.press("prove", 1);
   expect((await rows(w, 2))[0]).toMatchObject({
     group: "done",

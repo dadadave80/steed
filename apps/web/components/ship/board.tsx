@@ -317,7 +317,8 @@ export function Board() {
     [office, pages],
   );
   const every = useCallback(
-    (books?: Books) => pause(books?.shipments.flatMap((s) => s.trips) ?? []),
+    (books?: Books) =>
+      pause(books?.shipments.flatMap((s) => s.trips) ?? [], books?.ledger.at ?? undefined),
     [],
   );
   const { data, fault, reload } = usePolled(read, every);

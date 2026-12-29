@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
-import { carryOn, nextOf, nextPress, nextStep, stepOf } from "./next";
+import { carryOn, inPlay, nextOf, nextPress, nextStep, stepOf } from "./next";
 import { SHIPMENT, START } from "./sample";
+import { runsFrom, stored } from "./store";
 
 const T = START + 600;
 const terms = { pickupBy: T + 900, deliverBy: T + 1800, proveSecs: 300 };
@@ -285,4 +286,51 @@ test("after starting again the newest shipment's end is said, unless an older on
   expect(stepOf([ended, { ...replaced, id: "old" }], T + 600, "", [])?.line).toBe(
     "Next: Alder Vale Medical takes back 80 XLM from the first carrier of trip 1.",
   );
+});
+
+test("a trip whose carrier said nothing holds nobody back, and then says when its money can go back", () => {
+  const silent = (trip: Trip) => trip.position === 1;
+  const seat = (n: number, address: string) => ({ n, signer: { address } });
+  const going = shipment(delivered, open, open);
+  // The next pickup comes first, as on the trip screen.
+  const pickup = nextStep(going, T + 90, silent);
+  expect(pickup.line).toBe(`Next: Kestrel Freight picks up the box by ${clock(terms.pickupBy)}.`);
+  expect(inPlay(going.trips, silent)?.position).toBe(2);
+  // When it is the last thing left, nobody is told that the proof is filed.
+  const last = shipment(delivered, later(cold, 100), later(cold, 200));
+  const left = nextStep(last, T + 290, silent);
+  expect(left).toMatchObject({
+    line: `Next: after ${clock(T + 360)} the 20 XLM of trip 1 can go back to Alder Vale Medical.`,
+    href: `${home}/trips/1`,
+    action: "Open trip 1",
+    by: T + 360,
+  });
+  expect(inPlay(last.trips, silent)?.position).toBe(1);
+  // Its screen is the one that can still file the proof, and the demo steps into its carrier.
+  const carrier = last.trips[0]?.carrier?.address as string;
+  expect(nextPress(left, "", [seat(2, carrier)])?.href).toBe(`${home}/trips/1?seat=2`);
+  // After the deadline the money itself is next.
+  expect(nextStep(last, T + 370, silent).line).toStartWith("Next: Alder Vale Medical returns 20 XLM.");
+  // Without that choice the carrier still files its proof.
+  expect(nextStep(last, T + 290).line).toContain("files the proof for trip 1");
+});
+
+test("the choice to say nothing is read from this browser's own notes", () => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const text = JSON.stringify({ runs: { w: { readings: [], salt: "", refusals: [], unsaid: true } } });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: () => text },
+  });
+  // The fake build's world, which another test may have opened, keeps them elsewhere.
+  runsFrom(() => stored().runs);
+  try {
+    const last = shipment(delivered, later(cold, 100), later(cold, 200));
+    expect(nextStep(last, T + 290).line).toContain("can go back");
+    last.trips[0] = { ...(last.trips[0] as Trip), waybillId: "other" };
+    expect(nextStep(last, T + 290).line).toContain("files the proof");
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
 });

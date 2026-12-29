@@ -48,7 +48,7 @@ import {
 } from "./play";
 import { readings } from "./prove";
 import { DRAFT, SEATS, STOPS, TRIPS } from "./sample";
-import { StoreFault, stored } from "./store";
+import { runsFrom, StoreFault, stored } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { browserSeats } from "./wallet";
 
@@ -1175,6 +1175,7 @@ export function withCompanies(world: World): World {
 let page: Promise<World> | undefined;
 /** The fake build's one world. Every screen plays the same shipment, and it lasts as long as the tab, reloads included. */
 export function pageWorld() {
+  runsFrom(tabRuns);
   page ??= storedWorld(sessionStorage).then((world) => {
     const { id, key, box } = world;
     // The plan and the trip screen find the shipment's secrets where a real build keeps them.

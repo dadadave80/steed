@@ -1,5 +1,6 @@
 // The one place that reads and writes this browser's storage. Everything sits under one key, for Testnet only.
 // A company's secret is its 32-byte ed25519 seed as 64 lower-case hex digits.
+import type { Trip } from "@steed/sdk/shipment-wire";
 import type { LinkedProof } from "../../components/ship/receipt-link";
 import { type Seat, STORE_KEY, type Stored } from "./types";
 
@@ -74,6 +75,16 @@ export function stored(): Store {
   const text = read();
   if (text !== last.text) last = { text, store: parse(text) };
   return last.store;
+}
+let runs = () => stored().runs;
+/** The fake build keeps its notes about waybills in the tab, and says here where. */
+export const runsFrom = (read: typeof runs) => {
+  runs = read;
+};
+/** Whether this trip's carrier chose, in this browser, to file no proof. The ledger and the server know nothing of it. */
+export function saidNothing({ waybillId }: Trip): boolean {
+  const run = waybillId ? runs()[waybillId] : undefined;
+  return !!run && "unsaid" in run && run.unsaid === true;
 }
 /** Reads the newest store, edits it and writes it back. Throws StoreFault if the browser did not keep it. */
 export function change(edit: (store: Store) => void): Store {

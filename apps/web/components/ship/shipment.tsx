@@ -26,7 +26,7 @@ import {
   tripTotal,
   unlocked,
 } from "../../lib/ship/board";
-import { nextStep } from "../../lib/ship/next";
+import { goesBack, inPlay, nextStep } from "../../lib/ship/next";
 import {
   giveBack,
   pause,
@@ -37,6 +37,7 @@ import {
   usePolled,
 } from "../../lib/ship/office";
 import { proven, receiptHref } from "../../lib/ship/sent";
+import { saidNothing } from "../../lib/ship/store";
 import type { Seat, SlipProps } from "../../lib/ship/types";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
 import { MoneyLine, Slip } from "./desk";
@@ -141,6 +142,7 @@ export function shipmentSlip(
   me: Pick<Seat, "n" | "name" | "what">,
   now: number,
   at: ShipmentAt,
+  silent = saidNothing,
 ): ShipmentSlip {
   const shipper = shipment.role === "shipper";
   const live = liveTrips(shipment.trips);
@@ -216,7 +218,7 @@ export function shipmentSlip(
       null,
       broken,
     );
-  const open = live.find((t) => !over(t));
+  const open = inPlay(live, silent);
   if (!open) return slip(you, "Every trip here is over", "Nothing is locked any more.", null);
   if (unlocked(open))
     return shipper
@@ -243,9 +245,13 @@ export function shipmentSlip(
   // The shipper's answer has every trip, so the one function that the board and the lists use says who is next and
   // until when. It is taken when it speaks of the press this slip leads to. A member's answer holds its own trips
   // only, and keeps its own words.
-  const said = shipper ? nextStep(shipment, now) : null;
+  const said = shipper ? nextStep(shipment, now, silent) : null;
   const one = said?.who && said.href === step.href ? { line: said.line, who: said.who.name } : null;
-  const next = one?.line ?? `Next: ${nameOf(step.by)} ${step.does}.`;
+  const next =
+    one?.line ??
+    (open.status === "delivered" && silent(open)
+      ? goesBack(open, nameOf(shipment.shipper))
+      : `Next: ${nameOf(step.by)} ${step.does}.`);
   const mine = [step.by?.address, open.status === "open" ? open.carrier?.address : undefined].includes(
     shipment.me,
   );
@@ -535,7 +541,10 @@ export function ShipmentScreen({ id }: { id: string }) {
   const online = useOnline();
   const router = useRouter();
   const read = useMemo(() => (office ? () => office.api.get(id) : null), [office, id]);
-  const every = useCallback((shipment?: Shipment) => pause(shipment?.trips ?? []), []);
+  const every = useCallback(
+    (shipment?: Shipment) => pause(shipment?.trips ?? [], shipment?.ledger.at ?? undefined),
+    [],
+  );
   const { data, fault, reload } = usePolled(read, every);
   const [returning, setReturning] = useState(false);
   const [done, setDone] = useState<string | null>(null);

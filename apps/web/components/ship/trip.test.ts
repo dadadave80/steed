@@ -755,6 +755,7 @@ test("a trip's screen never shows another carrier's money under its own headline
   expect(page(now, 3)).toContain("40 XLM, trip 3 only");
   expect(page(now, 3)).not.toContain("your trips only");
   expect(words.money.carriers).toBe(chain.balance(world.seats[3]!.signer.address));
+  expect(words.slip.small).toBe("Next: after 08:05 the 30 XLM of trip 2 can go back to the shipper.");
   // On its own trip the same company reads its own money, as before.
   expect(tally(now, 2)).toEqual(["Back to shipper 0", "Locked 30", "You have 85"]);
   expect(page(now, 2)).toContain("115 XLM, your trips only");

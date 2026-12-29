@@ -21,7 +21,7 @@ import {
   sealedOf,
   wholeId,
 } from "./agreed";
-import { carrierName, day, listed, plural, tripTotal } from "./board";
+import { carrierName, day, deadline, listed, plural, refundWaiting, tripTotal } from "./board";
 import { faultWords, shipApi, signedIn, signIn } from "./client";
 import type { Lock } from "./lock";
 import { storeKept } from "./play";
@@ -211,8 +211,15 @@ export function useOnline(): boolean {
 }
 
 /** How long to wait before asking again. A trip on the road is worth a look every 4 seconds. */
-export const pause = (trips: readonly Trip[]) =>
-  trips.some((trip) => trip.status === "moving" || trip.status === "waiting") ? 4000 : 30_000;
+export const pause = (trips: readonly Trip[], now = 0) =>
+  trips.some((trip) => {
+    if (trip.status === "moving" || trip.status === "waiting") return true;
+    // From half a minute before a deadline until the money can go back, so that the page offers it in time.
+    const due = deadline(trip);
+    return due !== null && now >= due - 30 && !refundWaiting(trip, now);
+  })
+    ? 4000
+    : 30_000;
 
 /**
  * Reads now and again, and never from a hidden tab. A failed read keeps what was already there. An answer that is

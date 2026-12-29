@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useCallback } from "react";
 import type { Step } from "../../lib/ship/next";
 import { proven, receiptHref } from "../../lib/ship/sent";
+import { saidNothing } from "../../lib/ship/store";
 import { clock, statusTone, statusWords, type Tone, xlm } from "../../lib/ship/words";
 import {
   allShipments,
@@ -40,7 +41,7 @@ export type WorkRow = {
   href: string;
 };
 
-function workRow(shipment: Shipment, trip: Trip, seat: number): WorkRow {
+function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof saidNothing): WorkRow {
   const now = shipment.ledger.at ?? trip.seenAt ?? 0;
   const { terms, status, position } = trip;
   const { total, unit } = counted(shipment);
@@ -121,6 +122,12 @@ function workRow(shipment: Shipment, trip: Trip, seat: number): WorkRow {
     );
   }
   const proofBy = (trip.deliveredAt ?? 0) + terms.proveSecs;
+  if (status === "delivered" && now < proofBy && silent(trip))
+    return open(
+      "coming",
+      "Open the trip",
+      `You filed no proof. After ${clock(proofBy)} the ${xlm(bonus)} XLM can go back to ${called(shipment.shipper, "the shipper")}.`,
+    );
   if (status === "delivered" && now < proofBy)
     return open("now", "File the proof", `${xlm(bonus)} XLM waits for a proof until ${clock(proofBy)}.`);
   if (status === "refunded" && trip.pickedAt === null && (trip.closedAt ?? 0) < terms.pickupBy)
@@ -133,10 +140,17 @@ function workRow(shipment: Shipment, trip: Trip, seat: number): WorkRow {
 }
 
 /** The trips this company carries, the ones that need it first. */
-export function workRows(shipments: Shipment[], me: string, seat: number): WorkRow[] {
+export function workRows(
+  shipments: Shipment[],
+  me: string,
+  seat: number,
+  silent = saidNothing,
+): WorkRow[] {
   const rank = { now: 0, coming: 1, done: 2 };
   return shipments
-    .flatMap((s) => s.trips.filter((t) => t.carrier?.address === me).map((t) => workRow(s, t, seat)))
+    .flatMap((s) =>
+      s.trips.filter((t) => t.carrier?.address === me).map((t) => workRow(s, t, seat, silent)),
+    )
     .sort((a, b) => rank[a.group] - rank[b.group]);
 }
 

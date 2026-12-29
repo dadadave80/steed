@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { decodeLink, moneyOf, readToken } from "@steed/sdk/shipment";
-import type { Shipment } from "@steed/sdk/shipment-wire";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type Held, notesOf, sealedOf } from "../../lib/ship/agreed";
@@ -410,4 +410,15 @@ test("the shipper's slip says who is next and until when, in the words of the on
   expect(shipmentSlip(member, carrier, time(), at).small).toBe(
     "Next: Brine Line Marine files the proof of trip 1.",
   );
+
+  // It chose to file none. The shipment page goes on to trip 2, and the carrier reads when the money can go back.
+  const silent = (t: Trip) => t.position === 1;
+  expect(shipmentSlip(await read(), shipper, time(), at, silent)).toMatchObject({
+    small: `Next: Kestrel Freight picks up the box by ${hour((await read()).trips[1]?.terms.pickupBy ?? 0)}.`,
+    href: `/shipments/${w.id}/trips/2`,
+  });
+  expect(shipmentSlip(member, carrier, time(), at, silent)).toMatchObject({
+    small: `Next: after ${hour(due)} the 20 XLM of trip 1 can go back to Alder Vale Medical.`,
+    href: `/shipments/${w.id}/trips/1`,
+  });
 });

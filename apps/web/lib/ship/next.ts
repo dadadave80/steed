@@ -13,6 +13,7 @@ import {
   tripTotal,
   unlocked,
 } from "./board";
+import { saidNothing } from "./store";
 import { clock, xlm } from "./words";
 
 export type Next = {
@@ -36,12 +37,22 @@ const called = (company: Company | null, nobody: string) =>
     : { address: "", name: nobody };
 const over = (trip: Trip) => ["cold", "warm", "refunded"].includes(trip.status);
 
+/** What follows a trip whose carrier chose to file no proof. */
+export const goesBack = ({ position, deliveredAt, terms }: Trip, shipper: string) =>
+  `Next: after ${clock((deliveredAt ?? 0) + terms.proveSecs)} the ${xlm(BigInt(terms.bonus))} XLM of trip ${position} can go back to ${shipper}.`;
+/** The trip whose turn it is. One whose carrier said nothing holds nobody back, so it comes last. */
+export function inPlay(trips: readonly Trip[], silent = saidNothing): Trip | undefined {
+  const going = liveTrips(trips).filter((t) => !over(t));
+  return going.find((t) => t.status !== "delivered" || !silent(t)) ?? going[0];
+}
+
 /**
  * The next step of a shipment, as its shipper sees it. now is the ledger's time, never the visitor's clock. Every state
  * of every trip has an answer: not planned, not locked, waiting for its pickup, moving, delivered with a proof due, a
- * deadline that passed with money to return, a carrier that was replaced, and the end.
+ * deadline that passed with money to return, a carrier that was replaced, and the end. silent: whether a trip's carrier
+ * chose to file no proof.
  */
-export function nextStep(s: Shipment, now: number): Next {
+export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
   const home = `/shipments/${encodeURIComponent(s.id)}`;
   const order = `Order ${numberOf(s)}`;
   const shipper = called(s.shipper, "The shipper");
@@ -87,6 +98,7 @@ export function nextStep(s: Shipment, now: number): Next {
       old.terms.pickupBy,
     );
 
+  let left: Next | undefined;
   for (const trip of live) {
     const { position, terms, status } = trip;
     const screen = `${home}/trips/${position}`;
@@ -137,6 +149,17 @@ export function nextStep(s: Shipment, now: number): Next {
       );
     if (status === "delivered") {
       const by = (trip.deliveredAt ?? 0) + terms.proveSecs;
+      if (silent(trip)) {
+        // Its screen can still file the proof, so the step stays its carrier's.
+        left ??= {
+          who: carrier,
+          line: goesBack(trip, shipper.name),
+          href: screen,
+          action: `Open trip ${position}`,
+          by,
+        };
+        continue;
+      }
       return step(
         carrier,
         `files the proof for trip ${position} by ${clock(by)}.`,
@@ -154,6 +177,7 @@ export function nextStep(s: Shipment, now: number): Next {
         `Plan trip ${position} again`,
       );
   }
+  if (left) return left;
   const end = (line: string): Next => ({
     who: null,
     line,

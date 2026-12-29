@@ -23,6 +23,7 @@ import {
   unlocked,
 } from "../../lib/ship/board";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
+import { inPlay } from "../../lib/ship/next";
 import {
   giveBack,
   inviteLink,
@@ -657,9 +658,7 @@ function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault 
   const { does, ...slip } = deskSlip(office, id, shipment, now, at);
   async function press() {
     if (does === "next") {
-      const next = liveTrips(shipment.trips).find(
-        (t) => !["cold", "warm", "refunded"].includes(t.status),
-      );
+      const next = inPlay(shipment.trips);
       return router.push(`/shipments/${id}${next ? `/trips/${next.position}` : ""}`);
     }
     const lock = does === "lock" ? lockTrips(office, id, shipment) : null;
@@ -691,7 +690,8 @@ export function Plan({ id }: { id: string }) {
   const [locking, setLocking] = useState(false);
   const every = useCallback(
     // The tickets fill one by one while the locks land.
-    (shipment?: Shipment) => (locking ? 1500 : pause(shipment?.trips ?? [])),
+    (shipment?: Shipment) =>
+      locking ? 1500 : pause(shipment?.trips ?? [], shipment?.ledger.at ?? undefined),
     [locking],
   );
   const { data, fault, reload } = usePolled(read, every);

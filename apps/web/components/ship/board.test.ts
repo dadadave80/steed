@@ -140,6 +140,14 @@ test("the board asks often only while a box is on the road", () => {
   expect(pause(late.trips.map((t) => ({ ...t, status: "moving" })))).toBe(4000);
 });
 
+test("around a deadline a page reads often, until it can offer the money back", () => {
+  // Trip 1's pickup deadline is START + 100, and its refund is offered ten seconds after that.
+  const at = (secs: number) => pause(late.trips, START + secs);
+  expect([at(0), at(69), at(70), at(100), at(109), at(110)]).toEqual([
+    30_000, 30_000, 4000, 4000, 4000, 30_000,
+  ]);
+});
+
 test("no fault of Steed or Stellar is called a refusal", () => {
   const codes = [
     "NO_SESSION",

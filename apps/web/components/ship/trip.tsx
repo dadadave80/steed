@@ -207,7 +207,10 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
     if (next.press === "openBox") return `${names[1]} carries the box.`;
     if (next.press === "deliver") return `${names[2]} signs for the box.`;
     if (next.press === "refund" || next.press === "withdraw") return "Anyone can return the money.";
-    return `The proof of trip ${t.position}.`;
+    const { deliveredAt, terms, position: n } = t;
+    if (play.unsaid.includes(n))
+      return `after ${clock((deliveredAt ?? 0) + terms.proveSecs)} the ${amount(terms.bonus)} XLM of trip ${n} can go back to the shipper.`;
+    return `The proof of trip ${n}.`;
   };
   const onward = (who: string, before = ""): Slip => {
     if (next)
