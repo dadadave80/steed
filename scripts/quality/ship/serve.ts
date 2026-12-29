@@ -90,10 +90,12 @@ export async function withSite<T>(api: boolean, run: (site: Site) => Promise<T>)
         STEED_API_ORIGIN: `http://127.0.0.1:${port}`,
       },
       stdout: "ignore",
-      stderr: "inherit",
+      stderr: "pipe",
       stdin: "ignore",
     },
   );
+  const complaints = new Response(next.stderr).text();
+  let up = false;
   try {
     for (const until = Date.now() + 40_000; ; await Bun.sleep(100)) {
       assert(next.exitCode === null && Date.now() < until, "The built pages did not start");
@@ -101,12 +103,15 @@ export async function withSite<T>(api: boolean, run: (site: Site) => Promise<T>)
       await response?.body?.cancel();
       if (response?.ok) break;
     }
+    up = true;
     return await run({ origin });
   } finally {
     next.kill("SIGTERM");
     const late = setTimeout(() => next.kill("SIGKILL"), 5000);
     await next.exited;
     clearTimeout(late);
+    // Stopping the pages makes Bun complain too, so its words count only when the pages never came up.
+    if (!up) console.error(await Promise.race([complaints, Bun.sleep(1000)]));
     await close();
   }
 }
