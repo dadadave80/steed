@@ -36,14 +36,28 @@ const product = [
   ["/verify", "Check a link"],
   ["/docs", "Docs"],
 ] as const;
-const sharedPage = (path: string, archive: boolean) =>
-  !archive && (path === "/docs" || path === "/verify");
+const earlier = [
+  "/app",
+  "/missions",
+  "/payments",
+  "/budgets",
+  "/receipts",
+  "/lab",
+  "/recover",
+  "/examples",
+];
+/** A page of the earlier demos, or an address under one of them. */
+const earlierPage = (path: string) =>
+  path.startsWith("/r/") || earlier.some((root) => path === root || path.startsWith(`${root}/`));
+// Every other address outside the shipment screens is the product's: its docs, its link check, and an address that
+// is no page at all.
+const sharedPage = (path: string, archive: boolean) => !archive && !earlierPage(path);
 /** The menu of a page outside the shipment screens. The archive holds the earlier demos alone. */
 export const menuFor = (path: string, archive: boolean): readonly (readonly [string, string])[] =>
   sharedPage(path, archive) ? product : destinations;
 /** Whether a page says under its header that it is one of the earlier demos. The desk says it on its own page. */
 export const earlierLine = (path: string, archive: boolean) =>
-  !archive && !sharedPage(path, archive) && path !== "/app";
+  !archive && earlierPage(path) && path !== "/app";
 
 export function Navigation() {
   const path = usePathname();
