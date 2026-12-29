@@ -586,40 +586,88 @@ async function start(stage: Stage): Promise<Handle> {
       element.style.transform = `translate(${x}px, ${y}px)`;
       return [x, y, room[0], room[1]] as const;
     };
-    // Where two stops' names would lie over each other, the later one stands under its post.
-    const taken: (readonly [number, number, number, number])[] = [];
-    for (const stop of stops.values()) {
-      if (stop.tag.hidden) continue;
-      const [x, y, half, high] = pin(stop.tag, stop.at);
-      const hits = (at: number) =>
-        taken.some(
-          ([ox, oy, oHalf, oHigh]) =>
-            Math.abs(ox - x) < oHalf + half && at - high < oy && oy - oHigh < at,
-        );
-      const under = y + high + 20;
-      const down = hits(y) && !hits(under) && under < tall ? under : y;
-      if (down !== y) stop.tag.style.transform = `translate(${x}px, ${down}px)`;
-      taken.push([x, down, half, high]);
-    }
-    // The box is kept clear too. Its place on the screen is worked out from its foot and its lid.
-    let boxSpot: (typeof taken)[number] | null = null;
-    if (cold.visible && boxSet) {
-      flat.copy(cold.position).project(camera);
+    type Spot = readonly [number, number, number, number];
+    // Something's place on the screen, worked out from its foot and its lid.
+    const spotOf = (at: Vector3): Spot => {
+      flat.copy(at).project(camera);
       const foot = ((1 - flat.y) / 2) * tall;
       const x = ((flat.x + 1) / 2) * wide;
       flat
-        .copy(cold.position)
-        .setZ(cold.position.z + 0.22)
+        .copy(at)
+        .setZ(at.z + 0.22)
         .project(camera);
       const high = Math.max(12, foot - ((1 - flat.y) / 2) * tall);
-      boxSpot = [x, foot + 4, high * 0.7, high + 8];
+      return [x, foot + 4, high * 0.7, high + 8];
+    };
+    // What no other stop's name may lie over: the box where it will rest, and the lit ring of the stop that has it.
+    let kept: Spot | null = null;
+    const boxStop = facts.box && "stop" in facts.box ? facts.box.stop : null;
+    if (cold.visible && facts.box) {
+      const leg = "leg" in facts.box ? legs.get(facts.box.leg) : undefined;
+      const stop = boxStop === null ? undefined : stops.get(boxStop);
+      if (leg) {
+        pointOn({ ...leg, t: leg.goal }, spare);
+        kept = spotOf(spare.setZ(spare.z + DECK[leg.mode]));
+      } else if (stop) {
+        const [x, y, half, high] = spotOf(boxGoal);
+        let [left, right, top, low] = [x - half, x + half, y - high, y];
+        for (let n = 0; n < 8; n++) {
+          const turn = (n * Math.PI) / 4;
+          flat
+            .copy(stop.at)
+            .add(spare.set(0.16 + Math.cos(turn) * 0.24, Math.sin(turn) * 0.24, -0.44))
+            .project(camera);
+          const rx = ((flat.x + 1) / 2) * wide;
+          const ry = ((1 - flat.y) / 2) * tall;
+          [left, right, top, low] = [
+            Math.min(left, rx),
+            Math.max(right, rx),
+            Math.min(top, ry),
+            Math.max(low, ry),
+          ];
+        }
+        kept = [(left + right) / 2, low, (right - left) / 2, low - top];
+      }
+    }
+    // Where a name would lie over the box, it stands beside its post, on the side away from the box. Where two
+    // stops' names would lie over each other, the later one stands under its post.
+    const taken: Spot[] = [];
+    for (const [position, stop] of stops) {
+      if (stop.tag.hidden) continue;
+      const [x, y, half, high] = pin(stop.tag, stop.at);
+      const hits = (ax: number, ay: number, things: readonly Spot[]) =>
+        things.some(
+          ([ox, oy, oHalf, oHigh]) =>
+            Math.abs(ox - ax) < oHalf + half && ay - high < oy && oy - oHigh < ay,
+        );
+      const guard = kept && position !== boxStop ? [kept] : [];
+      const free = (ax: number, ay: number) => !hits(ax, ay, guard) && !hits(ax, ay, taken);
+      const under = y + high + 20;
+      let at: readonly [number, number] = [x, y];
+      const [box] = guard;
+      if (box && hits(x, y, guard)) {
+        const left = Math.max(half, box[0] - box[2] - half - 1);
+        const right = Math.min(wide - half, box[0] + box[2] + half + 1);
+        // Never further than the name's own half, so its post stays under it.
+        const side = (box[0] >= x ? [left, right] : [right, left]).find(
+          (sx) => Math.abs(sx - x) <= half && free(sx, y),
+        );
+        if (side !== undefined) at = [side, y];
+        else if (under < tall && free(x, under)) at = [x, under];
+      } else if (hits(x, y, taken) && under < tall && free(x, under)) at = [x, under];
+      if (at[0] !== x || at[1] !== y) stop.tag.style.transform = `translate(${at[0]}px, ${at[1]}px)`;
+      taken.push([at[0], at[1], half, high]);
+    }
+    // A plate keeps clear of the box too, where the box is now.
+    let boxSpot: Spot | null = null;
+    if (cold.visible && boxSet) {
+      boxSpot = spotOf(cold.position);
       taken.push(boxSpot);
     }
     // A vehicle's plate hangs under it. Where that would cover a stop's name or the box, it hangs lower, under
     // what it would cover. Where the picture has no room for that and the vehicle rests at a stop, it hangs under
     // the trip's line instead, further from the stop, as far as the line's middle. Where a small picture has no
     // free place at all, the box is shown and not the plate: the page prints the plate's words beside the map.
-    type Spot = readonly [number, number, number, number];
     const over = ([x, y, half, room]: Spot, [ox, oy, oHalf, oHigh]: Spot) =>
       Math.abs(ox - x) < oHalf + half && y + 20 < oy && oy - oHigh < y + 13 + room;
     for (const leg of legs.values()) {
