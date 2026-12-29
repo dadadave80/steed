@@ -37,5 +37,3 @@ export function orderLines(shipment: Pick<Shipment, "goods" | "orderFile">): str
     `To ${order.deliverTo}${Number.isFinite(by) ? `, by ${day(by)} ${clock(by)}` : ""}.`,
   ];
 }
-
-export { type Order, readOrder };

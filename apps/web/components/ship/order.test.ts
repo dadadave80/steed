@@ -2,12 +2,13 @@ import { expect, test } from "bun:test";
 import { orderHash, shipmentId } from "@steed/sdk/shipment";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { readOrder } from "../../lib/ship/agreed";
 import { fakePlay, fakeWorld, storedWorld } from "../../lib/ship/fake";
 import { ORDER_FILE, SHIPMENT, START } from "../../lib/ship/sample";
 import { StoreFault } from "../../lib/ship/store";
 import { type Seat, ShipFault } from "../../lib/ship/types";
 import { NOT_KEPT_ORDER, OrderView, orderPresses, readTyped, saveOrder, type TypedOrder } from "./order";
-import { orderLines, readOrder, writeOrder } from "./order-text";
+import { orderLines, writeOrder } from "./order-text";
 import { draftOf } from "./plan";
 
 const typed: TypedOrder = {
