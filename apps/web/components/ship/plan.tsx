@@ -531,20 +531,34 @@ export function PlanView(props: PlanProps) {
 /**
  * Whether the server shows every trip that was locked. It may answer from a copy that is a few seconds old, so an old
  * answer is asked for again, and the page still says that it is locking. Nothing is sent.
+ * again: how many more times, one second apart.
  */
 export async function locksSeen(
   get: () => Promise<Shipment>,
   locked: readonly number[],
+  again = 5,
   wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms)),
 ): Promise<boolean> {
-  for (let again = 5; ; again--) {
+  for (let left = again; ; left--) {
     const answer = await get().catch(() => null);
     if (!answer) return false;
     const shown = liveTrips(answer.trips).filter((t) => !unlocked(t));
     if (locked.every((position) => shown.some((t) => t.position === position))) return true;
-    if (!again) return false;
+    if (!left) return false;
     await wait(1000);
   }
+}
+
+/** What the page says after a press on Lock. */
+export function afterLock(lock: Lock, trips: Trip[], who: string, read: boolean) {
+  const wrong = lock.answer.kind !== "ok";
+  return {
+    words: lockedWords(lock, trips, who, read),
+    /** Some of it failed, so the words get no check mark. */
+    wrong,
+    // What did lock is said beside the button, with why the rest did not. A press that locked nothing is a fault.
+    sorry: wrong && !lock.locked.length && !lock.already.length,
+  };
 }
 
 type PlanDeskProps = {
@@ -728,13 +742,17 @@ export function Plan({ id }: { id: string }) {
         }}
         onFault={(error) => setSorry(sorryWords(error, who, online).head)}
         onLocked={async (lock, trips) => {
-          const read = await locksSeen(() => office.api.get(shipment.id), lock.locked);
-          const words = lockedWords(lock, trips, who, read);
           const all = lock.answer.kind === "ok";
-          setWrong(!all);
-          // What did lock is said beside the button, with why the rest did not. A press that locked nothing is a fault.
-          if (all || lock.locked.length || lock.already.length) setDone(words);
-          else setSorry(words);
+          // Locks that all landed are there for sure, so an old copy is waited for longer.
+          const read = await locksSeen(
+            () => office.api.get(shipment.id),
+            lock.locked,
+            all ? 20 : undefined,
+          );
+          const { words, wrong, sorry } = afterLock(lock, trips, who, read);
+          setWrong(wrong);
+          if (sorry) setSorry(words);
+          else setDone(words);
           await reload();
           // On the guided path the seat moves on by itself. A wallet stays on its own screen.
           const first = trips.length === liveTrips(shipment.trips).length;

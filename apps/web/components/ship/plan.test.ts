@@ -14,6 +14,7 @@ import { xlm } from "../../lib/ship/words";
 import { BoardView } from "./board";
 import {
   addTrip,
+  afterLock,
   draftOf,
   dropTrip,
   locksSeen,
@@ -210,6 +211,25 @@ test("nothing is sent without a connection", () => {
   });
 });
 
+test("a lock that failed has no check mark, on the slip or beside it", () => {
+  const { trips } = SHIPMENT;
+  const funds: Answer<null> = { kind: "failed", why: "funds" };
+  const some = afterLock({ answer: funds, locked: [1], already: [] }, trips, me.name, true);
+  expect(some).toEqual({
+    words:
+      "80 XLM is locked in 1 waybill. This account does not hold enough XLM. Trips 2 and 3 were not locked.",
+    wrong: true,
+    sorry: false,
+  });
+  expect(planSlip(SHIPMENT, me, START, { ...still, done: some.words, wrong: some.wrong }).wrong).toBe(
+    true,
+  );
+  const none = afterLock({ answer: funds, locked: [], already: [] }, trips, me.name, true);
+  expect(none).toMatchObject({ wrong: true, sorry: true });
+  const fine: Lock = { answer: { kind: "ok", value: null }, locked: [1, 2, 3], already: [] };
+  expect(afterLock(fine, trips, me.name, true)).toMatchObject({ wrong: false, sorry: false });
+});
+
 test("a refused lock says whose mistake it is", () => {
   const [, , three] = SHIPMENT.trips;
   if (!three) throw Error("no trip 3");
@@ -369,7 +389,7 @@ test("the plan reads again until it has every trip that was locked", async () =>
       return answer;
     };
     const wait = async (ms: number) => void waits.push(ms);
-    return { waits, seen: locksSeen(get, [1, 2, 3], wait) };
+    return { waits, seen: locksSeen(get, [1, 2, 3], 5, wait) };
   };
   // The server may answer from a copy that is a few seconds old.
   const old = asked(before, before, after);
@@ -378,6 +398,11 @@ test("the plan reads again until it has every trip that was locked", async () =>
   const lost = asked(before);
   expect(await lost.seen).toBe(false);
   expect(lost.waits).toHaveLength(5);
+  // Locks that this browser saw land are waited for longer.
+  const slow: number[] = [];
+  const wait = async (ms: number) => void slow.push(ms);
+  expect(await locksSeen(async () => before, [1, 2, 3], 20, wait)).toBe(false);
+  expect(slow).toHaveLength(20);
   // A server that does not answer is not asked again and again.
   const down = asked(null);
   expect(await down.seen).toBe(false);
