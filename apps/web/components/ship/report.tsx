@@ -18,6 +18,7 @@ import {
   called,
   counted,
   Fault,
+  forgettable,
   Loading,
   NoCompany,
   reportQuery,
@@ -149,7 +150,13 @@ export function ReportView({
   );
 }
 
-export function ReportScreen({ id, position }: { id: string; position: number }) {
+export const ReportScreen = forgettable(function ReportScreen({
+  id,
+  position,
+}: {
+  id: string;
+  position: number;
+}) {
   const [query, setQuery] = useState<ReturnType<typeof reportQuery>>();
   const { session, data, fault, reload } = useTrip(id, position, query?.roles);
   const play = usePlay(id);
@@ -249,4 +256,4 @@ export function ReportScreen({ id, position }: { id: string; position: number })
       </div>
     </div>
   );
-}
+});

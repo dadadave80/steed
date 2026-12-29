@@ -50,6 +50,11 @@
 .ship .notice .go {
   margin-top: 20px;
 }
+.ship .notice .ways {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
 .ship :is(.stops, .notice) .go.quiet {
   border-color: var(--border);
   background: none;

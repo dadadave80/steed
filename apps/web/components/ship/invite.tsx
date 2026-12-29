@@ -11,6 +11,7 @@ import { xlm } from "../../lib/ship/words";
 import {
   deadlines,
   Fault,
+  forgettable,
   Loading,
   NoCompany,
   type Session,
@@ -236,7 +237,7 @@ export function InviteView({
   );
 }
 
-export function Invite() {
+export const Invite = forgettable(function Invite() {
   const session = useSession();
   useSeatHeader(session, session?.me);
   const taken = useRef<ReturnType<typeof takeToken> | undefined>(undefined);
@@ -307,4 +308,4 @@ export function Invite() {
   return (
     <InviteView preview={preview} busy={busy} fault={failed} accepted={accepted} onAccept={accept} />
   );
-}
+});

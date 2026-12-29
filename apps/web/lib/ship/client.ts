@@ -24,6 +24,8 @@ const part = encodeURIComponent;
 
 export function shipClient(net: Net) {
   const open = new Map<Seat["n"], Open>();
+  /** Seats that were signed out. Only signIn opens one again, so a read still going cannot. */
+  const left = new Set<Seat["n"]>();
   // Sign-ins wait for each other: the server refuses new sessions while its few database connections are busy.
   let last: Promise<unknown> = Promise.resolve();
 
@@ -60,7 +62,7 @@ export function shipClient(net: Net) {
       said.error?.retryable ?? response.status >= 500,
     );
   }
-  const seated = (seat: Seat, csrf?: string) => ({
+  const seated = (seat: Pick<Seat, "n">, csrf?: string) => ({
     "Steed-Seat": String(seat.n),
     ...(csrf ? { "X-CSRF-Token": csrf } : {}),
   });
@@ -83,6 +85,7 @@ export function shipClient(net: Net) {
   }
   /** Signs a company in to its seat, after every sign-in asked for before it. A wallet shows one message to sign. */
   function signIn(seat: Seat): Promise<void> {
+    left.delete(seat.n);
     const turn = last.then(async () => {
       if (open.get(seat.n)?.address === seat.signer.address) return;
       for (let again = (await net.own(seat)) ? 3 : 0; ; again--)
@@ -113,9 +116,25 @@ export function shipClient(net: Net) {
   async function enterOnce(seat: Seat): Promise<Open> {
     const found = await resume(seat);
     if (found) return found;
-    if (!(await net.own(seat))) throw noSession();
+    if (!(await net.own(seat)) || left.has(seat.n)) throw noSession();
     await signIn(seat);
     return open.get(seat.n) as Open;
+  }
+  /** Ends the seat's session on the server, whoever holds it. Throws when the server did not say that it ended. */
+  async function signOut(n: Seat["n"]): Promise<void> {
+    left.add(n);
+    // A sign-in on its way would open the seat again behind this.
+    await last;
+    // Another tab may have signed this seat in again, so the token is asked for and not remembered.
+    const session = await ask<Session | null>("/session", { headers: seated({ n }) });
+    if (session)
+      await ask("/guest-sessions/logout", {
+        headers: seated({ n }, session.csrfToken),
+        body: {},
+      }).catch((error: unknown) => {
+        if (!(error instanceof ShipFault && error.status === 401)) throw error;
+      });
+    open.delete(n);
   }
 
   async function call<T>(seat: Seat, path: string, body?: unknown, key?: string): Promise<T> {
@@ -196,7 +215,7 @@ export function shipClient(net: Net) {
         mine(seat, call<Report>(seat, `${at(id)}/reports`, report), (r) => r?.signer?.address),
     };
   }
-  return { shipApi, signIn, publicApi: reader({}), resume };
+  return { shipApi, signIn, signOut, publicApi: reader({}), resume };
 }
 
 const live = shipClient({
@@ -233,6 +252,8 @@ export const publicApi: PublicApi = standIn
   : live.publicApi;
 /** Signs a company in to its seat. Call it for a wallet only when its owner presses a button. */
 export const signIn = (seat: Seat): Promise<void> => (standIn ? Promise.resolve() : live.signIn(seat));
+/** Signs a seat out on the server. Throws when the server did not say that it did. */
+export const signOut = (n: Seat["n"]): Promise<void> => (standIn ? Promise.resolve() : live.signOut(n));
 /** Whether this browser still has a session for the seat's company. Signs nothing. */
 export const signedIn = async (seat: Seat): Promise<boolean> =>
   standIn ? true : (await live.resume(seat)) !== null;

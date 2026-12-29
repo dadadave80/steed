@@ -88,6 +88,10 @@ function server() {
         cookies.set(seat ?? "", session);
         return json({ account: { mode: "external", address: challenge.address, owners: [] }, session });
       }
+      if (path === "/guest-sessions/logout") {
+        cookies.delete(seat ?? "");
+        return json({ ok: true });
+      }
       if (!held.principalId) return fail(403, "NOT_AUTHORIZED");
       return json(world.answer(one));
     },
@@ -319,6 +323,45 @@ test("a read-only Steed is not called busy", async () => {
     "Nobody can sign in. Shared links still check.",
   ]);
   expect(waits).toEqual([]);
+});
+
+test("signing out ends the seat's session, and a read still going does not open it again", async () => {
+  const live = client();
+  const api = live.shipApi(shipper);
+  await api.get("a");
+  await live.signIn(carrier);
+  // Another tab made the token new, so the one held here is old.
+  site.cookies.set("1", { principalId: shipper.signer.address, csrfToken: "other-tab" });
+  await live.signOut(1);
+  expect([...site.cookies.keys()]).toEqual(["2"]);
+  expect(fault("NO_SESSION")(await caught(api.get("a")))).toBe(true);
+  expect(site.cookies.has("1")).toBe(false);
+  // Signing in on purpose works, and a seat with nobody in it is already out.
+  await live.signIn(shipper);
+  expect((await api.get("a")).id).toBe("a");
+  await live.signOut(9);
+});
+
+test("a sign-out waits for a sign-in on its way", async () => {
+  const live = client();
+  const entering = live.signIn(shipper);
+  await live.signOut(1);
+  await entering;
+  expect(site.cookies.has("1")).toBe(false);
+});
+
+test("a 401 counts as signed out, and any other fault does not", async () => {
+  const live = client();
+  await live.signIn(shipper);
+  const path = "/guest-sessions/logout";
+  const no = (code: string, status: number) =>
+    Response.json({ error: { code, message: "", retryable: false } }, { status });
+  site.first.set(path, [new TypeError("failed"), no("UNAVAILABLE", 503), no("NO_SESSION", 401)]);
+  expect(fault("NO_ANSWER")(await caught(live.signOut(1)))).toBe(true);
+  expect(fault("UNAVAILABLE")(await caught(live.signOut(1)))).toBe(true);
+  await live.signOut(1);
+  site.first.set("/session", [new TypeError("failed")]);
+  expect(fault("NO_ANSWER")(await caught(live.signOut(1)))).toBe(true);
 });
 
 test("no answer is not an answer", async () => {

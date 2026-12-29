@@ -11,6 +11,7 @@ import {
   counted,
   deadlines,
   Fault,
+  forgettable,
   Loading,
   NoCompany,
   pace,
@@ -185,7 +186,7 @@ export function WorkView({ shipments, me }: { shipments: Shipment[]; me: string 
   );
 }
 
-export function Work() {
+export const Work = forgettable(function Work() {
   const session = useSession("carrier");
   const me = session?.me;
   const read = useCallback(() => allShipments(session!.api(me!)), [session, me]);
@@ -195,4 +196,4 @@ export function Work() {
   if (data && me) return <WorkView shipments={data} me={me.signer.address} />;
   if (fault) return <Fault fault={fault} name={me?.name ?? "you"} onRetry={reload} />;
   return <Loading />;
-}
+});

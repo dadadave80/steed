@@ -7,7 +7,7 @@ import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Chain, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import type { agreed } from "./agreed";
-import { faultWords, publicApi, shipApi, signIn } from "./client";
+import { faultWords, publicApi, shipApi, signIn, signOut } from "./client";
 import { JoinFault } from "./join";
 import { ORDER_FILE, SEATS } from "./sample";
 import { mySeats, onTestnet } from "./setup";
@@ -48,9 +48,11 @@ export type Session = {
   ): Own;
   /** A company to accept an invitation with, signed in. Throws JoinFault or StoreFault. */
   join(how: "wallet" | "key"): Promise<Seat>;
+  /** Ends a seat's session on the server. Throws when the server did not say that it ended. */
+  signOut(n: Seat["n"]): Promise<void>;
 };
 /** What a session works with. The page uses Stellar Testnet and the Steed server. A test brings its own. */
-export type Ground = Pick<Session, "api" | "preview" | "chain" | "waybillId"> & {
+export type Ground = Pick<Session, "api" | "preview" | "chain" | "waybillId" | "signOut"> & {
   /** The companies this browser made. */
   made(): Promise<Seat[]>;
   signIn(seat: Seat): Promise<void>;
@@ -229,6 +231,7 @@ export async function openSession(ground: Ground, kind: Kind, asked: number): Pr
     waybillId: ground.waybillId,
     own: (...asked) => ownOf({ ...stored(), made: [...browserAddresses().values()] }, ...asked),
     join: (how) => (how === "wallet" ? wallet() : key()),
+    signOut: ground.signOut,
   };
 }
 
@@ -260,6 +263,7 @@ export async function browserSession(kind: Kind, asked: number): Promise<Session
       made: mySeats,
       api: shipApi,
       signIn,
+      signOut,
       preview: publicApi.preview,
       chain: waybillChain(TESTNET.rpcUrl),
       waybillId,
@@ -312,6 +316,7 @@ export async function fakeSession(
             trip,
           )
         : {},
+    signOut,
     join: async () => seatOf(SPARE, fakeSigner(hex(crypto.getRandomValues(new Uint8Array(32))))),
   };
 }

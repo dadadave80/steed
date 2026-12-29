@@ -25,6 +25,7 @@ import {
   called,
   counted,
   Fault,
+  forgettable,
   Loading,
   NoCompany,
   reportHref,
@@ -193,7 +194,7 @@ export function signSlip({
   };
 }
 
-export function SignFor({ id, position }: { id: string; position: number }) {
+export const SignFor = forgettable(function SignFor({ id, position }: { id: string; position: number }) {
   const { session, data, fault, reload } = useTrip(id, position, ["receiver"]);
   const play = usePlay(id);
   const online = useOnline();
@@ -347,4 +348,4 @@ export function SignFor({ id, position }: { id: string; position: number }) {
       </div>
     </div>
   );
-}
+});

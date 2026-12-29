@@ -51,6 +51,7 @@ async function ground(over: Partial<Ground> = {}): Promise<Ground & { asked: str
     chain,
     waybillId: chain.waybillId,
     signIn: async (seat) => void asked.push(`sign in ${seat.n}`),
+    signOut: async (n) => void asked.push(`sign out ${n}`),
     ninth: async () => null,
     connect: async () => wallet,
     onTestnet: async (address) => there.has(address),

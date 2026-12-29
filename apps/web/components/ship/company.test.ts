@@ -33,6 +33,7 @@ async function session(seat: number): Promise<Session> {
     own: () => ({}),
     preview: (token) => made.api.as("").preview(token),
     join: async () => made.seats[0]!,
+    signOut: async () => {},
   };
 }
 const [hub, depot] = [6, 7] as const;

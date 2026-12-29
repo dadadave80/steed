@@ -2,7 +2,15 @@
 
 import type { Company, Ledger, Shipment, Terms, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  type FunctionComponent,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { about } from "../../lib/ship/asked";
 import type { Kind, Session } from "../../lib/ship/session";
 import { forget } from "../../lib/ship/store";
@@ -57,6 +65,114 @@ export function useSession(kind: Kind = "stop") {
 export const screenOf = (n: Seat["n"]) =>
   `${n === 1 ? "/board" : n >= 5 && n <= 8 ? "/arrivals" : "/work"}?seat=${n}`;
 
+const SPARE = 9;
+/**
+ * Signs every company of this browser out, and deletes their keys once all of them are. Answers the names of the ones
+ * that may still be signed in, and then nothing is deleted.
+ */
+export async function leave({ seats, signOut }: Pick<Session, "seats" | "signOut">): Promise<string[]> {
+  // Seat 9 can hold a wallet that this page could not ask about.
+  const names = new Map<Seat["n"], string>([[SPARE, "a connected wallet"]]);
+  for (const seat of seats) names.set(seat.n, seat.name);
+  const still = await Promise.all(
+    [...names].map(([n, name]) =>
+      signOut(n).then(
+        () => [],
+        () => [name],
+      ),
+    ),
+  );
+  const left = still.flat();
+  if (!left.length) forget();
+  return left;
+}
+
+/** left: undefined while the server is being asked. */
+export function ForgetView({
+  left,
+  onRetry,
+  onDelete,
+  onKeep,
+}: {
+  left: string[] | undefined;
+  onRetry(): void;
+  onDelete(): void;
+  onKeep(): void;
+}) {
+  return (
+    <div className="notice" aria-busy={!left}>
+      <div role="status">
+        {left ? (
+          <>
+            <h1>Not every company is signed out.</h1>
+            <p>
+              Steed did not confirm it for {left.join(", ")}. Nothing was deleted. The keys are still in
+              this browser.
+            </p>
+            <p>If you delete the keys now, a sign-in that is still open ends within an hour.</p>
+          </>
+        ) : (
+          <h1>Signing your companies out.</h1>
+        )}
+      </div>
+      {left && (
+        <div className="ways">
+          <button type="button" className="go" onClick={onRetry}>
+            Try again
+          </button>
+          <button type="button" className="go quiet" onClick={onDelete}>
+            Delete the keys anyway
+          </button>
+          <button type="button" className="go quiet" onClick={onKeep}>
+            Keep them
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Forgetting({ session }: { session: Session }) {
+  const [left, setLeft] = useState<string[]>();
+  const home = () => location.assign("/");
+  const run = useCallback(async () => {
+    setLeft(undefined);
+    const still = await leave(session);
+    if (still.length) setLeft(still);
+    else location.assign("/");
+  }, [session]);
+  useEffect(() => {
+    run();
+  }, [run]);
+  return (
+    <ForgetView
+      left={left}
+      onRetry={run}
+      onDelete={() => {
+        forget();
+        home();
+      }}
+      // A fresh page signs the companies in again by itself.
+      onKeep={() => location.reload()}
+    />
+  );
+}
+
+const Forget = createContext<(session: Session) => void>(() => {});
+/** A page whose seat menu can forget the companies. The page goes away first, so none of its reads signs one in again. */
+export function forgettable<P extends object>(Page: FunctionComponent<P>) {
+  return function Forgettable(props: P) {
+    const [session, setSession] = useState<Session>();
+    return session ? (
+      <Forgetting session={session} />
+    ) : (
+      <Forget value={setSession}>
+        <Page {...props} />
+      </Forget>
+    );
+  };
+}
+
 /** Puts the company that acts, and the shipment on screen, in the header. */
 export function useSeatHeader(
   session: Session | null | undefined,
@@ -64,6 +180,7 @@ export function useSeatHeader(
   shipment?: Shipment,
   silent?: boolean,
 ) {
+  const start = useContext(Forget);
   useShipHeader({
     seat: seat ?? null,
     seats: session?.seats,
@@ -72,8 +189,7 @@ export function useSeatHeader(
     // Another seat reads everything again, so nothing of the last company stays on the page.
     onLook: (n) => location.assign(screenOf(n)),
     onForget: () => {
-      forget();
-      location.assign("/");
+      if (session) start(session);
     },
   });
 }
