@@ -557,6 +557,17 @@ async function shipment(site: Site, v: Visitor, name: keyof typeof PLAY): Promis
         rows.some(([claim, verdict]) => claim === "The proof fits this waybill" && verdict === "Holds"),
       ),
     );
+    await other.must("the receipt of trip 1 lists the lock, both signatures and the proof", () =>
+      other.until("A transaction is not there", async () => {
+        const words = await other.page.locator(".doc-transactions").innerText();
+        return [
+          "Shipper locked",
+          "Giver and carrier signed",
+          "Receiver signed",
+          "Real proof accepted",
+        ].every((one) => words.includes(one));
+      }),
+    );
     await other.picture("receipt");
   });
   return link;
@@ -908,8 +919,8 @@ async function fake(site: Site) {
     journey(open("Steed down", {}), steedDown),
   ]);
 }
-/** A receipt's address with a whole proof and at least one transaction after the "#". */
-const WHOLE = /^\/waybill\/[0-9a-f]{64}#w1\.[\w-]{470}\.[\w-]{43,}$/;
+/** A receipt's address with a whole proof and at least four transactions after the "#": lock, pickup, delivery, proof. */
+const WHOLE = /^\/waybill\/[0-9a-f]{64}#w1\.[\w-]{470}\.[\w-]{171,}$/;
 /** The receipt of the trip played above: its proof checks, and its six transactions are there, both lies among them. */
 async function receipt(v: Visitor) {
   await v.must("the receipt says how the trip ended", async () => {
