@@ -808,6 +808,28 @@ test("a trip alone that said nothing waits on its own screen, and can still be p
   expect(code(await play.get().press("prove", 1))).toBe("ok");
 });
 
+test("a trip that said nothing offers no press while the page plays another", async () => {
+  const b = await browser(() => ({ wait: () => new Promise(() => {}) }));
+  const { play } = b;
+  await delivered(b, 4);
+  play.get().sayNothing(1);
+  void play.get().playItself(2);
+  for (let n = 0; n < 50 && play.get().shipment.trips[1]!.status !== "moving"; n++)
+    await new Promise((done) => setTimeout(done, 0));
+  const still = {
+    who: "Trip 1 is left without a proof.",
+    action: "",
+    small: "The page is playing trip 2.",
+    does: null,
+    link: null,
+  };
+  expect(tripWords(play.get(), 1).slip).toMatchObject(still);
+  // Nor does it take the page's proof of trip 2 for its own.
+  const at = (now: Partial<LivePlay>) => tripWords({ ...play.get(), ...now }, 1).slip;
+  expect(at({ busy: "prove" })).toMatchObject(still);
+  expect(at({ busy: "prove", making: true })).toMatchObject(still);
+});
+
 test("a sealed and cold trip is not asked to say nothing", async () => {
   const b = await browser();
   await delivered(b, null);

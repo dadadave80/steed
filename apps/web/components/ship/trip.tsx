@@ -453,12 +453,13 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
       ? `It sends ${amount(bonus)} XLM back to the shipper now, not after ${clock(due)} UTC.`
       : `It pays ${amount(bonus)} XLM to the carrier.`;
     if (unsaid) {
-      // The last step that is left. Until then the next step is another trip's.
-      const last = mine || !next;
+      // The last step that is left. Until then the next step is another trip's. While the page plays another trip
+      // a press sends nothing, and what is on its way is that trip's.
+      const here = play.pagePlays === null && (making || busy === "prove" || mine || !next);
       return screen(
         `Trip ${position} has no proof.`,
         `${carrier} said nothing, and nothing was signed for it. After ${clock(due)} the ${amount(bonus)} XLM can go back to the shipper, and the trip then reads No proof filed.`,
-        making || busy === "prove" || last
+        here
           ? {
               ...none,
               who: `You are ${carrier}, the carrier.`,
@@ -476,7 +477,10 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
             }
           : {
               ...onward(`Trip ${position} is left without a proof.`),
-              link: busy ? null : { label: "or file the proof after all", does: press("prove") },
+              link:
+                busy || play.pagePlays !== null
+                  ? null
+                  : { label: "or file the proof after all", does: press("prove") },
             },
       );
     }
