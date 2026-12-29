@@ -268,8 +268,8 @@ export function SignFor({ id, position }: { id: string; position: number }) {
   return (
     <div className="stops sign">
       <div className="signfor">
-        <Standing online={online} ledger={shipment.ledger} />
         <div className="head">
+          <Standing online={online} ledger={shipment.ledger} />
           <h1>
             {trip.deliveredAt !== null
               ? `Order ${shipment.number} is signed for.`

@@ -53,7 +53,7 @@ test("two presses in one tick send once", async () => {
 });
 
 test("a page that is offline, or behind a slow Stellar, says what it is showing", () => {
-  const ledger = { at: 1800000000, stale: true, reason: null, sequence: 1 };
+  const ledger = { at: 1800000000, stale: true, reason: null, ledger: 1 };
   const said = (online: boolean, stale: boolean) =>
     render(createElement(Standing, { online, ledger: { ...ledger, stale } }));
   expect(said(true, true)).toContain("Stellar is slow to answer. This is what we saw at 08:00.");
