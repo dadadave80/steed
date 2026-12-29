@@ -4,9 +4,10 @@ import { expect, test } from "bun:test";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Chain, Signer } from "@steed/sdk/waybill-types";
 import {
-  dated,
   type Held,
+  isOffset,
   NO_ORDER_HERE,
+  NO_SUCH_GIVER,
   NOT_ALL_READ,
   NOT_KEPT,
   NOT_THE_LEDGER,
@@ -28,7 +29,7 @@ import type { Seat, ShipApi } from "./types";
 const XLM = 10_000_000n;
 const PATHS = ["plan", "trip"] as const;
 type Path = (typeof PATHS)[number];
-type Why = "plan" | "ledger" | "note" | "sealed" | "partial" | "pending";
+type Why = "plan" | "ledger" | "note" | "sealed" | "giver" | "partial" | "pending";
 /** What each screen says for each reason to sign nothing. */
 const SAID: Record<Path, Record<Why, string | RegExp>> = {
   plan: {
@@ -37,6 +38,7 @@ const SAID: Record<Path, Record<Why, string | RegExp>> = {
       "The server's answer does not match the ledger. Nothing was signed and nothing was sent. Load the page again.",
     note: "The server's answer does not match the ledger. Nothing was signed and nothing was sent. Load the page again.",
     sealed: NOT_THE_SEALED,
+    giver: NO_SUCH_GIVER,
     partial:
       "Stellar did not give the whole answer. Nothing was signed and nothing was sent. Try again in a minute.",
     pending:
@@ -47,6 +49,7 @@ const SAID: Record<Path, Record<Why, string | RegExp>> = {
     ledger: NOT_THE_LEDGER,
     note: NOT_THE_RECORD,
     sealed: NOT_THE_SEALED,
+    giver: NO_SUCH_GIVER,
     partial: NOT_ALL_READ,
     pending: NOT_THE_RECORD,
   },
@@ -205,6 +208,29 @@ function otherEnd(answer: Shipment, seats: Seat[]): Shipment {
     stops: answer.stops.map((stop) => (stop.position === last ? { ...stop, company: other } : stop)),
   };
 }
+/** The plan with every deadline that is still an offset made a time, counted from lead. */
+const dated = (plan: Shipment, lead: number): Shipment => ({
+  ...plan,
+  trips: plan.trips.map((trip) => ({
+    ...trip,
+    terms: {
+      ...trip.terms,
+      pickupBy: isOffset(trip.terms.pickupBy) ? lead + trip.terms.pickupBy : trip.terms.pickupBy,
+      deliverBy: isOffset(trip.terms.deliverBy) ? lead + trip.terms.deliverBy : trip.terms.deliverBy,
+    },
+  })),
+});
+/** A company of this browser that holds no place on the plan, under whatever name the server likes. */
+const spare = ({ seats }: Browser) => ({
+  address: (seats[8] as Seat).signer.address,
+  name: "Pier 9 Cold Store",
+});
+/** Trips 1 and 3 hand the box to that company. The stops on the page stay as they are. */
+const strangeReceiver = (answer: Shipment, b: Browser): Shipment =>
+  [1, 3].reduce((plan, n) => withTrip(plan, n, (trip) => ({ ...trip, receiver: spare(b) })), answer);
+/** That company gives trip 1 its box, and the factory on the page does not. */
+const strangeGiver = (answer: Shipment, b: Browser): Shipment =>
+  withTrip(answer, 1, (trip) => ({ ...trip, giver: spare(b) }));
 const raised = (answer: Shipment): Shipment => ({
   ...answer,
   trips: answer.trips.map((trip) => ({ ...trip, attempt: 1 })),
@@ -363,6 +389,43 @@ const turns: Turn[] = [
       b.told.api = forgetful(resealed(b, { ...before, orderFile: order }));
     },
     why: "plan",
+  },
+  // The plan shows each stop's company. It never shows a trip's own giver or receiver, and the receiver's signature
+  // alone pays the delivery fee.
+  {
+    name: "names a company that holds no stop as the receiver of trips 1 and 3",
+    locked: [0, 1],
+    turn: everywhere(strangeReceiver),
+    why: "plan",
+  },
+  {
+    name: "names a company that holds no stop as the giver of trip 1",
+    locked: [0],
+    turn: everywhere(strangeGiver),
+    why: "giver",
+  },
+  {
+    name: "names a company that holds no stop as the giver of trip 1, with deadlines that are times already",
+    locked: [0],
+    turn: everywhere((answer, b) => dated(strangeGiver(answer, b), START + 30)),
+    why: "giver",
+  },
+  {
+    // A carrier that picked up an earlier try may give the box to the next one. Only the ledger says that it did.
+    name: "names a company that holds no stop as the giver of trip 1, beside an old try that it makes up",
+    locked: [0],
+    turn: (b, before) => {
+      const lied = strangeGiver(before, b);
+      const old = {
+        ...(lied.trips[0] as Trip),
+        live: false,
+        attempt: -1,
+        pickedAt: START,
+        carrier: spare(b),
+      };
+      b.told.api = forgetful({ ...lied, trips: [...lied.trips, { ...old, status: "refunded" }] });
+    },
+    why: "giver",
   },
   {
     name: "forgets the locks and raises the try",

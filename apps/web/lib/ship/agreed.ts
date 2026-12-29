@@ -431,9 +431,9 @@ export type Verdict =
   /**
    * Sign nothing. shipment: the answer is about another shipment. plan: it is not the plan on the screen. sealed: it
    * is not the shipment this browser sealed. ledger: it does not fit what the ledger holds. note: it does not fit
-   * what this browser signed before.
+   * what this browser signed before. giver: a trip's giver is not one that may hold its box.
    */
-  | { kind: "stop"; with: "shipment" | "plan" | "sealed" | "ledger" | "note" }
+  | { kind: "stop"; with: "shipment" | "plan" | "sealed" | "ledger" | "note" | "giver" }
   /** This browser signed other terms for this trip, and they may still land until their pickup time. */
   | { kind: "pending"; position: number; until: number };
 
@@ -487,6 +487,20 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
         steps.push({ trip, kind: "locked", waybill: next.waybill.id });
         continue;
       }
+      // A plan shows each stop's company and never a trip's own giver or receiver, so they must be those companies.
+      const at = (position: number) => saw.stops.find((s) => s.position === position)?.company?.address;
+      const [giver, receiver] = [trip.giver?.address, trip.receiver?.address];
+      if (!receiver || receiver !== at(trip.position)) return stop("plan");
+      // A later try may also start with the shipper, or with the carrier that still holds the box: the last earlier
+      // try that the ledger, and not the server, shows as picked up and Refunded.
+      const tried = Array.from({ length: trip.attempt }, (_, attempt) => nonceOf(attempt));
+      const last = seen.ledger
+        .flatMap((w) => (w && w.terms.sponsor === sponsor && w.picked_at > 0 ? w : []))
+        .map((w) => ({ w, attempt: tried.indexOf(w.terms.nonce) }))
+        .sort((a, b) => b.attempt - a.attempt)[0];
+      const holder = last && last.attempt >= 0 && last.w.state === "Refunded" && last.w.terms.carrier;
+      const givers = [at(trip.position - 1), ...(trip.attempt > 0 ? [sponsor, holder] : [])];
+      if (!giver || !givers.includes(giver)) return stop("giver");
       const { terms: t } = trip;
       const terms: WaybillTerms | null =
         isOffset(t.pickupBy) || isOffset(t.deliverBy)
@@ -495,8 +509,8 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
               nonce: nonceOf(trip.attempt),
               sponsor,
               carrier: trip.carrier?.address as string,
-              giver: trip.giver?.address as string,
-              receiver: trip.receiver?.address as string,
+              giver,
+              receiver,
               logger: loggerKey(loggerSeed(held.box, trip.position, trip.attempt)),
               pickup_fee: BigInt(t.pickupFee),
               delivery_fee: BigInt(t.deliveryFee),
