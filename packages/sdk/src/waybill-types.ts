@@ -2,7 +2,7 @@
 // The frozen Waybill contract as the SDK and every screen see it. Contract names stay as they are in code.
 export const WAYBILL_PIN = {
   passphrase: "Test SDF Network ; September 2015",
-  contract: "CCHJINMKNZDPEP3FBMKAON7SZAYEESDJWZK4PILJS4M7MVWUK6ZWVQQQ", // Task 4 replaces this line only
+  contract: "CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ",
   wasmSha256: "84c7652eea14959a8df48db8c56ac5cb8c63dc6340a422f9b7ae277afe491fde",
   verifier: "CA425XQXYOU7X7XUUQZCVIIRWSOIFESPFPZDKMLS2OM7GTLBAWOALBT3",
   policy: "29867e7714265ac1ab152884e91e161ae227c88cf0157b6b34650378afeb79cb",
