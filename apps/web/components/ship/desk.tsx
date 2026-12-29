@@ -122,9 +122,17 @@ export function moneyLine(money: Money, as?: "shipper" | "carrier"): Part[] {
 
 /**
  * Movements in and out of the waybills, not balances. The amounts always add up to the last one. A carrier is given the
- * money of its own trips only, and the sum says so.
+ * money of its own trips only, and the sum says so. only: the number of the one trip whose money this is.
  */
-export function MoneyLine({ money, as }: { money: Money; as?: "shipper" | "carrier" }) {
+export function MoneyLine({
+  money,
+  as,
+  only,
+}: {
+  money: Money;
+  as?: "shipper" | "carrier";
+  only?: number;
+}) {
   return (
     <dl className="tally">
       {moneyLine(money, as).map((part, n) => (
@@ -144,7 +152,7 @@ export function MoneyLine({ money, as }: { money: Money; as?: "shipper" | "carri
         </dt>
         <dd>
           {xlm(money.toLock + money.back + money.locked + money.carriers)} XLM
-          {as === "carrier" && ", your trips only"}
+          {as === "carrier" ? ", your trips only" : only && `, trip ${only} only`}
         </dd>
       </div>
     </dl>
@@ -161,9 +169,16 @@ export function Desk({
   trips,
   slip,
   as,
+  only,
   at,
   tripCount,
-}: DeskProps & { slip: SlipMore; as?: "shipper" | "carrier"; at?: number; tripCount?: number }) {
+}: DeskProps & {
+  slip: SlipMore;
+  as?: "shipper" | "carrier";
+  only?: number;
+  at?: number;
+  tripCount?: number;
+}) {
   const over = ["cold", "warm", "refunded"];
   const live = trips.filter((trip) => trip.live);
   const open =
@@ -182,7 +197,7 @@ export function Desk({
   }, [row]);
   return (
     <section className="desk" aria-label="This shipment">
-      <MoneyLine money={money} as={as} />
+      <MoneyLine money={money} as={as} only={only} />
       <div className="deskrow">
         <ol
           className="rail"

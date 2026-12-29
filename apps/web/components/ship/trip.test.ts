@@ -732,6 +732,35 @@ test("a replaced carrier and a carrier with two trips read their own tries, and 
   expect(tally(as(4, [one, gone, other]), 2)).toEqual(["Back to shipper 0", "Locked 30", "You have 85"]);
 });
 
+test("a trip's screen never shows another carrier's money under its own headline", async () => {
+  const b = await browser();
+  const { play, pass, chain, world } = b;
+  await delivered(b, null);
+  await play.get().press("prove", 1);
+  await play.get().press("pickup", 2);
+  await play.get().press("openBox", 2);
+  await pass(20);
+  await play.get().press("deliver", 2);
+  play.get().sayNothing(2);
+  await play.get().press("pickup", 3);
+  await pass(20);
+  await play.get().press("deliver", 3);
+  await play.get().press("prove", 3);
+  // The step that is left is trip 2's, so its carrier acts. The screen is still trip 3's.
+  const now = play.get();
+  expect([now.me.name, now.next?.position]).toEqual(["Kestrel Freight", 2]);
+  const words = tripWords(now, 3);
+  expect(words.title).toBe("Swift Wing Air earned all 40.");
+  expect(tally(now, 3)).toEqual(["Back to shipper 0", "Locked 0", "Carriers have 40"]);
+  expect(page(now, 3)).toContain("40 XLM, trip 3 only");
+  expect(page(now, 3)).not.toContain("your trips only");
+  expect(words.money.carriers).toBe(chain.balance(world.seats[3]!.signer.address));
+  // On its own trip the same company reads its own money, as before.
+  expect(tally(now, 2)).toEqual(["Back to shipper 0", "Locked 30", "You have 85"]);
+  expect(page(now, 2)).toContain("115 XLM, your trips only");
+  expect(tripWords(now, 2).money.carriers).toBe(chain.balance(world.seats[2]!.signer.address));
+});
+
 test("a carrier with a broken seal can say nothing, and the shipment goes on", async () => {
   const b = await browser();
   const { play, pass, chain, world, carrier } = b;

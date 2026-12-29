@@ -61,8 +61,10 @@ export type TripWords = {
   slip: Slip;
   /** Whose words the money line uses. */
   as: "shipper" | "carrier" | undefined;
-  /** What the money line adds up: a carrier's own trips, or the whole shipment for everybody else. */
+  /** What the money line adds up: a carrier's own trips, one trip, or the whole shipment for everybody else. */
   money: Money;
+  /** The trip whose money that is, when it is one trip's. The sum says so. */
+  only: number | undefined;
   bay: {
     caption: string;
     from: [string, string];
@@ -146,10 +148,16 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
   const is = (company: Company | null | undefined) => !!company && company.address === me.signer.address;
   // Every try counts, so a carrier that was replaced still reads its own.
   const own = is(shipment.shipper) ? [] : shipment.trips.filter((t) => is(t.carrier));
-  const as = is(shipment.shipper) ? "shipper" : own.length ? "carrier" : undefined;
-  const money = own.length ? moneyOf(own) : play.money;
+  // A carrier of another trip acts here: its money does not belong under this trip's headline, so the trip's own does.
+  const only = trip && own.length && !own.some((t) => t.position === position) ? position : undefined;
+  const as = is(shipment.shipper) ? "shipper" : own.length && !only ? "carrier" : undefined;
+  const money = only
+    ? moneyOf(shipment.trips.filter((t) => t.position === only))
+    : own.length
+      ? moneyOf(own)
+      : play.money;
   const none: Slip = { who: "", action: "", small: "", hot: false, does: null, link: null, quiet: null };
-  const plain = { silent: play.quiet, box: null, cheat: null, as, money, bay: null } as const;
+  const plain = { silent: play.quiet, box: null, cheat: null, as, money, only, bay: null } as const;
   // Until the ledger has answered, the page says nothing about any trip or any money. Silence has its own words.
   if (!play.ready)
     return {
@@ -723,6 +731,7 @@ export function TripView({
           money={words.money}
           trips={play.shipment.trips}
           as={words.as}
+          only={words.only}
           at={position}
           tripCount={play.shipment.tripCount}
           slip={{
