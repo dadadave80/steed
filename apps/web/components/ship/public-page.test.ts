@@ -301,7 +301,7 @@ test("a link without its last trip never says arrived", async () => {
   expect(claim(html, six[3]!)?.[0]).toBe("Cannot check now");
   expect(claim(html, "Is anything hidden?")).toEqual([
     "Cannot check now",
-    "Public servers keep about seven days of events. After that this page cannot prove that nothing is hidden.",
+    "The search did not finish. Try again in a moment.",
   ]);
   // The clinic did sign its report. The page has only not read that trip.
   expect(claim(html, "Did the stops sign these reports?")).toEqual([
@@ -320,6 +320,12 @@ test("a link without its last trip never says arrived", async () => {
   expect(claim(lie, "Did the stops sign these reports?")).toEqual([
     "Does not hold",
     "One report does not check. It is not shown.",
+  ]);
+  // Eight days on, the public servers have forgotten the events.
+  const old = page(await view(all, { chain: stellar(all, START + 8 * 86_400, null) }));
+  expect(claim(old, "Is anything hidden?")).toEqual([
+    "Cannot check now",
+    "Public servers keep about seven days of events. After that this page cannot prove that nothing is hidden.",
   ]);
   // A search that finishes finds the trip that the link left out, and the page says so.
   const found = page(await view(all, { listed: short }));
@@ -495,6 +501,18 @@ test("when no waybill could be read, no row accuses the link", async () => {
     "Does not hold",
     "None of these waybills belongs to this shipment.",
   ]);
+});
+
+test("the page says what it does not check, and whose names these are", async () => {
+  const proofs =
+    "For each proven trip the contract accepted a proof. This page does not check a proof again. A trip's receipt does, when its link carries one.";
+  const html = page(await view(all));
+  expect(html).toContain(proofs);
+  expect(html).toContain("No company is signed in on this page. Names and places are Steed's copy.");
+  const down = page(await view(all, { sent: "down" }));
+  expect(down).toContain(proofs);
+  expect(down).not.toContain("Names and places are Steed's copy.");
+  expect(page(await view([started(1)]))).not.toContain("accepted a proof");
 });
 
 test("a gap, and two waybills for one trip", async () => {

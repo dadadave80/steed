@@ -529,7 +529,14 @@ export function shipmentClaims(paper: Paper): Claim[] {
               ? `${more}Searched the last 7 days.`
               : "No other waybill of this shipper belongs to this shipment. Searched the last 7 days.";
           if (no("hidden")) return more ? `${more}Ask the sender for a fresh link.` : said(false);
-          return `${more}Public servers keep about seven days of events. After that this page cannot prove that nothing is hidden.`;
+          // The oldest signature counts: a shipment that began before the servers' memory stays out of reach.
+          const began = Math.min(
+            paper.now,
+            ...trips.map((t) => t.waybill.picked_at || t.waybill.closed_at || paper.now),
+          );
+          return paper.now - began < 7 * 86_400
+            ? `${more}The search did not finish. Try again in a moment.`
+            : `${more}Public servers keep about seven days of events. After that this page cannot prove that nothing is hidden.`;
         }),
     {
       claim: "Did the loggers tell the truth?",
@@ -874,16 +881,23 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
           {money && (
             <p className="doc-total">
               <b>{money.line}</b> No company is signed in on this page.
+              {state === "here" && " Names and places are Steed's copy."}
             </p>
           )}
           <div className="doc-body">
             <section>
-              <h2>Don't take our word for it</h2>
+              <h2>Don’t take our word for it.</h2>
               <p className="doc-sub">
                 This page reads the contract on Stellar and checks every trip in your browser. Names,
                 goods and reports come from Steed's server and are marked.
               </p>
               <Claims rows={shipmentClaims(paper)} />
+              {trips.some((t) => t.waybill.state === "Cold" || t.waybill.state === "Warm") && (
+                <p className="doc-note">
+                  For each proven trip the contract accepted a proof. This page does not check a proof
+                  again. A trip's receipt does, when its link carries one.
+                </p>
+              )}
               {notes.length > 0 && (
                 <ul className="doc-notes">
                   {notes.map((words) => (
