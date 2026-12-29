@@ -11,7 +11,7 @@ import { fakeSigner } from "../../lib/ship/fake";
 import * as playing from "../../lib/ship/play";
 import { draftReport } from "../../lib/ship/report";
 import { SHIPMENT } from "../../lib/ship/sample";
-import type { Play, SlipProps } from "../../lib/ship/types";
+import type { SlipProps } from "../../lib/ship/types";
 import { answerWords } from "../../lib/ship/words";
 import * as company from "./company";
 import * as desk from "./desk";
@@ -99,7 +99,9 @@ function open(
       fault: undefined,
       reload: async () => {},
     }),
-    spyOn(playing, "usePlay").mockReturnValue({ shipment } as unknown as Play),
+    spyOn(playing, "usePlay").mockReturnValue({ shipment } as unknown as ReturnType<
+      typeof playing.usePlay
+    >),
     spyOn(desk, "Desk").mockImplementation((props) => {
       slip = props.slip;
       return createElement("div");
