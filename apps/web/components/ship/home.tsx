@@ -267,7 +267,7 @@ function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof useSetU
             </button>
           </>
         )}
-        {stopped && state === "idle" && EXAMPLE_LINK && (
+        {action === "Try the faucet again" && EXAMPLE_LINK && (
           <>
             {" "}
             You can read <a href={EXAMPLE_LINK}>a finished shipment</a> while it recovers.
