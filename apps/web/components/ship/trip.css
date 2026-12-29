@@ -245,6 +245,8 @@
   & .stage.lies {
     display: flex;
     background: color-mix(in srgb, var(--night), #06141a 50%);
+    /* The stamp lands from above its own size. It must not widen the page while it does. */
+    overflow-x: clip;
   }
   & .cheat {
     flex: 1;
