@@ -2,11 +2,110 @@
 
 [![Verify Steed](https://github.com/dadadave80/steed/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/dadadave80/steed/actions/workflows/checks.yml?query=branch%3Amain)
 
+**The box was opened. Whose trip was it?**
+
+Goods pass through several companies before they arrive. When a box was opened or got warm on the way, nobody can show on which trip.
+
+**Steed is supply chain and delivery on Stellar. It pays each carrier for its own trip, and shows which trip has no proof that the box stayed sealed and cold.** It is meant for a medicine distributor that hires several carriers for one order. That is our guess. No customer has been interviewed.
+
+[Open Steed](https://usesteed.vercel.app) · [Try to cheat it](#try-to-cheat-it) · [Check it yourself](#check-it-yourself) · [What it does not prove](#what-it-does-not-prove) · [Earlier demos](#earlier-demos) · [SDK](packages/sdk/README.md)
+
+## How a trip is paid
+
+An order is split into trips. Each trip is a **waybill**: a small agreement on a Stellar contract with its own locked money. The contract holds the money. Steed's server never does.
+
+| Trip 1 of the sample order | Paid to the carrier when                                                                |
+| -------------------------- | --------------------------------------------------------------------------------------- |
+| 10 XLM                     | the stop and the carrier both sign the pickup                                           |
+| 50 XLM                     | the next stop signs for the box                                                         |
+| 20 XLM                     | a proof shows the seal was closed and the box was between 2 and 8 °C in all 16 readings |
+
+Without that proof, the last 20 XLM goes back to the shipper. So a box that arrives ends in one of three ways: **Proven sealed and cold**, **Proven opened or out of range**, or **No proof filed**.
+
+**Why a proof?** A seal is worth little if somebody can lie about it.
+
+- **The seal sensor** notices the box opening. In the record, a broken seal stays broken.
+- **The logger signs** its record of seal and temperature. Without its key, nobody can change that record.
+- **The zero-knowledge proof** makes the paid answer follow from that record, under a public rule. The readings stay with the carrier.
+
+For a seal alone, a signed "yes" would do. The private temperatures, and the moment the seal broke, give the proof real work.
+
+## Try to cheat it
+
+Open [Steed](https://usesteed.vercel.app). You need no wallet, account or money. You play all eight companies, and their keys stay in your browser. The transactions are real, on Stellar Testnet.
+
+| Press                          | What happens                                                                                          |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| **Ship Order 204**             | Eight companies get Testnet accounts. The order is 400 vaccine doses, in three trips                  |
+| **Lock 235 XLM**               | The shipper locks the money, one waybill for each trip. Then press **Go to the next step**            |
+| **Sign the pickup**            | The factory and the carrier sign. The carrier gets 10                                                 |
+| **Open the box**               | The seal breaks and warm air gets in. The carrier's screen says **Seal opened**                       |
+| **Sign for 400 doses**         | Offered 15 seconds after the pickup. The port hub signs, and the carrier gets 50                      |
+| **Change the answer**          | You send the real proof with "sealed and cold" written over the answer. **REFUSED. Proof, error 307** |
+| **Swap the readings**          | You send a real proof of 16 invented readings. **REFUSED** again                                      |
+| **Settle with the real proof** | The carrier keeps 60. The shipper gets 20 back                                                        |
+
+**Go to the next step** takes you through trips 2 and 3. If you leave those boxes shut and file their proofs, the carriers end with 215 XLM and the shipper with 20 back. The shipment page then gives you a link that anyone can open.
+
+## Check it yourself
+
+**Four finished samples.** On 29 December 2026 our script completed four single trips on Stellar Testnet, on the contract this release uses. On each one it sent both lies before it ended the trip. The contract refused all eight with error 307. One script held every key and made up the boxes, readings and companies. No browser and no real seal took part.
+
+| What our script put in the record          | What the contract holds                       | Carrier | Back to the shipper | Changed answer                                                                                                                         | Swapped readings                                                                                                                       |
+| ------------------------------------------ | --------------------------------------------- | ------: | ------------------: | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Sealed, and in range                       | [Proven sealed and cold][sealed-and-cold]     |      80 |                   0 | [Refused, ledger 6501961](https://stellar.expert/explorer/testnet/tx/17bda3da8e27f4677f802414dbad342979aa4fcefa791191f4f064e04e6b3146) | [Refused, ledger 6501962](https://stellar.expert/explorer/testnet/tx/29826d78b1b8003661cf1f64b67487e1cf212fd2ab218675f6f5bab859218544) |
+| Opened halfway, still in range             | [Proven opened or out of range][opened]       |      60 |                  20 | [Refused, ledger 6501962](https://stellar.expert/explorer/testnet/tx/a58dfe2d16cb4b901fe3400e77a2724e4459264c50ec365f9e30cdd422db3fdd) | [Refused, ledger 6501963](https://stellar.expert/explorer/testnet/tx/f41d87fa90b8262ef13e9a7cb19b792d84444fa6e23e03572bad413187e5b6b5) |
+| Sealed, but 9.40 °C from halfway           | [Proven opened or out of range][out-of-range] |      60 |                  20 | [Refused, ledger 6501965](https://stellar.expert/explorer/testnet/tx/6df0ad606cf74c3dc5c54c39ae4871f268471197b385459bc1e05f1c43b2e63a) | [Refused, ledger 6501966](https://stellar.expert/explorer/testnet/tx/a982697457fedf0856c2cda19bbc9af0056b7ce71e51f9481957a98e85fc6aa5) |
+| Sealed and in range, but no proof was sent | [No proof filed][unproven]                    |      60 |                  20 | [Refused, ledger 6501963](https://stellar.expert/explorer/testnet/tx/5d8d23234f182950df7895db17ea0507d1ced767ca6c423ffb5c1facecb7c642) | [Refused, ledger 6501964](https://stellar.expert/explorer/testnet/tx/50c3234fd2e5a1eca2f23c82594ec6bbbdb60e3c3b02aa335eb11ae7c1ab8d9f) |
+
+Open a result to read its receipt. The page asks Stellar for the waybill and checks the proof in your browser. No Steed server is asked. The contract answers only passed or failed. We know which box was opened because our script wrote the readings.
+
+**A shipment link** opens a page that reads every trip from Stellar. It checks that the trips belong to one order, that the box changed hands with no gap and that the money adds up. Company names are only Steed's word.
+
+<details>
+<summary>Check a sample with Steed switched off, and see the contract's address and hash</summary>
+
+Ask the contract with [Stellar CLI](https://developers.stellar.org/docs/tools/cli/install-cli). This command reads the sample with the opened box and sends nothing.
+
+```sh
+stellar contract invoke --network testnet --send no \
+  --id CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ \
+  --source-account GD4J7B7DY6Y2N5INIDTJBLX5C5GAA2VXVZOKHNWCNJKY6R6MSQUNHDRU \
+  -- get --id dcfc0f8a4bde10587917ab67ab9cb85be943a333e4e75d71b0b69162064b4066
+```
+
+State 3 is proven sealed and cold, 4 is proven opened or out of range, and 5 is refunded. `root` is the fingerprint of the logger's record.
+
+The [waybill contract](https://stellar.expert/explorer/testnet/contract/CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ) is `CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ`. Its Wasm SHA-256 is `84c7652eea14959a8df48db8c56ac5cb8c63dc6340a422f9b7ae277afe491fde`, and its source is in [contracts/waybill](contracts/waybill/src/lib.rs). Public Testnet servers keep transactions for about seven days. The contract keeps each waybill longer, until its storage runs out.
+
+</details>
+
+[sealed-and-cold]: https://usesteed.vercel.app/waybill/cef7b313f1387ad9c723079e69cd35541f0bac8e6b63a4446277ba49ef86bcdb#w1.KXvEP5k9OQXi_x9iNWFCDmuR6K0SsveBVcchuiJiSu4ZaHrxcfaEIhI9UvEInAHW9nGvsVmOm7JvyW504AYMgQo3ivHrIbrlqlmv_ab-y0pp_zQ8MDET9RCgprFFej9kHuzaPs4V2VOzFoQxlRsKen_2vfaVsHmmlPWfeAedpJQAXF8EcsBR5FzpWDiIcF_Nxg32bTIjvOYIIgWm2JfoiRz60ZjF9IisBK0Ig-uCvg7nNztpDPFk4FhsU4z3zGlRKcC487pKuMLuo3MpjFYWtBTUzBoGEuXz6v1T6iTuZxgUOaHOQRAF7ECivroV_3BYIDlsaBr5TfcCN2kTgf1MXwdtbd-E7zMVTO9N141H3_bYF9SfpOCmb_p47554tc-GglIeipPtZGjNl2E8_50fvFDSOUvGSF4BX_-Hwe5GgzWKCe5sIkzgGXBZViyF2tixeQcAywozBddW_q3xaxygBw.sLj4zcxDs1UZTJcH3iVwxpA9xMTguSlhD1cgAfa0I6lbUFHqoHpryfjr2jKdt2xjeHlMsVbHCwDvAEv3tIw1r-Bn-Eu_2LjcneVMdeYK-sgB1fIJZmjVJDJ4-kDczN9RF72j2o4n9Gd_gCQU2600KXmqT876eRGR9PBk4E5rMUYpgm14sbgANmHPH2S2dIfhzyEv0qshhnX29bq4WSGFRF06wsk_93iCUKdZTGuOjEgLaKkeRTHzikkcwUUHPqKP
+[opened]: https://usesteed.vercel.app/waybill/dcfc0f8a4bde10587917ab67ab9cb85be943a333e4e75d71b0b69162064b4066#w1.EWUa3dqDhBfnl4_QnAkmL_QPk5jw0rYvDcXxG8q0x9kCEyVxZGEfHp9W5pVYrCdxIIUkbnP0m2gc2qGw7tU0gBgWYqT97NIMoQbRt6G4N7OtZFs1SxjhWp8K9rxKt3IFGpr0kF-c7w7LIzlnbCB4XsIZAC0cahS1aI3JPiFsVPUMOo5OkVLnVZcdx4_eZFzQijmRgyqaaYvkBHE5yxNtyictv5SKUUtS73E8rDgHvVQoAieLOS-j1_yNsx_IYEitLiSJsXzYVylBKWVgP2l4Jugd9rZYRWjhLBqbDKjIJMgAkvGy7DxX_QKU4e2GMEl8CNAaMN4OGZgBbTAJvBOS_y73GZ3Vv6NcK7vKcwqEu1WYGyZ30vBsnYlVuufYpiZKYfZjMYbVoE3cJ5bqQNz13QtoRq6LcUMn3p3-_SQwrNAs2ZlZ_-A1deA377JcGF6jyGB1EvUYmmjiUzxUpeqDCQ.lO-MYhPcoPDBSs0DLyM24rXY4RmqL0TU6zyL2U0iI89P3Lo-Z0rz7LOgDDVcngjquTR1-s5SoCvWFPvrG9w12VWh4SD81rSOkgLczzJPSkLPoAMxF_iA2s0PH3qZ8kxLpY3-LRbLS5Af40AOd6JyTkRZJkxQ7DZfnjDN1CLbP930HYf6kLgmLvE-mnyxm3kthERPpuI-A1crrUExh-W2tdz-Jv7K0lvHQJkAp5GBQmGHovC_hx4xovIZosYobF_d
+[out-of-range]: https://usesteed.vercel.app/waybill/84e6108642866f6d4df431531b95be43cceb10c24d5cc019f193d5c686a10cdb#w1.BVXMduBvxu49O2bQBaK1GEW_vnJzHQ4QHMeY86O7U3kRzi0LwQYfmD7_MIuUbraJOpckS5EMd0kAj_CMyM5NDAF077YBsNpbovWS-5AUfZHZ08-qIrAQqfZp4vWLte5wHrV4RQz0ZzwfEZ-ag8wEYpBZYfORiaVPVbVSZHVjgMwrc5HQX3cBkn7G1vIN1nUp3qmer03iSJALBVlWf_3lry84Q2YDAacYEBFjVgVFinqyDQIudfGEPJiO2C1NQNRcH2ITTEALhAxgUSkrvYMLqP_MUGrCTSmSrR5Us8sqTGkHa-gLZeHo35g90hzbzIfSbFFef_e574adc_aepguALxVd3-RLWdM91nPiiXjj7mM_Xb1aby9peuE6A9nkb6oZbR570tVWcoxf9tP3oLsu6PUw1b0krIjzejoXYkIFnj5zdLr3exjrYgj9rT7HE5FxlBn068_jjiFeZjkNuPE3BA.bS9GEaTFRjVbnkqa11QyltqFdBupTka1x2kvQFJ6Y8LaxNb_pnnVqTdcYNBMSTlf-4139tDo4M0e0gtUWYKQuJY0ByxXoXLYmeMbX90kRMhDNPzoum-quhDIwshqh7iSbfCtYGz3TD3FxUw5rkhx8mhHEZezhUWbweBfHEOy5jqpgml0V_7fCFbCzaGbvJrwBWt85x5R-UgZV6mOhfxqpXUrU_V7fGpugUYKRxq0FCvwccuznQi2V9eSpO502Oo-
+[unproven]: https://usesteed.vercel.app/waybill/d6bbcff962a597f06eb1b59d24b75b5f57be841b16e48eaa7e94d8f1e5aaeaec#w1..EihWgqRTszPzwIHVLLTxmkBn24lsxUUYNZAWwp-MTjr6m4cHnwP51038AOmpA4G8ogf0ljP6iJH2bE_sGsJGeW4LcQWXk-ovv3wrCwAOMQPy-d-E1NreJSgnCFq_BUBDXY0jI08YKVDfeJXbF-oFB9HO12fKbEI_-1wfrOy3xkJQwyNP0uWh7KLyPIJZTsa7vbYOPDsCqjNesRrnwauNn5qAvF2gNd1CW7d6RVL_wO7AK-k6K9Ao6hfxfFhpcSRB
+
+## What it does not prove
+
+- **A proof covers the record, not the box.** Fool the sensor, or cut into the box without opening the seal, and the proof still passes.
+- **Goods can be swapped before the box is sealed, or while it sits at a stop.** One seal covers one trip. No seal and no record covers a box at a stop.
+- **A broken seal does not say who opened the box, why, or what was taken.** A customs check costs the carrier the bonus.
+- **The trips, the seal and the logger are simulated.** In the demo the shipper and that trip's carrier both know the logger's key, so either could forge its record.
+- **A carrier with a bad record can stay silent.** It gains nothing by filing, so most bad trips will read "No proof filed".
+- **Every trip has the 2 to 8 °C rule.** We claim no support for other goods.
+- **Addresses, amounts and times are public.** Names, goods and counts are not on the ledger, but Steed's server can read them. A stop's problem report is signed, and moves no money.
+- **The four samples are single trips.** Our scripts rehearsed whole shipments on a throwaway copy of the same contract, before the seal was added. No whole shipment is recorded here yet.
+- **Testnet only.** The money is worthless. The contract is unaudited, and the proving key came from a test setup with one contributor.
+
+## Earlier demos
+
+Steed began with a drone delivery and a payment agent. Both still run, on their own contract and with their own receipts. Everything from here down is about them, except the build history and the checks.
+
 **Settle autonomous work on Stellar.** A dispatch company hires an independent operator for 100 XLM. The dock reports a handoff, but one of 16 scheduled samples is outside the corridor. Should the operator lose the entire fee?
 
 Steed releases **75 XLM** for the reported handoff. The contract holds the **25 XLM** route bonus until the filing deadline, then returns it to the sponsor when someone closes the agreement. The same settlement contract can pay a software agent for three transfers and release just **1 more XLM** when it proves the fourth.
 
-[Open Steed](https://usesteed.vercel.app) · [Generate a proof](https://usesteed.vercel.app/lab) · [Ten receipts](https://usesteed.vercel.app/examples) · [Run a fresh delivery](#how-to-run) · [Contract actions](#delegate-a-dispatch-budget) · [SDK](packages/sdk/README.md)
+[Open the earlier demos](https://usesteed.vercel.app/app) · [Generate a proof](https://usesteed.vercel.app/lab) · [Ten receipts](https://usesteed.vercel.app/examples) · [Run a fresh delivery](#how-to-run-the-earlier-demos) · [Contract actions](#delegate-a-dispatch-budget) · [SDK](packages/sdk/README.md)
 
 | [Bay delivery](https://usesteed.vercel.app/missions)                                                                                                             | [Stipend payments](https://usesteed.vercel.app/payments)                                                                                                |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -15,7 +114,7 @@ Steed releases **75 XLM** for the reported handoff. The contract holds the **25 
 
 **Testnet only.** XLM here has no monetary value. Flights and beneficiaries are simulated. The proof checks a rule against committed data. The simulator and the receiving dock remain responsible for the flight record’s accuracy. The code and single-contributor test setup are unaudited.
 
-## How to run
+## How to run the earlier demos
 
 Open the [live Testnet desk](https://usesteed.vercel.app/app), choose **Account** and select **Continue as guest**. Steed sponsors these simulated jobs. You need no wallet, installation or funds. Funding creates public Stellar Testnet transactions.
 
@@ -210,7 +309,7 @@ bun run doctor --full
 bun run demo
 ```
 
-Open [localhost:4310](http://localhost:4310). The launcher builds the Wasm contracts and browser worker, starts a production Next.js build, then runs Hono and a worker with local SQLite. This rehearsal computes proofs and executes contracts locally with simulated authorization. It makes no Testnet payments.
+Open [the desk on localhost:4310](http://localhost:4310/app). The launcher builds the Wasm contracts and browser worker, starts a production Next.js build, then runs Hono and a worker with local SQLite. This rehearsal computes proofs and executes contracts locally with simulated authorization. The demos on the desk make no Testnet payments. This rehearsal does not run the shipment server, so it cannot play the shipment on the home page.
 
 1. **Dispatch a drone.** Choose **Off route at 11**, review the terms and fund the flight. To trigger the exception yourself, choose **Stay inside** instead and select **Introduce deviation** within 12 seconds of funding. The flight lasts 18 seconds. Inspect sample 11, prove the flight and open the receipt. The unearned 25 XLM returns to the sponsor 4 minutes after funding. Compare with a **Stay inside** flight without intervening.
 2. **Run the payment agent.** Choose x402 or MPP under **Report via** before funding. Inspect the 40 XLM principal and 4 XLM fee reserve. Follow line 04 back to transfer 03 and prove the three earned fees. Pay recipient 04 before minute 10, then file the updated proof before minute 15 to earn the final 1 XLM. Both windows start at funding.

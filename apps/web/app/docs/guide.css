@@ -115,9 +115,12 @@
 .chapters :is(p, li) {
   max-width: 72ch;
 }
-.chapters ol {
+.chapters :is(ol, ul) {
   list-style: decimal;
   padding-left: 1.4em;
+}
+.chapters ul {
+  list-style: disc;
 }
 .chapters li {
   padding-left: 9px;
