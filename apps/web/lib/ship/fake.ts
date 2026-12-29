@@ -46,7 +46,9 @@ import {
 } from "./play";
 import { readings } from "./prove";
 import { DRAFT, SEATS, STOPS, TRIPS } from "./sample";
+import { stored } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
+import { browserSeats } from "./wallet";
 
 export type Clock = () => number;
 type Code = Extract<Answer<never>, { kind: "refused" }>["code"];
@@ -1146,19 +1148,39 @@ export async function storedWorld(
   changed();
   return world;
 }
+/**
+ * The same world, played by the companies this browser made. One that this world's ledger has never seen stays the
+ * sample's, so a page opened without Home still has all nine.
+ */
+export function withCompanies(world: World): World {
+  let made: { of: string; seats: Seat[] } | undefined;
+  return {
+    ...world,
+    get seats() {
+      const of = stored()
+        .companies.map((company) => `${company.seat}${company.secret}`)
+        .join();
+      if (made?.of !== of) made = { of, seats: browserSeats(fakeSigner) };
+      const own = made.seats.filter((seat) => world.chain.balance(seat.signer.address) > 0n);
+      return world.seats.map((seat) => own.find((mine) => mine.n === seat.n) ?? seat);
+    },
+  };
+}
 let page: Promise<World> | undefined;
 /** The fake build's one world. Every screen plays the same shipment, and it lasts as long as the tab, reloads included. */
 export function pageWorld() {
-  page ??= storedWorld(sessionStorage);
+  page ??= storedWorld(sessionStorage).then(withCompanies);
   return page;
 }
 
 /** A fake world as the play takes it. Its clock is the chain's, and waiting takes no time. */
 export function playWorld(world: World): PlayWorld {
-  const { chain, seats, kept, logger, locks } = world;
+  const { chain, kept, logger, locks } = world;
   return {
     chain,
-    seats,
+    get seats() {
+      return world.seats;
+    },
     api: (seat) => world.api.as(seat.signer.address),
     kept,
     logger,
@@ -1195,13 +1217,12 @@ export async function pagePlay(id: string, solo = false) {
       // A browser that keeps nothing can still look at the shipment.
     }
   return makePlay(
-    {
-      ...playWorld(world),
+    Object.assign(playWorld(world), {
       kept: storeKept,
       clock: Date.now,
-      wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+      wait: (ms: number) => new Promise<void>((done) => setTimeout(done, ms)),
       alone,
-    },
+    }),
     known(world, id),
     solo,
   );

@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { moneyOf } from "@steed/sdk/shipment";
-import { type FakeChain, fakeApi, fakeChain, fakeSigner, silence } from "./fake";
+import {
+  type FakeChain,
+  fakeApi,
+  fakeChain,
+  fakeSigner,
+  fakeWorld,
+  playWorld,
+  silence,
+  withCompanies,
+} from "./fake";
+import { makePlay, storeKept } from "./play";
 import { DRAFT, SEATS } from "./sample";
 import { type Ground, SetupFault, type SetupRow, setUp, setupWords } from "./setup";
 import { StoreFault, stored } from "./store";
@@ -460,4 +470,32 @@ test("no secret is in anything the server is given", async () => {
   const { companies, shipments } = stored();
   for (const hidden of [...companies.map((c) => c.secret), shipments[id]?.box as string])
     expect(given.some((text) => text.includes(hidden))).toBe(false);
+});
+
+test("the fake build plays the companies and the shipment that Home made", async () => {
+  const { ground } = land();
+  const world = withCompanies(await fakeWorld(() => 1_800_000_000));
+  const sample = world.seats.map((seat) => seat.signer.address);
+  const { chain } = world;
+  const { id } = await all(
+    setUp(false, async () => ({
+      ...ground,
+      chain,
+      api: (seat) => world.api.as(seat.signer.address),
+      faucet: async (address) => chain.fund(address, 10_000n * XLM),
+      exist: async (addresses) => new Set(addresses.filter((a) => chain.balance(a) > 0n)),
+    })),
+  );
+  expect(id).not.toBe(world.id);
+  // The eight are this browser's own now. Nobody made a ninth, so the sample's stands in for a new carrier.
+  const secrets = stored().companies.map((company) => fakeSigner(company.secret).address);
+  expect(world.seats.map((seat) => seat.signer.address)).toEqual([...secrets, sample[8]!]);
+  const play = makePlay({ ...playWorld(world), kept: storeKept }, id);
+  await play.ready;
+  expect(play.get().next).toEqual({ press: "lock", position: 1, seat: 1 });
+  expect((await play.get().press("lock", 1)).kind).toBe("ok");
+  expect(chain.held()).toBe(235n * XLM);
+  // Another tab has another fake ledger. It has never seen these companies, so the sample's play there.
+  const other = withCompanies(await fakeWorld(() => 1_800_000_000));
+  expect(other.seats.map((seat) => seat.signer.address)).toEqual(sample);
 });

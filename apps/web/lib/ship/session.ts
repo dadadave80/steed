@@ -312,21 +312,12 @@ export async function fakeSession(
     preview: (token) => world.api.as("").preview(token),
     chain: world.chain,
     waybillId: world.chain.waybillId,
-    own: (id, shipment, trip) =>
-      id === world.id
-        ? ownOf(
-            {
-              shipments: {
-                [world.id]: { key: world.key, box: world.box, order: ORDER_FILE },
-              },
-              loggers: {},
-              made: [],
-            },
-            id,
-            shipment,
-            trip,
-          )
-        : {},
+    own: (...asked) => {
+      const { shipments, loggers } = stored();
+      const sample = { key: world.key, box: world.box, order: ORDER_FILE };
+      const made = [...browserAddresses().values()];
+      return ownOf({ shipments: { ...shipments, [world.id]: sample }, loggers, made }, ...asked);
+    },
     signOut,
     close,
     join: async () => seatOf(SPARE, fakeSigner(hex(crypto.getRandomValues(new Uint8Array(32))))),
