@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
-import { agreed, dated, type Held, planAgreed, sealedOf } from "./agreed";
+import { agreed, type Held, isOffset, notesOf, numbered, planAgreed, sealedOf } from "./agreed";
 import { SHIPMENT, START } from "./sample";
 import { StoreFault } from "./store";
 
@@ -141,7 +141,17 @@ test("a server's answer must be the plan the shipper saw", () => {
   ).toBe("trip 1 deliverBy");
 
   // Deadlines are seconds after the lock until the shipper locks. Then this browser adds the ledger's time to each.
-  const plan = (lead: number, of: Shipment = saw) => dated(of, lead);
+  const plan = (lead: number, of: Shipment = saw): Shipment => ({
+    ...of,
+    trips: of.trips.map((t) => ({
+      ...t,
+      terms: {
+        ...t.terms,
+        pickupBy: isOffset(t.terms.pickupBy) ? lead + t.terms.pickupBy : t.terms.pickupBy,
+        deliverBy: isOffset(t.terms.deliverBy) ? lead + t.terms.deliverBy : t.terms.deliverBy,
+      },
+    })),
+  });
   const offsets: Shipment = {
     ...saw,
     trips: saw.trips.map((t, n) => ({
@@ -191,4 +201,37 @@ test("the sealed shipment id is kept once: the same id again is fine, and anothe
   // A shipment this browser holds no key for gets no id either.
   expect(() => sealed.keep("two", "aa", 4)).toThrow(StoreFault);
   expect(sealed.of("two")).toBeUndefined();
+});
+
+test("a plan whose stops do not count from 0 with none missing is no plan to sign", () => {
+  const stops = (change: (position: number) => number): Shipment => ({
+    ...SHIPMENT,
+    stops: SHIPMENT.stops.map((stop) => ({ ...stop, position: change(stop.position) })),
+  });
+  expect(numbered(SHIPMENT)).toBe(true);
+  // A gap before the last stop, stops that count from 1, and one number given twice.
+  expect(numbered(stops((n) => (n === 3 ? 4 : n)))).toBe(false);
+  expect(numbered(stops((n) => n + 1))).toBe(false);
+  expect(numbered(stops((n) => (n === 2 ? 1 : n)))).toBe(false);
+});
+
+test("a note of a press on Replace counts only when the browser kept it", () => {
+  const [id, next] = ["ab".repeat(32), "cd".repeat(32)];
+  const runs: ReturnType<Parameters<typeof notesOf>[0]["runs"]> = {};
+  // The store takes the run and loses the note, without saying so.
+  const loses = notesOf({
+    runs: () => runs,
+    saveRun(at, run) {
+      runs[at] = { ...run, next: undefined };
+    },
+  });
+  expect(() => loses.keep({ id, next })).toThrow(StoreFault);
+  const keeps = notesOf({
+    runs: () => runs,
+    saveRun(at, run) {
+      runs[at] = run;
+    },
+  });
+  keeps.keep({ id, next });
+  expect(keeps.all()).toEqual([{ id, terms: undefined, landed: false, next }]);
 });

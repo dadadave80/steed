@@ -820,6 +820,34 @@ for (const first of PATHS)
       expect([b.opens(), b.world.chain.held()]).toEqual([4, 235n * XLM]);
     });
 
+test("a press on Replace saves nothing and notes nothing for a shipment that is not the one this browser sealed", async () => {
+  const b = await browser();
+  await b.lockFrom("plan", 3);
+  const second = (s: Shipment) => s.trips.find((t) => t.live && t.position === 2) as Trip;
+  const shown = await b.honest.get(b.world.id);
+  expect((await giveBack(b.office, b.world.id, shown, second(shown)))?.back).toBe(true);
+  // The server now names another company at the last stop, with the shipment id that fits it.
+  const gone = resealed(b, otherEnd(await b.honest.get(b.world.id), b.seats));
+  let saved = 0;
+  b.told.api = {
+    ...b.honest,
+    saveTrip: async (...given) => {
+      saved++;
+      return b.honest.saveTrip(...given);
+    },
+  };
+  const to = { ...second(gone).terms, pickupBy: 600, deliverBy: 1200, carrier: "same" } as const;
+  const pressed = planAgain(b.office, b.world.id, gone, second(gone), to);
+  expect(await pressed.catch((fault: Error) => fault.message)).toBe(NOT_THE_SEALED);
+  expect(saved).toBe(0);
+  expect(Object.values(b.world.kept.runs()).some((run) => run.next)).toBe(false);
+  // For the shipment as it was sealed, the same press is noted and saved.
+  const honest = await b.honest.get(b.world.id);
+  await planAgain(b.office, b.world.id, honest, second(honest), to);
+  expect(saved).toBe(1);
+  expect(Object.values(b.world.kept.runs()).filter((run) => run.next).length).toBe(1);
+});
+
 test("a tab on the plan and a tab on the trip screen lock once between them", async () => {
   const taken = new Set<string>();
   const before = Object.getOwnPropertyDescriptor(globalThis, "navigator");

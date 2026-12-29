@@ -29,13 +29,13 @@ export const NOT_THE_SEALED =
 /** What the page says when this browser will not keep a note of a lock. Without the note it could lock twice. */
 export const NOT_KEPT =
   "This browser did not keep a note of the lock. Nothing was signed and nothing was sent.";
-/** What the page says when a plan's pickup time is over. The contract takes no such lock. */
 /** What the trip screen says when this browser kept neither the order nor a shipment id for it. It does not show the order. */
 export const NO_ORDER_HERE =
   "This browser does not have this shipment's order. Lock from the plan, where the order is shown. Nothing was signed and nothing was sent.";
 /** What the trip screen says when a company on a waiting trip is not one this browser holds. It shows names only. */
 export const NO_SEAT_HERE =
   "This browser does not hold every company on these trips. Lock from the plan, where each address is shown. Nothing was signed and nothing was sent.";
+/** What the page says when a plan's pickup time is over. The contract takes no such lock. */
 export const LATE_PLAN = "The plan's times have passed. Nothing was signed and nothing was sent.";
 /** What the page says when a new try's giver is none of the three that a server can be asked for. */
 export const NO_SUCH_GIVER =
@@ -45,19 +45,6 @@ export const TRIES = 16;
 
 /** A plan's deadline is a number of seconds after the lock until the shipper locks. After that it is a time. */
 export const isOffset = (seconds: number) => seconds < 1_000_000_000;
-/** The plan with every deadline that is still an offset made a time, counted from lead. */
-export const dated = (plan: Shipment, lead: number): Shipment => ({
-  ...plan,
-  trips: plan.trips.map((trip) => ({
-    ...trip,
-    terms: {
-      ...trip.terms,
-      pickupBy: isOffset(trip.terms.pickupBy) ? lead + trip.terms.pickupBy : trip.terms.pickupBy,
-      deliverBy: isOffset(trip.terms.deliverBy) ? lead + trip.terms.deliverBy : trip.terms.deliverBy,
-    },
-  })),
-});
-
 const PARTIES = ["carrier", "giver", "receiver"] as const;
 type Role = "sponsor" | (typeof PARTIES)[number];
 /** What only this browser can know of a trip, and whose key is about to sign for which company. */
