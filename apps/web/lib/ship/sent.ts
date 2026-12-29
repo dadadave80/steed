@@ -6,6 +6,7 @@ import type { Act, Answer, Chain, Landed, Signer, WaybillTerms } from "@steed/sd
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { TransactionBuilder } from "@stellar/stellar-sdk";
 import { encodeReceiptLink, type LinkedProof } from "../../components/ship/receipt-link";
+import { EXAMPLE_RECEIPTS } from "./release";
 import { change, stored } from "./store";
 
 function keep(id: string, more: { proof?: LinkedProof; hash?: string }) {
@@ -91,8 +92,8 @@ export function fragmentOf(id: string, accepted: boolean, listed: readonly strin
 }
 /** Whether the contract accepted a proof for a trip with this status. */
 export const proven = (status: Trip["status"]) => status === "cold" || status === "warm";
-/** The address of a trip's receipt, with all that this browser holds for it. */
+/** The address of a trip's receipt, with all that this browser holds for it. Our own sample's are in release.ts. */
 export function receiptHref(id: string, accepted: boolean): string {
-  const fragment = fragmentOf(id, accepted);
-  return `/waybill/${id}${fragment && `#${fragment}`}`;
+  const fragment = fragmentOf(id, accepted) || EXAMPLE_RECEIPTS[id];
+  return `/waybill/${id}${fragment ? `#${fragment}` : ""}`;
 }
