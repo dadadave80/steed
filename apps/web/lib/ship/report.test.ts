@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseReport } from "@steed/sdk/shipment";
-import type { Signer } from "@steed/sdk/waybill-types";
+import type { Answer, Signer } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import { fakePlay, fakeWorld } from "./fake";
 import { countFiled, type Entry, fileReport, signForBox, unsavedWords } from "./report";
@@ -217,4 +217,50 @@ test("only a count filed after the delivery is the stop's count", async () => {
   expect(await mine()).toBeUndefined();
   await file(broken);
   expect((await mine())?.text).toContain("Condition opened");
+});
+
+/** What signForBox did, in order, against a delivery and a ledger clock that answer as told. */
+async function order(delivered: Answer<null>, time: Answer<{ ledger: number; at: number }>) {
+  const calls: string[] = [];
+  const signed = await signForBox({
+    chainTime: async () => {
+      calls.push("time");
+      return time;
+    },
+    device: 1800000000,
+    deliver: async () => {
+      await Promise.resolve();
+      calls.push("delivered");
+      return delivered;
+    },
+    file: async () => {
+      calls.push("file");
+    },
+  });
+  return { calls, step: signed.step };
+}
+const ledger = { kind: "ok", value: { ledger: 1, at: 1800000000 }, hash: "" } as const;
+const landed = { kind: "ok", value: null, hash: "" } as const;
+
+test("the delivery lands before the count is signed", async () => {
+  expect(await order(landed, ledger)).toEqual({ calls: ["time", "delivered", "file"], step: "done" });
+});
+
+test("a delivery that is refused, silent or failed signs no count", async () => {
+  for (const answer of [
+    { kind: "refused", code: 306 },
+    { kind: "silent", why: "timeout", hash: "ab" },
+    { kind: "failed", why: "wallet" },
+  ] as Answer<null>[])
+    expect(await order(answer, ledger)).toEqual({
+      calls: ["time", "delivered"],
+      step: "undelivered",
+    });
+});
+
+test("with no ledger time nothing is signed", async () => {
+  expect(await order(landed, { kind: "silent", why: "down" })).toEqual({
+    calls: ["time"],
+    step: "stopped",
+  });
 });
