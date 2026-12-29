@@ -9,7 +9,6 @@ import {
   boxAt,
   capital,
   left,
-  lockedNow,
   type Need,
   needsYou,
   number,
@@ -19,12 +18,11 @@ import {
 } from "../../lib/ship/board";
 import {
   type Books,
+  giveBack,
   pause,
   readBooks,
-  returnedWords,
   sorryWords,
   staleWords,
-  takeBack,
   useOffice,
   useOnline,
   usePolled,
@@ -90,6 +88,8 @@ export type BoardProps = {
   said: Record<string, string>;
   /** What the last press that landed did. Its row is gone. */
   done?: string;
+  /** What a press found when the money had gone to the carrier. Its row is gone too. */
+  sorry?: string;
   /** Said over the page when the last answer was missing or old. */
   stale?: string;
   onReturn(need: Need): void;
@@ -117,7 +117,7 @@ function By({ need, now, stale }: { need: Need; now: number; stale: boolean }) {
 }
 
 export function BoardView(props: BoardProps) {
-  const { books, me, busy, said, done, stale, onReturn, onOlder, online = true } = props;
+  const { books, me, busy, said, done, sorry, stale, onReturn, onOlder, online = true } = props;
   const { shipments, ledger, carries } = books;
   const now = ledger.at ?? 0;
   const needs = needsYou(shipments, now);
@@ -163,6 +163,9 @@ export function BoardView(props: BoardProps) {
       </div>
       <p className="did" role="status">
         {done}
+      </p>
+      <p className="said" role="status">
+        {sorry}
       </p>
       <Money shipments={shipments} now={now} />
       {needs.length > 0 && (
@@ -304,33 +307,27 @@ export function Board() {
   );
   const { data, fault, reload } = usePolled(read, every);
   const [busy, setBusy] = useState<string[]>([]);
-  const going = useRef(new Set<string>());
   const [said, setSaid] = useState<Record<string, string>>({});
   const [done, setDone] = useState<string>();
+  const [sorry, setSorry] = useState<string>();
   useHeader(office, null, data?.ledger.stale);
   if (office === null) return <SignedOut />;
   if (!office || (!data && fault === undefined)) return <Loading />;
   if (!data) return <SorryPage fault={fault} who={office.me.name} online={online} onRetry={reload} />;
 
-  async function giveBack(need: Need) {
+  async function back(need: Need) {
     const key = needKey(need);
-    const trip = data?.shipments
-      .find((s) => s.id === need.shipment)
-      ?.trips.find((t) => t.waybillId === need.waybill);
-    // One press sends once, even when two come before the page is drawn again.
-    if (!office || !need.waybill || !trip || going.current.has(key)) return;
-    going.current.add(key);
-    setBusy([...going.current]);
-    const back = await takeBack(office.chain, office.me.signer, need.waybill).catch(() => ({
-      answer: { kind: "failed", why: "other" } as const,
-    }));
-    const words = returnedWords(back, trip, office.me.name, lockedNow(trip));
-    const over = back.answer.kind === "ok" || back.answer.kind === "over";
-    setDone(over ? words : undefined);
-    setSaid((last) => ({ ...last, [key]: over ? "" : words }));
+    const shipment = data?.shipments.find((s) => s.id === need.shipment);
+    const trip = shipment?.trips.find((t) => t.waybillId === need.waybill);
+    const press = office && shipment && trip ? giveBack(office, shipment, trip) : null;
+    if (!press) return;
+    setBusy((last) => [...last, key]);
+    const now = await press;
+    setDone(now.back ? now.words : undefined);
+    setSorry(now.over && !now.back ? now.words : undefined);
+    setSaid((last) => ({ ...last, [key]: now.over ? "" : now.words }));
     await reload();
-    going.current.delete(key);
-    setBusy([...going.current]);
+    setBusy((last) => last.filter((k) => k !== key));
   }
   return (
     <BoardView
@@ -339,9 +336,10 @@ export function Board() {
       busy={busy}
       said={said}
       done={done}
+      sorry={sorry}
       stale={oldWords(data.ledger, fault, office.me.name, online)}
       online={online}
-      onReturn={giveBack}
+      onReturn={back}
       onOlder={() => setPages((n) => n + 1)}
     />
   );

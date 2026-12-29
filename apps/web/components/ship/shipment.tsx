@@ -5,7 +5,7 @@ import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   arrived,
   boxAt,
@@ -26,12 +26,10 @@ import {
   unlocked,
 } from "../../lib/ship/board";
 import {
-  type Office,
+  giveBack,
   pause,
-  returnedWords,
   sorryWords,
   staleWords,
-  takeBack,
   useOffice,
   useOnline,
   usePolled,
@@ -530,7 +528,6 @@ export function ShipmentScreen({ id }: { id: string }) {
   const every = useCallback((shipment?: Shipment) => pause(shipment?.trips ?? []), []);
   const { data, fault, reload } = usePolled(read, every);
   const [returning, setReturning] = useState(false);
-  const pressed = useRef(false);
   const [done, setDone] = useState<string | null>(null);
   const [sorry, setSorry] = useState<string>();
   useHeader(office, data ?? null, data?.ledger.stale);
@@ -546,24 +543,20 @@ export function ShipmentScreen({ id }: { id: string }) {
     online,
     done,
   });
-  async function giveBack({ chain, me }: Office, waybill: string, from: Trip) {
-    if (pressed.current) return;
-    pressed.current = true;
+  async function back(from: Trip) {
+    const press = office ? giveBack(office, shipment, from) : null;
+    if (!press) return;
     setReturning(true);
     setSorry(undefined);
-    const back = await takeBack(chain, me.signer, waybill).catch(() => ({
-      answer: { kind: "failed", why: "other" } as const,
-    }));
-    const words = returnedWords(back, from, me.name, lockedNow(from));
-    if (back.answer.kind === "ok" || back.answer.kind === "over") setDone(words);
-    else setSorry(words);
+    const now = await press;
+    if (now.back) setDone(now.words);
+    else setSorry(now.words);
     await reload();
-    pressed.current = false;
     setReturning(false);
   }
   function press() {
     if (!office) return;
-    if (does === "refund" && trip?.waybillId) giveBack(office, trip.waybillId, trip);
+    if (does === "refund" && trip) back(trip);
     else if (does === "share" && link) router.push(link.slice(location.origin.length));
     else if (href) router.push(href);
   }

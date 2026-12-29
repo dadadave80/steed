@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
 import { moneyOf } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
+import type { Answer } from "@steed/sdk/waybill-types";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { liveTrips, needsYou, totalOf, unlocked } from "../../lib/ship/board";
 import { fakePlay, fakeWorld, silence, type World } from "../../lib/ship/fake";
+import { type Lock, lockTrips } from "../../lib/ship/lock";
 import { inviteLink, lockedWords, returnedWords, takeBack } from "../../lib/ship/office";
 import { DRAFT, SHIPMENT, START } from "../../lib/ship/sample";
+import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { BoardView } from "./board";
 import {
@@ -18,7 +21,6 @@ import {
   PlanView,
   planHead,
   planSlip,
-  same,
 } from "./plan";
 import { readTerms } from "./trip-form";
 
@@ -49,7 +51,10 @@ async function world() {
   let now = START;
   const w = await fakeWorld(() => now);
   const api = w.api.as(w.seats[0]?.signer.address as string);
-  return { ...w, w, shipper: api, read: () => api.get(w.id), wait: (secs: number) => (now += secs) };
+  const read = () => api.get(w.id);
+  const office = { me: w.seats[0] as Seat, api, chain: w.chain, secrets: () => w, held: () => w };
+  const lock = async () => (await lockTrips(office, await read())) as Lock;
+  return { ...w, w, office, lock, read, wait: (secs: number) => (now += secs) };
 }
 const amounts = (shipment: Shipment) => {
   const m = moneyOf(shipment.trips);
@@ -91,9 +96,7 @@ test("235 is on screen before any signature", async () => {
 });
 
 test("the money adds up while the trips lock, and every trip ends locked", async () => {
-  const { w, read } = await world();
-  const play = fakePlay(w, w.id);
-  await play.ready;
+  const { w, read, lock } = await world();
   const seen: string[][] = [];
   const send = w.chain.send;
   w.chain.send = async (act, by) => {
@@ -101,7 +104,7 @@ test("the money adds up while the trips lock, and every trip ends locked", async
     return send(act, by);
   };
   const before = liveTrips((await read()).trips);
-  const answer = await play.get().press("lock", 1);
+  const answer = await lock();
   const after = await read();
   seen.push(amounts(after));
   expect(seen).toEqual([
@@ -111,7 +114,7 @@ test("the money adds up while the trips lock, and every trip ends locked", async
     ["0", "235", "0", "0"],
   ]);
   expect(w.chain.held()).toBe(2_350_000_000n);
-  expect(lockedWords(answer, before, after.trips.filter(unlocked), me.name)).toBe(
+  expect(lockedWords(answer, before, me.name)).toBe(
     "Done as Alder Vale Medical: 235 XLM locked in 3 waybills.",
   );
   expect(planHead(after, false)[0]).toBe("235 XLM is locked in three waybills.");
@@ -127,19 +130,18 @@ test("the money adds up while the trips lock, and every trip ends locked", async
 });
 
 test("a silent third lock reads 2 of 3 locked, and only the third is sent next", async () => {
-  const { w, read } = await world();
-  const play = fakePlay(w, w.id);
-  await play.ready;
+  const { w, read, lock } = await world();
   beforeLock(w, 3, () => silence(1));
   const trips = (await read()).trips;
-  const answer = await play.get().press("lock", 1);
-  expect(answer.kind).toBe("silent");
+  const answer = await lock();
+  expect(answer).toMatchObject({ answer: { kind: "silent" }, locked: [1, 2], already: [] });
   const shipment = await read();
   expect(w.chain.held()).toBe(1_950_000_000n);
   expect(amounts(shipment)).toEqual(["40", "195", "0", "0"]);
   expect(page(shipment)).toContain("2 of 3 trips are locked. Trip 3 did not go through.");
-  const said = lockedWords(answer, trips, shipment.trips.filter(unlocked), me.name);
-  expect(said).toContain("That is not a refusal.");
+  expect(lockedWords(answer, trips, me.name)).toBe(
+    "195 XLM is locked in 2 waybills. Stellar did not answer. That is not a refusal. Trip 3 was not locked. Send it again.",
+  );
   expect(planSlip(shipment, me, START, still)).toMatchObject({
     action: "Lock trip 3, 40 XLM",
     small: "Sending the same terms again is safe. The contract refuses a second copy.",
@@ -148,10 +150,7 @@ test("a silent third lock reads 2 of 3 locked, and only the third is sent next",
   // The board asks for the same trip once the lock is old enough to have failed.
   expect(needsYou([shipment], START + 60)[0]?.action).toBe("Lock trip 3, 40 XLM");
   const sent = opens(w);
-  // The page starts its play again from the ledger, as it does after a reload.
-  const next = fakePlay(w, w.id);
-  await next.ready;
-  expect((await next.get().press("lock", 3)).kind).toBe("ok");
+  expect(await lock()).toEqual({ answer: { kind: "ok", value: null }, locked: [3], already: [] });
   expect(opens(w) - sent).toBe(1);
   expect(w.chain.sent.at(-1)).toMatchObject({ terms: { pickup_fee: 50_000_000n } });
   expect(w.chain.held()).toBe(2_350_000_000n);
@@ -213,11 +212,29 @@ test("nothing is sent without a connection", () => {
 test("a refused lock says whose mistake it is", () => {
   const [, , three] = SHIPMENT.trips;
   if (!three) throw Error("no trip 3");
-  expect(lockedWords({ kind: "refused", code: 301 }, SHIPMENT.trips, [three], me.name)).toBe(
+  const none = (answer: Lock["answer"], locked: number[] = [], already: number[] = []): Lock => ({
+    answer,
+    locked,
+    already,
+  });
+  expect(lockedWords(none({ kind: "refused", code: 301 }), [three], me.name)).toBe(
     "The contract did not accept these terms. This is our mistake, not yours. Nothing was locked for trip 3.",
   );
-  expect(lockedWords({ kind: "refused", code: 302 }, SHIPMENT.trips, [three], me.name)).toBe(
+  expect(lockedWords(none({ kind: "ok", value: null }, [], [3]), [three], me.name)).toBe(
     "Trip 3 was already locked.",
+  );
+  const funds: Answer<null> = { kind: "failed", why: "funds" };
+  expect(lockedWords(none(funds, [1, 2]), SHIPMENT.trips, me.name)).toBe(
+    "195 XLM is locked in 2 waybills. This account does not hold enough XLM. Trip 3 was not locked.",
+  );
+  expect(lockedWords(none(funds, [1]), SHIPMENT.trips, me.name)).toBe(
+    "80 XLM is locked in 1 waybill. This account does not hold enough XLM. Trips 2 and 3 were not locked.",
+  );
+  expect(lockedWords(none(funds), SHIPMENT.trips, me.name)).toBe(
+    "This account does not hold enough XLM. Nothing moved.",
+  );
+  expect(lockedWords(none({ kind: "ok", value: null }, [1, 2, 3]), SHIPMENT.trips, me.name, false)).toBe(
+    "Done as Alder Vale Medical: 235 XLM locked in 3 waybills. The result could not be read again, so this page may still show the trips from before.",
   );
 });
 
@@ -283,10 +300,8 @@ test("only a carrier's invitation link carries its trip's logger seed", async ()
 });
 
 test("the board shows the sums of what is on the ledger, and a returned refund leaves the list", async () => {
-  const { w, read, wait } = await world();
-  const play = fakePlay(w, w.id);
-  await play.ready;
-  await play.get().press("lock", 1);
+  const { w, read, wait, lock, office } = await world();
+  await lock();
   wait(620);
   const board = (shipment: Shipment) =>
     words(
@@ -305,10 +320,9 @@ test("the board shows the sums of what is on the ledger, and a returned refund l
   expect(board(before)).toContain("Order 204. Nobody picked up trip 1.");
   expect(board(before)).toContain("80 XLM can come back now.");
   const trip = before.trips[0];
-  const shipper = w.seats[0];
-  if (!trip?.waybillId || !shipper) throw Error("no trip 1");
-  const back = await takeBack(w.chain, shipper.signer, trip.waybillId);
-  expect(returnedWords(back, trip, me.name, 800_000_000n)).toBe(
+  if (!trip) throw Error("no trip 1");
+  const back = await takeBack(office, before, trip);
+  expect(returnedWords(back, trip, me.name)).toBe(
     "Done as Alder Vale Medical: 80 XLM is back from trip 1.",
   );
   const after = await read();
@@ -316,35 +330,27 @@ test("the board shows the sums of what is on the ledger, and a returned refund l
   expect(xlm(totalOf(moneyOf(after.trips)))).toBe("235");
   // Somebody pressing a page from before sends nothing at all.
   const sent = w.chain.sent.length;
-  expect((await takeBack(w.chain, shipper.signer, trip.waybillId)).answer.kind).toBe("over");
+  expect((await takeBack(office, before, trip)).answer).toEqual({ kind: "over", state: "Refunded" });
   expect(w.chain.sent).toHaveLength(sent);
 });
 
 test("an answer Stellar never gave is not a refusal, and an early one says when", async () => {
-  const { w, read, wait } = await world();
+  const { w, read, wait, lock, office } = await world();
+  await lock();
   const play = fakePlay(w, w.id);
   await play.ready;
-  await play.get().press("lock", 1);
-  const trip = (await read()).trips[0];
-  const shipper = w.seats[0];
-  if (!trip?.waybillId || !shipper) throw Error("no trip 1");
+  const shipment = await read();
+  const trip = shipment.trips[0];
+  if (!trip) throw Error("no trip 1");
   silence(1);
-  const quiet = returnedWords(await takeBack(w.chain, shipper.signer, trip.waybillId), trip, "", 0n);
+  const quiet = returnedWords(await takeBack(office, shipment, trip), trip, "");
   expect(quiet).toBe("Stellar did not answer. That is not a refusal. Nothing moved. Send it again.");
   await play.get().press("pickup", 1);
   wait(20);
   const moving = (await read()).trips[0];
   if (!moving) throw Error("no trip 1");
-  const early = await takeBack(w.chain, shipper.signer, trip.waybillId);
-  expect(returnedWords(early, moving, "", 0n)).toBe(
+  const early = await takeBack(office, shipment, trip);
+  expect(returnedWords(early, moving, "")).toBe(
     "The contract answered Early. This money cannot come back before 08:20. Nothing moved.",
   );
-});
-
-test("the lock waits while the play holds another price than the one on screen", () => {
-  expect(same(SHIPMENT, structuredClone(SHIPMENT))).toBe(true);
-  const other = structuredClone(SHIPMENT);
-  const trip = other.trips[1];
-  if (trip) trip.terms.bonus = "1";
-  expect(same(SHIPMENT, other)).toBe(false);
 });

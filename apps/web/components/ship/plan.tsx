@@ -3,22 +3,13 @@
 import { LADDER, moneyOf, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Company, Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
-import {
-  type FormEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import {
   capital,
   gaps,
   isClock,
   listed,
   liveTrips,
-  lockedNow,
   lockWords,
   MODES,
   number,
@@ -29,22 +20,22 @@ import {
   tripTotal,
   unlocked,
 } from "../../lib/ship/board";
+import { type Lock, lockTrips } from "../../lib/ship/lock";
 import {
+  giveBack,
   inviteLink,
   lockedWords,
   type Office,
   pause,
   planAgain,
-  returnedWords,
   seatSpare,
   sorryWords,
   staleWords,
-  takeBack,
   useOffice,
   useOnline,
   usePolled,
 } from "../../lib/ship/office";
-import { type Seat, ShipFault, type SlipProps, usePlay } from "../../lib/ship/types";
+import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
 import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { Desk } from "./desk";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
@@ -530,49 +521,19 @@ export function PlanView(props: PlanProps) {
   );
 }
 
-/** Whether the play on this page has read the same trips, companies and terms that the page shows. */
-export const same = (a: Shipment, b: Shipment) => {
-  const key = (s: Shipment) =>
-    `${s.id}/${liveTrips(s.trips)
-      .map((t) => [
-        t.position,
-        t.attempt,
-        t.carrier?.address,
-        t.giver?.address,
-        t.receiver?.address,
-        unlocked(t),
-        ...Object.entries(t.terms).sort(),
-      ])
-      .join()}`;
-  return key(a) === key(b);
-};
-
 type PlanDeskProps = {
+  office: Office;
   shipment: Shipment;
-  me: Seat;
   now: number;
   at: PlanState;
   onLocking(on: boolean): void;
-  onLocked(
-    answer: Awaited<ReturnType<ReturnType<typeof usePlay>["press"]>>,
-    trips: Trip[],
-  ): Promise<void>;
+  onLocked(lock: Lock, trips: Trip[]): Promise<void>;
   onFault(fault: unknown): void;
-  /** The play holds another plan than the page. It has to read again. */
-  onOther(): void;
 };
-/** The desk under the plan. It presses the shared play, which keeps the keys and never locks a trip twice. */
-function PlanDesk({ shipment, me, now, at, onLocking, onLocked, onFault, onOther }: PlanDeskProps) {
-  const play = usePlay(shipment.id);
+/** The desk under the plan. A press locks what this page shows at that moment, and nothing else. */
+function PlanDesk({ office, shipment, now, at, onLocking, onLocked, onFault }: PlanDeskProps) {
   const router = useRouter();
-  const pressed = useRef(false);
-  const { does, ...slip } = planSlip(shipment, me, now, at);
-  const ready = does !== "lock" || same(play.shipment, shipment);
-  useEffect(() => {
-    if (ready || at.locking) return;
-    const timer = setTimeout(onOther, 3000);
-    return () => clearTimeout(timer);
-  });
+  const { does, ...slip } = planSlip(shipment, office.me, now, at);
   async function press() {
     if (does === "next") {
       const next = liveTrips(shipment.trips).find(
@@ -580,16 +541,14 @@ function PlanDesk({ shipment, me, now, at, onLocking, onLocked, onFault, onOther
       );
       return router.push(`/shipments/${shipment.id}${next ? `/trips/${next.position}` : ""}`);
     }
-    if (does !== "lock" || !ready || pressed.current) return;
-    pressed.current = true;
-    const trips = liveTrips(shipment.trips).filter(unlocked);
+    const lock = does === "lock" ? lockTrips(office, shipment) : null;
+    if (!lock) return;
     onLocking(true);
     try {
-      await onLocked(await play.press("lock", trips[0]?.position ?? 1), trips);
+      await onLocked(await lock, liveTrips(shipment.trips).filter(unlocked));
     } catch (fault) {
       onFault(fault);
     } finally {
-      pressed.current = false;
       onLocking(false);
     }
   }
@@ -598,7 +557,7 @@ function PlanDesk({ shipment, me, now, at, onLocking, onLocked, onFault, onOther
       money={moneyOf(shipment.trips)}
       trips={liveTrips(shipment.trips)}
       as="shipper"
-      slip={{ ...slip, busy: slip.busy || !ready, onPress: press }}
+      slip={{ ...slip, onPress: press }}
     />
   );
 }
@@ -622,8 +581,6 @@ export function Plan({ id }: { id: string }) {
   /** The trip whose money is on its way back, and what each trip's last press said. */
   const [returning, setReturning] = useState<number | null>(null);
   const [said, setSaid] = useState<Record<number, string>>({});
-  // A change to the plan starts the play again, so it never locks the terms from before.
-  const [turn, setTurn] = useState(0);
   const [moveOn, setMoveOn] = useState(false);
   const router = useRouter();
   useEffect(() => {
@@ -669,7 +626,6 @@ export function Plan({ id }: { id: string }) {
       fine = false;
     }
     await reload();
-    setTurn((n) => n + 1);
     setBusy(false);
     return fine;
   };
@@ -681,19 +637,15 @@ export function Plan({ id }: { id: string }) {
         [made.slot]: inviteLink(location.origin, made.token, made.slot, whole, box),
       }));
   }
-  async function giveBack(trip: Trip) {
-    if (!office || !trip.waybillId || busy || locking || returning !== null) return;
+  async function back(trip: Trip) {
+    const press = busy || locking ? null : giveBack(office as Office, shipment, trip);
+    if (!press) return;
     setReturning(trip.position);
     setDone(null);
-    const back = await takeBack(office.chain, office.me.signer, trip.waybillId).catch(() => ({
-      answer: { kind: "failed", why: "other" } as const,
-    }));
-    const words = returnedWords(back, trip, who, lockedNow(trip));
-    const over = back.answer.kind === "ok" || back.answer.kind === "over";
-    if (over) setDone(words);
-    setSaid((last) => ({ ...last, [trip.position]: over ? "" : words }));
+    const now = await press;
+    if (now.back) setDone(now.words);
+    setSaid((last) => ({ ...last, [trip.position]: now.back ? "" : now.words }));
     await reload();
-    setTurn((n) => n + 1);
     setReturning(null);
   }
   const at = { locking, busy: busy || returning !== null, online, done };
@@ -720,7 +672,7 @@ export function Plan({ id }: { id: string }) {
               busy={busy || locking || !online || returning !== null}
               returning={returning === trip.position}
               said={said[trip.position]}
-              onTakeBack={giveBack}
+              onTakeBack={back}
               onAgain={(from, to) =>
                 run(async (at) => {
                   const carrier = await planAgain(at, shipment, from, to);
@@ -736,22 +688,30 @@ export function Plan({ id }: { id: string }) {
         }
       />
       <PlanDesk
-        key={turn}
+        office={office}
         shipment={shipment}
-        me={office.me}
         now={now}
         at={at}
-        onLocking={setLocking}
-        onOther={() => setTurn((n) => n + 1)}
+        onLocking={(on) => {
+          setLocking(on);
+          if (!on) return;
+          setDone(null);
+          setSorry(undefined);
+        }}
         onFault={(error) => setSorry(sorryWords(error, who, online).head)}
-        onLocked={async (answer, trips) => {
+        onLocked={async (lock, trips) => {
           const after = await office.api.get(shipment.id).catch(() => null);
-          const left = liveTrips(after?.trips ?? shipment.trips).filter(unlocked);
-          setDone(lockedWords(answer, trips, left, who));
+          const seen = liveTrips(after?.trips ?? shipment.trips).filter((t) => !unlocked(t));
+          const read = lock.locked.every((n) => seen.some((t) => t.position === n));
+          const words = lockedWords(lock, trips, who, read);
+          const all = lock.answer.kind === "ok";
+          // What did lock is said beside the button, with why the rest did not. A press that locked nothing is a fault.
+          if (all || lock.locked.length || lock.already.length) setDone(words);
+          else setSorry(words);
           await reload();
           // On the guided path the seat moves on by itself. A wallet stays on its own screen.
           const first = trips.length === liveTrips(shipment.trips).length;
-          if (answer.kind === "ok" && !left.length && first && office.me.n !== 9) setMoveOn(true);
+          if (all && read && first && office.me.n !== 9) setMoveOn(true);
         }}
       />
     </>

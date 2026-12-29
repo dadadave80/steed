@@ -4,14 +4,16 @@
 import { TESTNET } from "@steed/accounts/protocol";
 import { loggerSeed } from "@steed/sdk/shipment";
 import type { Ledger, Shipment, Trip } from "@steed/sdk/shipment-wire";
-import type { Answer, Chain, Landed } from "@steed/sdk/waybill-types";
+import type { Answer, Chain, Landed, Waybill } from "@steed/sdk/waybill-types";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { plural, tripTotal } from "./board";
+import { carrierName, listed, plural, tripTotal } from "./board";
 import { shipApi, signedIn, signIn } from "./client";
+import type { Lock } from "./lock";
+import { isThisTrip } from "./matches";
 import { SEATS } from "./sample";
 import { change, stored } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
-import { answerWords, clock, xlm } from "./words";
+import { answerWords, clock, STATE_WORDS, xlm } from "./words";
 
 export type Spare = {
   name: string;
@@ -25,11 +27,13 @@ export type Office = {
   /** Every company this browser holds. */
   seats: Seat[];
   api: ShipApi;
-  chain: Pick<Chain, "read" | "send">;
+  chain: Pick<Chain, "read" | "send" | "time" | "opened">;
   /** A ninth company this browser can play when a trip gets a new carrier. */
   spare: Spare | null;
-  /** The secrets this browser keeps for a shipment. The simulated loggers come from box. */
+  /** The secrets this browser keeps for a shipment, made now if there are none. The simulated loggers come from box. */
   secrets(shipment: Shipment): { key: string; box: string };
+  /** The same secrets, only if this browser holds them already. */
+  held(id: string): { key: string; box: string } | undefined;
 };
 
 const random = () =>
@@ -63,12 +67,13 @@ async function fakeOffice(): Promise<Office> {
     chain: world.chain,
     spare: spare ? { name: spare.name, address: spare.signer.address, ready: async () => spare } : null,
     secrets: (shipment) => (shipment.id === world.id ? world : keep(shipment)),
+    held: (id) => (id === world.id ? world : stored().shipments[id]),
   };
 }
 
 const SPARE = 9;
 /** What the ninth company starts with for its own network fees, like the eight before it. */
-const EACH = 50n * 10_000_000n;
+export const EACH = 50n * 10_000_000n;
 /** The companies this browser made, on Stellar Testnet. Null when it made none. */
 async function browserOffice(): Promise<Office | null> {
   const [{ mySeats, onTestnet }, { waybillChain }] = await Promise.all([
@@ -106,7 +111,15 @@ async function browserOffice(): Promise<Office | null> {
       return seat;
     },
   };
-  return { me, seats, api: shipApi(me), chain, spare: me.n === 1 ? spare : null, secrets: keep };
+  return {
+    me,
+    seats,
+    api: shipApi(me),
+    chain,
+    spare: me.n === 1 ? spare : null,
+    secrets: keep,
+    held: (id) => stored().shipments[id],
+  };
 }
 
 /** undefined while it loads, null when no company is signed in. */
@@ -218,43 +231,65 @@ export async function readBooks(
   return { shipments, ledger: page.ledger, carries, next: page.next };
 }
 
-export type Returned = Answer<Landed> | { kind: "over" };
+type Ended = Extract<Waybill["state"], "Cold" | "Warm" | "Refunded">;
+const ended = (state: Waybill["state"]): state is Ended =>
+  state === "Cold" || state === "Warm" || state === "Refunded";
+export type Returned = {
+  /** over: the waybill had already ended. unmatched: the waybill is not the trip on the page, and nothing was signed. */
+  answer: Answer<Landed> | { kind: "over"; state: Ended } | { kind: "unmatched" };
+  /** What the waybill held when it was read, just before the call. */
+  money: bigint;
+  /** When the money can come back, read again after the contract said it was too soon. */
+  early?: number;
+};
 /**
  * Sends a waybill's money back to the shipper: a withdrawal before pickup, or a refund after a deadline. It reads the
- * waybill first, so a call that landed unheard is never sent a second time. early is when the money can come back,
- * read again after the contract said it was too soon.
+ * waybill first, so a call that landed unheard is never sent a second time, and signs only for the trip on the page.
  */
 export async function takeBack(
-  chain: Office["chain"],
-  payer: Seat["signer"],
-  id: string,
-): Promise<{ answer: Returned; early?: number }> {
+  { chain, me, held }: Pick<Office, "chain" | "me" | "held">,
+  shipment: Shipment,
+  trip: Trip,
+): Promise<Returned> {
+  const id = trip.waybillId ?? "";
   const read = await chain.read([id]);
-  if (read.kind !== "ok") return { answer: read };
-  const state = read.value[0]?.state;
-  if (state === "Refunded" || state === "Cold" || state === "Warm") return { answer: { kind: "over" } };
-  const answer = await chain.send({ kind: "refund", id }, { payer, signers: [] });
-  if (answer.kind !== "refused" || answer.code !== 306) return { answer };
+  if (read.kind !== "ok") return { answer: read, money: 0n };
+  const w = read.value[0];
+  if (!w || !isThisTrip(w, shipment, trip, me.signer.address, held(shipment.id)))
+    return { answer: { kind: "unmatched" }, money: 0n };
+  if (ended(w.state)) return { answer: { kind: "over", state: w.state }, money: 0n };
+  const { pickup_fee, delivery_fee, bonus } = w.terms;
+  const money =
+    bonus + (w.state === "Delivered" ? 0n : delivery_fee) + (w.state === "Open" ? pickup_fee : 0n);
+  const answer = await chain.send({ kind: "refund", id }, { payer: me.signer, signers: [] });
+  if (answer.kind !== "refused" || (answer.code !== 304 && answer.code !== 306))
+    return { answer, money };
   const again = await chain.read([id]);
   const now = again.kind === "ok" ? again.value[0] : null;
-  if (now?.state === "Moving") return { answer, early: Number(now.terms.deliver_by) };
-  if (now?.state === "Delivered") return { answer, early: now.delivered_at + now.terms.prove_secs };
-  return { answer };
+  if (now && ended(now.state)) return { answer: { kind: "over", state: now.state }, money: 0n };
+  if (now?.state === "Moving") return { answer, money, early: Number(now.terms.deliver_by) };
+  if (now?.state === "Delivered")
+    return { answer, money, early: now.delivered_at + now.terms.prove_secs };
+  return { answer, money };
 }
 /** What to say after takeBack. trip is the trip as the page showed it when the button was pressed. */
-export function returnedWords(
-  { answer, early }: Awaited<ReturnType<typeof takeBack>>,
-  trip: Trip,
-  who: string,
-  money: bigint,
-): string {
-  if (answer.kind === "ok")
-    return `Done as ${who}: ${xlm(money)} XLM is back from trip ${trip.position}.`;
-  if (answer.kind === "over") return "Somebody already returned it.";
-  if (answer.kind === "refused" && answer.code === 304) return "Somebody already returned it.";
+export function returnedWords({ answer, money, early }: Returned, trip: Trip, who: string): string {
+  const { position } = trip;
+  const bonus = `${xlm(BigInt(trip.terms.bonus))} XLM`;
+  if (answer.kind === "unmatched")
+    return "The server's answer does not match the ledger. Nothing was signed and nothing was sent. Load the page again.";
+  if (answer.kind === "ok") return `Done as ${who}: ${xlm(money)} XLM is back from trip ${position}.`;
+  if (answer.kind === "over") {
+    if (answer.state === "Refunded") return "Somebody already returned it.";
+    return answer.state === "Cold"
+      ? `Trip ${position}: ${STATE_WORDS.cold}. The proof landed first, so ${carrierName(trip)} was paid the last ${bonus}. Nothing came back.`
+      : `Trip ${position}: ${STATE_WORDS.warm}. The proof landed first, and it already sent the last ${bonus} back.`;
+  }
+  if (answer.kind === "refused" && answer.code === 304)
+    return `Trip ${position} had already ended. This press moved nothing.`;
   if (answer.kind === "refused" && answer.code === 306) {
     if (trip.status === "open")
-      return `Too late to replace. The pickup landed first, so trip ${trip.position} has started.`;
+      return `Too late to replace. The pickup landed first, so trip ${position} has started.`;
     return early
       ? `${answerWords(answer, early)} Nothing moved.`
       : "The contract answered Early. Nothing moved.";
@@ -262,25 +297,75 @@ export function returnedWords(
   return answerWords(answer);
 }
 
-/** What to say after a lock. trips are the ones the press was for, and left are those still not locked. */
+/** back: the money is with the shipper. over: the waybill has ended, so its button is gone. */
+export type Said = { words: string; back: boolean; over: boolean };
+const returning = new Set<string>();
+/** One press of a return button. Null when this page is already returning that money: one press sends once. */
+export function giveBack(
+  office: Pick<Office, "chain" | "me" | "held">,
+  shipment: Shipment,
+  trip: Trip,
+): Promise<Said> | null {
+  const id = trip.waybillId;
+  if (!id || returning.has(id)) return null;
+  returning.add(id);
+  return takeBack(office, shipment, trip)
+    .catch((): Returned => ({ answer: { kind: "failed", why: "other" }, money: 0n }))
+    .then((back) => {
+      const { answer } = back;
+      const over = answer.kind === "ok" || answer.kind === "over";
+      return {
+        words: returnedWords(back, trip, office.me.name),
+        over,
+        back: over && !(answer.kind === "over" && answer.state === "Cold"),
+      };
+    })
+    .finally(() => returning.delete(id));
+}
+
+/**
+ * What to say after a lock. trips are the ones the press was for. read: the page has seen the result since. What did
+ * lock always comes before why the next trip did not.
+ */
 export function lockedWords(
-  answer: Answer<unknown>,
+  { answer, locked, already }: Lock,
   trips: readonly Trip[],
-  left: readonly Trip[],
   who: string,
+  read = true,
 ): string {
-  if (answer.kind === "ok" && left.length === 0) {
-    const money = xlm(trips.reduce((sum, t) => sum + tripTotal(t), 0n));
-    return `Done as ${who}: ${money} XLM locked in ${plural(trips.length, "waybill")}.`;
+  if (answer.kind === "unmatched")
+    return "The server's answer does not match the plan on this page. Nothing was signed and nothing was sent. Load the page again.";
+  if (answer.kind === "elsewhere")
+    return "Another tab is locking this shipment. Nothing was sent from this one.";
+  const name = (positions: number[], words: [string, string]) =>
+    `Trip${positions.length === 1 ? "" : "s"} ${listed(positions)} ${words[positions.length === 1 ? 0 : 1]}`;
+  const now = trips.filter((t) => locked.includes(t.position));
+  const left = trips
+    .map((t) => t.position)
+    .filter((position) => !locked.includes(position) && !already.includes(position));
+  const parts: string[] = [];
+  if (now.length) {
+    const money = xlm(now.reduce((sum, t) => sum + tripTotal(t), 0n));
+    const waybills = plural(now.length, "waybill");
+    parts.push(
+      left.length
+        ? `${money} XLM is locked in ${waybills}.`
+        : `Done as ${who}: ${money} XLM locked in ${waybills}.`,
+    );
   }
-  const first = left[0] ?? trips[0];
-  if (answer.kind === "refused" && answer.code === 302)
-    return `Trip ${first?.position} was already locked.`;
-  if (answer.kind === "refused" && answer.code === 301)
-    return `The contract did not accept these terms. This is our mistake, not yours. Nothing was locked for trip ${first?.position}.`;
-  if (answer.kind === "ok")
-    return `Trip ${first?.position} is not on the ledger yet. Sending the same terms again is safe.`;
-  return answerWords(answer);
+  if (already.length) parts.push(name(already, ["was already locked.", "were already locked."]));
+  if (left.length && answer.kind !== "ok") {
+    const not = name(left, ["was not locked.", "were not locked."]);
+    const why = answerWords(answer);
+    if (answer.kind === "refused" && answer.code === 301)
+      parts.push(
+        `The contract did not accept these terms. This is our mistake, not yours. Nothing was locked for trip ${left[0]}.`,
+      );
+    else parts.push(parts.length ? why.replace(/Nothing (moved|was signed|was sent)\./, not) : why);
+  }
+  if (!read && now.length)
+    parts.push("The result could not be read again, so this page may still show the trips from before.");
+  return parts.join(" ");
 }
 
 export type Again = Pick<

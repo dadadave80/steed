@@ -5,7 +5,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { liveTrips } from "../../lib/ship/board";
 import { fakePlay, fakeWorld, silence } from "../../lib/ship/fake";
-import { type Office, planAgain, returnedWords, takeBack } from "../../lib/ship/office";
+import { type Lock, lockTrips } from "../../lib/ship/lock";
+import { giveBack, type Office, planAgain, returnedWords, takeBack } from "../../lib/ship/office";
 import { SHIPMENT, START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
@@ -34,17 +35,6 @@ async function locked() {
     await play.ready;
     return play.get().press(press, n);
   };
-  await press("lock", 1);
-  const trip = async (n: number) => {
-    const found = liveTrips((await read()).trips).find((t) => t.position === n);
-    if (!found) throw Error(`no trip ${n}`);
-    return found;
-  };
-  const back = async (n: number) => {
-    const from = await trip(n);
-    const answer = await takeBack(w.chain, shipper.signer, from.waybillId as string);
-    return returnedWords(answer, from, shipper.name, moneyOf([from]).locked);
-  };
   const office: Office = {
     me: shipper,
     seats: w.seats,
@@ -52,6 +42,18 @@ async function locked() {
     chain: w.chain,
     spare: null,
     secrets: () => w,
+    held: () => w,
+  };
+  const lock = async () => (await lockTrips(office, await read())) as Lock;
+  await lock();
+  const trip = async (n: number) => {
+    const found = liveTrips((await read()).trips).find((t) => t.position === n);
+    if (!found) throw Error(`no trip ${n}`);
+    return found;
+  };
+  const back = async (n: number) => {
+    const from = await trip(n);
+    return returnedWords(await takeBack(office, await read(), from), from, shipper.name);
   };
   return {
     w,
@@ -59,6 +61,7 @@ async function locked() {
     api,
     read,
     press,
+    lock,
     trip,
     back,
     office,
@@ -85,7 +88,7 @@ const show = (shipment: Shipment, now: number, more: Partial<ShipmentProps> = {}
   );
 
 test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () => {
-  const { w, shipper, api, read, press, trip, back, office, wait, time } = await locked();
+  const { w, shipper, api, read, press, lock, trip, back, office, wait, time } = await locked();
   expect(await back(2)).toBe("Done as Alder Vale Medical: 115 XLM is back from trip 2.");
   expect(w.chain.held()).toBe(1_200_000_000n);
   const gone = await read();
@@ -112,10 +115,7 @@ test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () 
     action: "Lock trip 2 again, 120 XLM",
     does: "lock",
   });
-  // The fake keeps a lock's terms by trip and not by try, so the old try's terms are dropped here.
-  const kept = w.plays[w.id];
-  if (kept) kept.pending = [];
-  expect((await press("lock", 2)).kind).toBe("ok");
+  expect(await lock()).toEqual({ answer: { kind: "ok", value: null }, locked: [2], already: [] });
   expect(w.chain.held()).toBe(2_400_000_000n);
 
   for (const n of [1, 2, 3])
@@ -145,12 +145,12 @@ test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () 
 });
 
 test("a pickup that landed first refuses the withdrawal, and the page says why", async () => {
-  const { w, shipper, press, trip, read } = await locked();
-  const before = await trip(1);
+  const { office, shipper, press, trip, read } = await locked();
+  const [shown, before] = [await read(), await trip(1)];
   await press("pickup", 1);
-  const answer = await takeBack(w.chain, shipper.signer, before.waybillId as string);
+  const answer = await takeBack(office, shown, before);
   expect(answer.answer).toEqual({ kind: "refused", code: 306 });
-  expect(returnedWords(answer, before, shipper.name, 0n)).toBe(
+  expect(returnedWords(answer, before, shipper.name)).toBe(
     "Too late to replace. The pickup landed first, so trip 1 has started.",
   );
   expect(amounts(await read())).toEqual(["0", "225", "10", "0"]);
@@ -171,17 +171,17 @@ test("all three withdrawn leaves 235 with the shipper and nothing in the contrac
 });
 
 test("a withdrawal that Stellar never answered is read before it is sent again", async () => {
-  const { w, shipper, trip } = await locked();
-  const from = await trip(2);
+  const { w, office, read, trip } = await locked();
+  const [shown, from] = [await read(), await trip(2)];
   const send = w.chain.send;
   w.chain.send = (act, by) => {
     silence(1, { lands: true });
     return send(act, by);
   };
-  const quiet = await takeBack(w.chain, shipper.signer, from.waybillId as string);
+  const quiet = await takeBack(office, shown, from);
   expect(quiet.answer.kind).toBe("silent");
   const sent = w.chain.sent.length;
-  expect((await takeBack(w.chain, shipper.signer, from.waybillId as string)).answer.kind).toBe("over");
+  expect((await takeBack(office, shown, from)).answer.kind).toBe("over");
   expect(w.chain.sent).toHaveLength(sent);
 });
 
@@ -266,4 +266,53 @@ test("the shipment link opens to the same shipment, and only the shipper has one
   const text = show(seen, START);
   expect(text).toContain("You see your own trips. Alder Vale Medical sees all of it.");
   expect(text).not.toContain("Copy the shipment link");
+});
+
+test("a stale page says what came back, not what it showed", async () => {
+  const { office, press, trip, read, wait } = await locked();
+  const [shown, open] = [await read(), await trip(1)];
+  await press("pickup", 1);
+  wait(1300);
+  const said = await giveBack(office, shown, open);
+  expect(said).toEqual({
+    words: "Done as Alder Vale Medical: 70 XLM is back from trip 1.",
+    back: true,
+    over: true,
+  });
+});
+
+test("a trip that a proof closed says who has the bonus", async () => {
+  for (const [opened, back, words] of [
+    [
+      false,
+      false,
+      "Trip 1: Proven sealed and cold. The proof landed first, so Brine Line Marine was paid the last 20 XLM. Nothing came back.",
+    ],
+    [
+      true,
+      true,
+      "Trip 1: Proven opened or out of range. The proof landed first, and it already sent the last 20 XLM back.",
+    ],
+  ] as const) {
+    const { w, office, press, trip, read, wait } = await locked();
+    await press("pickup", 1);
+    if (opened) await press("openBox", 1);
+    wait(15);
+    await press("deliver", 1);
+    const [shown, from] = [await read(), await trip(1)];
+    await press("prove", 1);
+    const sent = w.chain.sent.length;
+    expect(await giveBack(office, shown, from)).toEqual({ words, back, over: true });
+    expect(w.chain.sent).toHaveLength(sent);
+  }
+});
+
+test("two presses on a return button send once", async () => {
+  const { w, office, trip, read } = await locked();
+  const [shown, from] = [await read(), await trip(2)];
+  const sent = w.chain.sent.length;
+  const [one, two] = [giveBack(office, shown, from), giveBack(office, shown, from)];
+  expect(two).toBeNull();
+  expect((await one)?.back).toBe(true);
+  expect(w.chain.sent).toHaveLength(sent + 1);
 });
