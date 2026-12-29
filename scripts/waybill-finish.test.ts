@@ -20,6 +20,7 @@ import {
   finish,
   type Job,
   type Kind,
+  kindOf,
   LIES,
   loadProver,
   lookUp,
@@ -531,6 +532,95 @@ test("evidence · each file and each transaction belongs to its own waybill", as
   expect(faults).toContain("did not make the saved payment for this waybill");
   expect(faults).toContain("the money did not go where the state says");
 }, 120_000);
+
+test("evidence · a sample's name follows from its readings and the ledger, not from its label", async () => {
+  const w = world((request) => prove(request, assets));
+  await w.run(ALL);
+  expect(await w.together()).toEqual([]);
+  // The two that end as Warm, swapped, with only the word changed inside each.
+  const swapped = await w.together({
+    opened: { ...w.saved("out-of-range"), kind: "opened" },
+    "out-of-range": { ...w.saved("opened"), kind: "out-of-range" },
+  });
+  expect(swapped).toEqual([
+    "opened: the readings and the ledger show out-of-range",
+    "out-of-range: the readings and the ledger show opened",
+  ]);
+  // Each kind's name on each other kind's file.
+  for (const kind of ALL)
+    for (const other of ALL.filter((k) => k !== kind))
+      expect((await w.again({ ...w.saved(other), kind })).join("\n")).toContain(
+        `${kind}: the readings and the ledger show ${other}`,
+      );
+}, 120_000);
+
+const box = (change: (i: number) => Partial<{ centi: number; opened: boolean }> = () => ({})) =>
+  Array.from({ length: 16 }, (_, i) => ({ centi: 500, opened: false, ...change(i) }));
+
+test("kind · sealed-and-cold: closed, all in range, Cold", () => {
+  expect(kindOf(box(), "Cold")).toBe("sealed-and-cold");
+  expect(
+    kindOf(
+      box((i) => ({ centi: i % 2 ? 200 : 800 })),
+      "Cold",
+    ),
+  ).toBe("sealed-and-cold");
+  expect(kindOf(box(), "Warm")).toBeUndefined();
+  expect(kindOf(box(), "Delivered")).toBeUndefined();
+});
+
+test("kind · opened: all in range, and once opened never closed again", () => {
+  expect(
+    kindOf(
+      box((i) => ({ opened: i >= 8 })),
+      "Warm",
+    ),
+  ).toBe("opened");
+  expect(
+    kindOf(
+      box((i) => ({ opened: i === 15 })),
+      "Warm",
+    ),
+  ).toBe("opened");
+  expect(
+    kindOf(
+      box((i) => ({ opened: i >= 8 && i < 15 })),
+      "Warm",
+    ),
+  ).toBeUndefined();
+  expect(
+    kindOf(
+      box((i) => ({ opened: i >= 8, centi: i === 3 ? 801 : 500 })),
+      "Warm",
+    ),
+  ).toBeUndefined();
+  expect(
+    kindOf(
+      box((i) => ({ opened: i >= 8 })),
+      "Cold",
+    ),
+  ).toBeUndefined();
+});
+
+test("kind · out-of-range: closed throughout, at least one temperature outside 2 to 8 °C", () => {
+  for (const centi of [199, 801])
+    expect(
+      kindOf(
+        box((i) => (i === 3 ? { centi } : {})),
+        "Warm",
+      ),
+    ).toBe("out-of-range");
+  expect(
+    kindOf(
+      box(() => ({ centi: 940 })),
+      "Cold",
+    ),
+  ).toBeUndefined();
+});
+
+test("kind · unproven: Refunded on the ledger", () => {
+  expect(kindOf(box(), "Refunded")).toBe("unproven");
+});
 
 test("lookup · reads a refusal's code from the ledger's own record", async () => {
   // The last word of the host about a claim that Testnet refused, from the rehearsal.

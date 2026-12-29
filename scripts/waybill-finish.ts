@@ -2,7 +2,15 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { root } from "@steed/engine";
-import { policyRoot, proofRequest, type Raw, sealRecord, toFiling } from "@steed/mission/waybill";
+import {
+  passes,
+  policyRoot,
+  proofRequest,
+  type Raw,
+  type Slot,
+  sealRecord,
+  toFiling,
+} from "@steed/mission/waybill";
 import type { ProofBundle, ProofRequest } from "@steed/prover";
 import { checkAsset, checkRelease, type ProofRelease } from "@steed/prover/artifacts";
 import { type ProvingAssets, prove, verifyProof } from "@steed/prover/engine";
@@ -449,6 +457,19 @@ function evidenceShape(kind: Kind, saved: unknown): Shape {
   };
 }
 
+/** The kind that 16 readings and the state on the ledger show, whatever a file calls itself. */
+export function kindOf(readings: readonly Slot[], state: WaybillState): Kind | undefined {
+  if (state === "Refunded") return "unproven";
+  const inRange = readings.every(({ centi }) => passes({ centi, opened: false }));
+  const from = readings.findIndex((r) => r.opened);
+  if (from < 0) {
+    if (inRange) return state === "Cold" ? "sealed-and-cold" : undefined;
+    return state === "Warm" ? "out-of-range" : undefined;
+  }
+  const stayedOpen = readings.slice(from).every((r) => r.opened);
+  return inRange && stayedOpen && state === "Warm" ? "opened" : undefined;
+}
+
 type Checks = { chain: Pick<Chain, "read">; lookup: Lookup; vk: unknown };
 /** Checks the four files together: each one is its own kind, and no waybill is shown twice. */
 export async function recheckAll(saved: Record<Kind, unknown>, checks: Checks): Promise<string[]> {
@@ -611,6 +632,10 @@ export async function recheck(
       sameTerms(live.terms, terms),
     "the waybill on the ledger differs",
   );
+  if (live) {
+    const shown = kindOf(e.record.readings, live.state);
+    check(shown === kind, `the readings and the ledger show ${shown ?? "none of the four kinds"}`);
+  }
   return faults;
 }
 
