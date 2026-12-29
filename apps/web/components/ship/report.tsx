@@ -33,6 +33,13 @@ function differ(mine: Report[]) {
   return new Set(said).size > 1;
 }
 
+/** What the form holds before a word is typed. A stop that refuses the box has not taken it, so it counts none. */
+export const firstEntry = (refused: boolean, total: number): Entry => ({
+  how: refused ? "refused" : "intact",
+  counted: refused ? 0 : total,
+  note: "",
+});
+
 export function ReportView({
   trip,
   carrier,
@@ -61,6 +68,7 @@ export function ReportView({
   const last = mine[mine.length - 1];
   const refused = last && trip.deliveredAt === null && parseReport(last.text)?.condition === "refused";
   const pickup = BigInt(trip.terms.pickupFee);
+  const fullName = trip.carrier?.name ?? carrier;
   return (
     <div className="signfor">
       <div className="head">
@@ -75,7 +83,8 @@ export function ReportView({
                     <b>You refused the box.</b>
                   </p>
                   <p>
-                    {carrier} keeps {xlm(pickup)}. Your report is saved. The box is still with {carrier}.
+                    {fullName} keeps {xlm(pickup)}. Your report is saved. The box is still with{" "}
+                    {fullName}.
                   </p>
                 </>
               ) : (
@@ -154,7 +163,7 @@ export function ReportScreen({ id, position }: { id: string; position: number })
     );
   const { seat, shipment, trip } = data;
   const { total, unit } = counted(shipment);
-  const form = entry ?? { how: query?.refused ? "refused" : "intact", counted: total, note: "" };
+  const form = entry ?? firstEntry(!!query?.refused, total);
   const address = seat.signer.address;
   const valid = validCount(form.counted);
   const text = valid

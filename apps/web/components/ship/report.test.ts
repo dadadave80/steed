@@ -4,7 +4,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { draftReport } from "../../lib/ship/report";
 import { SHIPMENT, START } from "../../lib/ship/sample";
-import { ReportView } from "./report";
+import { reportQuery } from "./company";
+import { firstEntry, ReportView } from "./report";
 
 const trip: Trip = { ...SHIPMENT.trips[1]!, status: "moving", waybillId: "ab".repeat(32) };
 const stop = trip.receiver!.address;
@@ -66,13 +67,23 @@ test("a saved report can be saved as a copy, and two that differ are both shown"
   );
 });
 
-test("a refused box stays with the carrier", () => {
+test("the form opened to refuse the box counts nothing", () => {
+  expect(firstEntry(reportQuery("?refused&as=receiver").refused, 400)).toEqual({
+    how: "refused",
+    counted: 0,
+    note: "",
+  });
+  expect(firstEntry(false, 400)).toEqual({ how: "intact", counted: 400, note: "" });
+});
+
+test("a refused box stays with the carrier, under its full name", () => {
   const refused = { how: "refused" as const, counted: 0, note: "" };
   const before = view({ entry: refused });
   expect(before).toContain(
     "You sign a report, not a delivery. Kestrel Freight keeps its 15 for the pickup.",
   );
   const after = view({
+    carrier: "Kestrel",
     entry: refused,
     mine: [
       {
