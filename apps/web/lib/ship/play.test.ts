@@ -953,3 +953,50 @@ test("a_lie_whose_recording_failed_for_sure_is_not_called_unanswered", async () 
     expect(chain.held()).toBe(175n * XLM);
   }
 });
+
+test("the_press_after_a_refused_lie_does_not_wait_for_the_ledger", async () => {
+  const { world, chain, tab, pass } = await browser();
+  const slow: (() => void)[] = [];
+  const order: string[] = [];
+  const play = tab({
+    chain: {
+      ...chain,
+      async recordRefusal(act, by) {
+        await new Promise<void>((done) => slow.push(done));
+        order.push("lie");
+        return chain.recordRefusal(act, by);
+      },
+      async send(act, by) {
+        if (act.kind === "prove") order.push("proof");
+        return chain.send(act, by);
+      },
+    },
+  });
+  await play.ready;
+  await play.get().press("lock", 1);
+  await play.get().press("pickup", 1);
+  pass(20);
+  await play.refresh();
+  await play.get().press("deliver", 1);
+
+  const first = play.get().press("changeAnswer", 1);
+  for (let n = 0; n < 200 && !play.get().lies[1]; n++) await tick();
+  expect(play.get().busy).toBeNull();
+  const second = play.get().press("swapReadings", 1);
+  for (let n = 0; n < 200 && play.get().lies[1]?.length !== 2; n++) await tick();
+  // The second lie is asked and stamped although the first is still on its way to the ledger.
+  expect(play.get().lies[1]?.map((lie) => lie.press)).toEqual(["changeAnswer", "swapReadings"]);
+  expect(play.get().recording[1]).toEqual(["changeAnswer", "swapReadings"]);
+  const proof = play.get().press("prove", 1);
+  for (let n = 0; n < 50; n++) await tick();
+  // The proof waits in its place, behind both lies, so neither lands on a closed trip.
+  expect([order, world.chain.held()]).toEqual([[], 175n * XLM]);
+  for (let n = 0; n < 200 && order.length < 3; n++) {
+    slow.shift()?.();
+    await tick();
+  }
+  expect([await first, await second, await proof].map(code)).toEqual([307, 307, "ok"]);
+  expect(order).toEqual(["lie", "lie", "proof"]);
+  expect(play.get().lies[1]?.every((lie) => lie.hash)).toBe(true);
+  expect(states(play.get())[0]).toBe("cold");
+});

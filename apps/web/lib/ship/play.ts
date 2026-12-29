@@ -1081,7 +1081,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     }
   }
 
-  type Step = { answer: Answer<unknown>; said?: string };
+  /** after: what a refused lie still has to do once the slip is given back. */
+  type Step = { answer: Answer<unknown>; said?: string; after?: () => Promise<void> };
   /** One press, after a fresh read. release lets the slip move on while a send that needs no one is still on its way. */
   async function act(
     p: Press,
@@ -1298,19 +1299,22 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     // The same lie goes on the public ledger, with the honest call's limits. It fails there too. Only while that call
     // is on its way does the page say that it is sending.
     const going = `${wid}/${p}`;
-    sending.add(going);
-    release(said);
-    const recorded = await queued(wid, () =>
-      chain.recordRefusal(lie, { payer: liar.signer, limits: limit }),
-    ).finally(() => sending.delete(going));
-    if (recorded.kind === "ok") saveLie(wid, p, recorded.value.hash);
-    // No answer. A transaction that was sent is looked up now and at every later read of the server.
-    else if (recorded.kind === "silent") saveLie(wid, p, "", "silent", recorded.hash);
-    // It failed for sure, or the contract answered with another error. The refused lie is not on the ledger.
-    else saveLie(wid, p, "", "no");
-    await findLost();
-    await sync();
-    return { answer: asked, said };
+    const after = async () => {
+      sending.add(going);
+      const recording = queued(wid, () =>
+        chain.recordRefusal(lie, { payer: liar.signer, limits: limit }),
+      ).finally(() => sending.delete(going));
+      release(said);
+      const recorded = await recording;
+      if (recorded.kind === "ok") saveLie(wid, p, recorded.value.hash);
+      // No answer. A transaction that was sent is looked up now and at every later read of the server.
+      else if (recorded.kind === "silent") saveLie(wid, p, "", "silent", recorded.hash);
+      // It failed for sure, or the contract answered with another error. The refused lie is not on the ledger.
+      else saveLie(wid, p, "", "no");
+      await findLost();
+      await sync();
+    };
+    return { answer: asked, said, after };
   }
 
   async function run(p: Press, position: number): Promise<Answer<null>> {
@@ -1342,6 +1346,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       step = await world.alone(`steed.ship/${solo ? SOLO : id}/${p === "lock" ? p : position}`, () =>
         act(p, position, release, saw),
       );
+      // The trip's lock has ended here, so the next press on this trip is taken while the lie is still on its way.
+      await step?.after?.();
     } catch (error) {
       step = { answer: failed("other"), said: faultLine(error) };
     } finally {
