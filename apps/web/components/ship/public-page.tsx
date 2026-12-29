@@ -1,3 +1,998 @@
+"use client";
+
+import {
+  decodeLink,
+  shipmentId as idOf,
+  moneyOf,
+  orderHash,
+  parseReport,
+  type ReportFields,
+  readToken,
+  type ShipmentLink,
+} from "@steed/sdk/shipment";
+import { checkShipment, type ShipmentCheck, type Verdict } from "@steed/sdk/shipment-check";
+import type { Mode, SharedShipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Waybill } from "@steed/sdk/waybill-types";
+import { Keypair } from "@stellar/stellar-sdk";
+import Link from "next/link";
+import { type ReactNode, useEffect, useState } from "react";
+import { type ShipApi, ShipFault } from "../../lib/ship/types";
+import { clock, statusWords, xlm } from "../../lib/ship/words";
+import {
+  type Claim,
+  Claims,
+  CopyLink,
+  count,
+  ledger,
+  type Mark,
+  onDay,
+  PaperEnd,
+  type Reader,
+  sameDay,
+  TryAgain,
+  upper,
+  within,
+} from "./paper";
+import { putPlace } from "./shipment-place";
+
+type Fault = "missing" | "version" | "damaged" | "contract" | "address";
+/** The link after its own checks. Nothing has been asked of anybody yet. */
+export function openLink(
+  shipmentId: string,
+  fragment: string,
+  contract?: string,
+): ShipmentLink | { fault: Fault } {
+  const link = decodeLink(fragment, contract);
+  if ("fault" in link) return link;
+  return idOf(link) === shipmentId ? link : { fault: "address" };
+}
+
+/** Asks Steed's server for its copy: names, the order text and the reports. No cookie goes with it. */
+export const fetchShared: ShipApi["shared"] = async (shipmentId, token) => {
+  const answer = await fetch(`/api/v1/public/shipments/${shipmentId}`, {
+    headers: { "Steed-Read": token },
+    credentials: "omit",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+  });
+  if (!answer.ok) throw new ShipFault(answer.status, "SHARED", "Steed did not send its copy.");
+  return (await answer.json()) as SharedShipment;
+};
+async function shared(shipmentId: string, token: string) {
+  if (process.env.NEXT_PUBLIC_STEED_SHIP_FAKE !== "1") return fetchShared(shipmentId, token);
+  const { api } = await (await import("../../lib/ship/fake")).pageWorld();
+  return api.as("").shared(shipmentId, token);
+}
+
+/** One trip as Stellar has it. mode is Steed's word and only a word. */
+export type PaperTrip = { index: number; attempt: number; waybill: Waybill; trip: Trip };
+export type PaperReport = { fields: ReportFields; note: string; index: number };
+/** Steed's copy after the browser has checked what can be checked in it. */
+export type Copy = {
+  names: Map<string, { name: string; place: string }>;
+  modes: Map<string, Mode>;
+  trips: number;
+  /** null: the text is not the order these waybills were opened for, so nothing of it is kept. */
+  order: { number: string; goods: SharedShipment["goods"]; note: string } | null;
+  reports: PaperReport[];
+  /** Reports that did not check. They are counted and not shown. */
+  refused: number;
+};
+export type Found = { check: ShipmentCheck; now: number };
+
+/** Looks at everything Steed sent. A name is only a claim. The order and each report either check or are dropped. */
+export function readCopy(sent: SharedShipment, link: ShipmentLink, tries: ShipmentCheck["tries"]): Copy {
+  const names: Copy["names"] = new Map();
+  const put = (company: { address: string; name: string | null } | null, place = "", name = "") => {
+    const known = company?.name || name;
+    if (company && typeof known === "string" && known && !names.has(company.address))
+      names.set(company.address, { name: known, place });
+  };
+  for (const stop of sent.stops) put(stop.company, stop.place, stop.name);
+  for (const trip of sent.trips) for (const c of [trip.carrier, trip.giver, trip.receiver]) put(c);
+  put(sent.shipper);
+
+  let order: Copy["order"] = null;
+  if (orderHash(new TextEncoder().encode(sent.orderFile)) === link.orderHash) {
+    const { number, goods, note } = JSON.parse(sent.orderFile) as Record<string, unknown>;
+    if (!Array.isArray(goods)) throw Error("The order has no goods");
+    order = {
+      number: String(number),
+      goods: goods.map((g) => ({
+        name: String(g.name),
+        quantity: Number(g.quantity),
+        unit: String(g.unit),
+      })),
+      note: typeof note === "string" ? note : "",
+    };
+  }
+
+  const reports: PaperReport[] = [];
+  let refused = 0;
+  for (const report of sent.reports) {
+    const checked = checkReport(report, tries);
+    if (checked) reports.push(checked);
+    else refused++;
+  }
+  reports.sort((a, b) => a.index - b.index || a.fields.time - b.fields.time);
+  return {
+    names,
+    modes: new Map(sent.trips.flatMap((t) => (t.waybillId ? [[t.waybillId, t.mode] as const] : []))),
+    trips: Math.max(0, ...sent.trips.map((t) => t.position)),
+    order,
+    reports,
+    refused,
+  };
+}
+/** Null unless the stop it names signed exactly these words, about a trip of this shipment, in the role it had there. */
+export function checkReport(
+  report: { text: string; signature: string; note: string },
+  tries: ShipmentCheck["tries"],
+): PaperReport | null {
+  const fields = parseReport(report.text);
+  const about = tries.find((t) => t.waybill.id === fields?.waybill);
+  if (!fields || !about || about.waybill.terms[fields.role] !== fields.stop) return null;
+  const note = report.note ? orderHash(new TextEncoder().encode(report.note)) : "0".repeat(64);
+  if (note !== fields.note) return null;
+  try {
+    const signature = Uint8Array.from(atob(report.signature), (c) => c.charCodeAt(0));
+    if (!Keypair.fromPublicKey(fields.stop).verifyMessage(report.text, signature)) return null;
+  } catch {
+    return null;
+  }
+  return { fields, note: report.note, index: about.index };
+}
+
+/** checking: Stellar has not answered yet. kept: the last answer, still shown while Stellar is silent. */
+export type PublicView = {
+  shipmentId: string;
+  link: ShipmentLink | { fault: Fault } | null;
+  found: Found | null;
+  stale?: boolean;
+  /** Steed's copy as sent, or why there is none. */
+  sent: SharedShipment | "waiting" | "down" | "none";
+};
+
+const short = (address: string) => `Company ${address.slice(0, 4)}…${address.slice(-4)}`;
+const paidIn = (t: PaperTrip) => moneyOf([t.trip]);
+const total = (w: Waybill) => w.terms.pickup_fee + w.terms.delivery_fee + w.terms.bonus;
+
+function asTrip(
+  t: ShipmentCheck["tries"][number],
+  now: number,
+  who: (a: string) => string,
+  mode?: Mode,
+): Trip {
+  const { waybill: w, index, attempt } = t;
+  const company = (address: string) => ({ address, name: who(address) });
+  return {
+    position: index,
+    attempt,
+    live: true,
+    mode: mode ?? "other",
+    carrier: company(w.terms.carrier),
+    giver: company(w.terms.giver),
+    receiver: company(w.terms.receiver),
+    terms: {
+      pickupFee: String(w.terms.pickup_fee),
+      deliveryFee: String(w.terms.delivery_fee),
+      bonus: String(w.terms.bonus),
+      pickupBy: Number(w.terms.pickup_by),
+      deliverBy: Number(w.terms.deliver_by),
+      proveSecs: w.terms.prove_secs,
+    },
+    logger: w.terms.logger,
+    waybillId: w.id,
+    status: w.state.toLowerCase() as Trip["status"],
+    pickedAt: w.picked_at || null,
+    deliveredAt: w.delivered_at || null,
+    closedAt: w.closed_at || null,
+    root: w.root,
+    hashes: {},
+    seenLedger: null,
+    seenAt: now,
+  };
+}
+
+/** Everything the page says, worked out once from what the ledger answered and what checked in Steed's copy. */
+export function shipmentPaper(view: PublicView) {
+  const { link, found, sent } = view;
+  const open = link && !("fault" in link) ? link : null;
+  const check = found?.check ?? null;
+  const now = found?.now ?? 0;
+  let copy: Copy | null = null;
+  let state: "waiting" | "down" | "none" | "here" = typeof sent === "string" ? sent : "here";
+  if (open && typeof sent !== "string")
+    try {
+      copy = readCopy(sent, open, check?.tries ?? []);
+    } catch {
+      // What came back is not a shipment. That is the same as no answer.
+      state = "down";
+    }
+  const who = (address: string) => copy?.names.get(address)?.name ?? short(address);
+  const trips: PaperTrip[] = (check?.tries ?? []).map((t) => ({
+    ...t,
+    trip: asTrip(t, now, who, copy?.modes.get(t.waybill.id)),
+  }));
+  const order = copy?.order ? `Order ${copy.order.number}` : "This shipment";
+  return { view, open, check, now, copy, state, who, trips, order };
+}
+type Paper = ReturnType<typeof shipmentPaper>;
+
+const moved = (t: PaperTrip) => t.waybill.picked_at > 0;
+const list = (parts: (string | number)[]) =>
+  parts.length < 2 ? String(parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+const CAREFUL = "Not every trip is proven sealed and cold. Check the goods before anyone uses them.";
+
+const faults: Record<Fault, [string, string]> = {
+  missing: [
+    "This link is not complete.",
+    "The part after the # is missing. Ask the sender for the whole link.",
+  ],
+  damaged: [
+    "This link is not complete.",
+    "The part after the # was changed or cut short. Ask the sender for the whole link.",
+  ],
+  version: [
+    "This page cannot read this link.",
+    "It was made for another version of Steed. Nothing was checked.",
+  ],
+  contract: ["This link points at a different contract.", "Nothing was checked."],
+  address: ["This link does not fit its own address.", "Do not rely on it."],
+};
+
+/** Where the box is, in the words of the company that signed for it last. */
+function whereabouts({ check, trips, copy, who, now, order }: Paper): string {
+  const last = trips
+    .filter(moved)
+    .sort((a, b) => a.waybill.picked_at - b.waybill.picked_at)
+    .at(-1);
+  const box = check?.box;
+  if (!last || !box) return `${order} has not started.`;
+  const since = `since ${moment(box.since, now)}`;
+  const { waybill: w, index } = last;
+  if (w.delivered_at) return `The box is at ${who(box.with)} ${since}.`;
+  if (w.closed_at || now >= Number(w.terms.deliver_by))
+    return `The box is with ${who(box.with)} ${since}. It was never signed for.`;
+  const of = copy && copy.trips >= index ? ` of ${copy.trips}` : "";
+  return `The box is on trip ${index}${of}, with ${who(box.with)} ${since}.`;
+}
+/** Hours and minutes, with the day when it is not the ledger's own. */
+const moment = (time: number, now: number) =>
+  sameDay(time, now) ? clock(time) : `${clock(time)} on ${onDay(time)}`;
+
+function headline(paper: Paper): { title: string; line: string | null; warning?: boolean } {
+  const { view, open, check, trips, order } = paper;
+  if (view.link && "fault" in view.link) {
+    const [title, line] = faults[view.link.fault];
+    return { title, line };
+  }
+  if (!open || !check)
+    return {
+      title: `Reading ${order === "This shipment" ? "this shipment" : order} from Stellar.`,
+      line: "The amounts stay blank until the contract answers.",
+    };
+  if (check.state === "unread")
+    return {
+      title: "Stellar is not answering. Nothing here is confirmed.",
+      line: "That does not make this shipment false.",
+    };
+  // Every waybill gone is what a shipment looks like once Stellar has put it away. It is no proof of a false link.
+  if (check.dropped.length && check.dropped.every((d) => d.why === ABSENT) && !trips.length)
+    return {
+      title: "Stellar does not have these waybills now. This page cannot read them.",
+      line: "They were never opened, or their storage has run out. Nothing here is confirmed.",
+    };
+  if (!trips.length && check.dropped.length)
+    return {
+      title: "None of these waybills belongs to this shipment.",
+      line: "Do not rely on this link.",
+    };
+  // A try that never moved a box says nothing about the goods.
+  const short = trips.filter((t) => moved(t) && t.waybill.state !== "Cold");
+  if (check.state === "fails" || check.rows.money === "does-not-hold")
+    return {
+      title: "This shipment does not check. Do not rely on it.",
+      line: "At least one answer below does not hold.",
+      warning: true,
+    };
+  if (check.state === "so-far") return { title: whereabouts(paper), line: null };
+  if (!short.length)
+    return { title: `${order} arrived. Every trip is proven sealed and cold.`, line: null };
+  if (short.some((t) => t.waybill.state !== "Warm"))
+    return { title: `${order} arrived.`, line: CAREFUL, warning: true };
+  const which = [...new Set(short.map((t) => t.index))];
+  return {
+    title: `${order} arrived. ${which.length > 1 ? `Trips ${list(which)} were` : `Trip ${which[0]} was`} proven opened or out of range.`,
+    line: CAREFUL,
+    warning: true,
+  };
+}
+
+const ends = { yes: "Holds", no: "Does not hold", later: "Cannot check now" } as const;
+const marked: Record<Verdict, Mark> = {
+  holds: ends.yes,
+  "does-not-hold": ends.no,
+  "cannot-check": ends.later,
+};
+const ordinal = ["first", "second", "third", "fourth", "fifth"];
+const attempt = (n: number) => `${ordinal[n] ?? `number ${n + 1}`} try`;
+const over = (t: PaperTrip) => t.waybill.closed_at > 0;
+
+function moneyWords({ trips }: Paper) {
+  const m = moneyOf(trips.map((t) => t.trip));
+  const carriers = new Set(trips.filter((t) => paidIn(t).carriers).map((t) => t.waybill.terms.carrier));
+  const sum = [
+    m.carriers
+      ? `${xlm(m.carriers)} to ${count(carriers.size)} ${carriers.size === 1 ? "carrier" : "carriers"}`
+      : "",
+    m.back ? `${xlm(m.back)} back to the shipper` : "",
+    m.locked ? `${xlm(m.locked)} still locked` : "",
+  ].filter(Boolean);
+  return { line: `${sum.join(" + ")} = ${xlm(m.carriers + m.back + m.locked)} XLM.`, locked: m.locked };
+}
+
+/** One sentence of the check in this page's words: companies for addresses, clock times for seconds. */
+function plain(words: string, { who, trips }: Paper): string {
+  const gap =
+    /^Gap before Trip (\d+), try \d+: the box was with (G\w{55}), but (G\w{55}) handed it over$/.exec(
+      words,
+    );
+  if (gap) {
+    const [, index, holder = "", giver = ""] = gap;
+    const by = who(giver) === short(giver) ? "another company" : who(giver);
+    return `The box was with ${who(holder)}. Trip ${index} was handed over by ${by}.`;
+  }
+  const twin = /^Two waybills claim to be trip (\d+), try (\d+)$/.exec(words);
+  if (twin) {
+    const [index, nth] = [Number(twin[1]), Number(twin[2]) - 1];
+    const picked = trips.filter((t) => t.index === index && t.attempt === nth && moved(t)).length;
+    if (picked > 1)
+      return `Two waybills claim to be trip ${index}, ${attempt(nth)}, and a box was picked up on both.`;
+    return `Trip ${index} was opened twice. The box ${picked ? "moved on one of them" : "has not moved on either"}.`;
+  }
+  return `${words
+    .replace(/G[A-Z2-7]{55}/g, (address) => who(address))
+    .replace(/, try (\d+)/g, (_, nth) => `, ${attempt(Number(nth) - 1)},`)
+    .replace(/\b\d{10}\b/g, (time) => clock(Number(time)))
+    .replace(/,?$/, "")}.`;
+}
+// What the check says about the walk from stop to stop. Its other faults are about which waybills belong.
+const WALK = /^Gap before|^Two trips were live| is out of order| came after trip /;
+
+/** The ten questions. The verdicts on the first six, and on what is hidden, are the check's own. */
+export function shipmentClaims(paper: Paper): Claim[] {
+  const { check, trips, who, open, copy, state } = paper;
+  const unread = !check || check.state === "unread";
+  const waiting = !check;
+  const wait = waiting ? "Waiting for Stellar." : "Stellar did not answer. Try again in a moment.";
+  const row = (claim: string, key: keyof ShipmentCheck["rows"], why: () => ReactNode): Claim =>
+    unread
+      ? { claim, verdict: waiting ? "" : ends.later, why: wait }
+      : { claim, verdict: marked[check.rows[key]], why: why() };
+  const no = (key: keyof ShipmentCheck["rows"]) => check?.rows[key] === "does-not-hold";
+  const said = (walk: boolean) =>
+    (check?.faults ?? [])
+      .filter((words) => WALK.test(words) === walk)
+      .map((words) => plain(words, paper))
+      .join(" ");
+  const n = trips.length;
+  const numbers = [...new Set(trips.map((t) => t.index))];
+  const foreign = leftOut(paper);
+
+  // A box that is still on its way does not make the claim wrong. It can still arrive.
+  const early = !!check && check.rows.destination !== "holds" && check.state === "so-far";
+  const rows = [
+    row("Is every trip on Stellar?", "onLedger", () =>
+      no("onLedger")
+        ? foreign || said(false)
+        : `The contract holds ${n} ${n === 1 ? "waybill. Its id fits its" : "waybills. Each id fits its"} own terms.${foreign ? ` ${foreign}` : ""}`,
+    ),
+    row("Are they one shipment?", "oneShipment", () => {
+      if (!n) return "None of these waybills belongs to this shipment.";
+      if (no("oneShipment")) return said(false);
+      return n === 1
+        ? `It was opened by the shipper for this order, as trip ${numbers[0]}.`
+        : `${n === 2 ? "Both" : `All ${count(n)}`} were opened by one shipper for this order, as ${numbers.length > 1 ? "trips" : "tries of trip"} ${list(numbers)}.`;
+    }),
+    row("Did the box change hands with no gap?", "custody", () => {
+      if (!n) return "There is no waybill to follow.";
+      if (no("custody")) return said(true);
+      return trips.some(moved)
+        ? "Each handoff was signed by the company that held the box, in order."
+        : "Nobody has picked up the box yet.";
+    }),
+    {
+      ...row("Did it reach the last stop the shipper named?", "destination", () => {
+        if (check?.rows.destination === "holds" && open)
+          return (
+            <>
+              The last signature is {who(open.destination)}
+              {copy?.names.has(open.destination) ? "'s. The name is Steed's word." : "'s."} The address
+              is in the shipment id.
+            </>
+          );
+        return `Not by what is shown here. ${whereabouts(paper)}`;
+      }),
+      ...(early ? { verdict: ends.later } : {}),
+    },
+    row("Does the money add up?", "money", () => {
+      if (!n) return "There is no waybill to add up.";
+      if (no("money"))
+        return "The times, the state and the amounts of a waybill do not fit the contract's own rules.";
+      const { line, locked } = moneyWords(paper);
+      return `${line}${locked ? "" : " The contract holds nothing more for these waybills."}`;
+    }),
+    row("Is each trip's result the contract's own?", "results", () => {
+      return n
+        ? trips
+            .map(
+              (t) =>
+                `Trip ${t.index}${t.attempt || trips.some((o) => o !== t && o.index === t.index) ? `, ${attempt(t.attempt)}` : ""}: ${over(t) ? result(t, paper.now) : "Not over yet."}`,
+            )
+            .join(" ")
+        : "There is no trip to read a result from.";
+    }),
+  ];
+  const steed = (claim: string, words: string): Claim => ({
+    claim,
+    verdict: state === "waiting" ? "" : ends.later,
+    why: state === "waiting" ? "Waiting for Steed's copy." : words,
+  });
+  const absent = state === "none" ? "Steed has no copy for this link." : "Steed is not answering.";
+  rows.push(
+    unread
+      ? {
+          claim: "Is this the order they were opened for?",
+          verdict: waiting ? "" : ends.later,
+          why: wait,
+        }
+      : !copy
+        ? steed("Is this the order they were opened for?", absent)
+        : {
+            claim: "Is this the order they were opened for?",
+            verdict: copy.order ? ends.yes : ends.no,
+            why: copy.order
+              ? "The order text has the fingerprint in this link."
+              : "The order Steed sent is not the one these waybills were opened for. It is not shown.",
+          },
+  );
+  const reports = "Did the stops sign these reports?";
+  if (unread) rows.push({ claim: reports, verdict: waiting ? "" : ends.later, why: wait });
+  else if (!copy) rows.push(steed(reports, absent));
+  else {
+    const { reports: shown, refused } = copy;
+    rows.push(
+      refused
+        ? {
+            claim: reports,
+            verdict: ends.no,
+            why: `${refused === 1 ? "One report does" : `${refused} reports do`} not check. ${refused === 1 ? "It is" : "They are"} not shown.`,
+          }
+        : shown.length
+          ? {
+              claim: reports,
+              verdict: ends.yes,
+              why: `${shown.length === 1 ? "1 report. It" : `${shown.length} reports. Each`} was signed by the stop it names, about the trip it names. A report is one company's statement.`,
+            }
+          : { claim: reports, verdict: ends.later, why: "Steed has no report from a stop yet." },
+    );
+  }
+  rows.push(
+    waiting
+      ? { claim: "Is anything hidden?", verdict: "", why: "Searching the last 7 days." }
+      : row("Is anything hidden?", "hidden", () => {
+          const extra = trips.filter((t) => !open?.waybillIds.includes(t.waybill.id));
+          const more = extra.length
+            ? `This link does not list ${extra.length === 1 ? "a waybill" : `${extra.length} waybills`} of trip ${list([...new Set(extra.map((t) => t.index))])}. The search found ${extra.length === 1 ? "it, and it is" : "them, and they are"} shown here. `
+            : "";
+          if (check?.rows.hidden === "holds")
+            return extra.length
+              ? `${more}Searched the last 7 days.`
+              : "No other waybill of this shipper belongs to this shipment. Searched the last 7 days.";
+          if (no("hidden")) return more ? `${more}Ask the sender for a fresh link.` : said(false);
+          return `${more}Public servers keep about seven days of events. After that this page cannot prove that nothing is hidden.`;
+        }),
+    {
+      claim: "Did the loggers tell the truth?",
+      verdict: "Cannot be checked",
+      why: "A proof covers the record, not the box. And no record covers a box while it sits at a stop.",
+    },
+  );
+  return rows;
+}
+
+const ABSENT = "Not on the ledger";
+/** The link's waybills that take no part, and why. */
+function leftOut({ check }: Paper) {
+  const dropped = check?.dropped ?? [];
+  const absent = dropped.filter((d) => d.why === ABSENT).length;
+  const other = dropped.length - absent;
+  const say = (n: number, one: string, more: string) =>
+    n ? (n === 1 ? one : `${upper(count(n))} ${more}`) : "";
+  return [
+    say(
+      other,
+      "One waybill in this link is not part of this shipment. It is left out.",
+      "waybills in this link are not part of this shipment. They are left out.",
+    ),
+    say(
+      absent,
+      "One waybill in this link is not on Stellar now. It was never opened, or its storage has run out.",
+      "waybills in this link are not on Stellar now. They were never opened, or their storage has run out.",
+    ),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+const result = (t: PaperTrip, now: number) => statusWords({ ...t.trip, attempt: 0 }, now);
+
+function notesOf(paper: Paper): string[] {
+  const { check, trips, copy, open, who } = paper;
+  // The link's own gaps and an address with two roles have their own words, above and below.
+  const notes = (check?.notes ?? [])
+    .filter((words) => !/^The link did not list|^One address has/.test(words))
+    .map((words) => plain(words, paper));
+  const { sponsor } = open ?? { sponsor: "" };
+  const stops = new Set(trips.flatMap((t) => [t.waybill.terms.giver, t.waybill.terms.receiver]));
+  const carriers = new Set(trips.map((t) => t.waybill.terms.carrier));
+  if (stops.has(sponsor)) notes.push("One address is both the shipper and a stop here.");
+  if (carriers.has(sponsor)) notes.push("One address is both the shipper and a carrier here.");
+  if ([...carriers].some((address) => stops.has(address)))
+    notes.push("One address is both a carrier and a stop here.");
+  const reports = copy?.reports ?? [];
+  const said = new Set<string>();
+  for (const { fields, index } of reports) {
+    const twin = reports.some(
+      ({ fields: f }) =>
+        f !== fields &&
+        f.waybill === fields.waybill &&
+        f.stop === fields.stop &&
+        f.role === fields.role &&
+        (f.counted !== fields.counted || f.condition !== fields.condition),
+    );
+    if (twin)
+      said.add(`${who(fields.stop)} signed two reports about trip ${index}. They say different things.`);
+    if (
+      fields.condition === "opened" &&
+      trips.some((t) => t.waybill.id === fields.waybill && t.waybill.state === "Cold")
+    )
+      said.add(
+        `The proof and ${who(fields.stop)} do not agree about trip ${index}. One of the two is wrong.`,
+      );
+  }
+  return [...notes, ...said];
+}
+
+const modes: Record<Mode, string> = { boat: "Boat", truck: "Truck", drone: "Drone", other: "" };
+function Stop({ address, paper, last }: { address: string; paper: Paper; last?: boolean }) {
+  const place = paper.copy?.names.get(address)?.place;
+  return (
+    <p className={last ? "doc-stop is-last" : "doc-stop"}>
+      <span className="doc-stop-name">
+        <b>{paper.who(address)}</b>
+        {place && <span>{place}</span>}
+      </span>
+    </p>
+  );
+}
+function Ticket({ t, earlier, paper }: { t: PaperTrip; earlier: PaperTrip[]; paper: Paper }) {
+  const { waybill: w } = t;
+  const { terms } = w;
+  const mode = modes[t.trip.mode];
+  const at = (paid: boolean) => (paid ? "carrier" : w.closed_at ? "shipper" : "held");
+  const parts = [
+    { key: "pickup", amount: terms.pickup_fee, at: at(w.picked_at > 0), words: "at pickup" },
+    { key: "delivery", amount: terms.delivery_fee, at: at(w.delivered_at > 0), words: "at delivery" },
+    {
+      key: "bonus",
+      amount: terms.bonus,
+      at: at(w.state === "Cold"),
+      words: "if it stays sealed and cold",
+    },
+  ];
+  return (
+    <div className={`doc-ticket is-${at(paidIn(t).carriers > 0n)}`}>
+      <p>
+        <b>Trip {t.index}</b>
+        {mode && ` · ${mode}`} · {paper.who(terms.carrier)}
+      </p>
+      <ol className="doc-parts">
+        {parts.map((part) => (
+          <li key={part.key} className={`is-${part.at}`}>
+            <b>{xlm(part.amount)}</b>
+            <span>
+              {part.at === "shipper"
+                ? "back to the shipper"
+                : part.at === "held"
+                  ? "still locked"
+                  : part.words}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p>
+        <b>{statusWords(t.trip, paper.now)}</b>{" "}
+        <span className="doc-whole">
+          Paid {xlm(paidIn(t).carriers)} of {xlm(total(w))}.
+        </span>{" "}
+        <Link prefetch={false} href={`/waybill/${w.id}`}>
+          Receipt of trip {t.index}
+        </Link>
+      </p>
+      {earlier.map((e) => (
+        <p key={e.waybill.id}>
+          Trip {e.index}, {attempt(e.attempt)}: {result(e, paper.now)}{" "}
+          {moved(e)
+            ? `The box was picked up on it by ${paper.who(e.waybill.terms.carrier)}.`
+            : "The box never moved on it."}{" "}
+          <Link prefetch={false} href={`/waybill/${e.waybill.id}`}>
+            Receipt
+          </Link>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function length(seconds: number) {
+  const [d, h, m, s] = [
+    Math.floor(seconds / 86_400),
+    Math.floor(seconds / 3600) % 24,
+    Math.floor(seconds / 60) % 60,
+    seconds % 60,
+  ];
+  if (d) return `${d} d ${h} h`;
+  if (h) return `${h} h ${m} min`;
+  return m ? `${m} min ${s} s` : `${s} s`;
+}
+function Held({ paper }: { paper: Paper }) {
+  const { trips, who, state } = paper;
+  const walk = trips.filter(moved).sort((a, b) => a.waybill.picked_at - b.waybill.picked_at);
+  const first = walk[0]?.waybill.picked_at ?? 0;
+  const last = walk.at(-1)?.waybill;
+  const oneDay = sameDay(first, last ? last.delivered_at || last.picked_at : first);
+  const at = (time: number) => (oneDay ? clock(time) : `${onDay(time)}, ${clock(time)}`);
+  return (
+    <section>
+      <h2>Who held the box</h2>
+      <p className="doc-sub">
+        Times are the ledger's, in UTC{walk.length && oneDay ? `, on ${onDay(first)}` : ""}.{" "}
+        {state === "here"
+          ? "Names are Steed's copy."
+          : state === "waiting"
+            ? ""
+            : "Steed's names are not here, so companies read as addresses."}
+      </p>
+      {walk.length > 0 ? (
+        <ol className={oneDay ? "doc-list" : "doc-list has-days"}>
+          {walk.flatMap((t, n) => {
+            const { terms, picked_at, delivered_at, id } = t.waybill;
+            const next = walk[n + 1]?.waybill;
+            const rows = [
+              <li key={`${id}.pickup`}>
+                <time>{at(picked_at)}</time>
+                <p>
+                  <b>{who(terms.giver)}</b> handed the box to <b>{who(terms.carrier)}</b>.
+                  <small>Both signed.</small>
+                </p>
+              </li>,
+            ];
+            if (delivered_at)
+              rows.push(
+                <li key={`${id}.delivery`}>
+                  <time>{at(delivered_at)}</time>
+                  <p>
+                    <b>{who(terms.receiver)}</b> signed for it.
+                  </p>
+                </li>,
+              );
+            if (
+              delivered_at &&
+              next &&
+              next.terms.giver === terms.receiver &&
+              next.picked_at >= delivered_at
+            )
+              rows.push(
+                <li key={`${id}.stop`} className="is-gap">
+                  <span />
+                  <p>
+                    At {who(terms.receiver)} for {length(next.picked_at - delivered_at)}. No seal and no
+                    record covers this time.
+                  </p>
+                </li>,
+              );
+            return rows;
+          })}
+        </ol>
+      ) : (
+        <p className="doc-note">
+          {paper.check && paper.check.state !== "unread"
+            ? "Nobody has picked up the box yet."
+            : "Not read yet."}
+        </p>
+      )}
+    </section>
+  );
+}
+
+const conditions: Record<ReportFields["condition"], string> = {
+  intact: "intact",
+  opened: "opened",
+  damaged: "damaged",
+  missing: "some missing",
+  refused: "refused the box",
+};
+function Goods({ paper }: { paper: Paper }) {
+  const { copy, who, state } = paper;
+  return (
+    <section>
+      <h2>Goods and counts</h2>
+      {copy?.order ? (
+        <p className="doc-sub">
+          Order {copy.order.number}:{" "}
+          {copy.order.goods
+            .map((g) => `${g.quantity} ${g.unit} of ${g.name.charAt(0).toLowerCase()}${g.name.slice(1)}`)
+            .join("; ")}
+          . {copy.order.note} <span className="doc-tag">Steed's copy</span>
+        </p>
+      ) : (
+        <p className="doc-sub">
+          {copy
+            ? "The order Steed sent does not fit this link. It is not shown."
+            : state === "waiting"
+              ? "Waiting for Steed's copy."
+              : state === "none"
+                ? "Steed has no copy for this link."
+                : "Steed is not answering."}
+        </p>
+      )}
+      {copy && copy.reports.length > 0 && (
+        <ol className="doc-list">
+          {copy.reports.map(({ fields: f, note, index }) => (
+            <li key={`${f.waybill}.${f.stop}.${f.role}.${f.time}.${f.counted}.${f.condition}.${f.note}`}>
+              <time>{clock(f.time)}</time>
+              <p>
+                <b>{who(f.stop)}</b> counted {f.counted} of {f.expected}, {conditions[f.condition]}.
+                {note && ` "${note}"`}
+                <small>
+                  {f.role === "receiver" ? "After" : "Before"} trip {index}. The time is the stop's own.
+                </small>
+                <span className="doc-tags">
+                  <span className="doc-tag">Signed by {who(f.stop)}</span>
+                  <span className="doc-tag">Steed's copy</span>
+                </span>
+              </p>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+/** The shipment page as it stands. It draws only what it is given. */
+export function ShipmentPaper({ view, again }: { view: PublicView; again?: () => void }) {
+  const paper = shipmentPaper(view);
+  const { check, trips, open, state } = paper;
+  const { title, line, warning } = headline(paper);
+  const faulty = view.link !== null && "fault" in view.link;
+  const unread = check?.state === "unread";
+  const numbers = [...new Set(trips.map((t) => t.index))];
+  const rail = numbers.map((n) => trips.filter((t) => t.index === n));
+  const blanks = !trips.length && (!check || unread) ? (open?.waybillIds.length ?? 3) : 0;
+  const notes = check && !unread ? notesOf(paper) : [];
+  const money = trips.length ? moneyWords(paper) : null;
+  return (
+    <div className="on-paper doc" aria-busy={!faulty && !check}>
+      <header className="doc-head">
+        <h1 className="doc-title">{title}</h1>
+        {!faulty && (
+          <div className="doc-act">
+            {(unread || view.stale) && again ? <TryAgain onPress={again} /> : <CopyLink />}
+          </div>
+        )}
+        {line && <p className={warning ? "doc-story is-warning" : "doc-story"}>{line}</p>}
+        {view.stale && (
+          <p className="doc-notice" role="status">
+            Stellar is slow to answer. This is what we saw at {clock(paper.now)} UTC.
+          </p>
+        )}
+        {check && !unread && (state === "down" || state === "none") && (
+          <p className="doc-notice" role="status">
+            {state === "down" ? "Steed is not answering." : "Steed has no copy for this link."} The
+            trips, the money and the proofs below still check.
+          </p>
+        )}
+      </header>
+      {!faulty && (
+        <>
+          {rail.length + blanks > 0 && (
+            <ol
+              className="doc-chain"
+              style={{ "--across": Math.min(3, rail.length + blanks) } as React.CSSProperties}
+              aria-label="The trips of this shipment, with the stop before and after each"
+            >
+              {rail.map((tries, n) => {
+                const t = tries.at(-1) as PaperTrip;
+                return (
+                  <li key={t.index}>
+                    <Stop address={t.waybill.terms.giver} paper={paper} />
+                    <Ticket t={t} earlier={tries.slice(0, -1)} paper={paper} />
+                    {n === rail.length - 1 && (
+                      <Stop address={t.waybill.terms.receiver} paper={paper} last />
+                    )}
+                  </li>
+                );
+              })}
+              {Array.from({ length: blanks }, (_, n) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: equal blank tickets that never move
+                <li key={n}>
+                  <p className="doc-ticket is-unread">Not read yet</p>
+                </li>
+              ))}
+            </ol>
+          )}
+          {money && (
+            <p className="doc-total">
+              <b>{money.line}</b> No company is signed in on this page.
+            </p>
+          )}
+          <div className="doc-body">
+            <section>
+              <h2>Don't take our word for it</h2>
+              <p className="doc-sub">
+                This page reads the contract on Stellar and checks every trip in your browser. Names,
+                goods and reports come from Steed's server and are marked.
+              </p>
+              <Claims rows={shipmentClaims(paper)} />
+              {notes.length > 0 && (
+                <ul className="doc-notes">
+                  {notes.map((words) => (
+                    <li key={words}>{words}</li>
+                  ))}
+                </ul>
+              )}
+            </section>
+            <div>
+              <Held paper={paper} />
+              <Goods paper={paper} />
+              <section>
+                <h2>What the ledger never saw</h2>
+                <p className="doc-sub">
+                  16 readings a trip, each with the seal and the temperature. The ledger holds a
+                  fingerprint of them and one answer. It cannot say whether a box was opened or the
+                  temperature was wrong. Only each carrier has the readings.
+                </p>
+              </section>
+            </div>
+          </div>
+        </>
+      )}
+      <PaperEnd>
+        Testnet money, simulated trips, simulated seals and simulated loggers. In this demo one person
+        played every company. The contract is unaudited.
+      </PaperEnd>
+    </div>
+  );
+}
+
+/** Reads the shipment from Stellar. No answer of any kind is "unread", never a failed check. */
+export async function readShipment(
+  shipmentId: string,
+  link: ShipmentLink,
+  chain: Reader,
+): Promise<Found | null> {
+  const [time, check] = await Promise.all([chain.time(), checkShipment(shipmentId, link, chain)]);
+  return time.kind === "ok" && check.state !== "unread" ? { check, now: time.value.at } : null;
+}
+/** One search of the shipper's events answers for a minute. It is up to 15 requests, and the page reads again every 5 seconds. */
+function sparing(chain: Reader): Reader {
+  let kept: { at: number; answer: ReturnType<Reader["opened"]> } | null = null;
+  return {
+    time: () => chain.time(),
+    read: (ids) => chain.read(ids),
+    opened: (sponsor) => {
+      if (!kept || Date.now() - kept.at > 60_000) {
+        const answer = chain.opened(sponsor);
+        kept = { at: Date.now(), answer };
+        void answer.then(
+          (got) => {
+            if (got.kind !== "ok") kept = null;
+          },
+          () => {
+            kept = null;
+          },
+        );
+      }
+      return kept.answer;
+    },
+  };
+}
+const unanswered: Found = {
+  check: {
+    state: "unread",
+    rows: {
+      onLedger: "cannot-check",
+      oneShipment: "cannot-check",
+      custody: "cannot-check",
+      destination: "cannot-check",
+      money: "cannot-check",
+      results: "cannot-check",
+      hidden: "cannot-check",
+    },
+    tries: [],
+    box: null,
+    faults: [],
+    notes: [],
+    dropped: [],
+  },
+  now: 0,
+};
+
 export function PublicPage({ shipmentId }: { shipmentId: string }) {
-  return <p>PublicPage {shipmentId}</p>;
+  const [view, set] = useState<PublicView>({ shipmentId, link: null, found: null, sent: "waiting" });
+  const [turn, again] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: turn asks for the same read once more
+  useEffect(() => {
+    let gone = false;
+    let next: ReturnType<typeof setTimeout> | undefined;
+    const link = openLink(shipmentId, window.location.hash);
+    set({ shipmentId, link, found: null, sent: "waiting" });
+    const put = (part: Partial<PublicView>) => {
+      if (!gone) set((was) => ({ ...was, ...part }));
+    };
+    const changed = () => again((n) => n + 1);
+    window.addEventListener("hashchange", changed);
+    if (!("fault" in link)) {
+      const token = readToken(link.key);
+      const askSteed = async (kept: SharedShipment | null) => {
+        const sent = await within<SharedShipment | "none">(
+          shared(shipmentId, token).catch((fault) => {
+            if (fault instanceof ShipFault && fault.status === 404) return "none";
+            throw fault;
+          }),
+          10,
+        );
+        put({ sent: sent ?? kept ?? "down" });
+        return sent && sent !== "none" ? sent : kept;
+      };
+      const chain = ledger().then(sparing);
+      const read = async (kept: Found | null, copy: Promise<SharedShipment | null>) => {
+        const found = await within(
+          chain.then((reader) => readShipment(shipmentId, link, reader)),
+          20,
+        );
+        if (gone) return;
+        const shown = found ?? kept;
+        put({ found: shown ?? unanswered, stale: !found && !!kept });
+        if (!shown) return;
+        const { state, tries } = shown.check;
+        // It reads again while a trip can still change, and never says that a moving shipment is done.
+        const last = Math.max(0, ...tries.map((t) => t.index));
+        const done = tries.every((t) => t.waybill.closed_at) && (state !== "so-far" || last === 0);
+        if (!done) next = setTimeout(() => void copy.then((was) => read(shown, askSteed(was))), 5000);
+      };
+      void read(null, askSteed(null));
+    }
+    return () => {
+      gone = true;
+      clearTimeout(next);
+      window.removeEventListener("hashchange", changed);
+    };
+  }, [shipmentId, turn]);
+  useEffect(() => {
+    const paper = shipmentPaper(view);
+    document.title = `${paper.order} · Steed`;
+    if (!paper.open || !paper.copy?.order) return;
+    // Each receipt can then lead back here. This stays in the page's memory.
+    for (const t of paper.trips)
+      putPlace(t.waybill.id, {
+        trip: t.index,
+        of: Math.max(paper.copy.trips, t.index),
+        order: paper.order,
+        href: `/shipment/${shipmentId}${window.location.hash}`,
+      });
+  }, [view, shipmentId]);
+  return <ShipmentPaper view={view} again={() => again((n) => n + 1)} />;
 }

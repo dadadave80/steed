@@ -1,0 +1,529 @@
+import { afterAll, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import {
+  encodeLink,
+  orderHash,
+  readToken,
+  reportText,
+  type ShipmentLink,
+  shipmentId,
+  tripNonce,
+} from "@steed/sdk/shipment";
+import type { Report, SharedShipment, Trip } from "@steed/sdk/shipment-wire";
+import { waybillId } from "@steed/sdk/waybill";
+import { WAYBILL_PIN, type Waybill, type WaybillState } from "@steed/sdk/waybill-types";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { fakeSeats } from "../../lib/ship/fake";
+import { EXAMPLE, ORDER_FILE, SEATS, SHIPMENT, START, TRIPS } from "../../lib/ship/sample";
+import type { Reader } from "./paper";
+import {
+  checkReport,
+  fetchShared,
+  openLink,
+  type PublicView,
+  readShipment,
+  ShipmentPaper,
+  shipmentPaper,
+} from "./public-page";
+
+// The sample shipment on a ledger in memory. The ids are worked out for real, so the check is the real one.
+const seats = fakeSeats();
+const seat = (key: string) => {
+  const found = seats[SEATS.findIndex((s) => s.key === key)];
+  if (!found) throw Error(`No seat ${key}`);
+  return found;
+};
+const address = (key: string) => seat(key).signer.address;
+const key = "4b".repeat(32);
+const bytes = (words: string) => new TextEncoder().encode(words);
+const parts = {
+  key,
+  sponsor: address("shipper"),
+  origin: address("factory"),
+  destination: address("clinic"),
+  orderHash: orderHash(bytes(ORDER_FILE)),
+};
+const sid = shipmentId(parts);
+const after = START + 2600;
+
+type Change = Partial<Waybill> & { attempt?: number; swap?: Partial<Waybill["terms"]> };
+/** Trip 1, 2 or 3 as the sample ended, with changes. */
+function trip(position: 1 | 2 | 3, { attempt = 0, swap, ...change }: Change = {}): Waybill {
+  const plan = TRIPS[position - 1]!;
+  const end = EXAMPLE.trips[position - 1]!;
+  const terms = {
+    nonce: tripNonce(key, sid, position, attempt),
+    sponsor: address("shipper"),
+    carrier: address(plan.carrier),
+    giver: address(plan.giver),
+    receiver: address(plan.receiver),
+    logger: plan.logger,
+    pickup_fee: BigInt(plan.pickupFee),
+    delivery_fee: BigInt(plan.deliveryFee),
+    bonus: BigInt(plan.bonus),
+    pickup_by: BigInt(START + plan.pickupBy),
+    deliver_by: BigInt(START + plan.deliverBy),
+    prove_secs: plan.proveSecs,
+    ...swap,
+  };
+  return {
+    id: waybillId(terms),
+    terms,
+    state: end.end === "cold" ? "Cold" : "Warm",
+    picked_at: end.pickedAt,
+    delivered_at: end.deliveredAt,
+    closed_at: end.closedAt,
+    root: "ab".repeat(32),
+    ...change,
+  };
+}
+const started = (position: 1 | 2 | 3) =>
+  trip(position, { state: "Moving" as WaybillState, delivered_at: 0, closed_at: 0, root: null });
+const all = [trip(1), trip(2), trip(3)];
+
+/** Stellar with these waybills. listed: what a search of the shipper's events finds, null when it does not finish. */
+const stellar = (rows: Waybill[], at = after, listed: Waybill[] | null = rows): Reader => ({
+  time: async () => ({ kind: "ok", value: { ledger: 7050520, at } }),
+  read: async (ids) => ({ kind: "ok", value: ids.map((id) => rows.find((w) => w.id === id) ?? null) }),
+  opened: async () => ({
+    kind: "ok",
+    value: { ids: (listed ?? []).map((w) => w.id), complete: listed !== null },
+  }),
+});
+const silent = async () => ({ kind: "silent", why: "down" }) as const;
+const link = (rows: Waybill[]): ShipmentLink => ({
+  ...parts,
+  contract: WAYBILL_PIN.contract,
+  waybillIds: rows.map((w) => w.id),
+});
+const fragment = (rows: Waybill[]) => `#${encodeLink(link(rows))}`;
+
+async function report(
+  position: number,
+  change: Partial<Parameters<typeof reportText>[0]> = {},
+  note?: string,
+) {
+  const sample = EXAMPLE.reports[position - 1]!;
+  const words = note ?? sample.note;
+  const text = reportText({
+    waybill: all[position - 1]!.id,
+    stop: address(sample.stop),
+    role: "receiver",
+    expected: sample.expected,
+    counted: sample.counted,
+    condition: sample.condition as "intact",
+    note: words ? orderHash(bytes(words)) : "0".repeat(64),
+    time: sample.time,
+    ...change,
+  });
+  const signature = await seat(sample.stop).signer.message(text);
+  return {
+    id: orderHash(bytes(text)),
+    waybillId: null,
+    signer: null,
+    text,
+    signature,
+    note: words,
+    createdAt: 0,
+  } as unknown as Report;
+}
+const reports = await Promise.all([1, 2, 3].map((n) => report(n)));
+const copy = (change: Partial<SharedShipment> = {}): SharedShipment => ({
+  ...SHIPMENT,
+  shipmentId: sid,
+  trips: SHIPMENT.trips.map((t, n): Trip => ({ ...t, waybillId: all[n]!.id })),
+  // Not in the order of the trips, as a server may send them.
+  reports: [reports[2]!, reports[0]!, reports[1]!],
+  orderFile: ORDER_FILE,
+  ...change,
+});
+
+async function view(
+  rows: Waybill[],
+  {
+    listed = rows,
+    sent = copy(),
+    chain = stellar([...rows]),
+  }: {
+    listed?: Waybill[];
+    sent?: PublicView["sent"];
+    chain?: Reader;
+  } = {},
+): Promise<PublicView> {
+  const opened = openLink(sid, fragment(listed));
+  if ("fault" in opened) throw Error(opened.fault);
+  return { shipmentId: sid, link: opened, found: await readShipment(sid, opened, chain), sent };
+}
+const page = (shown: PublicView) =>
+  renderToStaticMarkup(createElement(ShipmentPaper, { view: shown }))
+    .replaceAll("<!-- -->", "")
+    .replaceAll(/<\/(b|span|a)>|<(b|span|a)( [^>]*)?>/g, "")
+    .replaceAll(/<[^>]+>/g, "\n")
+    .replaceAll("&#x27;", "'")
+    .replaceAll("&quot;", '"')
+    .replaceAll(/\s*\n\s*/g, "\n");
+const claim = (html: string, name: string) => html.split(`\n${name}\n`)[1]?.split("\n").slice(0, 2);
+const six = [
+  "Is every trip on Stellar?",
+  "Are they one shipment?",
+  "Did the box change hands with no gap?",
+  "Did it reach the last stop the shipper named?",
+  "Does the money add up?",
+  "Is each trip's result the contract's own?",
+];
+
+const asked: { url: string; init: RequestInit | undefined }[] = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = Object.assign(
+  async (input: string | URL | Request, init?: RequestInit) => {
+    asked.push({ url: input instanceof Request ? input.url : String(input), init });
+    return Response.json(copy());
+  },
+  { preconnect: realFetch.preconnect },
+);
+afterAll(() => {
+  globalThis.fetch = realFetch;
+});
+
+test("the sample answers its ten questions in the plan's words", async () => {
+  const html = page(await view(all));
+  expect(html).toContain(`\n${EXAMPLE.headline}\n`);
+  expect(html).toContain(`\n${EXAMPLE.shipmentLine}\n`);
+  expect(claim(html, six[0]!)).toEqual([
+    "Holds",
+    "The contract holds 3 waybills. Each id fits its own terms.",
+  ]);
+  expect(claim(html, six[1]!)).toEqual([
+    "Holds",
+    "All three were opened by one shipper for this order, as trips 1, 2 and 3.",
+  ]);
+  expect(claim(html, six[2]!)).toEqual([
+    "Holds",
+    "Each handoff was signed by the company that held the box, in order.",
+  ]);
+  expect(claim(html, six[3]!)).toEqual([
+    "Holds",
+    "The last signature is Harbor Street Clinic's. The name is Steed's word. The address is in the shipment id.",
+  ]);
+  expect(claim(html, six[4]!)).toEqual([
+    "Holds",
+    "205 to three carriers + 30 back to the shipper = 235 XLM. The contract holds nothing more for these waybills.",
+  ]);
+  expect(claim(html, six[5]!)).toEqual([
+    "Holds",
+    "Trip 1: Proven sealed and cold. Trip 2: Proven opened or out of range. Trip 3: Proven sealed and cold.",
+  ]);
+  expect(claim(html, "Is this the order they were opened for?")).toEqual([
+    "Holds",
+    "The order text has the fingerprint in this link.",
+  ]);
+  expect(claim(html, "Did the stops sign these reports?")).toEqual([
+    "Holds",
+    "3 reports. Each was signed by the stop it names, about the trip it names. A report is one company's statement.",
+  ]);
+  expect(claim(html, "Is anything hidden?")).toEqual([
+    "Holds",
+    "No other waybill of this shipper belongs to this shipment. Searched the last 7 days.",
+  ]);
+  expect(claim(html, "Did the loggers tell the truth?")).toEqual([
+    "Cannot be checked",
+    "A proof covers the record, not the box. And no record covers a box while it sits at a stop.",
+  ]);
+  expect(html).toContain("At Pier 9 Cold Store for 7 min 45 s. No seal and no record covers this time.");
+  // Reports follow the trips, whatever order they came in.
+  const counts = [...html.matchAll(/counted (\d+ of \d+, [a-z ]+)\./g)].map((m) => m[1]);
+  expect(counts).toEqual(["400 of 400, intact", "380 of 400, opened", "380 of 400, some missing"]);
+  expect(html).toContain('"The seal was broken. 20 vials cracked."');
+  expect(html).toContain("Signed by Bayline Depot");
+  // The page only says "opened" of a box beside the other half of the answer.
+  expect(html).not.toMatch(/ledger (shows|says|proves)/i);
+  for (const word of ["trustless", "guaranteed", "audited.", "tamper"])
+    expect(html.replace("unaudited", "").toLowerCase()).not.toContain(word);
+});
+
+test("a_link_without_its_key_says_what_is_missing", () => {
+  const whole = fragment(all);
+  const say = (id: string, hash: string) => {
+    const opened = openLink(id, hash);
+    expect("fault" in opened).toBe(true);
+    return page({ shipmentId: id, link: opened, found: null, sent: "waiting" });
+  };
+  for (const none of ["", "#"])
+    expect(say(sid, none)).toContain(
+      "\nThis link is not complete.\nThe part after the # is missing. Ask the sender for the whole link.",
+    );
+  expect(say(sid, whole.slice(0, -9))).toContain("This link is not complete.");
+  expect(say("00".repeat(32), whole)).toContain(
+    "\nThis link does not fit its own address.\nDo not rely on it.",
+  );
+  const other = encodeLink({
+    ...link(all),
+    contract: "CAVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCVLQ3",
+  });
+  const html = say(sid, `#${other}`);
+  expect(html).toContain("\nThis link points at a different contract.\nNothing was checked.");
+  expect(html).not.toContain("Is every trip on Stellar?");
+});
+
+test("it_checks_with_steed_switched_off", async () => {
+  for (const sent of ["down", "waiting", "none"] as const) {
+    const html = page(await view(all, { sent }));
+    for (const question of six)
+      expect([question, claim(html, question)?.[0]]).toEqual([question, "Holds"]);
+    expect(html).toContain("This shipment arrived. Trip 2 was proven opened or out of range.");
+    expect(html).toContain("Company GCAT…I55U");
+    expect(html).not.toContain("Brine Line");
+    if (sent !== "down") continue;
+    expect(html).toContain(
+      "Steed is not answering. The trips, the money and the proofs below still check.",
+    );
+    for (const question of [
+      "Is this the order they were opened for?",
+      "Did the stops sign these reports?",
+    ])
+      expect(claim(html, question)?.[0]).toBe("Cannot check now");
+  }
+  // An answer that is not a shipment is no answer.
+  const broken = await view(all, { sent: { stops: null } as unknown as SharedShipment });
+  expect(claim(page(broken), six[0]!)?.[0]).toBe("Holds");
+  expect(page(broken)).toContain("Steed is not answering.");
+  const odd = copy({ shipper: { address: parts.sponsor, name: { a: 1 } as unknown as string } });
+  expect(claim(page(await view(all, { sent: odd })), six[0]!)?.[0]).toBe("Holds");
+});
+
+test("a link without its last trip never says arrived", async () => {
+  const short = all.slice(0, 2);
+  // The search is not finished, so nothing says that a third trip exists.
+  const html = page(await view(all, { listed: short, chain: stellar(all, after, null) }));
+  expect(html).toContain("\nThe box is at Bayline Depot since 08:28.\n");
+  expect(html).not.toMatch(/arrived/i);
+  expect(claim(html, six[3]!)?.[0]).toBe("Cannot check now");
+  expect(claim(html, "Is anything hidden?")).toEqual([
+    "Cannot check now",
+    "Public servers keep about seven days of events. After that this page cannot prove that nothing is hidden.",
+  ]);
+  // A search that finishes finds the trip that the link left out, and the page says so.
+  const found = page(await view(all, { listed: short }));
+  expect(claim(found, "Is anything hidden?")).toEqual([
+    "Does not hold",
+    expect.stringContaining("This link does not list a waybill of trip 3. The search found it"),
+  ]);
+});
+
+test("changed order text is not shown", async () => {
+  const orderFile = ORDER_FILE.replace("400", "390").replace('"204"', '"777"');
+  const html = page(await view(all, { sent: copy({ orderFile, number: "777" }) }));
+  expect(claim(html, "Is this the order they were opened for?")).toEqual([
+    "Does not hold",
+    "The order Steed sent is not the one these waybills were opened for. It is not shown.",
+  ]);
+  expect(html).not.toMatch(/777|390|Vaccine/);
+  for (const question of six) expect(claim(html, question)?.[0]).toBe("Holds");
+});
+
+test("it_sends_no_cookie", async () => {
+  asked.length = 0;
+  await fetchShared(sid, readToken(key));
+  expect(asked).toEqual([
+    {
+      url: `/api/v1/public/shipments/${sid}`,
+      init: {
+        headers: { "Steed-Read": readToken(key) },
+        credentials: "omit",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+      },
+    },
+  ]);
+  // The key opens everything. It never leaves the browser, and neither does the fragment that holds it.
+  expect(JSON.stringify(asked)).not.toContain(key);
+  expect(JSON.stringify(asked)).not.toContain("s1.");
+  asked.length = 0;
+  page(await view(all));
+  expect(asked).toEqual([]);
+  // Nothing on either page writes the address or an error to a log.
+  for (const file of [
+    "public-page.tsx",
+    "receipt.tsx",
+    "receipt-link.ts",
+    "paper.tsx",
+    "shipment-place.ts",
+  ])
+    expect(readFileSync(`${import.meta.dir}/${file}`, "utf8")).not.toMatch(
+      /console\.|sendBeacon|localStorage/,
+    );
+});
+
+test("the three sample reports check, and an edited copy does not", async () => {
+  // The protocol's own signed reports, about waybills with the vectors' ids.
+  const vectors = (await Bun.file(
+    `${import.meta.dir}/../../../../packages/sdk/test/fixtures/shipment-vectors.json`,
+  ).json()) as { trips: { waybill_id: string; terms: Waybill["terms"] }[] };
+  const tries = vectors.trips.map((t, n) => ({
+    index: n + 1,
+    attempt: 0,
+    waybill: { ...all[n]!, id: t.waybill_id, terms: t.terms },
+  }));
+  for (const [n, sample] of EXAMPLE.reports.entries()) {
+    expect(checkReport(sample, tries)).toMatchObject({ index: n + 1, note: sample.note });
+    const edited = sample.text.replace(`Counted ${sample.counted}`, "Counted 399");
+    expect(edited).not.toBe(sample.text);
+    expect(checkReport({ ...sample, text: edited }, tries)).toBeNull();
+    expect(checkReport({ ...sample, note: `${sample.note} Nothing is wrong.` }, tries)).toBeNull();
+    expect(checkReport({ ...sample, signature: "x" }, tries)).toBeNull();
+  }
+  // Signed by a real company, about a trip it had no part in.
+  const depot = EXAMPLE.reports[1]!;
+  expect(
+    checkReport(
+      depot,
+      tries.filter((t) => t.index !== 2),
+    ),
+  ).toBeNull();
+  const forged = { ...reports[1]!, text: reports[1]!.text.replace("Counted 380", "Counted 400") };
+  const html = page(await view(all, { sent: copy({ reports: [reports[0]!, forged] }) }));
+  expect(claim(html, "Did the stops sign these reports?")).toEqual([
+    "Does not hold",
+    "One report does not check. It is not shown.",
+  ]);
+  expect(html).not.toContain("Signed by Bayline Depot");
+  expect(html).toContain("Signed by Pier 9 Cold Store");
+});
+
+test("every arrived shipment with a trip not passed says to check the goods", async () => {
+  const cold = page(
+    await view([trip(1), trip(2, { state: "Cold" }), trip(3)], { sent: copy({ reports: [] }) }),
+  );
+  expect(cold).toContain("\nOrder 204 arrived. Every trip is proven sealed and cold.\n");
+  expect(cold).not.toContain("Check the goods");
+  const lapsed = trip(2, { state: "Refunded", root: null, closed_at: START + 2000 });
+  const none = page(await view([trip(1), lapsed, trip(3)]));
+  expect(none).toContain(`\nOrder 204 arrived.\n`);
+  expect(none).toContain(EXAMPLE.shipmentLine);
+  // The last box is at the clinic, but its proof has not come yet.
+  const open = trip(3, { state: "Delivered", closed_at: 0, root: null });
+  const early = page(await view([trip(1), trip(2, { state: "Cold" }), open]));
+  expect(early).toContain(EXAMPLE.shipmentLine);
+  expect(early).not.toContain("Every trip is proven");
+});
+
+test("a moving shipment says who has the box", async () => {
+  const rows = [trip(1), trip(2), started(3)];
+  const html = page(await view(rows, { chain: stellar(rows, START + 2100) }));
+  expect(html).toContain("\nThe box is on trip 3 of 3, with Swift Wing Air since 08:33.\n");
+  expect(html).toContain("Trip 3: Not over yet.");
+  expect(html).not.toMatch(/arrived/i);
+  expect(claim(html, six[4]!)?.[1]).toBe(
+    "170 to three carriers + 30 back to the shipper + 35 still locked = 235 XLM.",
+  );
+  const late = page(await view(rows, { chain: stellar(rows, START + 3000) }));
+  expect(late).toContain("The box is with Swift Wing Air since 08:33. It was never signed for.");
+});
+
+test("while Stellar is silent nothing holds and no amount is shown", async () => {
+  const down = { time: silent, read: silent, opened: silent };
+  expect((await view(all, { chain: down })).found).toBeNull();
+  const waiting = page({ ...(await view(all)), found: null });
+  expect(waiting).toContain(
+    "\nReading Order 204 from Stellar.\nCopy link\nThe amounts stay blank until the contract answers.",
+  );
+  expect(waiting).not.toMatch(/\d XLM|Holds|Does not hold/);
+  expect(waiting.match(/\nNot read yet/g)?.length).toBeGreaterThanOrEqual(3);
+  const unread = await view(all);
+  const rows = Object.fromEntries(
+    Object.keys(unread.found!.check.rows).map((name) => [name, "cannot-check"]),
+  ) as NonNullable<PublicView["found"]>["check"]["rows"];
+  const html = page({
+    ...unread,
+    found: {
+      now: 0,
+      check: { state: "unread", rows, tries: [], box: null, faults: [], notes: [], dropped: [] },
+    },
+  });
+  expect(html).toContain("\nStellar is not answering. Nothing here is confirmed.\n");
+  expect(html).toContain("That does not make this shipment false.");
+  expect(html).not.toMatch(/\d XLM|\nHolds|Does not hold/);
+  expect(html.match(/Cannot check now/g)?.length).toBe(9);
+});
+
+test("a gap, and two waybills for one trip", async () => {
+  const other = trip(2, { swap: { giver: address("factory") } });
+  const gap = page(await view([trip(1), other, trip(3)]));
+  expect(gap).toContain("This shipment does not check. Do not rely on it.");
+  expect(claim(gap, six[2]!)).toEqual([
+    "Does not hold",
+    expect.stringMatching(/^The box was with Pier 9 Cold Store\. Trip 2 was handed over by /),
+  ]);
+  const twin = trip(2, { swap: { carrier: address("carrier2b") } });
+  const both = page(await view([trip(1), trip(2), twin, trip(3)]));
+  expect(both).toContain("Two waybills claim to be trip 2, first try, and a box was picked up on both.");
+  expect(both).toContain("Do not rely on it.");
+  // Trip 2 is missing from the link and the search did not finish.
+  const hole = page(await view([trip(1), trip(3)], { chain: stellar([trip(1), trip(3)], after, null) }));
+  expect(claim(hole, six[1]!)).toEqual(["Does not hold", "Trip 2 is not shown."]);
+  expect(hole).not.toMatch(/, try \d|G[A-Z2-7]{55}|\d{10}/);
+  const idle = trip(2, {
+    swap: { carrier: address("carrier2b") },
+    state: "Refunded",
+    picked_at: 0,
+    delivered_at: 0,
+    closed_at: START + 500,
+    root: null,
+  });
+  const one = page(await view([trip(1), idle, trip(2), trip(3)]));
+  expect(one).toContain("Trip 2 was opened twice. The box moved on one of them.");
+  expect(one).toContain(EXAMPLE.headline);
+});
+
+test("a replaced trip, a stranger's waybill and a link with nothing in it", async () => {
+  const first = trip(2, {
+    state: "Refunded",
+    picked_at: 0,
+    delivered_at: 0,
+    closed_at: START + 700,
+    root: null,
+  });
+  const second = trip(2, { attempt: 1 });
+  const html = page(await view([trip(1), first, second, trip(3)]));
+  expect(html).toContain("Trip 2, first try: Withdrawn. The box never moved on it.");
+  const strange = trip(3, { swap: { nonce: "11".repeat(32) } });
+  const extra = page(await view([...all, strange]));
+  expect(extra).toContain("One waybill in this link is not part of this shipment. It is left out.");
+  expect(extra).toContain(EXAMPLE.headline);
+  const gone = page(await view(all, { chain: stellar([]) }));
+  expect(gone).toContain("Stellar does not have these waybills now. This page cannot read them.");
+  expect(gone).not.toMatch(/\d XLM/);
+  const part = page(await view(all, { chain: stellar(all.slice(0, 2)) }));
+  expect(claim(part, six[0]!)).toEqual([
+    "Does not hold",
+    "One waybill in this link is not on Stellar now. It was never opened, or its storage has run out.",
+  ]);
+  expect(part).not.toMatch(/arrived/i);
+  expect(page(await view([strange]))).toContain("None of these waybills belongs to this shipment.");
+});
+
+test("reports that disagree are both shown, and the page does not choose", async () => {
+  const again = await report(2, { counted: 400, condition: "intact" }, "");
+  const two = page(await view(all, { sent: copy({ reports: [...reports, again] }) }));
+  expect(two).toContain("Bayline Depot signed two reports about trip 2. They say different things.");
+  const sealed = page(await view([trip(1), trip(2, { state: "Cold" }), trip(3)]));
+  expect(sealed).toContain(
+    "The proof and Bayline Depot do not agree about trip 2. One of the two is wrong.",
+  );
+});
+
+test("one address in two places is a note, not a fault", async () => {
+  const self = trip(1, { swap: { receiver: address("shipper") } });
+  const next = trip(2, { swap: { giver: address("shipper") } });
+  const html = page(await view([self, next, trip(3)]));
+  expect(html).toContain("One address is both the shipper and a stop here.");
+  expect(html).toContain(EXAMPLE.headline);
+});
+
+test("the link's receipts carry no key", async () => {
+  const html = renderToStaticMarkup(createElement(ShipmentPaper, { view: await view(all) }));
+  for (const w of all) expect(html).toContain(`href="/waybill/${w.id}"`);
+  expect(html).not.toContain(key);
+  expect(shipmentPaper(await view(all)).order).toBe("Order 204");
+});
