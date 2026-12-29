@@ -172,6 +172,37 @@ test("a company named by a registered waybill stays until the waybill is seen or
   expect(at(await see(w, s.id)).status).toBe("open");
 });
 
+test("a company that left does not learn who took its stop", async () => {
+  await using w = await world();
+  const s = await planned(w);
+  const id = await lock(w, s, 1);
+  w.chain.set(id, { state: "refunded", closed: START + 50 });
+  w.wait(3);
+  await w.post("shipper", `/shipments/${s.id}/invites/remove`, { slot: "stop:1" });
+  await fill(w, s.id, [["stop:1", "carrier2b"]]);
+  expect(at(await see(w, s.id)).receiver?.address).toBe(address("carrier2b"));
+  const old = await see(w, s.id, "carrier2");
+  expect(old.stops.map((stop) => [stop.position, stop.company?.address ?? null])).toEqual([
+    [1, null],
+    [2, address("depot")],
+  ]);
+  expect(JSON.stringify(old)).not.toContain(address("carrier2b"));
+});
+
+test("a waybill's id is worked out from its stored terms, whatever key Stellar answers it under", async () => {
+  await using w = await world();
+  const s = await planned(w);
+  const id = "ab".repeat(32);
+  await register(w, s, 1, id);
+  const real = w.chain.open(termsOf(s, at(s)));
+  // The right terms under the wrong key.
+  w.chain.set(id, w.chain.stored(real));
+  w.wait(3);
+  const now = await see(w, s.id);
+  expect([at(now).waybillId, at(now).status]).toEqual([null, "planned"]);
+  expect(now.log?.at(-1)).toMatchObject({ kind: "waybill.refused", position: 1 });
+});
+
 test("12 · locked terms are shown as locked, with the plan beside them", async () => {
   await using w = await world();
   const s = await planned(w);

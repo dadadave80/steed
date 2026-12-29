@@ -115,6 +115,29 @@ test("19 · a real report with another waybill, or sent into another shipment, i
   expect(code(await w.post("hub", `/shipments/${other.id}/reports`, good))).toEqual(mismatch);
 });
 
+test("a report on a waybill nobody has seen yet waits while Stellar is silent", async () => {
+  await using w = await world();
+  const s = await planned(w);
+  const waybill = w.chain.open(termsOf(s, s.trips[0] as Trip));
+  w.chain.answer("down");
+  await w.post("shipper", `/shipments/${s.id}/trips/1/waybill`, { attempt: 0, waybillId: waybill });
+  const fields: ReportFields = {
+    waybill,
+    stop: address("hub"),
+    role: "receiver",
+    expected: 400,
+    counted: 400,
+    condition: "intact",
+    note: none,
+    time: w.now(),
+  };
+  const send = () => w.post("hub", `/shipments/${s.id}/reports`, sign(reportText(fields), "hub"));
+  expect(code(await send())).toEqual([503, "PENDING_CHAIN"]);
+  w.chain.answer("up");
+  w.wait(3);
+  expect((await send()).status).toBe(201);
+});
+
 test("20 · another company cannot send a stop's report, and only the two stops may report", async () => {
   await using w = await world();
   const { fields, url } = await delivered(w);

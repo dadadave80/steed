@@ -135,6 +135,7 @@ export function fakeLedger(contract: string) {
       waybills.set(id, { ...(waybills.get(id) as Stored), ...change });
       at.ledger++;
     },
+    stored: (id: string) => waybills.get(id) as Stored,
     forget: (id: string) => waybills.delete(id),
   };
 }

@@ -202,6 +202,10 @@ test("31 · a used, expired, replaced or removed invitation is refused", async (
   // A held place takes no second invitation until the company in it is removed.
   const again = { invites: [{ slot: "carrier:1", label: "Another" }] };
   expect(code(await w.post("shipper", `${at}/invites`, again))).toEqual([409, "ALREADY_APPLIED"]);
+  for (const slot of ["stop:6", "stop:4", "carrier:4"]) {
+    const nowhere = { invites: [{ slot, label: "Nobody" }] };
+    expect([slot, ...code(await w.post("shipper", `${at}/invites`, nowhere))]).toEqual([slot, ...bad]);
+  }
   await w.post("shipper", `${at}/invites/remove`, { slot: "carrier:1" });
   expect([await see(fresh), code(await accept("carrier1", fresh))]).toEqual([gone, gone]);
   const [late] = await invite(w, id, [["carrier:1", "carrier1"]]);

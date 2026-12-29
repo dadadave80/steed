@@ -333,6 +333,14 @@ test("42 · at 2,000 shipments a new one takes the place of the oldest idle draf
   // A company over its own cap does not push anybody out.
   expect(code(await w.post("depot", "/shipments", DRAFT))).toEqual(full);
   expect(await count(w, "shipment")).toBe(2000);
+  // While Stellar is silent, a waybill nobody has seen yet may be there, so its shipment is not pushed out.
+  await w.query(sql`UPDATE steed_ship_trip SET waybill_id = ${"ab".repeat(32)}
+    WHERE shipment_id IN (${older.id}, ${newer.id}) AND position = 1`);
+  w.chain.answer("down");
+  expect(code(await w.post("hub", "/shipments", DRAFT))).toEqual(full);
+  expect((await w.get("carrier1", `/shipments/${older.id}`)).status).toBe(200);
+  w.chain.answer("up");
+  w.wait(3);
   expect((await w.post("hub", "/shipments", DRAFT)).status).toBe(201);
   expect((await w.get("carrier1", `/shipments/${older.id}`)).status).toBe(404);
   expect((await w.get("carrier2", `/shipments/${newer.id}`)).status).toBe(200);
