@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import "../../components/ship/tokens.css";
 
 export default function ShipLayout({ children }: { children: ReactNode }) {
   return (

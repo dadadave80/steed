@@ -1,0 +1,67 @@
+/* The names every shipment screen styles with. They hold inside .ship only, so no earlier page changes. */
+.ship {
+  /* Ground and text */
+  --night: #0d0f10;
+  --panel: #14181a;
+  --text: #f7f8f4;
+  --soft: #d6dad7;
+  --muted: #b3b7b7;
+  --line: #3b4143;
+  --border: #596163;
+  --field: #7b8384;
+  /* Money and answers. Colour never stands without words. */
+  --lime: #cbff32;
+  --ink: #12150a;
+  --orange: #ff8f2c;
+  --orange-ink: #1d0e00;
+  --good: var(--lime);
+  --bad: var(--orange);
+  /* The light slip that holds the one action, and paper */
+  --slip: #f4f5f0;
+  --slip-soft: #41463a;
+  --slip-line: #c3c6ba;
+  --paper: #f7f6f0;
+  --blue: #1450a3;
+  /* Type. Nothing on screen is smaller than --t-tag, 13 px. */
+  --t-tag: 0.8125rem;
+  --t-small: 0.9375rem;
+  --t-body: 1.0625rem;
+  --t-lead: 1.25rem;
+  --t-title: clamp(1.7rem, 2.6vw, 2.25rem);
+  --t-head: clamp(2.1rem, min(4.2vw, 6.9svh), 3.9rem);
+  /* Sizes. --pad is the page's side space, --edge a ticket's, and --gut lines a ticket's words up with the page. */
+  --nav: clamp(56px, 7.6svh, 68px);
+  --strip: clamp(186px, 24svh, 208px);
+  --pad: clamp(24px, 4vw, 80px);
+  --edge: 18px;
+  --gut: calc(var(--pad) - var(--edge));
+  --slip-w: 420px;
+  --ease: cubic-bezier(0.18, 0.8, 0.2, 1);
+  --focus: var(--lime);
+}
+/* Put class="on-paper" on a page's outer element and the whole screen turns to paper, header and all. */
+.ship:has(.on-paper) {
+  --night: var(--paper);
+  --panel: #ecebe2;
+  --text: var(--ink);
+  --soft: #33382c;
+  --muted: #50554a;
+  --line: #c3c6ba;
+  --border: #8e9385;
+  --field: #5d6256;
+  --good: #3c7510;
+  --bad: #b93600;
+  --focus: var(--blue);
+}
+@media (max-width: 1365px) {
+  .ship {
+    --slip-w: 380px;
+  }
+}
+@media (max-width: 759px) {
+  .ship {
+    --pad: 18px;
+    --edge: 12px;
+    --gut: 6px;
+  }
+}
