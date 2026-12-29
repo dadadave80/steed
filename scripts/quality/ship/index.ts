@@ -23,7 +23,7 @@ type Way = {
 };
 
 const usage =
-  "Usage: bun --no-env-file scripts/quality/ship/index.ts --fake | --testnet [--solo] [--shots <folder>]";
+  "Usage: bun --no-env-file scripts/quality/ship/index.ts --fake | --testnet [--solo] | --build [--shots <folder>]";
 const LIES = ["Change the answer", "Swap the readings"];
 const CHEAT = [...LIES, "Settle with the real proof"];
 const NEXT = "Go to the next step";
@@ -733,7 +733,7 @@ if (folder >= 0) {
 const mode = args.join(" ");
 let browser: Awaited<ReturnType<typeof chromium.launch>>;
 try {
-  assert(["--fake", "--testnet", "--testnet --solo"].includes(mode), usage);
+  assert(["--fake", "--testnet", "--testnet --solo", "--build"].includes(mode), usage);
   const build = await readBuild();
   assert.equal(
     build.fake,
@@ -747,13 +747,15 @@ try {
     said(`${files.length ? "FAIL" : "pass"}  the_real_build_has_no_fake`);
     if (files.length) failures.push(`the_real_build_has_no_fake: fakeChain is in ${files.join(", ")}`);
   }
-  browser = await chromium.launch();
-  try {
-    await withSite(!build.fake && RELEASE !== "trip", (site) =>
-      build.fake ? fake(site) : testnet(site, mode.endsWith("--solo") || RELEASE === "trip"),
-    );
-  } finally {
-    await browser.close();
+  if (mode !== "--build") {
+    browser = await chromium.launch();
+    try {
+      await withSite(!build.fake && RELEASE !== "trip", (site) =>
+        build.fake ? fake(site) : testnet(site, mode.endsWith("--solo") || RELEASE === "trip"),
+      );
+    } finally {
+      await browser.close();
+    }
   }
 } catch (error) {
   failures.push(reason(error));
