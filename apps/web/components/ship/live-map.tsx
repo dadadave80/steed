@@ -887,8 +887,8 @@ export function LiveMap({
         .getContext("webgl2", { failIfMajorPerformanceCaveat: true });
       const names = probe?.getExtension("WEBGL_debug_renderer_info");
       const drawer = probe && names ? String(probe.getParameter(names.UNMASKED_RENDERER_WEBGL)) : "";
-      probe?.getExtension("WEBGL_lose_context")?.loseContext();
       if (!probe || /swiftshader|llvmpipe|softpipe|software|basic render/i.test(drawer)) return back();
+      probe.getExtension("WEBGL_lose_context")?.loseContext();
       if (alive !== back) alive?.();
       alive = back;
       mine.current = back;
