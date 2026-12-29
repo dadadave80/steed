@@ -407,7 +407,13 @@ test("no_reading_leaves_the_browser", async () => {
     out.some((sent) => sent.startsWith("chain.send")) && out.some((sent) => sent.startsWith("server.")),
   ).toBe(true);
   // Nothing sent to Stellar or to the server names a reading, a seal state, a temperature or the record's salt.
-  const all = out.join("\n");
+  // chain.opened is the SDK's name for "the waybills this shipper opened". It carries an address and no seal.
+  const all = out.map((sent) => sent.replace(/^chain\.opened /, "chain.mine ")).join("\n");
+  expect(
+    out
+      .filter((sent) => sent.startsWith("chain.opened"))
+      .every((sent) => /^chain\.opened \["G[A-Z2-7]{55}"\]$/.test(sent)),
+  ).toBe(true);
   expect(all).not.toMatch(/readings|centi|opened|salt|seal/i);
   expect(all).not.toContain(run.salt);
   for (const reading of new Set(run.readings.filter((r) => r.centi > 800).map((r) => String(r.centi))))

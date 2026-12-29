@@ -686,6 +686,18 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       }
       plans.push(terms);
     }
+    // A trip this key has locked is on the ledger under its nonce, whatever the server says of it. Terms with other
+    // deadlines would lock the same trip's money a second time.
+    if (plans.length) {
+      const mine = await chain.opened(sponsor);
+      if (mine.kind !== "ok") return { answer: mine };
+      const there = mine.value.ids.length ? await chain.read(mine.value.ids) : ok([]);
+      if (there.kind !== "ok") return { answer: there };
+      const ids = new Set(plans.map(world.waybillId));
+      const nonces = new Set(plans.map((terms) => terms.nonce));
+      if (there.value.some((w) => w && nonces.has(w.terms.nonce) && !ids.has(w.id)))
+        return { answer: failed("other"), said: NOT_THE_LEDGER };
+    }
     await sync();
     for (const terms of plans) {
       const answer = await open(terms, shipper.signer);

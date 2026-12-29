@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Answer, Signer } from "@steed/sdk/waybill-types";
-import { NOT_THE_LEDGER, NOT_THE_PLAN } from "./agreed";
+import { dated, NOT_THE_LEDGER, NOT_THE_PLAN } from "./agreed";
 import { fakeWorld, playWorld } from "./fake";
 import { makePlay, type PlayWorld } from "./play";
 import { START } from "./sample";
@@ -135,4 +135,37 @@ test("a server that names the waybill of another real shipment gets no signature
   await play.refresh();
   expect(code(await play.get().press("pickup", 1))).toBe("ok");
   expect(chain.held()).toBe(305n * XLM);
+});
+
+test("a server that forgets a lock cannot have the same trips locked twice", async () => {
+  const { world, chain, seats, told, tab, pass } = await browser();
+  const shipper = world.api.as((seats[0] as Seat).signer.address);
+  const before = await shipper.get(world.id);
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  expect([chain.sent.length, chain.held()]).toEqual([3, 235n * XLM]);
+
+  // The server now answers as it did before the lock, and agrees to every plan and id it is told.
+  let stale = before;
+  const forgetful = {
+    get: async () => stale,
+    savePlan: async (_id: string, _revision: number, draft: { trips: { pickupBy: number }[] }) => {
+      stale = dated(stale, (draft.trips[0]?.pickupBy ?? 0) - (stale.trips[0]?.terms.pickupBy ?? 0));
+      return stale;
+    },
+    link: async (_id: string, position: number, _attempt: number, waybillId: string) => {
+      stale = withTrip(stale, position, (trip) => ({ ...trip, waybillId }));
+      return stale;
+    },
+  } as unknown as ShipApi;
+  pass(30);
+  const again = tab(false, { api: () => forgetful });
+  await again.ready;
+  expect(again.get().next).toEqual({ press: "lock", position: 1, seat: 1 });
+  const signed = told.signed;
+  const answer = code(await again.get().press("lock", 1));
+  expect([chain.sent.length, told.signed, chain.held()]).toEqual([3, signed, 235n * XLM]);
+  expect(answer).toBe("failed");
+  expect(again.get().done).toBe(NOT_THE_LEDGER);
 });
