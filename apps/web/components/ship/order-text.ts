@@ -1,15 +1,9 @@
 // The order file, as the browser writes it and as every screen reads it.
 import type { Shipment } from "@steed/sdk/shipment-wire";
+import { type Order, readOrder } from "../../lib/ship/agreed";
 import { day } from "../../lib/ship/board";
 import { clock } from "../../lib/ship/words";
 
-export type Order = {
-  number: string;
-  goods: { name: string; quantity: number; unit: string }[];
-  deliverTo: string;
-  needBy: string;
-  note: string;
-};
 /** One exact text for one order. Its bytes are what the shipment's fingerprint covers. */
 export const writeOrder = ({ number, goods, deliverTo, needBy, note }: Order) =>
   JSON.stringify({
@@ -20,22 +14,12 @@ export const writeOrder = ({ number, goods, deliverTo, needBy, note }: Order) =>
     needBy,
     note,
   });
-export function readOrder(file: string | undefined): Order | null {
-  try {
-    const { v, number, goods, deliverTo, needBy, note } = JSON.parse(file ?? "") as Order & {
-      v: number;
-    };
-    const listed =
-      Array.isArray(goods) &&
-      goods.every(
-        (g) =>
-          typeof g?.name === "string" && typeof g.quantity === "number" && typeof g.unit === "string",
-      );
-    return v === 1 && listed ? { number, goods, deliverTo, needBy, note } : null;
-  } catch {
-    return null;
-  }
-}
+/**
+ * The order's number a page shows. Where the order's text is given it is read from it, like the goods. A carrier or a
+ * stop is given no text, and sees the number the server lists.
+ */
+export const numberOf = (shipment: Pick<Shipment, "number" | "orderFile">): string =>
+  readOrder(shipment.orderFile)?.number ?? shipment.number;
 /**
  * The goods a page shows. Where the order's text is given they are read from it, because that text is what the
  * shipment's fingerprint covers. Null when that text is no order. A carrier or a stop is given no text, and sees the
@@ -59,3 +43,5 @@ export function orderLines(shipment: Pick<Shipment, "goods" | "orderFile">): str
     `To ${order.deliverTo}${Number.isFinite(by) ? `, by ${day(by)} ${clock(by)}` : ""}.`,
   ];
 }
+
+export { type Order, readOrder };

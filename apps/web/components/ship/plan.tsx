@@ -40,7 +40,7 @@ import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
 import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { Desk } from "./desk";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
-import { orderLines } from "./order-text";
+import { numberOf, orderLines } from "./order-text";
 import { Replace } from "./replace";
 import { Field, TripForm } from "./trip-form";
 
@@ -93,7 +93,7 @@ export function planHead(shipment: Shipment, locking: boolean): [string, string]
   const trips = liveTrips(shipment.trips);
   const open = trips.filter(unlocked);
   const plan: [string, string] = [
-    `Order ${shipment.number}. ${capital(number(trips.length))} ${trips.length === 1 ? "trip, one price" : `trips, ${number(trips.length)} prices`}.`,
+    `Order ${numberOf(shipment)}. ${capital(number(trips.length))} ${trips.length === 1 ? "trip, one price" : `trips, ${number(trips.length)} prices`}.`,
     "Each trip is its own waybill with its own money. A trip that goes wrong cannot touch the others.",
   ];
   if (open.length === trips.length || locking) return plan;

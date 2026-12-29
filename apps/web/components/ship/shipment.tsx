@@ -38,7 +38,7 @@ import type { Seat, SlipProps } from "../../lib/ship/types";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
 import { MoneyLine, Slip } from "./desk";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
-import { goodsOf, orderLines } from "./order-text";
+import { goodsOf, numberOf, orderLines } from "./order-text";
 import { StripMap } from "./strip-map";
 import { Ticket } from "./ticket";
 
@@ -177,7 +177,7 @@ export function shipmentSlip(
   }
   if (shipper && live.every(unlocked))
     return slip(
-      `Order ${shipment.number} is planned. Nothing is locked.`,
+      `Order ${numberOf(shipment)} is planned. Nothing is locked.`,
       "Open the plan",
       "Check the companies, the prices and the deadlines, then lock the money.",
       "plan",
@@ -187,7 +187,7 @@ export function shipmentSlip(
   const over = (t: Trip) => t.status === "cold" || t.status === "warm" || t.status === "refunded";
   if (shipper && arrived(shipment) && live.every(over))
     return slip(
-      `Order ${shipment.number} has arrived.`,
+      `Order ${numberOf(shipment)} has arrived.`,
       "Open the shipment page",
       "Or ship it again and open a different box.",
       "share",
@@ -342,7 +342,7 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, stil
       {stale && <Stale>{stale}</Stale>}
       <h1>
         {live.every(unlocked) && shipper
-          ? `Order ${shipment.number} is planned. Nothing is locked.`
+          ? `Order ${numberOf(shipment)} is planned. Nothing is locked.`
           : shipmentWords(shipment, now)}
       </h1>
       {late && (

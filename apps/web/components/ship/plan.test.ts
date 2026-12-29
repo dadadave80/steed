@@ -213,6 +213,20 @@ test("a silent third lock reads 2 of 3 locked, and only the third is sent next",
   expect(w.chain.held()).toBe(2_350_000_000n);
 });
 
+test("the plan names the order by the number in its own text", async () => {
+  const { read } = await world();
+  const shipment = await read();
+  // Only the text is hashed into the shipment's id. A number that a server gives beside it is not shown.
+  expect(planHead({ ...shipment, number: "999" }, false)[0]).toBe(
+    "Order 204. Three trips, three prices.",
+  );
+  expect(page({ ...shipment, number: "999" })).not.toContain("999");
+  // A carrier or a stop gets no text, and reads the number the server lists.
+  expect(planHead({ ...shipment, orderFile: undefined, number: "999" }, false)[0]).toBe(
+    "Order 999. Three trips, three prices.",
+  );
+});
+
 test("a lock on its way counts down and never says a trip failed", async () => {
   const { read } = await world();
   const shipment = await read();

@@ -167,6 +167,31 @@ export function wholeId(plan: Shipment, key: string, sponsor: string): string | 
   });
 }
 
+/** An order as its text gives it. */
+export type Order = {
+  number: string;
+  goods: { name: string; quantity: number; unit: string }[];
+  deliverTo: string;
+  needBy: string;
+  note: string;
+};
+/** Reads an order's text, for every screen and for the guard. Null when the text is no order. */
+export function readOrder(file: string | undefined): Order | null {
+  try {
+    const { v, number, goods, deliverTo, needBy, note } = JSON.parse(file ?? "") as Order & {
+      v: number;
+    };
+    const listed =
+      Array.isArray(goods) &&
+      goods.every(
+        (g) =>
+          typeof g?.name === "string" && typeof g.quantity === "number" && typeof g.unit === "string",
+      );
+    return v === 1 && listed ? { number, goods, deliverTo, needBy, note } : null;
+  } catch {
+    return null;
+  }
+}
 /**
  * Whether an order's own text lists exactly these goods. Only the text is hashed into the shipment's id, so goods
  * that a server lists beside it are no part of what is sealed. A text that is no order lists nothing.
@@ -174,12 +199,16 @@ export function wholeId(plan: Shipment, key: string, sponsor: string): string | 
 export function sameGoods(order: string | undefined, goods: Shipment["goods"]) {
   const lines = (all: Shipment["goods"]) =>
     JSON.stringify(all.map(({ name, quantity, unit }) => [name, quantity, unit]));
-  try {
-    return lines(JSON.parse(order ?? "").goods) === lines(goods);
-  } catch {
-    return false;
-  }
+  const listed = readOrder(order)?.goods;
+  return !!listed && lines(listed) === lines(goods);
 }
+/** Whether the number and the goods that a server lists beside an order are those of the order's own text. */
+export const sameOrder = ({
+  orderFile,
+  number,
+  goods,
+}: Pick<Shipment, "orderFile" | "number" | "goods">) =>
+  readOrder(orderFile)?.number === number && sameGoods(orderFile, goods);
 
 /**
  * Whether a plan's numbers can be signed for. Stops count from 0 with none missing. Every live trip has its own whole
@@ -499,10 +528,10 @@ export type Verdict =
 /**
  * Whether the shipper's key may lock, and what for. It is asked again after every server answer on the way to a lock,
  * and nothing is signed unless the last answer still gives go. In order: the answer is about the shipment the page
- * asked for. Its trips and stops are numbered as a plan is. Its goods are those of its order's text. It is the plan on
- * the screen. Its id, worked out here, is
- * the one this browser sealed. With seen, each waiting trip gets the one try that the ledger and this browser's notes
- * allow.
+ * asked for. Its trips and stops are numbered as a plan is. Its order's text is an order, with the number and the
+ * goods the page shows. It is the plan on the screen. Its id, worked out here, is the one this browser sealed, with as
+ * many stops. With seen, each waiting trip gets the one try that the ledger and this browser's notes allow, for the
+ * companies of the stops on the screen.
  */
 export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen?: Seen): Verdict {
   const stop = (what: Extract<Verdict, { kind: "stop" }>["with"]): Verdict => ({
@@ -512,9 +541,9 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
   try {
     if (saw.id !== route || answer.id !== route) return stop("shipment");
     if (!numbered(saw) || !numbered(answer) || saw.shipper.address !== sponsor) return stop("plan");
-    // What a page shows of the order must be what its text says, on the screen and in the answer.
-    if (!sameGoods(saw.orderFile, saw.goods) || !sameGoods(answer.orderFile, answer.goods))
-      return stop("plan");
+    // What a page shows of the order must be what its text says, on the screen and in the answer. A text that is
+    // no order is not locked for.
+    if (!sameOrder(saw) || !sameOrder(answer)) return stop("plan");
     if (planAgreed(saw, answer, now) !== null) return stop("plan");
     if (!held) return { kind: "go", id: "", steps: [] };
     if (answer.key !== undefined && answer.key !== held.key) return stop("plan");

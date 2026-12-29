@@ -445,6 +445,26 @@ const turns: Turn[] = [
     why: "giver",
   },
   {
+    // The page says "This order cannot be read." An order that cannot be read is not locked for.
+    name: "shows an order whose text is no order",
+    locked: [0],
+    turn: (b, before) => {
+      const { key, box } = b.world;
+      const order = (before.orderFile as string).replace('"v":1', '"v":2');
+      expect(order).not.toBe(before.orderFile as string);
+      b.world.kept.saveShipment(b.world.id, { key, box, order });
+      b.told.api = forgetful(resealed(b, { ...before, orderFile: order }));
+    },
+    why: "plan",
+  },
+  {
+    // The number is a field of the server's own, beside the text that is hashed. The text says 204.
+    name: "calls the order 999 beside a text for order 204",
+    locked: [0, 1],
+    turn: everywhere((answer) => ({ ...answer, number: "999" })),
+    why: "plan",
+  },
+  {
     // The locked trips stay as the ledger has them. Trip 4 is new, and its deadlines are times already.
     name: "adds a stop for the last stop's own company, and a trip 4 to it",
     locked: [1, 3],
