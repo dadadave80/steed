@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { type Chain, WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Account, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { decodeReceiptLink } from "../../components/ship/receipt-link";
+import { tripWords } from "../../components/ship/trip";
 import { fakeSigner, fakeWorld, playWorld } from "./fake";
 import { makePlay, type PlayWorld } from "./play";
 import { START } from "./sample";
@@ -50,11 +51,16 @@ test("a played trip's receipt link carries the accepted proof and every transact
   // Before a proof is accepted the link lists the transactions and no proof.
   expect(linkOf(receiptHref(id, false))).toMatchObject({ proof: null });
   expect(linkOf(receiptHref(id, false)).hashes).toHaveLength(3);
-  for (const press of ["changeAnswer", "swapReadings", "prove"] as const)
-    await play.get().press(press, 1);
+  for (const press of ["changeAnswer", "swapReadings"] as const) await play.get().press(press, 1);
+  // Both lies are on the ledger now, and neither proof is kept.
+  expect(stored().receipts[id]?.hashes).toHaveLength(5);
+  expect(stored().receipts[id]?.proof).toBeUndefined();
+  await play.get().press("prove", 1);
   expect(play.get().shipment.trips[0]?.status).toBe("warm");
 
   const href = receiptHref(id, true);
+  // The button at the end of the trip opens this same address.
+  expect(tripWords(play.get(), 1, true).slip.does).toEqual({ go: href });
   expect(href).toMatch(new RegExp(`^/waybill/${id}#w1\\.[\\w-]{470}\\.[\\w-]{256}$`));
   const accepted = world.chain.sent.findLast((act) => act.kind === "prove");
   if (accepted?.kind !== "prove") throw Error("No proof was sent");
