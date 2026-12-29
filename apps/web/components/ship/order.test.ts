@@ -6,7 +6,7 @@ import { fakePlay, fakeWorld, storedWorld } from "../../lib/ship/fake";
 import { ORDER_FILE, SHIPMENT, START } from "../../lib/ship/sample";
 import { StoreFault } from "../../lib/ship/store";
 import { type Seat, ShipFault } from "../../lib/ship/types";
-import { NOT_KEPT_ORDER, OrderView, readTyped, saveOrder, type TypedOrder } from "./order";
+import { NOT_KEPT_ORDER, OrderView, orderPresses, readTyped, saveOrder, type TypedOrder } from "./order";
 import { orderLines, readOrder, writeOrder } from "./order-text";
 import { draftOf } from "./plan";
 
@@ -132,6 +132,45 @@ test("an order is planned only when this browser kept its key and its text", asy
   const id = await saveOrder({ api, secrets: keeps }, order, "one");
   expect(kept).toEqual([{ id, text: order.orderFile }]);
   expect(await count()).toBe(before + 1);
+});
+
+test("a second press after the browser kept nothing sends the same key, and it stays one shipment", async () => {
+  const w = await fakeWorld();
+  const honest = w.api.as((w.seats[0] as Seat).signer.address);
+  const keys: string[] = [];
+  const api = {
+    ...honest,
+    create: (...given: Parameters<typeof honest.create>) => {
+      keys.push(given[1]);
+      return honest.create(...given);
+    },
+  };
+  const count = async () => (await honest.list()).shipments.length;
+  const before = await count();
+  // One order page. Its first press reaches the server, and the browser's store takes nothing.
+  const press = orderPresses();
+  const order = draft({ number: "207" });
+  const refuses = () => {
+    throw new StoreFault();
+  };
+  expect(await press({ api, secrets: refuses }, order).catch((fault) => fault)).toBeInstanceOf(
+    StoreFault,
+  );
+  // The page stays, and the same order is pressed again. Now the browser keeps it.
+  const keeps = (_: string, __: unknown, text = "") => ({
+    key: "4b".repeat(32),
+    box: "b0".repeat(32),
+    order: text,
+  });
+  const id = await press({ api, secrets: keeps }, order);
+  expect(keys.length).toBe(2);
+  expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(keys[1]).toBe(keys[0] as string);
+  expect([await count(), (await honest.get(id)).orderFile]).toEqual([before + 1, order.orderFile]);
+  // Another order typed on the same page goes out under another key, and is another shipment.
+  await press({ api, secrets: keeps }, draft({ number: "208" }));
+  expect(keys[2]).not.toBe(keys[0] as string);
+  expect(await count()).toBe(before + 2);
 });
 
 test("the goods a shipper reads are those of the order's own text", () => {

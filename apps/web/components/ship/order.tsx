@@ -224,6 +224,19 @@ export async function saveOrder(office: Pick<Office, "api" | "secrets">, draft: 
   return id;
 }
 
+/**
+ * The presses of one order page. The same order pressed twice goes out under one idempotency key, so it stays one
+ * shipment, also when the first answer never came or this browser did not keep the order.
+ */
+export function orderPresses(newKey: () => string = () => crypto.randomUUID()) {
+  let last = { body: "", key: "" };
+  return (office: Pick<Office, "api" | "secrets">, draft: Draft) => {
+    const body = JSON.stringify(draft);
+    if (last.body !== body) last = { body, key: newKey() };
+    return saveOrder(office, draft, last.key);
+  };
+}
+
 /** Write an order. Saving it opens its plan. */
 export function OrderForm() {
   const office = useOffice();
@@ -231,20 +244,17 @@ export function OrderForm() {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [sorry, setSorry] = useState<string>();
-  // The same order pressed twice is one shipment, also when the first answer never came.
-  const last = useRef({ body: "", key: "" });
+  const [press] = useState(() => orderPresses());
   useHeader(office, null);
   if (office === null) return <SignedOut />;
   if (!office) return <Loading />;
   async function save(draft: Draft) {
     if (!office) return;
     if (!online) return setSorry("You are offline. Nothing is lost. Press again when you are back.");
-    const body = JSON.stringify(draft);
-    if (last.current.body !== body) last.current = { body, key: crypto.randomUUID() };
     setSaving(true);
     setSorry(undefined);
     try {
-      const id = await saveOrder(office, draft, last.current.key);
+      const id = await press(office, draft);
       router.push(`/shipments/${id}/plan`);
     } catch (fault) {
       const { head, line } = sorryWords(fault, office.me.name, navigator.onLine);
