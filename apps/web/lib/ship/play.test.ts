@@ -4,7 +4,7 @@ import type { Act, Answer, Chain } from "@steed/sdk/waybill-types";
 import { type FakeChain, fakeWorld, playWorld, storedWorld } from "./fake";
 import { type LivePlay, makePlay, nextPress, type PlayWorld } from "./play";
 import { PLAY, SHIPMENT, START } from "./sample";
-import type { Press, ShipApi } from "./types";
+import { type Press, type ShipApi, ShipFault } from "./types";
 
 const XLM = 10_000_000n;
 const code = (answer: Answer<unknown>) => (answer.kind === "refused" ? answer.code : answer.kind);
@@ -492,6 +492,24 @@ test("a refund before its time says when the money can come back", async () => {
   expect(code(await play.get().press("deliver", 2))).toBe(306);
   expect(play.get().done).toBe("The contract answered Early. A few more seconds.");
   expect(chain.held()).toBe(140n * XLM);
+});
+
+test("a shipment the server will not show is never shown as the sample", async () => {
+  const { chain, tab } = await browser();
+  const shut = new Proxy({} as ShipApi, {
+    get: () => async () => {
+      throw new ShipFault(401, "NO_SESSION", "Sign in to see this.");
+    },
+  });
+  const play = tab({ api: () => shut });
+  await play.ready;
+  expect([play.get().ready, play.get().fault, play.get().next]).toEqual([
+    false,
+    "Sign in to see this.",
+    null,
+  ]);
+  expect(code(await play.get().press("lock", 1))).toBe("failed");
+  expect(chain.sent).toEqual([]);
 });
 
 test("the next press is a pure reading of the shipment and the ledger", () => {

@@ -25,6 +25,7 @@ import type {
 import { useEffect, useState } from "react";
 import { agreed, dated, isOffset, NOT_THE_LEDGER, NOT_THE_PLAN, planAgreed } from "./agreed";
 import { ORDER_FILE, SEATS, SHIPMENT } from "./sample";
+import { SOLO } from "./setup";
 import { change, stored } from "./store";
 import {
   type Play,
@@ -142,7 +143,6 @@ type Own = {
 const ok = <T>(value: T) => ({ kind: "ok", value }) as const;
 const failed = (why: "wallet" | "signature" | "funds" | "other") => ({ kind: "failed", why }) as const;
 const closed = ["cold", "warm", "refunded"];
-const ONE = "one trip";
 
 /** A trip as the ledger has it. The page's own read wins over what the server last saw. */
 function seen(trip: Trip, w: Waybill | undefined, at: number, ledger: number | null): Trip {
@@ -339,7 +339,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       .filter((trip) => trip.live)
       .sort((a, b) => a.position - b.position);
   const ledgerMs = () => world.clock() + (Number.isFinite(offset) ? offset : 0);
-  const secrets = () => kept.shipment(solo ? ONE : id);
+  const secrets = () => kept.shipment(solo ? SOLO : id);
   const seedOf = (trip: Trip) =>
     solo
       ? (() => {
@@ -488,7 +488,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         fault = faultLine(error);
       }
     }
-    const ids = base.trips.flatMap((trip) => trip.waybillId ?? []);
+    // Until the server has answered once, base is only the sample. Nothing of it is asked of the ledger or shown.
+    const known = solo || loaded;
+    const ids = known ? base.trips.flatMap((trip) => trip.waybillId ?? []) : [];
     const [time, read] = await Promise.all([chain.time(), ids.length ? chain.read(ids) : ok([])]);
     if (time.kind !== "ok") return time;
     if (read.kind !== "ok") return read;
@@ -496,7 +498,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     ledger = time.value.ledger;
     offset = Math.max(offset, now * 1000 - world.clock());
     for (const w of read.value) if (w) waybills.set(w.id, w);
-    ready = true;
+    ready = known;
     return ok(null);
   }
   function emit() {
@@ -605,7 +607,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     if (!held) {
       held = { key: random(), box: random(), order: ORDER_FILE };
       try {
-        kept.saveShipment(ONE, held);
+        kept.saveShipment(SOLO, held);
       } catch {
         // Without its key and logger kept, the trip could never be proven. Nothing is locked.
         return failed("other");
@@ -961,7 +963,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     };
     let step: Step | null = null;
     try {
-      step = await world.alone(`steed.ship/${solo ? ONE : id}/${p === "lock" ? p : position}`, () =>
+      step = await world.alone(`steed.ship/${solo ? SOLO : id}/${p === "lock" ? p : position}`, () =>
         act(p, position, release, saw),
       );
     } catch (error) {
@@ -1094,13 +1096,49 @@ export async function alone<T>(name: string, work: () => Promise<T>): Promise<T 
 }
 
 const engines = new Map<string, Promise<Engine>>();
-/** The world of a build that holds real keys. It is put together in the browser, once. */
+/** Stellar Testnet, the Steed server and the companies this browser made. It is put together in the browser, once. */
 let real: Promise<PlayWorld> | undefined;
 async function browserWorld(): Promise<PlayWorld> {
-  throw Error("This build holds no keys.");
+  const [
+    { TESTNET },
+    { keySigner, waybillChain, waybillId },
+    { shipApi },
+    { browserSeats },
+    { logger },
+  ] = await Promise.all([
+    import("@steed/accounts/protocol"),
+    import("@steed/sdk/waybill"),
+    import("./client"),
+    import("./wallet"),
+    import("./prove"),
+  ]);
+  let made: { of: string; seats: Seat[] } | undefined;
+  return {
+    chain: waybillChain(TESTNET.rpcUrl),
+    // Companies can be made after the play starts, so they are read again whenever the store's list changes.
+    get seats() {
+      const of = stored()
+        .companies.map((company) => `${company.seat}${company.secret}`)
+        .join();
+      if (made?.of !== of) made = { of, seats: browserSeats(keySigner) };
+      return made.seats;
+    },
+    api: shipApi,
+    kept: storeKept,
+    logger,
+    waybillId,
+    clock: Date.now,
+    wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+    alone,
+  };
 }
 function browser() {
-  real ??= browserWorld();
+  if (!real) {
+    real = browserWorld();
+    real.catch(() => {
+      real = undefined;
+    });
+  }
   return real;
 }
 
@@ -1113,7 +1151,7 @@ export function usePlay(id: string, solo = false): LivePlay {
   useEffect(() => {
     let stop = () => {};
     let gone = false;
-    const name = solo ? ONE : `shipment ${id}`;
+    const name = solo ? SOLO : `shipment ${id}`;
     let engine = engines.get(name);
     if (!engine) {
       // Only a fake build loads the fake. The test is written out here so every other build drops the import.
