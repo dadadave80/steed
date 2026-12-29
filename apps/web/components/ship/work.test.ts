@@ -1,0 +1,120 @@
+import { expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup as render } from "react-dom/server";
+import { fakePlay, fakeWorld } from "../../lib/ship/fake";
+import { allShipments } from "./company";
+import { WorkView, workRows } from "./work";
+
+async function world() {
+  let now = 1800000000;
+  const made = await fakeWorld(() => now);
+  const play = fakePlay(made, made.id);
+  await play.ready;
+  const seat = (n: number) => made.seats[n - 1]!;
+  const read = async (n: number) => ({
+    shipments: await allShipments(made.api.as(seat(n).signer.address)),
+    me: seat(n).signer.address,
+  });
+  return {
+    play,
+    read,
+    wait: (seconds: number) => {
+      now += seconds;
+    },
+    press: async (press: Parameters<ReturnType<typeof play.get>["press"]>[0], position: number) =>
+      expect((await play.get().press(press, position)).kind).toBe("ok"),
+  };
+}
+const page = async (w: Awaited<ReturnType<typeof world>>, n: number) => {
+  const { shipments, me } = await w.read(n);
+  return render(createElement(WorkView, { shipments, me }));
+};
+const rows = async (w: Awaited<ReturnType<typeof world>>, n: number) => {
+  const { shipments, me } = await w.read(n);
+  return workRows(shipments, me);
+};
+
+test("a carrier sees 15, 70, 30, its deadlines, and that the money can still be withdrawn", async () => {
+  const w = await world();
+  expect((await rows(w, 3))[0]).toMatchObject({ group: "coming", line: "Not locked yet." });
+  await w.press("lock", 1);
+  const html = await page(w, 3);
+  for (const words of [
+    "Trip 2 of 3",
+    "Order 204, 400 doses",
+    "Pier 9 Cold Store to Bayline Depot",
+    "115 XLM locked",
+    "15 XLM at the pickup",
+    "70 XLM when Bayline Depot signs for the box",
+    "30 XLM if the box stays sealed, and between 2 and 8 °C",
+    "Pick up by 08:25. Deliver by 08:35.",
+    "This money can still be withdrawn until you pick up.",
+    "Read the terms",
+    "Coming",
+  ])
+    expect(html).toContain(words);
+  expect(html).toContain('href="/shipments/fake-1/trips/2"');
+  expect(html).not.toContain("Brine Line");
+});
+
+test("a trip moves from do now to done with the ledger", async () => {
+  const w = await world();
+  await w.press("lock", 1);
+  expect((await rows(w, 2))[0]).toMatchObject({
+    group: "now",
+    action: "Go to the pickup",
+    line: "The box is at Sorrel Biologics. Pick up by 08:10.",
+  });
+  await w.press("pickup", 1);
+  expect((await rows(w, 2))[0]).toMatchObject({
+    group: "now",
+    action: "Open the trip",
+    line: "Due at Pier 9 Cold Store by 08:20.",
+    money: "70 XLM locked",
+  });
+  w.wait(17 * 60);
+  expect((await rows(w, 2))[0]!.line).toBe(
+    "Due in 3 minutes. After 08:20 the receiver can no longer sign, and you keep only the 10.",
+  );
+  await w.press("deliver", 1);
+  expect((await rows(w, 2))[0]).toMatchObject({
+    group: "now",
+    action: "File the proof",
+    line: "20 XLM waits for a proof until 08:22.",
+  });
+  await w.press("prove", 1);
+  expect((await rows(w, 2))[0]).toMatchObject({
+    group: "done",
+    action: "Open the receipt",
+    line: "Proven sealed and cold.",
+  });
+});
+
+test("a pickup nobody signed and a withdrawn trip say what happened", async () => {
+  const w = await world();
+  await w.press("lock", 1);
+  await w.press("withdraw", 3);
+  expect((await rows(w, 4))[0]).toMatchObject({
+    group: "done",
+    line: "Withdrawn. Alder Vale Medical took the money back before pickup.",
+  });
+  w.wait(25 * 60);
+  expect((await rows(w, 3))[0]).toMatchObject({
+    group: "done",
+    line: "Expired. Nobody signed the pickup by 08:25.",
+  });
+});
+
+test("an empty list says how a trip gets there", () => {
+  const html = render(createElement(WorkView, { shipments: [], me: "G" }));
+  expect(html).toContain("No trips yet.");
+  expect(html).toContain("A shipper invites you with a link. When you accept, the trip shows here.");
+});
+
+// A build without the flag drops an import only when the test of the flag stands right in front of it.
+test("the fake is imported only behind the flag, written out at the import", async () => {
+  const source = await Bun.file(`${import.meta.dir}/company.tsx`).text();
+  const loads = [...source.matchAll(/(?<!typeof )import\("\.\.\/\.\.\/lib\/ship\/fake"\)/g)];
+  expect(loads).toHaveLength(1);
+  expect(source.slice(0, loads[0]!.index)).toMatch(/NEXT_PUBLIC_STEED_SHIP_FAKE === "1"\)\s*$/);
+});

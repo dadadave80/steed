@@ -1,3 +1,195 @@
+"use client";
+
+import "./stops.css";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import Link from "next/link";
+import { useCallback } from "react";
+import { clock, statusTone, statusWords, type Tone, xlm } from "../../lib/ship/words";
+import {
+  allShipments,
+  counted,
+  deadlines,
+  Fault,
+  Loading,
+  SignedOut,
+  useRead,
+  useSession,
+} from "./company";
+
+export type WorkRow = {
+  key: string;
+  group: "now" | "coming" | "done";
+  title: string;
+  order: string;
+  route: string;
+  state: string;
+  tone: Tone;
+  money: string;
+  terms: string;
+  line: string;
+  action: string;
+  href: string;
+};
+
+function workRow(shipment: Shipment, trip: Trip): WorkRow {
+  const now = shipment.ledger.at ?? trip.seenAt ?? 0;
+  const { terms, status, position } = trip;
+  const { total, unit } = counted(shipment);
+  const stop = (n: number) => shipment.stops.find((s) => s.position === n)?.name ?? "the next stop";
+  const from = stop(position - 1);
+  const to = stop(position);
+  const [pickup, delivery, bonus] = [terms.pickupFee, terms.deliveryFee, terms.bonus].map(BigInt) as [
+    bigint,
+    bigint,
+    bigint,
+  ];
+  const state = statusWords(trip, now);
+  const page = `/shipments/${shipment.id}/trips/${position}`;
+  const locked =
+    status === "open"
+      ? pickup + delivery + bonus
+      : status === "moving"
+        ? delivery + bonus
+        : status === "delivered"
+          ? bonus
+          : 0n;
+  const base = {
+    key: `${shipment.id}.${position}.${trip.attempt}`,
+    title: `Trip ${position} of ${shipment.tripCount}`,
+    order: `Order ${shipment.number}, ${total} ${unit}`,
+    route: `${from} to ${to}`,
+    state,
+    tone: statusTone(trip, now),
+    money: locked ? `${xlm(locked)} XLM locked` : "",
+    terms: `${xlm(pickup)} XLM at the pickup, ${xlm(delivery)} XLM when ${to} signs for the box, ${xlm(bonus)} XLM if the box stays sealed, and between 2 and 8 °C. ${deadlines(terms)}`,
+    href: page,
+  };
+  const open = (group: WorkRow["group"], action: string, line: string) => ({
+    ...base,
+    group,
+    action,
+    line,
+  });
+  const done = (line: string) => ({
+    ...base,
+    group: "done" as const,
+    action: "Open the receipt",
+    line,
+    terms: "",
+    href: trip.waybillId ? `/waybill/${trip.waybillId}` : page,
+  });
+  if (status === "planned" || status === "waiting")
+    return open("coming", "Read the terms", "Not locked yet.");
+  if (status === "open") {
+    if (now >= terms.pickupBy)
+      return done(`Expired. Nobody signed the pickup by ${clock(terms.pickupBy)}.`);
+    // A carrier sees only its own trips, so it knows the box is here only at the first stop or from its own delivery.
+    const before = shipment.trips.find((t) => t.live && t.position === position - 1);
+    const since = before?.deliveredAt;
+    if (position === 1 || since)
+      return open(
+        "now",
+        "Go to the pickup",
+        since
+          ? `The box has been at ${from} since ${clock(since)}. Pick up by ${clock(terms.pickupBy)}.`
+          : `The box is at ${from}. Pick up by ${clock(terms.pickupBy)}.`,
+      );
+    return open(
+      "coming",
+      "Read the terms",
+      `${xlm(locked)} XLM is locked. This money can still be withdrawn until you pick up.`,
+    );
+  }
+  if (status === "moving" && now < terms.deliverBy) {
+    const left = Math.ceil((terms.deliverBy - now) / 60);
+    return open(
+      "now",
+      "Open the trip",
+      left <= 4
+        ? `Due in ${left} ${left === 1 ? "minute" : "minutes"}. After ${clock(terms.deliverBy)} the receiver can no longer sign, and you keep only the ${xlm(pickup)}.`
+        : `Due at ${to} by ${clock(terms.deliverBy)}.`,
+    );
+  }
+  const proofBy = (trip.deliveredAt ?? 0) + terms.proveSecs;
+  if (status === "delivered" && now < proofBy)
+    return open("now", "File the proof", `${xlm(bonus)} XLM waits for a proof until ${clock(proofBy)}.`);
+  if (status === "refunded" && trip.pickedAt === null && (trip.closedAt ?? 0) < terms.pickupBy)
+    return done(
+      `Withdrawn. ${shipment.shipper.name ?? "The shipper"} took the money back before pickup.`,
+    );
+  return done(state);
+}
+
+/** The trips this company carries, the ones that need it first. */
+export function workRows(shipments: Shipment[], me: string): WorkRow[] {
+  const rank = { now: 0, coming: 1, done: 2 };
+  return shipments
+    .flatMap((s) => s.trips.filter((t) => t.carrier?.address === me).map((t) => workRow(s, t)))
+    .sort((a, b) => rank[a.group] - rank[b.group]);
+}
+
+const groups = { now: "Do now", coming: "Coming", done: "Done" } as const;
+
+export function WorkView({ shipments, me }: { shipments: Shipment[]; me: string }) {
+  const rows = workRows(shipments, me);
+  const stale = shipments.find((s) => s.ledger.stale);
+  const first = rows.find((row) => row.group === "now")?.key;
+  return (
+    <div className="stops lists">
+      <h1>Your work</h1>
+      {stale && (
+        <p className="stale">
+          Stellar is slow to answer. This is what we saw at {clock(stale.ledger.at ?? 0)}.
+        </p>
+      )}
+      {!rows.length && (
+        <div className="empty">
+          <h2>No trips yet.</h2>
+          <p>A shipper invites you with a link. When you accept, the trip shows here.</p>
+        </div>
+      )}
+      {(["now", "coming", "done"] as const).map((group) => {
+        const some = rows.filter((row) => row.group === group);
+        if (!some.length) return null;
+        return (
+          <section key={group} aria-labelledby={`work-${group}`}>
+            <h2 id={`work-${group}`}>{groups[group]}</h2>
+            <ul className="rows">
+              {some.map((row) => (
+                <li key={row.key}>
+                  <div className="what">
+                    <h3>{row.title}</h3>
+                    <p>{row.order}</p>
+                    <p>{row.route}</p>
+                  </div>
+                  <div className="how">
+                    <p className="line">{row.line}</p>
+                    {row.state !== row.line && <p className={`state tone-${row.tone}`}>{row.state}</p>}
+                    {row.terms && <p className="terms">{row.terms}</p>}
+                  </div>
+                  <div className="act">
+                    {row.money && <p className="money">{row.money}</p>}
+                    <Link className={row.key === first ? "go" : "go quiet"} href={row.href}>
+                      {row.action}
+                    </Link>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 export function Work() {
-  return <p>Work</p>;
+  const session = useSession("carrier");
+  const me = session?.me;
+  const read = useCallback(() => allShipments(session!.api(me!)), [session, me]);
+  const { data, fault, reload } = useRead(me ? read : null);
+  if (session === null || (session && !me)) return <SignedOut />;
+  if (data && me) return <WorkView shipments={data} me={me.signer.address} />;
+  if (fault) return <Fault fault={fault} name={me?.name ?? "you"} onRetry={reload} />;
+  return <Loading />;
 }

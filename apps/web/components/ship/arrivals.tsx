@@ -1,3 +1,204 @@
+"use client";
+
+import "./stops.css";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import Link from "next/link";
+import { useCallback } from "react";
+import { clock } from "../../lib/ship/words";
+import { allShipments, counted, Fault, Loading, SignedOut, useRead, useSession } from "./company";
+
+/** A button with no href is grey: there is nothing to press yet. */
+type Act = { label: string; href?: string };
+export type ArrivalRow = {
+  key: string;
+  group: "coming" | "here" | "gone";
+  lines: string[];
+  acts: Act[];
+};
+
+const carrierOf = (trip: Trip) => trip.carrier?.name ?? "the carrier";
+
+function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
+  const now = shipment.ledger.at ?? 0;
+  const { total, unit } = counted(shipment);
+  const order = `Order ${shipment.number}, ${total} ${unit}.`;
+  const live = shipment.trips.filter((t) => t.live);
+  const page = (t: Trip, more = "") => `/shipments/${shipment.id}/trips/${t.position}${more}`;
+  const receipt = (t: Trip) => ({ label: "Open the receipt", href: `/waybill/${t.waybillId}` });
+  const incoming = live.filter((t) => t.receiver?.address === me);
+  const outgoing = live.filter((t) => t.giver?.address === me);
+  const rows: ArrivalRow[] = [];
+  const row = (group: ArrivalRow["group"], trip: Trip, lines: string[], acts: Act[]) =>
+    rows.push({ key: `${shipment.id}.${trip.position}.${group}`, group, lines, acts });
+
+  for (const trip of incoming) {
+    if (trip.deliveredAt !== null) continue;
+    if (trip.status === "refunded") continue;
+    const { deliverBy } = trip.terms;
+    const carrier = carrierOf(trip);
+    const locked = trip.status === "open" || trip.status === "moving";
+    const late = trip.status === "moving" && now >= deliverBy;
+    const lines = [
+      `${order} ${
+        trip.status === "moving" ? `Arriving with ${carrier}.` : `${carrier} has not picked it up yet.`
+      }${locked ? ` Due by ${clock(deliverBy)}.` : " Not locked yet."}`,
+    ];
+    const left = Math.ceil((deliverBy - now) / 60);
+    if (late) lines[0] = `${order} ${carrier} did not deliver by ${clock(deliverBy)}.`;
+    else if (trip.status === "moving" && left <= 4)
+      lines.push(
+        `${carrier} is due in ${left} ${left === 1 ? "minute" : "minutes"}. After ${clock(deliverBy)} you can no longer sign for this box.`,
+      );
+    const ready = trip.status === "moving" && !late && now >= (trip.pickedAt ?? 0) + 15;
+    const acts: Act[] = [
+      late
+        ? { label: "Sign a report", href: page(trip, "/report") }
+        : { label: "Sign for the box", ...(ready ? { href: page(trip, "/sign") } : {}) },
+    ];
+    const next = outgoing.find((t) => t.position === trip.position + 1);
+    if (next) {
+      acts.push({ label: `Hand over to ${carrierOf(next)}` });
+      lines.push("You cannot hand over a box you have not signed for.");
+    }
+    row("coming", trip, lines, acts);
+  }
+
+  for (const trip of outgoing) {
+    const carrier = carrierOf(trip);
+    if (trip.pickedAt !== null) {
+      row(
+        "gone",
+        trip,
+        [`Order ${shipment.number}. Left with ${carrier} at ${clock(trip.pickedAt)}.`],
+        [receipt(trip), { label: "Report a problem", href: page(trip, "/report") }],
+      );
+      continue;
+    }
+    const before = incoming.find((t) => t.position === trip.position - 1);
+    const since = before?.deliveredAt ?? null;
+    if (trip.position > 1 && since === null) continue;
+    const lines =
+      since === null
+        ? [`${order} Ready for ${carrier}.`]
+        : [`${order} Here since ${clock(since)}, ${Math.floor((now - since) / 60)} minutes.`];
+    const { pickupBy } = trip.terms;
+    const expired = trip.status === "refunded" || (trip.status === "open" && now >= pickupBy);
+    if (expired) lines.push(`Nobody picked it up by ${clock(pickupBy)}. The box is still with you.`);
+    else if (trip.status === "open") lines.push(`${carrier} picks it up by ${clock(pickupBy)}.`);
+    else lines.push("Not locked yet.");
+    const acts: Act[] = expired
+      ? []
+      : [{ label: `Hand over to ${carrier}`, ...(trip.status === "open" ? { href: page(trip) } : {}) }];
+    if (
+      before &&
+      !shipment.reports.some((r) => r.waybillId === before.waybillId && r.signer.address === me)
+    )
+      acts.push({ label: "Send your count", href: page(before, "/sign") });
+    row("here", trip, lines, acts);
+  }
+
+  // The last stop has no trip out. The box it signed for stays with it.
+  for (const trip of incoming) {
+    if (trip.deliveredAt === null || trip.position !== shipment.tripCount) continue;
+    const counted = shipment.reports.some(
+      (r) => r.waybillId === trip.waybillId && r.signer.address === me,
+    );
+    row(
+      "here",
+      trip,
+      [
+        `${order} Here since ${clock(trip.deliveredAt)}, ${Math.floor((now - trip.deliveredAt) / 60)} minutes.`,
+      ],
+      [...(counted ? [] : [{ label: "Send your count", href: page(trip, "/sign") }]), receipt(trip)],
+    );
+  }
+  return rows;
+}
+
+/** The boxes coming to this company, here now and gone. */
+export function arrivalRows(shipments: Shipment[], me: string) {
+  return shipments.flatMap((shipment) => rowsOf(shipment, me));
+}
+
+const groups = { coming: "Coming to you", here: "Here now", gone: "Gone" } as const;
+
+export function ArrivalsView({ shipments, me }: { shipments: Shipment[]; me: string }) {
+  const rows = arrivalRows(shipments, me);
+  const stale = shipments.find((s) => s.ledger.stale);
+  const first = (["coming", "here", "gone"] as const)
+    .flatMap((group) => rows.filter((row) => row.group === group))
+    .flatMap((row) => row.acts.map((act) => act.href))
+    .find(Boolean);
+  return (
+    <div className="stops lists">
+      <h1>Your arrivals</h1>
+      {stale && (
+        <p className="stale">
+          Stellar is slow to answer. This is what we saw at {clock(stale.ledger.at ?? 0)}.
+        </p>
+      )}
+      {!rows.length && (
+        <div className="empty">
+          <h2>Nothing is coming.</h2>
+          <p>A shipper invites you with a link. When you accept, boxes on their way to you show here.</p>
+        </div>
+      )}
+      {(["coming", "here", "gone"] as const).map((group) => {
+        const some = rows.filter((row) => row.group === group);
+        if (!some.length) return null;
+        return (
+          <section key={group} aria-labelledby={`arrivals-${group}`}>
+            <h2 id={`arrivals-${group}`}>{groups[group]}</h2>
+            {group === "here" && (
+              <p className="under">
+                No seal and no record covers a box while it sits at a stop. Close a new seal when you
+                hand it over.
+              </p>
+            )}
+            <ul className="rows two">
+              {some.map((row) => (
+                <li key={row.key}>
+                  <div className="how">
+                    {row.lines.map((line, n) => (
+                      <p key={line} className={n ? "terms" : "line"}>
+                        {line}
+                      </p>
+                    ))}
+                  </div>
+                  <div className="act">
+                    {row.acts.map((act) =>
+                      act.href ? (
+                        <Link
+                          key={act.label}
+                          className={act.href === first ? "go" : "go quiet"}
+                          href={act.href}
+                        >
+                          {act.label}
+                        </Link>
+                      ) : (
+                        <button key={act.label} type="button" className="go off" aria-disabled="true">
+                          {act.label}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 export function Arrivals() {
-  return <p>Arrivals</p>;
+  const session = useSession("stop");
+  const me = session?.me;
+  const read = useCallback(() => allShipments(session!.api(me!)), [session, me]);
+  const { data, fault, reload } = useRead(me ? read : null);
+  if (session === null || (session && !me)) return <SignedOut />;
+  if (data && me) return <ArrivalsView shipments={data} me={me.signer.address} />;
+  if (fault) return <Fault fault={fault} name={me?.name ?? "you"} onRetry={reload} />;
+  return <Loading />;
 }
