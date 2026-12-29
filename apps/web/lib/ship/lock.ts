@@ -53,8 +53,10 @@ async function lock(
   // The keys are those of the shipment the page asked for. An answer under another id would be given a new key, and
   // with it new nonces for trips that are locked already.
   if (want.id !== route) return stopped({ kind: "unmatched", with: "shipment" });
-  // Each row is judged alone below, so two live rows for one trip would both be locked.
+  // Each row is judged alone below, so two live rows for one trip would both be locked. A trip number is hashed to
+  // the same bytes as 1 and as "1", so only whole numbers are compared.
   const live = liveTrips(want.trips);
+  if (live.some((t) => !Number.isInteger(t.position) || t.position < 1)) return unmatched;
   if (new Set(live.map((t) => t.position)).size !== live.length) return unmatched;
   const waiting = live.filter(unlocked);
   if (want.shipper.address !== signer.address) return unmatched;

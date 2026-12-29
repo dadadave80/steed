@@ -689,21 +689,43 @@ for (const [name, move] of moves)
     expect(w.chain.held()).toBe(2_350_000_000n);
   });
 
-test("an answer that lists one trip twice as live locks nothing", async () => {
-  const { w, api, office, forgetful, signed } = await ground();
-  const planned = await api.get(w.id);
-  // Two live rows for trip 1 on the same try, with pickup times a minute apart.
-  const twice = structuredClone(planned);
-  const one = first(twice);
-  one.terms = { ...one.terms, pickupBy: START + 600, deliverBy: START + 1200 };
-  const twin = structuredClone(one);
-  twin.terms.pickupBy += 60;
-  twice.trips.splice(1, 0, twin);
-  const lock = (await lockTrips({ ...office, api: forgetful(twice) }, twice)) as Lock;
-  expect(lock).toEqual({ answer: { kind: "unmatched", with: "plan" }, locked: [], already: [] });
-  expect(signed()).toBe(0);
-  expect(w.chain.sent).toEqual([]);
-  expect(w.chain.held()).toBe(0n);
+// The trip number is turned into the same bytes whether it comes as 1 or as "1", so both name one trip.
+for (const [name, position] of [
+  ["twice", 1],
+  ["once as a number and once as text", "1"],
+] as const)
+  test(`an answer that lists one trip ${name} as live locks nothing`, async () => {
+    const { w, api, office, forgetful, signed } = await ground();
+    const planned = await api.get(w.id);
+    // Two live rows for trip 1 on the same try, with pickup times a minute apart.
+    const twice = structuredClone(planned);
+    const one = first(twice);
+    one.terms = { ...one.terms, pickupBy: START + 600, deliverBy: START + 1200 };
+    const twin = structuredClone(one);
+    twin.position = position as number;
+    twin.terms.pickupBy += 60;
+    twice.trips.splice(1, 0, twin);
+    const lock = (await lockTrips({ ...office, api: forgetful(twice) }, twice)) as Lock;
+    expect(lock).toEqual({ answer: { kind: "unmatched", with: "plan" }, locked: [], already: [] });
+    expect(signed()).toBe(0);
+    expect(w.chain.sent).toEqual([]);
+    expect(w.chain.held()).toBe(0n);
+    expect(office.signed.all()).toEqual([]);
+  });
+
+test("a trip number that is not a whole number from 1 up locks nothing", async () => {
+  for (const position of ["1", 1.5, 0, -1, null]) {
+    const { w, api, office, forgetful, signed } = await ground();
+    const odd = await api.get(w.id);
+    first(odd).position = position as number;
+    const lock = (await lockTrips({ ...office, api: forgetful(odd) }, odd)) as Lock;
+    expect([position, lock]).toEqual([
+      position,
+      { answer: { kind: "unmatched", with: "plan" }, locked: [], already: [] },
+    ]);
+    expect(signed()).toBe(0);
+    expect(w.chain.sent).toEqual([]);
+  }
 });
 
 test("an answer under another shipment id gets no key of its own and nothing is signed for it", async () => {
