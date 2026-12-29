@@ -111,8 +111,8 @@ async function fakeOffice({ pageWorld, pageKept }: typeof import("./fake")): Pro
 
 let nobody: unknown;
 /**
- * Why the page's office has nobody in it: Steed did not say who is signed in, or the wallet that acted last is signed
- * in no longer. undefined: nobody is signed in here.
+ * Why the page's office has nobody in it: Steed did not say who is signed in, or the wallet that acted last or that
+ * the address asks for is signed in no longer. undefined: nobody is signed in here.
  */
 export const noOffice = () => nobody;
 /**

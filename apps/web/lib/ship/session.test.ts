@@ -127,6 +127,13 @@ test("a wallet whose sign-in ran out leaves nobody, and never a company of the d
   expect((await open({}, "stop", 1)).me?.name).toBe("Alder Vale Medical");
   expect((await open()).fault).toBeUndefined();
 
+  // A carrier of the demo acts now. A tab that still asks for the wallet's own list gets nobody, and is told why.
+  expect((await open({}, "carrier", 2)).me?.name).toBe("Brine Line Marine");
+  const asked = await open({}, "carrier", 9);
+  expect(asked.me).toBeNull();
+  expect(asked.fault).toMatchObject({ status: 401, code: "SIGN_IN_ENDED" });
+  expect((await open({}, "carrier")).me?.name).toBe("Brine Line Marine");
+
   // Steed did not answer. That is not a sign-in that ran out, and not the demo either.
   both();
   const silent = new ShipFault(0, "NO_ANSWER", "Steed is not answering.");

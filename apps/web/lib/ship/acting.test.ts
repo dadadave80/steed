@@ -41,7 +41,7 @@ test("one table says who acts", () => {
     ["the demo alone starts as its shipper", demo, 0, null, name(1) as string],
     ["the demo alone, a carrier remembered", demo, 0, 2, name(2) as string],
     ["the demo alone, the address wins", demo, 6, 2, name(6) as string],
-    ["the demo alone, an address nobody holds", demo, 9, 2, name(2) as string],
+    ["the demo alone, an address nobody holds", demo.slice(0, 2), 7, 2, name(2) as string],
     ["a wallet alone", [wallet], 0, null, wallet.name],
     ["a wallet alone, a demo seat remembered from before", [wallet], 0, 1, wallet.name],
     ["both, the wallet just signed in", both, 0, 9, wallet.name],
@@ -54,6 +54,10 @@ test("one table says who acts", () => {
     ["both, the wallet's sign-in ended, the demo's shipper is asked for", demo, 1, 9, name(1) as string],
     ["both, the wallet's sign-in ended, an address nobody holds", demo, 9, 9, null],
     ["a wallet alone whose sign-in ended", [], 0, 9, null],
+    // Another page cleared the wallet and a carrier of the demo acts. A tab still asks for the wallet's own list.
+    ["the demo, the wallet's seat is asked for and nobody holds it", demo, 9, 2, null],
+    ["the demo, the wallet's seat is asked for, nothing remembered", demo, 9, null, null],
+    ["a wallet that is signed in is asked for", both, 9, 2, wallet.name],
     [
       "a company of the demo that was replaced",
       [...demo, { n: 9, name: name(9) as string }],
@@ -84,6 +88,10 @@ test("a seat in the address is remembered, and another tab reads the same one", 
   expect(stored().acting).toBe(9);
   expect(actingNow(demo, 1)?.name).toBe(name(1) as string);
   expect(stored().acting).toBe(1);
+  // A tab that still asks for the wallet's seat shows nobody, and the demo's company stays the remembered one.
+  expect(actingNow(demo, 9)).toBeNull();
+  expect(stored().acting).toBe(1);
+  expect(actingNow(demo, 0)?.name).toBe(name(1) as string);
   forget();
   expect(stored().acting).toBeNull();
   expect(actingNow(demo, 0)?.name).toBe(name(1) as string);
@@ -139,6 +147,16 @@ test("a wallet that acted and is signed out is told so, and a failed request is 
   ]);
   const silent = new ShipFault(0, "NO_ANSWER", "Steed is not answering.");
   expect(whyNobody(silent)).toBe(silent);
+  // A company of the demo acts, and the address asks for the wallet's seat. Nobody can say that an hour ran out.
+  keepActing(2);
+  const asked = whyNobody(undefined, 9) as ShipFault;
+  expect([asked.status, asked.code, asked.message]).toEqual([
+    401,
+    "SIGN_IN_ENDED",
+    "Your wallet is not signed in.",
+  ]);
+  expect(whyNobody(undefined, 2)).toBeUndefined();
+  expect(whyNobody(silent, 9)).toBe(silent);
 });
 
 test("a page that has just loaded gets its company, or the reason why it has none", () => {
@@ -155,6 +173,11 @@ test("a page that has just loaded gets its company, or the reason why it has non
   expect(seatedNow(demo, 0, silent)).toEqual({ me: null, fault: silent });
   // The demo's shipper is asked for and becomes the company.
   expect(seatedNow(demo, 1).me?.name).toBe(name(1) as string);
+  // The wallet's seat is asked for after that. Nobody acts, with a reason.
+  const lost = seatedNow(demo, 9);
+  expect([lost.me, code(lost.fault)]).toEqual([null, "SIGN_IN_ENDED"]);
+  expect(seatedNow(demo, 9, silent)).toEqual({ me: null, fault: silent });
+  expect(stored().acting).toBe(1);
 });
 
 test("a seat in an address is kept only for a company this browser holds, and never on a page for anyone", () => {

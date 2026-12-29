@@ -2,6 +2,7 @@ import { beforeEach, expect, test } from "bun:test";
 import { keepActing } from "./acting";
 import { noOffice, officeSeat, sorryWords } from "./office";
 import { SEATS } from "./sample";
+import { stored } from "./store";
 import { type Seat, ShipFault } from "./types";
 
 const kept = new Map<string, string>();
@@ -55,4 +56,11 @@ test("the board says why nobody is in its office", () => {
   // Steed did not say who holds the wallet's seat, and a company acts all the same.
   expect(officeSeat(demo, 0, silent)?.name).toBe("Brine Line Marine");
   expect(noOffice()).toBeUndefined();
+
+  // A tab still asks for the wallet's board. It is not Brine Line Marine's, and the page says so.
+  expect(officeSeat(demo, 9)).toBeNull();
+  expect(said()).toEqual({ head: "Your wallet is not signed in.", line: "", go: ["Sign in", "/start"] });
+  expect(stored().acting).toBe(2);
+  expect(officeSeat(demo, 9, silent)).toBeNull();
+  expect(said().head).toBe("Steed is not answering.");
 });

@@ -12,9 +12,9 @@ export const isDemo = (seat: Named) => SEATS.some((s) => s.n === seat.n && s.nam
 const WALLET = 9;
 /**
  * The company that acts, among the ones this browser can act as. asked: the seat in the address, which wins. kept: the
- * remembered seat. With neither, a person's own company comes before the demo's shipper. A wallet that acted last and
- * is not signed in now leaves nobody: it never turns into a company of the demo by itself. It chooses who is shown and
- * nothing else: every press still checks the role of the key that signs it.
+ * remembered seat. With neither, a person's own company comes before the demo's shipper. A wallet that acted last, or
+ * that the address asks for, and that is not signed in now leaves nobody: it never turns into a company of the demo by
+ * itself. It chooses who is shown and nothing else: every press still checks the role of the key that signs it.
  */
 export function whoActs<S extends Named>(
   seats: readonly S[],
@@ -22,20 +22,23 @@ export function whoActs<S extends Named>(
   kept: number | null,
 ): S | null {
   const at = (n: number | null) => seats.find((s) => s.n === n);
-  if (kept === WALLET && !at(WALLET)) return at(asked) ?? null;
+  if ((asked === WALLET || kept === WALLET) && !at(WALLET)) return at(asked) ?? null;
   return at(asked) ?? at(kept) ?? seats.find((s) => !isDemo(s)) ?? at(1) ?? seats[0] ?? null;
 }
 /** What a screen is told when the wallet that acted last is not signed in any more. */
 export const SIGN_IN_ENDED = "SIGN_IN_ENDED";
 /**
- * Why nobody acts on a page that has just loaded. fault: why Steed could not say who is signed in. With no fault, a
- * wallet that acted last has lost its sign-in. undefined: nobody ever signed in here.
+ * Why nobody acts on a page that has just loaded. fault: why Steed could not say who is signed in. asked: the seat in
+ * the address. With no fault, a wallet that acted last has lost its sign-in. A wallet's seat that only the address asks
+ * for is not signed in, and this browser cannot say whether it ever was. undefined: nobody ever signed in here.
  */
-export const whyNobody = (fault?: unknown): unknown =>
-  fault ??
-  (stored().acting === WALLET
-    ? new ShipFault(401, SIGN_IN_ENDED, "Your sign-in ran out after an hour.")
-    : undefined);
+export function whyNobody(fault?: unknown, asked = 0): unknown {
+  if (fault !== undefined && fault !== null) return fault;
+  if (stored().acting === WALLET)
+    return new ShipFault(401, SIGN_IN_ENDED, "Your sign-in ran out after an hour.");
+  if (asked === WALLET) return new ShipFault(401, SIGN_IN_ENDED, "Your wallet is not signed in.");
+  return undefined;
+}
 
 /**
  * Remembers the acting seat for every screen and tab. null forgets it. A browser that keeps nothing is left alone.
@@ -168,7 +171,7 @@ export function actingNow<S extends Named>(seats: readonly S[], asked: number): 
  */
 export function seatedNow<S extends Named>(seats: readonly S[], asked: number, fault?: unknown) {
   const me = actingNow(seats, asked);
-  return { me, fault: me ? fault : whyNobody(fault) };
+  return { me, fault: me ? fault : whyNobody(fault, asked) };
 }
 
 /** The screen a company starts on: the demo's shipper and any own company on the board, a carrier on its work, a stop on its arrivals. */
