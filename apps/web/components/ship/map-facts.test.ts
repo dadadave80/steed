@@ -51,6 +51,7 @@ test("the sample's four stops and three trips are on the map before anything is 
     "East shore",
     "North point",
   ]);
+  expect(made.stops.map((s) => s.short)).toEqual(["Sorrel", "Pier 9", "Bayline", "Harbor Street"]);
   expect(made.legs.map((l) => [l.position, l.mode, l.way, l.at])).toEqual([
     [1, "boat", "plan", "from"],
     [2, "truck", "plan", "from"],

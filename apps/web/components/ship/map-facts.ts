@@ -4,7 +4,7 @@ import type { Mode, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { boxAt, MODES } from "../../lib/ship/board";
 import { SHIPMENT, START, STOPS } from "../../lib/ship/sample";
 import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
-import { nameOf } from "./ticket";
+import { nameOf, shortOf } from "./ticket";
 
 /** How a trip's line is drawn. The words beside it say the same. */
 export type Way = "plan" | "open" | "moving" | "late" | "cold" | "warm" | "unproven" | "ended";
@@ -20,7 +20,8 @@ export type MapLeg = {
   words: string;
 };
 export type MapFacts = {
-  stops: { position: number; name: string; place: string }[];
+  /** short is the name a narrow picture has room for. */
+  stops: { position: number; name: string; short: string; place: string }[];
   legs: MapLeg[];
   /** stop: a stop's position. leg: a trip's position. null: no record says, or it is not this company's to see. */
   box: { stop: number } | { leg: number } | null;
@@ -133,7 +134,12 @@ export function mapFacts(given: {
     box = { stop: held.stop.position };
     boxWords = `The box is at ${held.stop.name}, ${held.stop.place}, since ${clock(held.since)}.`;
   }
-  const places = stops.map(({ position, name, place }) => ({ position, name, place }));
+  const places = stops.map(({ position, name, place }) => ({
+    position,
+    name,
+    short: shortOf({ address: "", name }),
+    place,
+  }));
   return {
     stops: places,
     legs,

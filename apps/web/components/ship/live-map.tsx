@@ -12,7 +12,6 @@ type Handle = {
   dispose(): void;
 };
 type Stage = {
-  box: HTMLElement;
   canvas: HTMLCanvasElement;
   tags: HTMLElement;
   facts: MapFacts;
@@ -124,7 +123,7 @@ void main(){
 let alive: (() => void) | null = null;
 
 async function start(stage: Stage): Promise<Handle> {
-  const { box, canvas, tags, calm, signal } = stage;
+  const { canvas, tags, calm, signal } = stage;
   const [T, image] = await Promise.all([
     import("three"),
     new Promise<HTMLImageElement>((done, fail) => {
@@ -183,7 +182,7 @@ async function start(stage: Stage): Promise<Handle> {
   relief.generateMipmaps = true;
   relief.needsUpdate = true;
   waste.push(relief);
-  const fine = box.clientWidth < 520 ? 120 : 220;
+  const fine = canvas.clientWidth < 520 ? 120 : 220;
   const ground = new T.Mesh(
     keep(new T.PlaneGeometry(WIDE, TALL, fine, Math.round(fine * 0.9))),
     keep(
@@ -228,6 +227,8 @@ async function start(stage: Stage): Promise<Handle> {
     tags.append(element);
     return { element, name, said };
   };
+  const names: [HTMLElement, MapFacts["stops"][number]][] = [];
+  let narrow: boolean | null = null;
   for (const stop of stage.facts.stops) {
     const place = PLACES[stop.position];
     if (!place) continue;
@@ -244,7 +245,7 @@ async function start(stage: Stage): Promise<Handle> {
     house.position.set(x, y, z);
     scene.add(house);
     const label = tag("stop");
-    label.name.textContent = stop.name;
+    names.push([label.name, stop]);
     stops.set(stop.position, {
       at: new T.Vector3(x - 0.16, y, z + 0.46),
       ring,
@@ -443,6 +444,9 @@ async function start(stage: Stage): Promise<Handle> {
       leg.said.textContent = said.tag;
     }
     for (const [position, stop] of stops) {
+      // A narrow picture of one trip names that trip's two stops only.
+      const apart = next.focus !== null && position !== next.focus && position !== next.focus - 1;
+      stop.tag.hidden = !!narrow && apart;
       const here = !!next.box && "stop" in next.box && next.box.stop === position;
       stop.ring.visible = here;
       stop.tag.dataset.here = here ? "1" : "";
@@ -468,8 +472,8 @@ async function start(stage: Stage): Promise<Handle> {
     home.x = (Math.min(...xs) + Math.max(...xs)) / 2;
     home.y = (Math.min(...ys) + Math.max(...ys)) / 2;
     // A narrow picture keeps more room at its sides for the names.
-    const room = canvas.clientWidth < 520 ? 1.7 : 0.9;
-    const reach = Math.max(...all.map((p) => Math.hypot(p.x - home.x, p.y - home.y))) + room;
+    const span = Math.max(...all.map((p) => Math.hypot(p.x - home.x, p.y - home.y)));
+    const reach = span + (canvas.clientWidth < 520 ? 0.6 + span * 0.2 : 0.9);
     const half = (camera.fov * Math.PI) / 360;
     // Seen from the side the ground is shorter than it is wide, so a wide picture may come closer.
     const fit = Math.min(Math.tan(half) * 1.5, Math.tan(half) * camera.aspect);
@@ -490,7 +494,7 @@ async function start(stage: Stage): Promise<Handle> {
     want.far = Math.min(home.far * 1.5, Math.max(home.far * 0.4, want.far));
   };
 
-  let seen = true;
+  let seen = false;
   let onScreen = true;
   let asked = 0;
   let last = 0;
@@ -569,12 +573,16 @@ async function start(stage: Stage): Promise<Handle> {
     // Where two stops' names would lie over each other, the later one stands under its post.
     const taken: (readonly [number, number, number, number])[] = [];
     for (const stop of stops.values()) {
+      if (stop.tag.hidden) continue;
       const [x, y, half, high] = pin(stop.tag, stop.at);
-      const over = taken.some(
-        ([ox, oy, oHalf, oHigh]) => Math.abs(ox - x) < oHalf + half && y - high < oy && oy - oHigh < y,
-      );
-      const down = over ? y + high + 20 : y;
-      if (over) stop.tag.style.transform = `translate(${x}px, ${down}px)`;
+      const hits = (at: number) =>
+        taken.some(
+          ([ox, oy, oHalf, oHigh]) =>
+            Math.abs(ox - x) < oHalf + half && at - high < oy && oy - oHigh < at,
+        );
+      const under = y + high + 20;
+      const down = hits(y) && !hits(under) && under < tall ? under : y;
+      if (down !== y) stop.tag.style.transform = `translate(${x}px, ${down}px)`;
       taken.push([x, down, half, high]);
     }
     for (const leg of legs.values()) if (!leg.tag.hidden) pin(leg.tag, leg.craft.position);
@@ -592,6 +600,11 @@ async function start(stage: Stage): Promise<Handle> {
     const wide = canvas.clientWidth;
     const tall = canvas.clientHeight;
     if (!wide || !tall) return;
+    if (narrow !== wide < 520) {
+      narrow = wide < 520;
+      for (const [element, stop] of names) element.textContent = narrow ? stop.short : stop.name;
+      if (!first) apply(facts, false);
+    }
     renderer.setSize(wide, tall, false);
     camera.aspect = wide / tall;
     camera.updateProjectionMatrix();
@@ -668,10 +681,12 @@ async function start(stage: Stage): Promise<Handle> {
     last = 0;
     wake();
   });
-  watch.observe(box);
+  watch.observe(canvas);
 
   size();
   apply(stage.facts, true);
+  // The shaders are made ready off the main thread where the browser can, so the first frame holds nothing up.
+  await renderer.compileAsync(scene, camera).catch(() => {});
   tab();
   return {
     set(next) {
@@ -753,7 +768,6 @@ export function LiveMap({
 }) {
   // still: not tried yet. off: it cannot run here, or it stopped. Both show what the page had before the map.
   const [state, setState] = useState<"still" | "trying" | "on" | "off">("still");
-  const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const tags = useRef<HTMLDivElement>(null);
   const map = useRef<Handle | null>(null);
@@ -782,18 +796,21 @@ export function LiveMap({
     let idle = 0;
     const begin = () => {
       const facts = latest.current;
-      if (!box.current || !canvas.current || !tags.current || !facts || stop.signal.aborted) return;
+      if (!canvas.current || !tags.current || !facts || stop.signal.aborted) return;
       // A tab that is not looked at draws nothing, so the map waits for it.
       if (document.visibilityState !== "visible") {
         document.addEventListener("visibilitychange", begin, { once: true, signal: stop.signal });
         return;
       }
+      // Where WebGL cannot start, the still picture stays and nothing more is loaded.
+      const probe = document.createElement("canvas").getContext("webgl2");
+      if (!probe) return back();
+      probe.getExtension("WEBGL_lose_context")?.loseContext();
       if (alive !== back) alive?.();
       alive = back;
       mine.current = back;
       slow = window.setTimeout(back, 8000);
       start({
-        box: box.current,
         canvas: canvas.current,
         tags: tags.current,
         facts,
@@ -822,7 +839,7 @@ export function LiveMap({
       },
       { rootMargin: "200px" },
     );
-    if (box.current) near.observe(box.current);
+    if (canvas.current) near.observe(canvas.current);
     return () => {
       near.disconnect();
       clearTimeout(idle);
@@ -852,7 +869,7 @@ export function LiveMap({
 
   const act = (does: (map: Handle) => void) => () => map.current && does(map.current);
   return (
-    <div className={`live-map ${className}`} data-state={state} ref={box}>
+    <div className={`live-map ${className}`} data-state={state}>
       {state !== "on" && children}
       {(state === "trying" || state === "on") && facts && (
         <figure
@@ -869,47 +886,47 @@ export function LiveMap({
               <canvas ref={canvas} />
               <div className="live-map-tags" ref={tags} />
             </div>
-            <fieldset className="live-map-keys">
-              <legend className="live-map-said">
-                Turn and zoom the map. The arrow keys, plus and minus work here too.
-              </legend>
-              <button
-                type="button"
-                className="live-map-turn"
-                aria-label="Turn left"
-                onClick={act((m) => m.turn(-0.35, 0))}
-              >
-                <span aria-hidden="true">‹</span>
-              </button>
-              <button
-                type="button"
-                className="live-map-turn"
-                aria-label="Turn right"
-                onClick={act((m) => m.turn(0.35, 0))}
-              >
-                <span aria-hidden="true">›</span>
-              </button>
-              <button
-                type="button"
-                className="live-map-zoom"
-                aria-label="Zoom in"
-                onClick={act((m) => m.zoom(0.8))}
-              >
-                <span aria-hidden="true">+</span>
-              </button>
-              <button
-                type="button"
-                className="live-map-zoom"
-                aria-label="Zoom out"
-                onClick={act((m) => m.zoom(1.25))}
-              >
-                <span aria-hidden="true">−</span>
-              </button>
-              <button type="button" className="live-map-back" onClick={act((m) => m.reset())}>
-                Reset view
-              </button>
-            </fieldset>
           </div>
+          <fieldset className="live-map-keys">
+            <legend className="live-map-said">
+              Turn and zoom the map. The arrow keys, plus and minus work here too.
+            </legend>
+            <button
+              type="button"
+              className="live-map-turn"
+              aria-label="Turn left"
+              onClick={act((m) => m.turn(-0.35, 0))}
+            >
+              <span aria-hidden="true">‹</span>
+            </button>
+            <button
+              type="button"
+              className="live-map-turn"
+              aria-label="Turn right"
+              onClick={act((m) => m.turn(0.35, 0))}
+            >
+              <span aria-hidden="true">›</span>
+            </button>
+            <button
+              type="button"
+              className="live-map-zoom"
+              aria-label="Zoom in"
+              onClick={act((m) => m.zoom(0.8))}
+            >
+              <span aria-hidden="true">+</span>
+            </button>
+            <button
+              type="button"
+              className="live-map-zoom"
+              aria-label="Zoom out"
+              onClick={act((m) => m.zoom(1.25))}
+            >
+              <span aria-hidden="true">−</span>
+            </button>
+            <button type="button" className="live-map-back" onClick={act((m) => m.reset())}>
+              Reset view
+            </button>
+          </fieldset>
           <figcaption>
             {note && `${note} `}The places are invented names on a real bay. The picture is illustrative.
             {credit &&

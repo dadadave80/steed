@@ -631,6 +631,7 @@ export function TripView({
                 className="bay-live"
                 facts={mapFacts({ ...play.shipment, now: play.now, focus: position })}
                 note={bay.caption.replace(" The picture is illustrative.", "")}
+                credit
               >
                 <figure className="bay" data-way={bay.way}>
                   <img src="/ship/bay-wide.webp" alt="" width="2976" height="1020" />
