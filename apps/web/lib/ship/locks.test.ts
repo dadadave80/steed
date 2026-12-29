@@ -701,6 +701,42 @@ for (const [name, lie] of strangers)
     expect([b.opens(), b.world.chain.held()]).toEqual([3, 235n * XLM]);
   });
 
+// A page offers to lock the trips it shows as waiting, and names their sum. A trip that the first answer calls
+// proven is none of them, whoever carries it.
+for (const path of PATHS)
+  for (const who of ["a company that is not this browser's", "its own carrier"])
+    test(`the ${path} screen signs nothing for a trip 2 that the server first calls proven and then planned, with ${who} on it`, async () => {
+      const b = await browser();
+      const stranger = fakeSigner("5a".repeat(32)).address;
+      const answers = (status: Trip["status"]) => (answer: Shipment) =>
+        withTrip(answer, 2, (trip) => ({
+          ...trip,
+          status,
+          carrier:
+            who === "its own carrier" || !trip.carrier
+              ? trip.carrier
+              : { ...trip.carrier, address: stranger },
+        }));
+      b.told.lie = answers("cold");
+      const page = await b.open(path);
+      b.told.lie = answers("planned");
+      const { ok, said } = await page.press();
+      expect([ok, b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([false, 0, [], 0n]);
+      expect(said).toBe(
+        path === "plan"
+          ? (SAID.plan.plan as string)
+          : who === "its own carrier"
+            ? NOT_THE_PLAN
+            : NO_SEAT_HERE,
+      );
+      expect(b.world.kept.shipment(b.world.id)?.sealed).toBeUndefined();
+      // The honest server shows three trips that wait, and the same screen locks them.
+      b.mend();
+      await page.refresh();
+      expect((await page.press()).ok).toBe(true);
+      expect([b.opens(), b.world.chain.held()]).toEqual([3, 235n * XLM]);
+    });
+
 // The plan shows the order's text. The trip screen does not.
 for (const lies of [false, true])
   test(`a browser that kept no order does not lock from the trip screen${lies ? ", whatever order the server names" : ""}`, async () => {

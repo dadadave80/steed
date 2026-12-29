@@ -181,6 +181,38 @@ test("a server's answer must be the plan the shipper saw", () => {
   ).toBe("trip 2 deliverBy");
   // Once they are times, they do not change again.
   expect(planAgreed(plan(now, offsets), plan(now - 20, offsets), now)).toBe("trip 1 pickupBy");
+
+  // A trip that waits for a lock in the answer waited on the page too. The page offers only those to lock.
+  for (const status of ["open", "moving", "delivered", "cold", "warm", "refunded"] as const)
+    expect(
+      planAgreed(
+        withTrip(saw, 2, (t) => ({ ...t, status })),
+        saw,
+        now,
+      ),
+    ).toBe("trip 2 status");
+  expect(
+    planAgreed(
+      withTrip(saw, 2, (t) => ({ ...t, status: "cold" })),
+      withTrip(saw, 2, (t) => ({ ...t, status: "waiting" })),
+      now,
+    ),
+  ).toBe("trip 2 status");
+  // The other way round is a lock that landed since: a resume, or a second tab.
+  expect(
+    planAgreed(
+      saw,
+      withTrip(saw, 2, (t) => ({ ...t, status: "open" })),
+      now,
+    ),
+  ).toBeNull();
+  expect(
+    planAgreed(
+      withTrip(saw, 2, (t) => ({ ...t, status: "waiting" })),
+      saw,
+      now,
+    ),
+  ).toBeNull();
 });
 
 test("the sealed shipment id is kept once: the same id again is fine, and another is not taken", () => {

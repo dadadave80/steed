@@ -45,6 +45,8 @@ export const TRIES = 16;
 
 /** A plan's deadline is a number of seconds after the lock until the shipper locks. After that it is a time. */
 export const isOffset = (seconds: number) => seconds < 1_000_000_000;
+/** Whether a trip waits for its lock: a page offers to lock these and no others. */
+export const waits = (trip: Trip) => trip.status === "planned" || trip.status === "waiting";
 const PARTIES = ["carrier", "giver", "receiver"] as const;
 type Role = "sponsor" | (typeof PARTIES)[number];
 /** What only this browser can know of a trip, and whose key is about to sign for which company. */
@@ -88,7 +90,8 @@ export function agreed(
 /**
  * Whether a server answer is still the plan the shipper saw when they pressed. Call it after every answer on the way to
  * a lock. Parties, stops, order, fees, bonus and time limits must be the same. A deadline that the shipper saw as an
- * offset may come back as a time, if all of them were counted from one moment in the last minute before now.
+ * offset may come back as a time, if all of them were counted from one moment in the last minute before now. A trip
+ * that waits for its lock in the answer waited on the page too. One that waited on the page may be locked by now.
  */
 export function planAgreed(saw: Shipment, answer: Shipment, now: number): string | null {
   if (answer.shipper.address !== saw.shipper.address) return "shipper";
@@ -109,6 +112,7 @@ export function planAgreed(saw: Shipment, answer: Shipment, now: number): string
     const at = `trip ${trip.position}`;
     const theirs = live(answer).find((t) => t.position === trip.position && t.attempt === trip.attempt);
     if (!theirs) return at;
+    if (waits(theirs) && !waits(trip)) return `${at} status`;
     for (const role of PARTIES)
       if (!trip[role] || theirs[role]?.address !== trip[role].address) return `${at} ${role}`;
     for (const part of ["pickupFee", "deliveryFee", "bonus", "proveSecs"] as const)
@@ -468,9 +472,7 @@ export function signedBefore(plan: Shipment, held: Held | undefined, notes: read
   try {
     const sponsor = plan.shipper.address;
     const id = held && wholeId(plan, held.key, sponsor);
-    const waiting = plan.trips.filter(
-      (t) => t.live && (t.status === "planned" || t.status === "waiting"),
-    );
+    const waiting = plan.trips.filter((t) => t.live && waits(t));
     if (!held || !id || !waiting.length) return false;
     return waiting.every((trip) => {
       const terms = termsOf(trip, sponsor, held, id);
@@ -569,7 +571,7 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
     }
     const steps: Step[] = [];
     const waiting = answer.trips
-      .filter((t) => t.live && (t.status === "planned" || t.status === "waiting"))
+      .filter((t) => t.live && waits(t))
       .sort((a, b) => a.position - b.position);
     for (const trip of waiting) {
       const nonceOf = (attempt: number) => tripNonce(held.key, id, trip.position, attempt);
