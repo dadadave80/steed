@@ -260,6 +260,10 @@ test("a wallet that did not sign says why", async () => {
   expect(await said(new AccountError("WRONG_NETWORK"), "count")).toBe(
     "Your wallet is on another network. Switch it to Stellar Testnet. Your count was not signed.",
   );
+  // These words name nothing that was sent or signed, so the count is added.
+  expect(await said(new AccountError("WALLET_UNAVAILABLE"), "count")).toBe(
+    "No Stellar wallet was found in this browser. Install one, or start without a wallet. Your count was not signed.",
+  );
   for (const cause of [new AccountError("CANCELLED"), Error("x")]) {
     expect(await said(cause, "count")).toBe("You closed the wallet. Your count was not signed.");
     expect(await said(cause, "report")).toBe("You closed the wallet. Nothing was signed.");

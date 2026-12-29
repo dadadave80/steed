@@ -159,10 +159,9 @@ export function unsavedWords(error: unknown, what: "count" | "report"): string {
   if (error instanceof NotTheLedger) return error.message;
   if (error instanceof NotSigned) {
     const words = error.why?.join(" ") ?? answerWords({ kind: "failed", why: "wallet" });
+    if (what === "report") return words;
     // The delivery may already have been sent, so only the count is said not to be signed.
-    return what === "count"
-      ? words.replace(/Nothing was (sent|signed)\./, "Your count was not signed.")
-      : words;
+    return `${words.replace(/ ?Nothing was (sent|signed)\./, "")} Your count was not signed.`;
   }
   if (!(error instanceof ShipFault)) return "Needs a connection";
   if (error.status === 422)
