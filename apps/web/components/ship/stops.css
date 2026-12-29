@@ -112,6 +112,9 @@
   margin-top: 10px;
   color: var(--orange);
 }
+.ship .stops.sign .stale {
+  margin: 0 0 10px;
+}
 .ship .lists .empty p {
   margin-top: 8px;
   max-width: 52ch;
