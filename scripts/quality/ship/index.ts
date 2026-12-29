@@ -601,6 +601,16 @@ async function fake(site: Site) {
     await shipment(v, name);
   };
   const phone: Way = { size: [390, 844], touch: true, reload: true };
+  const oneTrip = () =>
+    journey(open("one trip, phone, reload", phone), async (v) => {
+      await v.page.goto("/waybill");
+      await play(v, SOLO, "");
+      await receipt(v);
+    });
+  if (RELEASE === "trip") {
+    said("left out: the shipments and the outages. This release has one trip and no shipment screens");
+    return oneTrip();
+  }
   await Promise.all([
     journey(open("own hands, desktop, reload", { reload: true }), whole("trip1Warm")),
     journey(open("brief route, phone, reload", phone), whole("pagePlaysTrip1")),
@@ -608,11 +618,7 @@ async function fake(site: Site) {
       open("own hands, box shut, keyboard, no motion", { keyboard: true, still: true }),
       whole("shut"),
     ),
-    journey(open("one trip, phone, reload", phone), async (v) => {
-      await v.page.goto("/waybill");
-      await play(v, SOLO, "");
-      await receipt(v);
-    }),
+    oneTrip(),
     journey(open("faucet down", {}), faucetDown),
     journey(open("Stellar down", {}), stellarDown),
     journey(open("Steed down", {}), steedDown),
@@ -744,7 +750,7 @@ try {
   browser = await chromium.launch();
   try {
     await withSite(!build.fake && RELEASE !== "trip", (site) =>
-      build.fake ? fake(site) : testnet(site, mode.endsWith("--solo")),
+      build.fake ? fake(site) : testnet(site, mode.endsWith("--solo") || RELEASE === "trip"),
     );
   } finally {
     await browser.close();
