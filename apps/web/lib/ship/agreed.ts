@@ -10,6 +10,20 @@ export const NOT_THE_PLAN =
 export const NOT_THE_LEDGER =
   "Steed's answer does not match the ledger. Nothing was signed and nothing was sent.";
 
+/** What the page says when Stellar listed only a part of the shipper's waybills. A half-read ledger is not an empty one. */
+export const NOT_ALL_READ =
+  "Stellar did not give the whole answer. Nothing was signed and nothing was sent.";
+/** What the page says when a server answer would lock a trip that this browser has already signed a lock for. */
+export const NOT_THE_RECORD =
+  "Steed's answer does not match the lock this browser signed before. Nothing was signed and nothing was sent.";
+/** What the page says when this browser will not keep a note of a lock. Without the note it could lock twice. */
+export const NOT_KEPT =
+  "This browser did not keep a note of the lock. Nothing was signed and nothing was sent.";
+/** What the page says when a plan's pickup time is over. The contract takes no such lock. */
+export const LATE_PLAN = "The plan's times have passed. Nothing was signed and nothing was sent.";
+/** A trip has at most this many tries, 0 to 15 (protocol/shipments.md, limits). */
+export const TRIES = 16;
+
 /** A plan's deadline is a number of seconds after the lock until the shipper locks. After that it is a time. */
 export const isOffset = (seconds: number) => seconds < 1_000_000_000;
 /** The plan with every deadline that is still an offset made a time, counted from lead. */

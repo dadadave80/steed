@@ -1006,6 +1006,7 @@ function fakeKept(state: KeptState, changed: () => void): Kept {
       return box ? loggerSeed(box, position, attempt) : undefined;
     },
     run: (id) => state.runs[id],
+    runs: () => state.runs,
     saveRun(id, run) {
       state.runs[id] = run;
       changed();

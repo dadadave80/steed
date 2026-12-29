@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
-import type { Answer, Signer } from "@steed/sdk/waybill-types";
-import { dated, NOT_THE_LEDGER, NOT_THE_PLAN } from "./agreed";
+import { tripNonce } from "@steed/sdk/shipment";
+import type { Answer, Chain, Signer } from "@steed/sdk/waybill-types";
+import { dated, NOT_ALL_READ, NOT_THE_LEDGER, NOT_THE_PLAN, NOT_THE_RECORD } from "./agreed";
 import { fakeWorld, playWorld } from "./fake";
 import { makePlay, type PlayWorld } from "./play";
 import { START } from "./sample";
@@ -137,18 +138,10 @@ test("a server that names the waybill of another real shipment gets no signature
   expect(chain.held()).toBe(305n * XLM);
 });
 
-test("a server that forgets a lock cannot have the same trips locked twice", async () => {
-  const { world, chain, seats, told, tab, pass } = await browser();
-  const shipper = world.api.as((seats[0] as Seat).signer.address);
-  const before = await shipper.get(world.id);
-  const play = tab();
-  await play.ready;
-  expect(code(await play.get().press("lock", 1))).toBe("ok");
-  expect([chain.sent.length, chain.held()]).toEqual([3, 235n * XLM]);
-
-  // The server now answers as it did before the lock, and agrees to every plan and id it is told.
+/** A server that answers as it did at one moment, and agrees to every plan and id it is told. */
+function forgetful(before: Shipment): ShipApi {
   let stale = before;
-  const forgetful = {
+  return {
     get: async () => stale,
     savePlan: async (_id: string, _revision: number, draft: { trips: { pickupBy: number }[] }) => {
       stale = dated(stale, (draft.trips[0]?.pickupBy ?? 0) - (stale.trips[0]?.terms.pickupBy ?? 0));
@@ -159,13 +152,214 @@ test("a server that forgets a lock cannot have the same trips locked twice", asy
       return stale;
     },
   } as unknown as ShipApi;
+}
+/** A browser that kept no note of the locks it signed. */
+const noNotes = (world: { kept: PlayWorld["kept"] }): Partial<PlayWorld> => ({
+  kept: { ...world.kept, runs: () => ({}) },
+});
+const opens = (chain: { sent: { kind: string }[] }) =>
+  chain.sent.filter((act) => act.kind === "open").length;
+
+test("a server that forgets a lock cannot have the same trips locked twice", async () => {
+  const { world, chain, seats, told, tab, pass } = await browser();
+  const before = await world.api.as((seats[0] as Seat).signer.address).get(world.id);
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  expect([chain.sent.length, chain.held()]).toEqual([3, 235n * XLM]);
+
+  // The server now answers as it did before the lock. The ledger still lists the three waybills.
   pass(30);
-  const again = tab(false, { api: () => forgetful });
+  for (const kept of [{}, noNotes(world)]) {
+    const again = tab(false, { api: () => forgetful(before), ...kept });
+    await again.ready;
+    expect(again.get().next).toEqual({ press: "lock", position: 1, seat: 1 });
+    const signed = told.signed;
+    const answer = code(await again.get().press("lock", 1));
+    expect([chain.sent.length, told.signed, chain.held()]).toEqual([3, signed, 235n * XLM]);
+    expect(answer).toBe("failed");
+    expect(again.get().done).toBe(NOT_THE_LEDGER);
+  }
+});
+
+test("an incomplete scan that leaves out the locked trips locks nothing", async () => {
+  const { world, chain, seats, told, tab, pass } = await browser();
+  const before = await world.api.as((seats[0] as Seat).signer.address).get(world.id);
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  pass(30);
+  // Stellar lists none of the shipper's waybills and says that it did not read them all.
+  const half: Chain["opened"] = async () => ({ kind: "ok", value: { ids: [], complete: false } });
+  for (const api of [() => forgetful(before), undefined]) {
+    const again = tab(false, {
+      chain: { ...chain, opened: half },
+      ...noNotes(world),
+      ...(api ? { api } : {}),
+    });
+    await again.ready;
+    const signed = told.signed;
+    // An honest server has nothing left to lock, so nothing is asked of the ledger and nothing is sent.
+    expect(code(await again.get().press("lock", 1))).toBe(api ? "failed" : "ok");
+    expect([opens(chain), told.signed, chain.held()]).toEqual([3, signed, 235n * XLM]);
+    if (api) expect(again.get().done).toBe(NOT_ALL_READ);
+    expect(again.get().done).not.toMatch(/refused/i);
+  }
+  // Before the first lock too: a half-read ledger is not an empty one.
+  const other = await browser();
+  const fresh = other.tab(false, { chain: { ...other.chain, opened: half } });
+  await fresh.ready;
+  expect(code(await fresh.get().press("lock", 1))).toBe("failed");
+  expect([other.told.signed, other.chain.sent, fresh.get().done]).toEqual([0, [], NOT_ALL_READ]);
+});
+
+test("a server that forgets the lock is refused by this browser's own note when the scan is empty", async () => {
+  const { world, chain, seats, told, tab, pass } = await browser();
+  const before = await world.api.as((seats[0] as Seat).signer.address).get(world.id);
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  // The node no longer keeps the events of the lock. Its search is whole and finds nothing.
+  pass(30);
+  const empty: Chain["opened"] = async () => ({ kind: "ok", value: { ids: [], complete: true } });
+  for (const raised of [false, true]) {
+    const stale = raised
+      ? { ...before, trips: before.trips.map((trip) => ({ ...trip, attempt: 1 })) }
+      : before;
+    const again = tab(false, { api: () => forgetful(stale), chain: { ...chain, opened: empty } });
+    await again.ready;
+    const signed = told.signed;
+    expect(code(await again.get().press("lock", 1))).toBe("failed");
+    expect([opens(chain), told.signed, chain.held()]).toEqual([3, signed, 235n * XLM]);
+    expect(again.get().done).toBe(NOT_THE_LEDGER);
+  }
+});
+
+test("a lock whose answer was lost is not signed again with other terms", async () => {
+  const { world, chain, seats, told, tab, pass } = await browser();
+  const before = await world.api.as((seats[0] as Seat).signer.address).get(world.id);
+  // The first open is signed and sent, and Stellar says nothing. It did not land.
+  const quiet: Chain["send"] = async (_, by) => {
+    await by.payer.transaction("");
+    return { kind: "silent", why: "timeout", hash: "ab".repeat(32) };
+  };
+  const play = tab(false, { chain: { ...chain, send: quiet } });
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("silent");
+  expect(chain.held()).toBe(0n);
+  // The server forgets the plan's times. New times would be new terms for a lock that may still land.
+  pass(30);
+  const again = tab(false, { api: () => forgetful(before) });
   await again.ready;
-  expect(again.get().next).toEqual({ press: "lock", position: 1, seat: 1 });
   const signed = told.signed;
-  const answer = code(await again.get().press("lock", 1));
-  expect([chain.sent.length, told.signed, chain.held()]).toEqual([3, signed, 235n * XLM]);
-  expect(answer).toBe("failed");
-  expect(again.get().done).toBe(NOT_THE_LEDGER);
+  expect(code(await again.get().press("lock", 1))).toBe("failed");
+  expect([chain.sent, told.signed, again.get().done]).toEqual([[], signed, NOT_THE_RECORD]);
+  // The honest server still has the times. The very same terms go out again, and the other two after them.
+  const honest = tab();
+  await honest.ready;
+  expect(code(await honest.get().press("lock", 1))).toBe("ok");
+  expect([opens(chain), chain.held()]).toEqual([3, 235n * XLM]);
+});
+
+test("a server that forgets the lock and raises the try gets no signature", async () => {
+  const { world, chain, seats, told, tab, pass } = await browser();
+  const before = await world.api.as((seats[0] as Seat).signer.address).get(world.id);
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  pass(30);
+  // Every trip is offered again as its second try. The ledger's search is whole and honest.
+  const raised = { ...before, trips: before.trips.map((trip) => ({ ...trip, attempt: 1 })) };
+  for (const kept of [{}, noNotes(world)]) {
+    const again = tab(false, { api: () => forgetful(raised), ...kept });
+    await again.ready;
+    expect(again.get().next).toEqual({ press: "lock", position: 1, seat: 1 });
+    const signed = told.signed;
+    expect(code(await again.get().press("lock", 1))).toBe("failed");
+    expect([opens(chain), told.signed, chain.held()]).toEqual([3, signed, 235n * XLM]);
+    expect(again.get().done).toBe(NOT_THE_LEDGER);
+    expect(again.get().done).not.toMatch(/refused/i);
+  }
+  // A try that skips one is no better, on a ledger that has none.
+  const other = await browser();
+  const first = await other.world.api.as((other.seats[0] as Seat).signer.address).get(other.world.id);
+  const skipped = { ...first, trips: first.trips.map((trip) => ({ ...trip, attempt: 1 })) };
+  const fresh = other.tab(false, { api: () => forgetful(skipped) });
+  await fresh.ready;
+  expect(code(await fresh.get().press("lock", 1))).toBe("failed");
+  expect([other.told.signed, other.chain.sent]).toEqual([0, []]);
+});
+
+test("an honest replacement after a refund locks the new try once", async () => {
+  const { world, chain, seats, tab, pass } = await browser();
+  const shipper = world.api.as((seats[0] as Seat).signer.address);
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  const live = () => play.get().shipment.trips.find((trip) => trip.live && trip.position === 1) as Trip;
+  const old = live();
+  // The shipper withdraws trip 1 before anyone picks up. Its 80 XLM goes back.
+  expect(code(await play.get().press("withdraw", 1))).toBe("ok");
+  expect([chain.held(), play.get().next]).toEqual([155n * XLM, null]);
+  // The shipper presses Replace, and the same trip is planned again as its second try.
+  await shipper.saveTrip(world.id, 1, {
+    attempt: 1,
+    terms: { ...old.terms, pickupBy: 600, deliverBy: 1200 },
+    newCarrier: false,
+    giver: "stop",
+  });
+  await play.refresh();
+  expect([live().attempt, live().status]).toEqual([1, "planned"]);
+  expect(play.get().next).toEqual({ press: "lock", position: 1, seat: 1 });
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  expect([opens(chain), chain.held(), live().status]).toEqual([4, 235n * XLM, "open"]);
+  const sent = chain.sent.at(-1);
+  expect(sent?.kind === "open" && sent.terms.nonce).toBe(
+    tripNonce(world.key, play.get().shipment.shipmentId as string, 1, 1),
+  );
+  // A second press and a second tab find it locked and send nothing.
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  const again = tab();
+  await again.ready;
+  expect(code(await again.get().press("lock", 1))).toBe("ok");
+  expect([opens(chain), chain.held()]).toEqual([4, 235n * XLM]);
+  pass(5);
+  expect(code(await again.get().press("pickup", 1))).toBe("ok");
+  expect(chain.held()).toBe(225n * XLM);
+});
+
+test("a server that leaves out the order still has the waybill's nonce checked", async () => {
+  const { world, chain, seats, told, tab, pass } = await browser();
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  // A twin of trip 1's waybill: the same companies, money and logger. Only its nonce is another.
+  const mine = play.get().shipment.trips[0]?.waybillId as string;
+  const read = await chain.read([mine]);
+  const real = read.kind === "ok" ? read.value[0] : null;
+  if (!real) throw Error("Trip 1 is not on the ledger.");
+  const terms = { ...real.terms, nonce: "7e".repeat(32) };
+  const twin = chain.waybillId(terms);
+  const sent = await chain.send(
+    { kind: "open", terms },
+    { payer: (seats[0] as Seat).signer, signers: [] },
+  );
+  expect([sent.kind, chain.held()]).toEqual(["ok", 315n * XLM]);
+
+  told.lie = (answer) => ({
+    ...withTrip(answer, 1, (trip) => ({ ...trip, waybillId: twin })),
+    orderFile: undefined,
+  });
+  await play.refresh();
+  pass(5);
+  const [calls, signed] = [chain.sent.length, told.signed];
+  expect(code(await play.get().press("pickup", 1))).toBe("failed");
+  expect([chain.sent.length, told.signed, play.get().done]).toEqual([calls, signed, NOT_THE_LEDGER]);
+  // A browser that holds the key and cannot work the id out signs nothing either.
+  const blank = tab(false, {
+    kept: { ...world.kept, shipment: (id) => ({ ...world.kept.shipment(id)!, order: "" }) },
+  });
+  await blank.ready;
+  expect(code(await blank.get().press("pickup", 1))).toBe("failed");
+  expect([chain.sent.length, told.signed, blank.get().done]).toEqual([calls, signed, NOT_THE_LEDGER]);
 });

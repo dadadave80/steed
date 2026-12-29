@@ -2,8 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import type { Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain } from "@steed/sdk/waybill-types";
 import { type FakeChain, fakeWorld, playWorld, storedWorld } from "./fake";
+import { LATE_PLAN, NOT_ALL_READ } from "./agreed";
 import { type LivePlay, makePlay, nextPress, type PlayWorld } from "./play";
 import { PLAY, SHIPMENT, START } from "./sample";
+import { SOLO } from "./store";
 import { type Press, type ShipApi, ShipFault } from "./types";
 
 const XLM = 10_000_000n;
@@ -317,7 +319,12 @@ test("both_routes_match_the_sample", async () => {
     expect([route, seen]).toEqual([route, wanted]);
     const last = steps.at(-1);
     expect<unknown[]>([play.get().next, play.get().me.n, chain.held()]).toEqual([null, last?.seat, 0n]);
-    if (route === "pagePlaysTrip1") expect(play.get().pagePlayed).toEqual([1]);
+    if (route !== "pagePlaysTrip1") continue;
+    expect(play.get().pagePlayed).toEqual([1]);
+    // A reload still knows that the page played trip 1, so the cheat stays on trip 2.
+    const again = tab();
+    await again.ready;
+    expect([again.get().pagePlayed, again.get().cheat]).toEqual([[1], 2]);
   }
 });
 
@@ -574,9 +581,343 @@ test("the next press is a pure reading of the shipment and the ledger", () => {
   });
   // A trip that went back before the box arrived stops the path until it is replaced.
   expect(at({ ...moving, status: "refunded" }, START + 1300)).toBeNull();
+  // Money on a later trip whose deadline has passed can still go back, and it comes before anything else.
+  expect(at({ ...moving, status: "refunded" }, START + 1500)).toEqual({
+    press: "refund",
+    position: 2,
+    seat: 1,
+  });
+  const planned = { status: "planned" as const, waybillId: null };
+  expect(at(planned, START + 599)).toEqual({ press: "lock", position: 1, seat: 1 });
+  expect(at(planned, START + 1500)).toEqual({ press: "refund", position: 2, seat: 1 });
+  // A plan whose pickup time has passed is not offered for a lock.
+  const unlocked = trips.map((trip) => ({ ...trip, status: "planned" as const, waybillId: null }));
+  expect(nextPress({ ...SHIPMENT, trips: unlocked }, [], START + 599)).toEqual({
+    press: "lock",
+    position: 1,
+    seat: 1,
+  });
+  expect(nextPress({ ...SHIPMENT, trips: unlocked }, [], START + 600)).toBeNull();
+
+  // Only a company this browser holds is offered a press. The others are named as away, and no seat stands in.
+  const seats = [{ n: 2 as const, address: trips[0]!.carrier!.address }];
+  expect(at({}, START, { seats })).toEqual({
+    press: "pickup",
+    position: 1,
+    seat: 2,
+    away: [trips[0]!.giver!],
+  });
+  expect(at(moving, START + 25, { seats })).toEqual({
+    press: "deliver",
+    position: 1,
+    seat: 2,
+    away: [trips[0]!.receiver!],
+  });
+  expect(at(moving, START + 12, { seats })).toEqual({ press: "openBox", position: 1, seat: 2 });
+  // Anyone may send a refund, so nobody is waited for.
+  expect(at({}, START + 600, { seats })).toEqual({ press: "refund", position: 1, seat: 2 });
   expect(at({ ...delivered, status: "warm" }, START + 40)).toEqual({
     press: "pickup",
     position: 2,
     seat: 6,
   });
+});
+
+test("coming_back_late_after_one_lock_returns_the_money_first", async () => {
+  const { chain, tab, pass } = await browser();
+  // Stellar goes quiet after the first of the three locks, and the tab is closed.
+  let sends = 0;
+  const quiet: Chain["send"] = async (act, by) =>
+    act.kind === "open" && ++sends > 1 ? { kind: "silent", why: "down" } : chain.send(act, by);
+  const first = tab({ chain: { ...chain, send: quiet } });
+  await first.ready;
+  expect(code(await first.get().press("lock", 1))).toBe("silent");
+  expect(chain.held()).toBe(80n * XLM);
+
+  // More than an hour later every time of the plan has passed.
+  pass(4000);
+  const late = tab();
+  await late.ready;
+  expect(late.get().next).toEqual({ press: "refund", position: 1, seat: 1 });
+  // A lock pressed all the same sends nothing: the contract would only answer Terms.
+  expect(code(await late.get().press("lock", 2))).toBe("failed");
+  expect([late.get().done, count(chain, "open"), chain.held()]).toEqual([LATE_PLAN, 1, 80n * XLM]);
+  expect(code(await late.get().press("refund", 1))).toBe("ok");
+  expect(late.get().done).toBe("Done as Alder Vale Medical: 80 XLM went back to the shipper.");
+  expect([chain.held(), late.get().next, line(late.get())]).toEqual([0n, null, ["155", "0", "0", "80"]]);
+});
+
+test("every expired trip can be returned from this screen", async () => {
+  const { chain, tab, pass } = await browser();
+  const play = tab();
+  await play.ready;
+  await play.get().press("lock", 1);
+  pass(4000);
+  await play.refresh();
+  const returned: number[] = [];
+  for (let n = 0; n < 3; n++) {
+    const next = play.get().next;
+    expect(next?.press).toBe("refund");
+    returned.push(next?.position ?? 0);
+    expect(code(await play.get().press("refund", next?.position ?? 0))).toBe("ok");
+  }
+  expect([returned, chain.held(), play.get().next]).toEqual([[1, 2, 3], 0n, null]);
+  expect(line(play.get())).toEqual(["0", "0", "0", "235"]);
+});
+
+test("two_single_trips_opened_before_the_lock_lock_once", async () => {
+  const { world, chain, tab, pass } = await browser();
+  const hidden = { kept: { ...world.kept, runs: () => ({}) } };
+  // Set-up made the single trip's key and logger before any tab opened.
+  world.kept.saveShipment(SOLO, { key: "5a".repeat(32), box: "5b".repeat(32), order: "" });
+  // Three tabs of the single trip, all open before anything is locked. The third kept no note of any lock.
+  const [one, two, three] = [tab({}, true), tab({}, true), tab(hidden, true)];
+  await Promise.all([one.ready, two.ready, three.ready]);
+  expect(two.get().next).toEqual({ press: "lock", position: 1, seat: 1 });
+  expect(code(await one.get().press("lock", 1))).toBe("ok");
+  pass(7);
+  // The second tab reads this browser's note and the ledger before it signs, and finds the trip locked.
+  expect(code(await two.get().press("lock", 1))).toBe("ok");
+  expect([count(chain, "open"), chain.held(), states(two.get())]).toEqual([1, 80n * XLM, ["open"]]);
+  pass(7);
+  expect(code(await three.get().press("lock", 1))).toBe("ok");
+  expect([count(chain, "open"), chain.held(), states(three.get())]).toEqual([1, 80n * XLM, ["open"]]);
+  // With no press at all, the next read shows it.
+  const four = tab({}, true);
+  await four.ready;
+  expect(four.get().next).toEqual({ press: "pickup", position: 1, seat: 5 });
+});
+
+test("a_single_trip_is_not_locked_again_on_a_half_read_ledger", async () => {
+  const { world, chain, tab, pass } = await browser();
+  const hidden = { kept: { ...world.kept, runs: () => ({}) } };
+  const half: Chain["opened"] = async () => ({ kind: "ok", value: { ids: [], complete: false } });
+  world.kept.saveShipment(SOLO, { key: "5a".repeat(32), box: "5b".repeat(32), order: "" });
+  // A tab that read the whole ledger before the lock, and kept no note of any lock.
+  let halves = false;
+  const opened: Chain["opened"] = (sponsor) => (halves ? half(sponsor) : chain.opened(sponsor));
+  const early = tab({ ...hidden, chain: { ...chain, opened } }, true);
+  await early.ready;
+  const play = tab({}, true);
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  pass(30);
+
+  // A reload into a ledger that lists only a part of the shipper's waybills. Nothing says the trip is not locked.
+  const again = tab({ ...hidden, chain: { ...chain, opened: half } }, true);
+  await again.ready;
+  expect([again.get().ready, again.get().quiet, again.get().next]).toEqual([false, true, null]);
+  expect(code(await again.get().press("lock", 1))).toBe("failed");
+  expect([again.get().done, count(chain, "open"), chain.held()]).toEqual([NOT_ALL_READ, 1, 80n * XLM]);
+  expect(again.get().done).not.toMatch(/refused/i);
+  // The early tab still offers the lock. Its press searches again first, and half an answer signs nothing.
+  halves = true;
+  expect(early.get().next).toEqual({ press: "lock", position: 1, seat: 1 });
+  expect(code(await early.get().press("lock", 1))).toBe("failed");
+  expect([early.get().done, count(chain, "open"), chain.held()]).toEqual([NOT_ALL_READ, 1, 80n * XLM]);
+  // A whole answer shows the lock, and nothing is sent.
+  halves = false;
+  expect(code(await early.get().press("lock", 1))).toBe("ok");
+  expect([count(chain, "open"), chain.held(), states(early.get())]).toEqual([1, 80n * XLM, ["open"]]);
+  // With this browser's own note the trip is on screen as locked, whatever the search says.
+  const noted = tab({ chain: { ...chain, opened: half } }, true);
+  await noted.ready;
+  expect([states(noted.get()), noted.get().next]).toEqual([
+    ["open"],
+    { press: "pickup", position: 1, seat: 5 },
+  ]);
+});
+
+test("a_silent_single_lock_is_sent_again_with_the_same_terms", async () => {
+  const landed = await browser();
+  // The lock lands, and neither its answer nor the look-up after it comes back.
+  let blind = false;
+  const lost: Chain["send"] = async (act, by) => {
+    const sent = await landed.chain.send(act, by);
+    blind = true;
+    return sent.kind === "ok" ? { kind: "silent", why: "timeout", hash: sent.value.hash } : sent;
+  };
+  const read: Chain["read"] = async (ids) =>
+    blind ? { kind: "silent", why: "down" } : landed.chain.read(ids);
+  const first = landed.tab({ chain: { ...landed.chain, send: lost, read } }, true);
+  await first.ready;
+  expect(code(await first.get().press("lock", 1))).toBe("silent");
+  landed.pass(30);
+  const again = landed.tab({}, true);
+  await again.ready;
+  expect(states(again.get())).toEqual(["open"]);
+  expect(code(await again.get().press("lock", 1))).toBe("ok");
+  expect([count(landed.chain, "open"), landed.chain.held()]).toEqual([1, 80n * XLM]);
+
+  // This one did not land. After the reload the very same terms go out, so the two can never both lock.
+  const { chain, tab, pass } = await browser();
+  const tried: Act[] = [];
+  const quiet: Chain["send"] = async (act) => {
+    tried.push(act);
+    return { kind: "silent", why: "down" };
+  };
+  const one = tab({ chain: { ...chain, send: quiet } }, true);
+  await one.ready;
+  expect(code(await one.get().press("lock", 1))).toBe("silent");
+  pass(30);
+  const two = tab({}, true);
+  await two.ready;
+  expect(two.get().next).toEqual({ press: "lock", position: 1, seat: 1 });
+  expect(code(await two.get().press("lock", 1))).toBe("ok");
+  expect(chain.sent).toEqual(tried);
+  expect(chain.held()).toBe(80n * XLM);
+  // Once its pickup time has passed, a lock that never landed never can. Only then are new terms signed.
+  const other = await browser();
+  const three = other.tab({ chain: { ...other.chain, send: quiet } }, true);
+  await three.ready;
+  expect(code(await three.get().press("lock", 1))).toBe("silent");
+  other.pass(700);
+  const four = other.tab({}, true);
+  await four.ready;
+  expect(code(await four.get().press("lock", 1))).toBe("ok");
+  expect([count(other.chain, "open"), other.chain.held()]).toEqual([1, 80n * XLM]);
+});
+
+test("a_yes_to_a_lie_stops_the_play_and_sends_nothing", async () => {
+  const { chain, tab, pass } = await browser();
+  // The first question is the honest one, for its limits. The second is the lie, and this contract says yes.
+  let asks = 0;
+  const ask: Chain["ask"] = async (act) =>
+    ++asks === 2 ? { kind: "ok", value: { limits: "any" } } : chain.ask(act);
+  const play = tab({ chain: { ...chain, ask } });
+  await play.ready;
+  await play.get().press("lock", 1);
+  pass(5);
+  await play.get().press("pickup", 1);
+  pass(20);
+  await play.get().press("deliver", 1);
+  const sent = chain.sent.length;
+  expect(code(await play.get().press("changeAnswer", 1))).toBe("failed");
+  expect([play.get().stopped, play.get().next, play.get().lies[1]]).toEqual([true, null, undefined]);
+  expect(play.get().done).toStartWith("The contract said yes to a lie. We only asked. Nothing was sent");
+  // Nothing more goes out, not the lie and not the true proof.
+  expect(code(await play.get().press("swapReadings", 1))).toBe("failed");
+  expect(code(await play.get().press("prove", 1))).toBe("failed");
+  expect([chain.sent.length, chain.held()]).toEqual([sent, 175n * XLM]);
+});
+
+test("a_company_of_ours_that_is_not_the_waybills_signs_nothing", async () => {
+  const { world, chain, tab, pass } = await browser();
+  const signed: string[] = [];
+  const seats = world.seats.map((seat) => ({
+    ...seat,
+    signer: {
+      ...seat.signer,
+      authorize(given: string) {
+        signed.push(seat.name);
+        return seat.signer.authorize(given);
+      },
+      transaction(given: string) {
+        signed.push(seat.name);
+        return seat.signer.transaction(given);
+      },
+    },
+  }));
+  // The server names this browser's own hub as the giver of trip 1. The waybill on the ledger names the factory.
+  const hub = { address: world.seats[5]!.signer.address, name: world.seats[5]!.name };
+  const api: PlayWorld["api"] = (seat) =>
+    new Proxy(world.api.as(seat.signer.address), {
+      get: (real, name) =>
+        name === "get"
+          ? async (id: string) => {
+              const answer = await real.get(id);
+              return answer.trips[0]?.status === "open"
+                ? {
+                    ...answer,
+                    trips: answer.trips.map((t) => (t.position === 1 ? { ...t, giver: hub } : t)),
+                  }
+                : answer;
+            }
+          : (real as unknown as Record<PropertyKey, unknown>)[name],
+    });
+  const play = tab({ seats, api });
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  pass(5);
+  await play.refresh();
+  expect(play.get().next).toEqual({ press: "pickup", position: 1, seat: 6 });
+  const before = [signed.length, chain.sent.length];
+  expect(code(await play.get().press("pickup", 1))).toBe("failed");
+  expect([[signed.length, chain.sent.length], play.get().done]).toEqual([
+    before,
+    "Steed's answer does not match the ledger. Nothing was signed and nothing was sent.",
+  ]);
+});
+
+test("two_presses_send_once_in_a_browser_without_locks", async () => {
+  const { chain, world, tab, pass } = await browser();
+  const play = tab({ alone: (_, work) => work() });
+  await play.ready;
+  const locks = await Promise.all([play.get().press("lock", 1), play.get().press("lock", 1)]);
+  expect(locks.map(code)).toEqual(["ok", "failed"]);
+  expect([count(chain, "open"), chain.held()]).toEqual([3, 235n * XLM]);
+  pass(5);
+  const pickups = await Promise.all([play.get().press("pickup", 1), play.get().press("pickup", 1)]);
+  expect(pickups.map(code)).toEqual(["ok", "failed"]);
+  expect([count(chain, "pickup"), chain.balance(world.seats[1]!.signer.address)]).toEqual([
+    1,
+    10n * XLM,
+  ]);
+});
+
+test("a_lie_whose_recording_gets_no_answer_does_not_stay_sending", async () => {
+  const { chain, tab, pass } = await browser();
+  let land = () => {};
+  const held = new Promise<void>((done) => {
+    land = done;
+  });
+  const hash = "ab".repeat(32);
+  let found = false;
+  let records = 0;
+  const play = tab({
+    chain: {
+      ...chain,
+      // The first recording gets no answer at all. The second was sent, and its answer is lost.
+      recordRefusal: async () => {
+        await held;
+        return ++records === 1
+          ? { kind: "silent", why: "down" }
+          : { kind: "silent", why: "timeout", hash };
+      },
+    },
+    failedThere: async (_id, sent) => (found && sent === hash ? true : null),
+  });
+  await play.ready;
+  await play.get().press("lock", 1);
+  pass(5);
+  await play.get().press("pickup", 1);
+  pass(20);
+  await play.get().press("deliver", 1);
+  const lie = play.get().press("changeAnswer", 1);
+  for (let n = 0; n < 50 && !play.get().lies[1]; n++) await tick();
+  // While this page is sending, it says so, and only then.
+  expect([play.get().lies[1], play.get().recording[1]]).toEqual([
+    [{ press: "changeAnswer", hash: "" }],
+    ["changeAnswer"],
+  ]);
+  // A reload in the middle is another page. It is not sending anything.
+  const again = tab();
+  await again.ready;
+  expect([again.get().lies[1], again.get().recording[1]]).toEqual([
+    [{ press: "changeAnswer", hash: "" }],
+    undefined,
+  ]);
+  land();
+  expect(code(await lie)).toBe(307);
+  expect([play.get().lies[1], play.get().recording[1]]).toEqual([
+    [{ press: "changeAnswer", hash: "" }],
+    undefined,
+  ]);
+  // The second lie's recording was sent, and its answer was lost. Its transaction is looked up until it is found.
+  expect(code(await play.get().press("swapReadings", 1))).toBe(307);
+  expect(play.get().lies[1]?.[1]).toEqual({ press: "swapReadings", hash: "" });
+  found = true;
+  await play.refresh();
+  expect(play.get().lies[1]?.[1]).toEqual({ press: "swapReadings", hash });
+  expect(chain.held()).toBe(175n * XLM);
 });
