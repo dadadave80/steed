@@ -128,9 +128,12 @@ export function ShipFrame({ children }: { children: ReactNode }) {
               </div>
             </>
           ) : (
-            <Link className="seat" href="/start">
-              <b>Sign in</b>
-            </Link>
+            // The one-trip release has no page to sign in on.
+            RELEASE === "shipments" && (
+              <Link className="seat" href="/start">
+                <b>Sign in</b>
+              </Link>
+            )
           )}
         </div>
         <p className="network" data-silent={silent || undefined}>

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
+import { RELEASE } from "../../lib/ship/release";
 import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { current, destinations, ShipFrame } from "./frame";
@@ -108,6 +109,7 @@ test("the chip opens a popover that the browser closes on Escape", () => {
   const html = render(createElement(SeatChip, { seat, seats, onLook() {} }));
   const target = html.match(/<button[^>]*popovertarget="([^"]+)"/i)?.[1];
   const menu = html.match(/<div[^>]*role="dialog"[^>]*>/)?.[0] ?? "";
+  expect(html.includes('href="/start"')).toBe(RELEASE === "shipments");
   expect(target).toBeTruthy();
   expect(menu).toContain(`id="${target}"`);
   expect(menu).toContain('popover="auto"');
@@ -173,7 +175,12 @@ test("each row says what the company can do now", () => {
 test("the menu follows the seat and marks where the reader is", () => {
   const labels = (on: boolean) => destinations(on).map(([, label]) => label);
   expect(labels(false)).toEqual(["Shipments", "Check a link", "Docs", "Earlier demos"]);
-  expect(labels(true)).toEqual(["Board", "Work", "Arrivals", "Check a link", "Docs", "Earlier demos"]);
+  expect(labels(true)).toEqual([
+    ...(RELEASE === "trip" ? ["Shipments"] : ["Board", "Work", "Arrivals"]),
+    "Check a link",
+    "Docs",
+    "Earlier demos",
+  ]);
   expect(current("/shipments/x/trips/1/sign", "stop")).toBe("/arrivals");
   expect(current("/shipments/x/trips/1", "carrier")).toBe("/work");
   expect(current("/shipments/x", "shipper")).toBe("/board");
@@ -186,5 +193,6 @@ test("the frame has one live region and one main part", () => {
   expect(html.match(/role="status"/g)?.length).toBe(1);
   expect(html).toContain('<main id="main">words</main>');
   expect(html).toContain("Stellar Testnet");
-  expect(html).toContain('href="/start"');
+  // The one-trip release has no page to sign in on.
+  expect(html.includes('href="/start"')).toBe(RELEASE === "shipments");
 });

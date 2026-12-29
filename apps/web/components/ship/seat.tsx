@@ -5,6 +5,7 @@ import type { Shipment } from "@steed/sdk/shipment-wire";
 import { ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { RELEASE } from "../../lib/ship/release";
 import { SEATS } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
@@ -221,7 +222,7 @@ export function SeatChip(props: MenuProps) {
             </>
           ) : (
             <>
-              {mine && (
+              {mine && RELEASE === "shipments" && (
                 <Link href="/start" onClick={close}>
                   Connect a wallet
                 </Link>
