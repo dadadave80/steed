@@ -215,6 +215,8 @@ function world(script: Script = {}, contract: string = WAYBILL_PIN.contract) {
     clock: 0,
     /** The milliseconds the request now on its way was given. */
     patience: 0,
+    /** The wallets now being waited for: how long each is given, and a way to let that time pass. */
+    wallets: [] as { ms: number; giveUp: () => void }[],
   };
   const stamp = () => ({
     latestLedger: state.ledger,
@@ -328,7 +330,9 @@ function world(script: Script = {}, contract: string = WAYBILL_PIN.contract) {
     const failed = (reply as { rpcError?: unknown }).rpcError;
     return Response.json({ jsonrpc: "2.0", id: 1, ...(failed ? { error: failed } : { result: reply }) });
   };
-  const wait = async (ms: number) => {
+  const wait = async (ms: number, cancel?: AbortSignal) => {
+    // A wait that can be called off is the wait for a wallet. It ends only when a test says so.
+    if (cancel) return new Promise<void>((giveUp) => void state.wallets.push({ ms, giveUp }));
     state.waits += 1;
     state.clock += ms;
   };
@@ -704,6 +708,36 @@ test("a_closed_wallet_is_not_an_outage", async () => {
     const payer = door.account();
     expect(await door.chain.send(pickup(), by(payer))).toEqual({ kind: "failed", why } as never);
     expect(door.count("getTransaction")).toBe(0);
+  }
+});
+
+test("a wallet that never answers is given up when its transaction could no longer land", async () => {
+  const never = () => new Promise<string>(() => {});
+  const soon = () => new Promise((resolve) => setTimeout(resolve, 20));
+  for (const stuck of ["payer", "signer"] as const) {
+    const w = world();
+    const [carrier, giver] = [w.account(), w.account()];
+    w.state.needs = [giver.address, carrier.address];
+    const first = w.chain.send(pickup(), {
+      payer: stuck === "payer" ? { ...carrier, transaction: never } : carrier,
+      signers: [stuck === "signer" ? { ...giver, authorize: never } : giver],
+    });
+    // The payer's next call waits behind the wallet.
+    const second = w.chain.send(pickup(fill(4)), { payer: carrier, signers: [giver] });
+    await soon();
+    const asked = w.state.wallets.length;
+    expect(asked).toBe(stuck === "payer" ? 2 : 1);
+    expect(w.count("simulateTransaction")).toBe(stuck === "payer" ? 2 : 1);
+    // 300 seconds: as long as the transaction could have landed.
+    expect(w.state.wallets.at(-1)!.ms).toBe(300_000);
+    w.state.wallets.at(-1)!.giveUp();
+    expect(await first).toEqual({ kind: "failed", why: "wallet" });
+    expect((await second).kind).toBe("ok");
+    expect(w.sent.length).toBe(1);
+    // A wallet that answered is not failed later, when its time is up.
+    for (const wallet of w.state.wallets) wallet.giveUp();
+    await soon();
+    expect(w.sent.length).toBe(1);
   }
 });
 

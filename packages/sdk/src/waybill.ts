@@ -258,7 +258,8 @@ export type ChainIo = {
     url: string,
     init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal },
   ) => Promise<Response>;
-  wait?: (ms: number) => Promise<void>;
+  /** cancel: the wait is called off, and its timer is dropped. */
+  wait?: (ms: number, cancel?: AbortSignal) => Promise<void>;
   /** This device's clock, in milliseconds. It only measures how long a call has waited. */
   now?: () => number;
   /** A signal that ends one request after so many milliseconds. */
@@ -276,7 +277,13 @@ export function waybillChain(
   io: ChainIo = {},
 ): Chain {
   const post = io.fetch ?? ((url, init) => fetch(url, init));
-  const wait = io.wait ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const wait =
+    io.wait ??
+    ((ms, cancel) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        cancel?.addEventListener("abort", () => clearTimeout(timer));
+      }));
   const now = io.now ?? Date.now;
   const timeout = io.timeout ?? ((ms) => AbortSignal.timeout(ms));
   const place = new Address(contract).toScAddress();
@@ -485,10 +492,7 @@ export function waybillChain(
             await authorizeEntry(
               entry,
               async (preimage) => {
-                const said = await signer.authorize(preimage.toXdr("base64")).catch(() => {
-                  throw stop("wallet");
-                });
-                return unbase64(said);
+                return unbase64(await walletSaid(signer.authorize(preimage.toXdr("base64"))));
               },
               until,
               PASSPHRASE,
@@ -501,6 +505,21 @@ export function waybillChain(
     }
     return signed;
   }
+  /**
+   * A wallet's answer. A wallet that says no is a closed wallet. So is one that says nothing for as long as the
+   * transaction could land: some never answer once their window is closed, and the payer's next call waits here.
+   */
+  async function walletSaid(answer: Promise<string>) {
+    const over = new AbortController();
+    const closed = () => {
+      throw stop("wallet");
+    };
+    try {
+      return await Promise.race([answer.catch(closed), wait(VALID * 1000, over.signal).then(closed)]);
+    } finally {
+      over.abort();
+    }
+  }
   function capped(limits: string, cap: bigint) {
     let resources: bigint;
     try {
@@ -512,9 +531,7 @@ export function waybillChain(
   }
   /** The payer's wallet signs. What comes back must be this transaction, signed by this payer. */
   async function signedBy(payer: Signer, tx: Transaction) {
-    const said = await payer.transaction(tx.toXDR()).catch(() => {
-      throw stop("wallet");
-    });
+    const said = await walletSaid(payer.transaction(tx.toXDR()));
     try {
       const signed = TransactionBuilder.fromXDR(said, PASSPHRASE);
       const key = Keypair.fromPublicKey(payer.address);
