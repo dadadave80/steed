@@ -1,0 +1,102 @@
+// The sign and report pages with what they read stood in for, to reach what each one hands its button.
+import { afterEach, expect, spyOn, test } from "bun:test";
+import type { Trip } from "@steed/sdk/shipment-wire";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { type ComponentProps, createElement, type FunctionComponent } from "react";
+import { renderToStaticMarkup as render } from "react-dom/server";
+import { fakeSigner } from "../../lib/ship/fake";
+import * as playing from "../../lib/ship/play";
+import { SHIPMENT } from "../../lib/ship/sample";
+import type { Play, SlipProps } from "../../lib/ship/types";
+import * as company from "./company";
+import * as desk from "./desk";
+import { ReportScreen } from "./report";
+import { SignFor } from "./sign";
+
+const stubs: { mockRestore(): void }[] = [];
+afterEach(() => {
+  for (const stub of stubs.splice(0)) stub.mockRestore();
+});
+
+/** The page for the receiver of trip 1, with the box on its way. */
+function open(page: FunctionComponent<{ id: string; position: number }>) {
+  const now = Math.floor(Date.now() / 1000);
+  const signer = fakeSigner("11".repeat(32));
+  const seat = { n: 6 as const, name: "The hub", short: "Hub", what: "Stop", signer };
+  const first = SHIPMENT.trips[0]!;
+  const trip: Trip = {
+    ...first,
+    status: "moving",
+    waybillId: "ab".repeat(32),
+    pickedAt: now - 100,
+    terms: { ...first.terms, pickupBy: now + 600, deliverBy: now + 1200 },
+  };
+  const shipment = {
+    ...SHIPMENT,
+    reports: [],
+    trips: [trip],
+    ledger: { at: now, stale: false, reason: null, ledger: 1 },
+  };
+  const sent = { deliveries: 0, reports: 0 };
+  const session = {
+    seats: [seat],
+    me: seat,
+    time: async () => ({ kind: "ok", value: { at: now } }),
+    api: () => ({
+      report: async () => {
+        sent.reports++;
+      },
+    }),
+  } as unknown as company.Session;
+  let slip: SlipProps | undefined;
+  stubs.push(
+    spyOn(company, "useTrip").mockReturnValue({
+      session,
+      data: { seat, shipment, trip },
+      fault: undefined,
+      reload: async () => {},
+    }),
+    spyOn(playing, "usePlay").mockReturnValue({
+      shipment,
+      async press() {
+        sent.deliveries++;
+        return { kind: "failed", why: "other" };
+      },
+    } as unknown as Play),
+    spyOn(desk, "Desk").mockImplementation((props) => {
+      slip = props.slip;
+      return createElement("div");
+    }),
+  );
+  const router = { push() {} } as unknown as ComponentProps<typeof AppRouterContext.Provider>["value"];
+  const html = render(
+    createElement(
+      AppRouterContext.Provider,
+      { value: router },
+      createElement(page, { id: shipment.id, position: 1 }),
+    ),
+  );
+  return { html, sent, shipment, slip: slip! };
+}
+const settle = () => new Promise((done) => setTimeout(done, 20));
+
+test("the link to refuse the box is the receiver's", () => {
+  const { html, shipment } = open(SignFor);
+  expect(html).toContain(`href="/shipments/${shipment.id}/trips/1/report?refused&amp;as=receiver"`);
+});
+
+test("two presses on the sign page deliver once", async () => {
+  const { slip, sent } = open(SignFor);
+  slip.onPress();
+  slip.onPress();
+  await settle();
+  expect(sent.deliveries).toBe(1);
+});
+
+test("two presses on the report page send one report", async () => {
+  const { slip, sent } = open(ReportScreen);
+  slip.onPress();
+  slip.onPress();
+  await settle();
+  expect(sent.reports).toBe(1);
+});
