@@ -133,6 +133,11 @@ test("a link that is missing, newer, damaged or for another contract says which"
   const newer = Buffer.from(payload);
   newer[0] = 2;
   expect(decodeLink(`s1.${newer.toString("base64url")}`, link.contract)).toEqual({ fault: "version" });
+  // The same bytes under another last character: the two spare bits of base64url are not zero.
+  const symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const spare = whole.slice(0, -1) + symbols[symbols.indexOf(whole.at(-1)!) + 1];
+  expect(payload.length % 3).toBe(2);
+  expect(Buffer.from(spare.slice(3), "base64url").equals(payload)).toBe(true);
   for (const text of [
     "s1.",
     "s1",
@@ -143,6 +148,7 @@ test("a link that is missing, newer, damaged or for another contract says which"
     `${whole}=`,
     whole.replace("-", "+"),
     `${whole} `,
+    spare,
     `s1.${Buffer.concat([payload, Buffer.alloc(32, 9)]).toString("base64url")}`,
     `s1.${payload.subarray(0, 194).toString("base64url")}`,
     "hello",
