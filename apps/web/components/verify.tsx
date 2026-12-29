@@ -201,7 +201,7 @@ export function VerifyReceipt({
         field: "link",
         message: archiveOnly
           ? "Enter a public receipt ID or a receipt link from this Steed site."
-          : "Enter a link or a receipt ID from this Steed site.",
+          : "Enter a shipment link, a waybill link, or a receipt link or ID from this Steed site.",
       });
     if (archiveOnly && !link.saved)
       return fail({ field: "link", message: "The archive can only open saved Testnet examples." });
@@ -239,7 +239,7 @@ export function VerifyReceipt({
         <div>
           <form onSubmit={submit}>
             <label className="form-label">
-              {!archiveOnly && "Paste a Steed link or a receipt. "}
+              {!archiveOnly && "Paste a shipment link, a waybill link or a receipt. "}
               <span className={archiveOnly ? undefined : "sr-only"}>Public link or receipt ID</span>
               <input
                 ref={linkInput}
