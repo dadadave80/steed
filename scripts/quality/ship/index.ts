@@ -295,12 +295,11 @@ async function finish(v: Visitor, name: keyof typeof PLAY): Promise<string> {
   let link = "";
   await v.must("the shipment page has every trip's end and the shared link", async () => {
     await v.until("The money line is wrong", () => v.holds(money));
-    const words = await v.page.locator("main").innerText();
-    for (const state of states)
-      assert(
-        words.includes(state === "warm" ? STATE_WORDS.warm : STATE_WORDS.cold),
-        `${state} is not said`,
-      );
+    const ends = await v.page.locator(".tickets > li:not(.old) .now").allTextContents();
+    assert.deepEqual(
+      ends,
+      states.map((state) => `${state === "warm" ? STATE_WORDS.warm : STATE_WORDS.cold}.`),
+    );
     link = await v.page.getByLabel("Shipment link").inputValue();
     assert.match(link, /\/shipment\/[0-9a-f]{64}#.{40,}/);
   });
