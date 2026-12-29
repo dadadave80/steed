@@ -118,3 +118,13 @@ test("the fake is imported only behind the flag, written out at the import", asy
   expect(loads).toHaveLength(1);
   expect(source.slice(0, loads[0]!.index)).toMatch(/NEXT_PUBLIC_STEED_SHIP_FAKE === "1"\)\s*$/);
 });
+
+test("after the refund an expired trip still says why", async () => {
+  const w = await world();
+  await w.press("lock", 1);
+  w.wait(25 * 60);
+  await w.press("refund", 2);
+  const row = (await rows(w, 3))[0]!;
+  const line = "Expired. Nobody signed the pickup by 08:25.";
+  expect(row).toMatchObject({ group: "done", line, state: line });
+});

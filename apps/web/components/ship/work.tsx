@@ -80,9 +80,9 @@ function workRow(shipment: Shipment, trip: Trip): WorkRow {
   });
   if (status === "planned" || status === "waiting")
     return open("coming", "Read the terms", "Not locked yet.");
+  const expired = `Expired. Nobody signed the pickup by ${clock(terms.pickupBy)}.`;
   if (status === "open") {
-    if (now >= terms.pickupBy)
-      return done(`Expired. Nobody signed the pickup by ${clock(terms.pickupBy)}.`);
+    if (now >= terms.pickupBy) return done(expired);
     // A carrier sees only its own trips, so it knows the box is here only at the first stop or from its own delivery.
     const before = shipment.trips.find((t) => t.live && t.position === position - 1);
     const since = before?.deliveredAt;
@@ -117,6 +117,8 @@ function workRow(shipment: Shipment, trip: Trip): WorkRow {
     return done(
       `Withdrawn. ${shipment.shipper.name ?? "The shipper"} took the money back before pickup.`,
     );
+  // After the refund the state says only "Expired.", so the line takes its place.
+  if (status === "refunded" && trip.pickedAt === null) return { ...done(expired), state: expired };
   return done(state);
 }
 
