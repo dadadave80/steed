@@ -40,6 +40,8 @@ export function cheatWords(p: {
   bonus: bigint;
   lies: Run["refusals"];
   busy: Press | null;
+  /** The lies this page is sending to the ledger at this moment. */
+  sending: Lie[];
 }): CheatWords {
   const failing = p.lamps.filter(Boolean).length;
   const [from, to] = p.opened ? [warm, cold] : [cold, warm];
@@ -53,11 +55,14 @@ export function cheatWords(p: {
       why,
       stamped: !!lie,
       asking: p.busy === press,
+      // Only a page that is sending says so. After a reload, or after no answer, it says what it does not know.
       ledger: !lie
         ? null
         : lie.hash
           ? `It failed on the public ledger too, in transaction ${lie.hash.slice(0, 8)}.`
-          : "Sending the same lie to the public ledger.",
+          : p.sending.includes(press)
+            ? "Sending the same lie to the public ledger."
+            : "This page does not know whether the same lie is on the public ledger. Stellar gave no answer.",
     };
   };
   return {

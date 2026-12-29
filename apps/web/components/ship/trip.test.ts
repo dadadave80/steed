@@ -20,7 +20,17 @@ async function browser(over: (world: PlayWorld) => Partial<PlayWorld> = () => ({
     now += seconds;
     await play.refresh();
   };
-  return { world, chain: world.chain, play, pass, carrier: world.seats[1]!.signer.address };
+  return {
+    world,
+    chain: world.chain,
+    play,
+    pass,
+    /** Moves the ledger's clock on without a read, as between two of the page's own reads. */
+    tick(seconds: number) {
+      now += seconds;
+    },
+    carrier: world.seats[1]!.signer.address,
+  };
 }
 /** The page as a reader of its markup gets it, with the tags taken out. */
 const page = (play: LivePlay, position = 1, solo = false) =>
@@ -188,9 +198,12 @@ test("reading_past_the_proof_window_ends_in_no_proof_filed", async () => {
   });
   expect(late.cheat).toBeNull();
   expect(page(play.get())).toContain("Return the 20 XLM");
-  // A proof that comes now is refused as late, and nothing moves.
-  expect(code(await play.get().press("prove", 1))).not.toBe("ok");
-  expect(chain.balance(carrier)).toBe(60n * XLM);
+  // A proof pressed now is not sent, and the page does not show error 305 as if the visitor did something wrong.
+  const sent = chain.sent.length;
+  expect(code(await play.get().press("prove", 1))).toBe("failed");
+  expect(play.get().done).toBe("No valid proof came in time. Nothing was sent.");
+  expect(page(play.get())).not.toMatch(/refused|305|answered Late/i);
+  expect([chain.sent.length, chain.balance(carrier)]).toEqual([sent, 60n * XLM]);
 
   expect(code(await play.get().press("refund", 1))).toBe("ok");
   expect([play.get().shipment.trips[0]!.status, chain.balance(carrier)]).toEqual([
@@ -273,6 +286,13 @@ test("opening_the_box_breaks_the_seal", async () => {
   });
   expect(again.box?.opened).toBe(true);
   expect(page(play.get())).toContain("Seal opened");
+  // Two seconds and two readings later the box is shut, and the seal still reads opened.
+  await pass(2);
+  const later = tripWords(play.get(), 1);
+  expect(later.title).toBe("On the water. Seal opened.");
+  expect(later.box).toMatchObject({ opened: true });
+  expect(markup(play.get())).toMatch(/data-seal="opened"[^>]*>(<[^>]+>)*<\/svg>Seal opened/);
+  expect(page(play.get())).not.toContain("Seal closed");
 });
 
 test("the seal and the temperature are on the carrier's screen only", async () => {
@@ -352,4 +372,251 @@ test("a trip the page plays has no button, and a trip that is not next points to
     small: "Pier 9 Cold Store signs next.",
   });
   expect(words.box).toBeNull();
+});
+
+test("a late press that the screen had not caught up with ends in no proof filed", async () => {
+  const b = await browser();
+  const { play, chain, pass, tick } = b;
+  await delivered(b, 4);
+  await pass(299);
+  // The screen still shows the cheat. The ledger is two seconds on: 301 seconds after the hub signed.
+  tick(2);
+  expect(tripWords(play.get(), 1).slip.action).toBe("Change the answer");
+  const sent = chain.sent.length;
+  for (const press of ["changeAnswer", "swapReadings", "prove"] as const) {
+    expect(code(await play.get().press(press, 1))).toBe("failed");
+    expect(play.get().done).toBe("No valid proof came in time. Nothing was sent.");
+  }
+  expect([chain.sent.length, play.get().lies[1]]).toEqual([sent, undefined]);
+  const text = page(play.get());
+  expect(text).toContain("No valid proof came in time.");
+  expect(text).toContain("Return the 20 XLM");
+  expect(text).not.toMatch(/refused|305|answered Late/i);
+});
+
+test("a proof that the contract itself answers Late is not shown as a refusal", async () => {
+  // The window closes between this page's read and the contract's answer.
+  const b = await browser(({ chain }) => ({
+    chain: { ...chain, ask: async () => ({ kind: "refused", code: 305 }) },
+  }));
+  const { play, chain } = b;
+  await delivered(b, 4);
+  const sent = chain.sent.length;
+  for (const press of ["prove", "changeAnswer"] as const) {
+    expect(code(await play.get().press(press, 1))).toBe("failed");
+    expect(play.get().done).toBe("No valid proof came in time.");
+  }
+  expect([chain.sent.length, play.get().lies[1]]).toEqual([sent, undefined]);
+  expect(page(play.get())).not.toMatch(/refused|305|answered Late/i);
+});
+
+test("a browser without the readings offers no lie and says nothing of the seal", async () => {
+  const b = await browser();
+  const { world, chain } = b;
+  await delivered(b, 4);
+  expect(tripWords(b.play.get(), 1).cheat?.title).toBe(
+    "You opened the box on trip 1. Now say you didn't.",
+  );
+  // The same shipment in a browser that does not hold trip 1's readings: the shipper's, or one that lost them.
+  const blind = makePlay(
+    { ...playWorld(world), kept: { ...world.kept, run: () => undefined, runs: () => ({}) } },
+    world.id,
+  );
+  await blind.ready;
+  expect(blind.get().boxes[1]).toBeUndefined();
+  expect(blind.get().next?.press).toBe("prove");
+  const words = tripWords(blind.get(), 1);
+  expect(words.cheat).toBeNull();
+  expect(words.slip).toMatchObject({
+    action: "",
+    small: "This browser does not hold this trip's readings, so it cannot make the proof.",
+    does: null,
+    link: null,
+  });
+  const text = page(blind.get());
+  expect(text).not.toMatch(/stayed shut|seal held|in range|Now say|Change the answer|Swap the readings/);
+  expect(text).not.toMatch(/Seal closed|Seal opened/);
+  // A lie pressed all the same asks nothing and sends nothing.
+  const sent = chain.sent.length;
+  expect(code(await blind.get().press("changeAnswer", 1))).toBe("failed");
+  expect(blind.get().done).toBe("This browser does not hold this trip's readings. Nothing was sent.");
+  expect([chain.sent.length, blind.get().lies[1]]).toEqual([sent, undefined]);
+});
+
+test("a play that starts while Stellar is silent shows no money and no trip as not locked", async () => {
+  const b = await browser(() => ({}), true);
+  await b.play.get().press("lock", 1);
+  expect(b.chain.held()).toBe(80n * XLM);
+  try {
+    // A reload into silence: no call to Stellar is answered.
+    silence(1000);
+    const cold = makePlay(playWorld(b.world), b.world.id, true);
+    await cold.ready;
+    expect([cold.get().ready, cold.get().quiet]).toEqual([false, true]);
+    const words = tripWords(cold.get(), 1, true);
+    expect([words.title, words.lead, words.silent]).toEqual([
+      "Stellar is not answering.",
+      "The money sits in the contract, not on this page. It stays there while we wait.",
+      true,
+    ]);
+    const text = page(cold.get(), 1, true);
+    expect(text).toContain("Stellar is not answering.");
+    expect(text).not.toMatch(/Planned|Not locked|To lock|Locked|Lock 80|80|Reading the ledger|refused/i);
+    // When Stellar answers, the page shows what it holds.
+    silence(0);
+    await cold.refresh();
+    expect(cold.get().ready).toBe(true);
+    const back = page(cold.get(), 1, true);
+    expect(back).toContain("Locked. Pick up by");
+    expect(back).not.toMatch(/Not locked|not answering/);
+    expect(tripWords(cold.get(), 1, true).slip.action).toBe("Sign the pickup");
+  } finally {
+    silence(0);
+  }
+});
+
+test("money past its deadline can be returned on any trip's screen", async () => {
+  const b = await browser();
+  const { play, chain, pass } = b;
+  await play.get().press("lock", 1);
+  await pass(4000);
+  expect(play.get().next).toEqual({ press: "refund", position: 1, seat: 1 });
+  // Trip 3 is not the next step, and its button still returns its own money.
+  const third = tripWords(play.get(), 3);
+  expect(third.slip).toMatchObject({
+    who: "The pickup deadline has passed",
+    action: "Return the 40 XLM",
+    does: { press: "refund", position: 3 },
+  });
+  expect(code(await play.get().press("refund", 3))).toBe("ok");
+  expect(chain.held()).toBe(195n * XLM);
+  expect(code(await play.get().press("refund", 1))).toBe("ok");
+  // Trip 1 went back before the box moved. Trip 2's money is still offered.
+  expect(play.get().next).toEqual({ press: "refund", position: 2, seat: 1 });
+  expect(tripWords(play.get(), 2).slip).toMatchObject({
+    action: "Return the 115 XLM",
+    does: { press: "refund", position: 2 },
+  });
+});
+
+test("a plan whose times have passed says so and offers no lock", async () => {
+  let sends = 0;
+  const b = await browser(({ chain }) => ({
+    chain: {
+      ...chain,
+      send: async (act, by) =>
+        act.kind === "open" && ++sends > 1 ? { kind: "silent", why: "down" } : chain.send(act, by),
+    },
+  }));
+  const { play, pass } = b;
+  expect(code(await play.get().press("lock", 1))).toBe("silent");
+  await pass(4000);
+  const words = tripWords(play.get(), 2);
+  expect(words.title).toBe("The plan's times have passed.");
+  expect(words.lead).toBe(
+    "Trip 2 was never locked, and it cannot be locked with these times. The shipper can plan it again.",
+  );
+  expect(words.slip).toMatchObject({ action: "Go to the next step", does: { show: 1 } });
+  expect(page(play.get(), 2)).not.toMatch(/Lock 155 XLM/);
+  // Trip 1 holds the only locked money, and it can go back.
+  expect(tripWords(play.get(), 1).slip).toMatchObject({
+    action: "Return the 80 XLM",
+    does: { press: "refund", position: 1 },
+  });
+});
+
+test("a browser that holds one company is not told that it is the others", async () => {
+  const b = await browser();
+  const { world, play, pass } = b;
+  await play.get().press("lock", 1);
+  await pass(5);
+  const only = async (n: number) => {
+    const one = makePlay({ ...playWorld(world), seats: [world.seats[n - 1]!] }, world.id);
+    await one.ready;
+    return one;
+  };
+  // The carrier's browser. The factory's key is on another device.
+  const carrier = await only(2);
+  expect(carrier.get().next).toMatchObject({ press: "pickup", position: 1, seat: 2 });
+  expect(carrier.get().me.name).toBe("Brine Line Marine");
+  expect(tripWords(carrier.get(), 1).slip).toMatchObject({
+    who: "Waiting for Sorrel Biologics.",
+    action: "",
+    small: "In this version both companies sign on one device.",
+    does: null,
+    link: null,
+  });
+  expect(page(carrier.get())).not.toMatch(/You are Sorrel Biologics|Sign the pickup/);
+  // The hub's browser holds neither of the two.
+  const hub = await only(6);
+  expect(hub.get().me.name).toBe("Pier 9 Cold Store");
+  expect(tripWords(hub.get(), 1).slip).toMatchObject({
+    who: "Waiting for Sorrel Biologics and Brine Line Marine.",
+    action: "",
+    small: "They sign the pickup. You do not need to do anything.",
+  });
+
+  await play.get().press("pickup", 1);
+  await pass(16);
+  await carrier.refresh();
+  expect(carrier.get().me.name).toBe("Brine Line Marine");
+  expect(tripWords(carrier.get(), 1).slip).toMatchObject({
+    who: "Waiting for Pier 9 Cold Store.",
+    action: "",
+    small: "They sign for the box. You do not need to do anything.",
+    does: null,
+  });
+  const sent = b.chain.sent.length;
+  expect(code(await carrier.get().press("deliver", 1))).toBe("failed");
+  expect(b.chain.sent.length).toBe(sent);
+});
+
+test("the button says Making the proof while this browser makes it", async () => {
+  let made = () => {};
+  const held = new Promise<void>((done) => {
+    made = done;
+  });
+  const b = await browser(({ logger }) => ({
+    logger: {
+      ...logger,
+      async file(trace) {
+        await held;
+        return logger.file(trace);
+      },
+    },
+  }));
+  const { play } = b;
+  await delivered(b, null);
+  const proof = play.get().press("prove", 1);
+  for (let n = 0; n < 50 && !play.get().making; n++) await new Promise((done) => setTimeout(done, 0));
+  expect(tripWords(play.get(), 1).slip).toMatchObject({
+    action: "Making the proof",
+    small: "This browser makes it.",
+    hot: false,
+    link: null,
+  });
+  made();
+  expect(code(await proof)).toBe("ok");
+  expect(play.get().making).toBe(false);
+});
+
+test("a trip the page played says so when it is over", async () => {
+  let now = START;
+  const world = await fakeWorld(() => now);
+  const play = makePlay(
+    {
+      ...playWorld(world),
+      wait: async (ms) => {
+        now += Math.ceil(ms / 1000);
+      },
+    },
+    world.id,
+  );
+  await play.ready;
+  await play.get().press("lock", 1);
+  now += 5;
+  await play.get().playItself(1);
+  expect(play.get().shipment.trips[0]!.status).toBe("cold");
+  expect(tripWords(play.get(), 1).lead).toEndWith(" The page played this trip.");
+  expect(tripWords(play.get(), 2).lead).not.toContain("The page played");
 });

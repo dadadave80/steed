@@ -3,11 +3,12 @@
 import type { Company, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type CSSProperties, useEffect, useRef } from "react";
+import { isOffset } from "../../lib/ship/agreed";
 import { type LivePlay, usePlay } from "../../lib/ship/play";
 import type { Press } from "../../lib/ship/types";
 import { clock, sealWords, statusWords, xlm } from "../../lib/ship/words";
 import { Cheat, type CheatWords, cheatWords } from "./cheat";
-import { Desk, useWait } from "./desk";
+import { Desk, Slip as SlipView, useWait } from "./desk";
 import { useSay, useShipHeader } from "./frame";
 import { LEAST_SECS, nameOf, shortOf } from "./ticket";
 import "./trip.css";
@@ -65,6 +66,9 @@ export type TripWords = {
   } | null;
 };
 
+/** Small print that stands while the slip is busy, because nothing waits for a ledger yet. */
+const ASKED = "Its answer comes back before anything is sent to the ledger.";
+const MAKES = "This browser makes it.";
 const ways = { boat: "On the water", truck: "On the road", drone: "In the air", other: "On the way" };
 const modes = { boat: "Boat", truck: "Truck", drone: "Drone", other: "Other" };
 const amount = (...stroops: (string | bigint)[]) =>
@@ -131,13 +135,16 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
   const as = is(shipment.shipper) ? "shipper" : trips.some((t) => is(t.carrier)) ? "carrier" : undefined;
   const none: Slip = { who: "", action: "", small: "", hot: false, does: null, link: null };
   const plain = { silent: play.quiet, box: null, cheat: null, as, bay: null } as const;
+  // Until the ledger has answered, the page says nothing about any trip or any money. Silence has its own words.
   if (!play.ready)
     return {
       ...plain,
-      title: play.fault ?? "Reading the ledger.",
+      title: play.fault ?? (play.quiet ? "Stellar is not answering." : "Reading the ledger."),
       lead: play.fault
         ? "Money and proofs are on Stellar and are not affected."
-        : "This page shows what Stellar holds, not what the page remembers.",
+        : play.quiet
+          ? "The money sits in the contract, not on this page. It stays there while we wait."
+          : "This page shows what Stellar holds, not what the page remembers.",
       slip: { ...none, who: "One moment." },
     };
   if (!trip)
@@ -198,12 +205,22 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
       : { ...none, who, action: "Open the shipment page", does: { go: `/shipments/${shipment.id}` } };
   };
   const press = (p: Press): Does => ({ press: p, position });
+  // Anyone may return money whose deadline has passed, from any trip's screen, whatever the next step is.
   const returns = (what: string, deadline: number, back: string): Slip => ({
     ...none,
     who: `The ${what} deadline has passed`,
     action: busy === "refund" ? "Returning the money" : `Return the ${back} XLM`,
     small: `The deadline was ${clock(deadline)} UTC. Anyone can press this.`,
-    does: mine ? press("refund") : null,
+    does: press("refund"),
+  });
+  // The companies the next press needs whose keys are not in this browser. They are named, and no button is offered.
+  const away = mine ? (next?.away ?? []) : [];
+  const waitsFor = (they: string, one = false): Slip => ({
+    ...none,
+    who: `Waiting for ${list(away.map((company) => nameOf(company)))}.`,
+    small: one
+      ? "In this version both companies sign on one device."
+      : `They ${they}. You do not need to do anything.`,
   });
 
   const stops = [shipment.stops[position - 1], shipment.stops[position]];
@@ -265,21 +282,29 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
   }
 
   if (status === "planned" || status === "waiting") {
+    if (!isOffset(terms.pickupBy) && now >= terms.pickupBy)
+      return screen(
+        "The plan's times have passed.",
+        `Trip ${position} was never locked, and it cannot be locked with these times. The shipper can plan it again.`,
+        onward(`Nothing for ${carrier} yet.`),
+      );
     const toLock = xlm(play.money.toLock);
     return screen(
       "Keep it sealed and cold across the bay.",
       "A seal and a temperature logger travel with the box. In all 16 readings of a trip the seal has to be closed and the box between 2 and 8 °C.",
-      mine
-        ? {
-            ...none,
-            who: `You are ${me.name}, the shipper.`,
-            action: busy === "lock" ? `Locking ${toLock} XLM` : `Lock ${toLock} XLM`,
-            small: solo
-              ? "You sign for all four companies. Their keys stay in this browser."
-              : "One waybill for each trip. Each trip has its own money.",
-            does: press("lock"),
-          }
-        : onward(`Nothing for ${carrier} yet.`),
+      mine && away.length
+        ? waitsFor("lock the money")
+        : mine
+          ? {
+              ...none,
+              who: `You are ${me.name}, the shipper.`,
+              action: busy === "lock" ? `Locking ${toLock} XLM` : `Lock ${toLock} XLM`,
+              small: solo
+                ? "You sign for all four companies. Their keys stay in this browser."
+                : "One waybill for each trip. Each trip has its own money.",
+              does: press("lock"),
+            }
+          : onward(`Nothing for ${carrier} yet.`),
     );
   }
 
@@ -300,20 +325,22 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
     return screen(
       `The box is at ${giver}.`,
       "Look at the seal and read the logger first. If the new seal is open or the box is out of range, it counts against the carrier.",
-      mine && next?.press === "pickup"
-        ? {
-            ...none,
-            who: `You are ${giver} and ${carrier}.`,
-            action: busy === "pickup" ? "Signing the pickup" : "Sign the pickup",
-            small: `Two signatures. ${short} gets ${amount(pickup)} at once.`,
-            does: press("pickup"),
-            link:
-              !solo && position !== 2 && !busy
-                ? { label: "or let the page play this trip", does: { itself: position } }
-                : null,
-          }
-        : onward(`Nothing for ${carrier} yet.`),
-      { box: mine ? boxWords(undefined) : null },
+      mine && next?.press === "pickup" && away.length
+        ? waitsFor("sign the pickup", away.length === 1)
+        : mine && next?.press === "pickup"
+          ? {
+              ...none,
+              who: `You are ${giver} and ${carrier}.`,
+              action: busy === "pickup" ? "Signing the pickup" : "Sign the pickup",
+              small: `Two signatures. ${short} gets ${amount(pickup)} at once.`,
+              does: press("pickup"),
+              link:
+                !solo && position !== 2 && !busy
+                  ? { label: "or let the page play this trip", does: { itself: position } }
+                  : null,
+            }
+          : onward(`Nothing for ${carrier} yet.`),
+      { box: mine && !away.length ? boxWords(undefined) : null },
     );
   }
 
@@ -329,20 +356,22 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
       return screen(
         `The box is at ${receiver}.`,
         `${receiver} signs for the box, not for its seal or its temperature. The ${amount(delivery)} is paid either way.`,
-        {
-          ...none,
-          who: `You are ${receiver}.`,
-          action: busy === "deliver" ? "Signing for the box" : "Sign for the box",
-          small: `One signature. ${short} gets ${amount(delivery)} at once.`,
-          does: solo ? press("deliver") : { go: sign },
-        },
+        away.length
+          ? waitsFor("sign for the box")
+          : {
+              ...none,
+              who: `You are ${receiver}.`,
+              action: busy === "deliver" ? "Signing for the box" : "Sign for the box",
+              small: `One signature. ${short} gets ${amount(delivery)} at once.`,
+              does: solo ? press("deliver") : { go: sign },
+            },
       );
     }
-    if (!mine)
+    if (!mine || away.length)
       return screen(
         `${ways[trip.mode]}.`,
         `${carrier} has the box.`,
-        onward(`Nothing for ${carrier} yet.`),
+        away.length ? waitsFor("carry the box") : onward(`Nothing for ${carrier} yet.`),
       );
     const open = box?.open ?? false;
     const broken = box?.opened ?? false;
@@ -389,23 +418,30 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
         "The logger signed 16 readings. The ledger has not seen them.",
         onward(`Nothing for ${carrier} yet.`),
       );
-    const fails = (box?.failing ?? 0) > 0;
+    // The proof and both lies are about the 16 signed readings. A browser that does not hold them all says nothing
+    // about the seal or the temperature, and offers neither.
+    if (!box?.signed || box.slots.length < 16)
+      return screen(signed, "The logger signed 16 readings. The ledger has not seen them.", {
+        ...none,
+        who: is(trip.carrier) ? `You are ${carrier}, the carrier.` : `Waiting for ${carrier}.`,
+        small: "This browser does not hold this trip's readings, so it cannot make the proof.",
+      });
+    const making = busy !== null && play.making;
+    const fails = box.failing > 0;
     const settles = fails
       ? `It sends ${amount(bonus)} XLM back to the shipper now, not after ${clock(due)} UTC.`
       : `It pays ${amount(bonus)} XLM to the carrier.`;
     if (play.cheat === position) {
-      const opened = box?.opened ?? false;
+      const opened = box.opened;
       const lie = next?.press === "changeAnswer" || next?.press === "swapReadings";
       const words = cheatWords({
         position,
         opened,
-        lamps: Array.from({ length: 16 }, (_, n) => {
-          const slot = box?.slots[n];
-          return !!slot && (slot.opened || out(slot.centi));
-        }),
+        lamps: box.slots.map((slot) => slot.opened || out(slot.centi)),
         bonus: BigInt(bonus),
         lies: play.lies[position] ?? [],
         busy,
+        sending: play.recording[position] ?? [],
       });
       const name = words.moves.find((move) => move.press === next?.press)?.name;
       return screen(
@@ -416,18 +452,14 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
           who: lie
             ? `You are ${me.name}, the ${opened ? "carrier" : "shipper"}.`
             : "Anyone can send this",
-          action:
-            busy === "prove"
+          action: making
+            ? "Making the proof"
+            : busy === "prove"
               ? "Sending the real proof"
               : busy
                 ? "Asking the contract"
                 : (name ?? "Settle with the real proof"),
-          small:
-            busy && busy !== "prove"
-              ? "Its answer comes back before anything is sent to the ledger."
-              : lie
-                ? ""
-                : settles,
+          small: making ? MAKES : busy && busy !== "prove" ? ASKED : lie ? "" : settles,
           hot: lie && !busy,
           does: next ? press(next.press) : null,
           link: lie && !busy ? { label: "Or settle with the real proof.", does: press("prove") } : null,
@@ -435,12 +467,6 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
         { cheat: words },
       );
     }
-    if (!box)
-      return screen(signed, "The logger signed 16 readings. The ledger has not seen them.", {
-        ...none,
-        who: `You are ${carrier}, the carrier.`,
-        small: "This browser does not hold this trip's readings, so it cannot make the proof.",
-      });
     return screen(
       fails ? (box.opened ? "The seal was broken on this trip." : "A reading is out of range.") : signed,
       fails
@@ -449,10 +475,12 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
       {
         ...none,
         who: `You are ${carrier}, the carrier.`,
-        action: busy === "prove" ? "Sending the proof" : "File the proof",
-        small: fails
-          ? settles
-          : `It pays you ${amount(bonus)} XLM if the seal stayed closed and all 16 readings were inside 2 to 8 °C.`,
+        action: making ? "Making the proof" : busy === "prove" ? "Sending the proof" : "File the proof",
+        small: making
+          ? MAKES
+          : fails
+            ? settles
+            : `It pays you ${amount(bonus)} XLM if the seal stayed closed and all 16 readings were inside 2 to 8 °C.`,
         does: press("prove"),
         link: busy ? null : { label: "or try to cheat first", does: { cheat: position } },
       },
@@ -461,10 +489,11 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
   }
 
   const closed = onward(`Trip ${position} is closed.`);
+  const played = play.pagePlayed.includes(position) ? " The page played this trip." : "";
   if (status === "cold")
     return screen(
       `${carrier} earned all ${all}.`,
-      "The contract never saw the seal or a temperature. It saw a proof that all 16 readings had the seal closed and were inside 2 to 8 °C.",
+      `The contract never saw the seal or a temperature. It saw a proof that all 16 readings had the seal closed and were inside 2 to 8 °C.${played}`,
       closed,
     );
   if (status === "warm") {
@@ -475,14 +504,14 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
         : ` Your record says: ${box.failing} of the 16 readings ${box.failing === 1 ? "was" : "were"} outside 2 to 8 °C.`;
     return screen(
       `${carrier} keeps ${paid}. The shipper gets ${amount(bonus)} back.`,
-      `The contract saw a proof that the box was opened, or was outside 2 to 8 °C. It cannot say which.${own}`,
+      `The contract saw a proof that the box was opened, or was outside 2 to 8 °C. It cannot say which.${own}${played}`,
       closed,
     );
   }
   if (trip.deliveredAt !== null)
     return screen(
       `${carrier} keeps ${paid}. The shipper gets ${amount(bonus)} back.`,
-      "The contract accepted no proof, so it does not say whether the box stayed sealed and cold.",
+      `The contract accepted no proof, so it does not say whether the box stayed sealed and cold.${played}`,
       closed,
     );
   return trip.pickedAt !== null
@@ -531,7 +560,7 @@ export function TripView({
   const words = tripWords(play, position, solo);
   const { slip, box, bay } = words;
   const busy = play.busy !== null;
-  const wait = useWait(busy && !slip.small.startsWith("Its answer"));
+  const wait = useWait(busy && slip.small !== ASKED && slip.small !== MAKES);
   const link = slip.link;
   const at = bay
     ? {
@@ -622,27 +651,43 @@ export function TripView({
           )}
         </section>
       )}
-      <Desk
-        money={play.money}
-        trips={play.shipment.trips}
-        as={words.as}
-        at={position}
-        tripCount={play.shipment.tripCount}
-        slip={{
-          who: slip.who,
-          action: slip.action,
-          small: wait ?? slip.small,
-          done: play.done,
-          busy,
-          hot: slip.hot,
-          onPress: () => slip.does && go(slip.does),
-          more: link && (
-            <button type="button" className="or-link" onClick={() => go(link.does)}>
-              {link.label}
-            </button>
-          ),
-        }}
-      />
+      {play.ready ? (
+        <Desk
+          money={play.money}
+          trips={play.shipment.trips}
+          as={words.as}
+          at={position}
+          tripCount={play.shipment.tripCount}
+          slip={{
+            who: slip.who,
+            action: slip.action,
+            small: wait ?? slip.small,
+            done: play.done,
+            busy,
+            hot: slip.hot,
+            onPress: () => slip.does && go(slip.does),
+            more: link && (
+              <button type="button" className="or-link" onClick={() => go(link.does)}>
+                {link.label}
+              </button>
+            ),
+          }}
+        />
+      ) : (
+        // Before the ledger has answered there is no money line and no ticket. The page knows neither yet.
+        <section className="desk" aria-label="This shipment">
+          <div className="deskrow">
+            <SlipView
+              who={slip.who}
+              action=""
+              small={slip.small}
+              done={play.done}
+              busy={busy}
+              onPress={() => {}}
+            />
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -656,7 +701,8 @@ export function TripScreen(props: TripScreenProps) {
   const say = useSay();
   useShipHeader({
     seat: play.ready ? play.me : null,
-    shipment: solo ? null : play.shipment,
+    // Until the server and the ledger have answered, the shipment in the play is only the sample.
+    shipment: solo || !play.ready ? null : play.shipment,
     silent: play.quiet,
   });
   const words = tripWords(play, position, solo);

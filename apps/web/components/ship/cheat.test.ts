@@ -37,7 +37,15 @@ async function signedFor(
 }
 const lamps = (failing: number) => Array.from({ length: 16 }, (_, n) => n >= 16 - failing);
 const words = (failing: number, opened = true) =>
-  cheatWords({ position: 1, opened, lamps: lamps(failing), bonus: 20n * XLM, lies: [], busy: null });
+  cheatWords({
+    position: 1,
+    opened,
+    lamps: lamps(failing),
+    bonus: 20n * XLM,
+    lies: [],
+    busy: null,
+    sending: [],
+  });
 const text = (markup: string) =>
   markup
     .replace(/<[^>]+>/g, " ")
@@ -105,10 +113,15 @@ test("a lie that is asked, refused and recorded says each of those and no more",
   const at = (
     lies: { press: "changeAnswer" | "swapReadings"; hash: string }[],
     busy = null as null | "swapReadings",
-  ) => cheatWords({ position: 2, opened: true, lamps: lamps(3), bonus: 30n * XLM, lies, busy });
+    sending: ("changeAnswer" | "swapReadings")[] = [],
+  ) => cheatWords({ position: 2, opened: true, lamps: lamps(3), bonus: 30n * XLM, lies, busy, sending });
   expect(at([]).title).toBe("You opened the box on trip 2. Now say you didn't.");
   expect(at([]).lede).toEndWith("You want the last 30 XLM anyway.");
-  const sending = at([{ press: "changeAnswer", hash: "" }]).moves[0]!;
+  // Only a page that is sending says so. After a reload, or after no answer, it says what it does not know.
+  expect(at([{ press: "changeAnswer", hash: "" }]).moves[0]!.ledger).toBe(
+    "This page does not know whether the same lie is on the public ledger. Stellar gave no answer.",
+  );
+  const sending = at([{ press: "changeAnswer", hash: "" }], null, ["changeAnswer"]).moves[0]!;
   expect([sending.stamped, sending.sent, sending.why, sending.ledger]).toEqual([
     true,
     "You sent the real record, the real proof and a changed answer.",
