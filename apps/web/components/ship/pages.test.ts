@@ -7,16 +7,18 @@ import * as React from "react";
 import { type ComponentProps, createElement, type FunctionComponent } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { NOT_THE_LEDGER } from "../../lib/ship/agreed";
-import { fakeSigner } from "../../lib/ship/fake";
+import { fakePlay, fakeSigner, fakeWorld } from "../../lib/ship/fake";
 import * as playing from "../../lib/ship/play";
 import { draftReport } from "../../lib/ship/report";
 import { SHIPMENT } from "../../lib/ship/sample";
 import type { SlipProps } from "../../lib/ship/types";
 import { answerWords } from "../../lib/ship/words";
+import { Arrivals } from "./arrivals";
 import * as company from "./company";
 import * as desk from "./desk";
 import { ReportScreen } from "./report";
 import { SignFor } from "./sign";
+import { Work } from "./work";
 
 const stubs: { mockRestore(): void }[] = [];
 afterEach(() => {
@@ -236,5 +238,40 @@ test("a trip that is not the ledger's gets no signature from either page", async
     slip.onPress();
     await settle();
     expect(sent).toEqual({ deliveries: 0, reports: 0, asked: 0 });
+  }
+});
+
+test("the links of a list name the company in the seat", async () => {
+  const world = await fakeWorld(() => 1800000000);
+  await fakePlay(world, world.id).ready;
+  for (const [page, n] of [
+    [Arrivals, 7],
+    [Work, 3],
+  ] as const) {
+    const me = world.seats[n - 1]!;
+    const seen = await world.api.as(me.signer.address).get(world.id);
+    const moving = { status: "moving", waybillId: "ab".repeat(32), pickedAt: 1800000000 } as const;
+    const shipment = {
+      ...seen,
+      trips: seen.trips.map(
+        (t): Trip => ({ ...t, ...moving, terms: { ...t.terms, deliverBy: 1800001200 } }),
+      ),
+    };
+    const session = { me, seats: world.seats } as unknown as company.Session;
+    stubs.push(
+      spyOn(company, "useSession").mockReturnValue(session),
+      spyOn(company, "useRead").mockReturnValue({
+        data: [shipment],
+        fault: undefined,
+        reload: async () => {},
+      }),
+    );
+    const links = [...render(createElement(page)).matchAll(/href="([^"]*)"/g)]
+      .map(([, to]) => to!)
+      // The public receipt has no company.
+      .filter((to) => !to.startsWith("/waybill/"));
+    expect(links.length).toBeGreaterThan(0);
+    for (const to of links) expect(to).toEndWith(`seat=${n}`);
+    for (const stub of stubs.splice(0)) stub.mockRestore();
   }
 });
