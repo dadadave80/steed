@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { verifyProof } from "@steed/prover/engine";
 import type { ProofBundle } from "@steed/prover/signals";
 import type { Chain, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
@@ -6,7 +7,13 @@ import { scValToNative, xdr } from "@stellar/stellar-sdk";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { checkLimit, checkLinkedProof, ReceiptPaper, type ReceiptView, readReceipt } from "./receipt";
-import { decodeReceiptLink, encodeReceiptLink, type LinkedProof } from "./receipt-link";
+import {
+  decodeReceiptLink,
+  encodeReceiptLink,
+  type LinkedProof,
+  lookUp,
+  type Seen,
+} from "./receipt-link";
 
 // The contract's own proof fixtures: real proofs about one 80 XLM waybill, one sealed and cold and one not.
 type Case = Record<"id" | "root" | "signature" | "binding" | "a" | "b" | "c", string> & {
@@ -248,6 +255,76 @@ test("a trip that is not over says what is still locked, and what a passed deadl
   expect(page(await receipt({ ...back, closed_at: Number(terms.pickup_by) }))).toContain(
     "Nobody signed by",
   );
+});
+
+test("the receipt's own files never ask Steed", () => {
+  for (const file of ["receipt.tsx", "receipt-link.ts", "paper.tsx", "shipment-place.ts"]) {
+    const text = readFileSync(`${import.meta.dir}/${file}`, "utf8");
+    expect([file, text.includes("/api/")]).toEqual([file, false]);
+    expect([file, /["']\.\/public-page["']|lib\/ship\/client["']/.test(text)]).toEqual([file, false]);
+  }
+});
+
+// Two transactions as Stellar's Testnet returned them on 29 December 2026, from the rehearsal's whole shipment:
+// the refused lie about trip 2, and the pickup of trip 3.
+const recorded = {
+  contract: "CCHJINMKNZDPEP3FBMKAON7SZAYEESDJWZK4PILJS4M7MVWUK6ZWVQQQ",
+  trip2: "8d75ddc341412ffd244e815922491256df05c06adfe79a587fb499f519740bfe",
+  trip3: "43681f17d06c279272a3ca79e90f30201288ddb162ac3032b5644306823542a7",
+  lie: {
+    hash: "384cc75c227ef4dcf43ce94adbc857d709e0859dcbfe528caa81dd9a5da8dcb5",
+    ledger: 6497768,
+    at: 1798512501,
+    envelope:
+      "AAAAAgAAAADbw2ngVEEMkyH3ExYT5YiiEwqre3/p7s7dR/M+NEbZ0gAA+bQAYyXZAAAAAgAAAAEAAAAAAAAAAAAAAABrMx/qAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABjpQ1im5G8j9lCxQHN/LIMEJIabZVx6Fplxn2VtRXs2oAAAAFcHJvdmUAAAAAAAAFAAAADQAAACCNdd3DQUEv/SROgVkiSRJW3wXAat/nmlh/tJn1GXQL/gAAABEAAAABAAAAAgAAAA8AAAAEcm9vdAAAAA0AAAAgB++zkDrWPjrbSoFPQUQ/dW/9Ppy9IzWmvoQnh5cN6/oAAAAPAAAACXNpZ25hdHVyZQAAAAAAAA0AAABATMuAHjStLjAbY3PpCmXUeF68fxMDduhpy31kUupETa74BIhujVWYCTdAxgMeyNinbdqa5dIcdhCWDc84P0MiAgAAAAAAAAABAAAADQAAACAGfs01RQhgXlQ5/rgiLL6rjweNyTxjK2xVCqbFa7gcDQAAABEAAAABAAAAAwAAAA8AAAABYQAAAAAAAA0AAABAGVI0mQDzRXHxWwTVrd5nzMZObwdXGpLKyQtxekyOMoQKuAGQ+Nc6Ng6zoNUiZZb0P73rCbXe5uptdFC7Xc/6GgAAAA8AAAABYgAAAAAAAA0AAACAAe6QB42TWaZKfpyuT8FH6U3ETVG5Ex/eyFmOZV0PTHgXbGloKmNesOVEpuAPBkxIbGskROuZ4r6CoQJtSitUay8Xl234XyP+7NrIM/h9l04vHab8bGHy/2ljyc+Gyia6Ivcv3VGRWybPawsLbBEN9wRjACWFuTX/jp1jGiysiHcAAAAPAAAAAWMAAAAAAAANAAAAQB5ypqKBsADluvBJUWBXwGTvmZO/UWWAuJ5ABvQub9bxI5WYJ44zU0+FsxYFkUs+unGy8Usa64Fkfs8WG4k1gHcAAAAAAAAAAQAAAAAAAAAFAAAABgAAAAE5rt4Xw6n7/vSkMiqhEbScgpJPK/I1MXLTmfNNYQWcBQAAABQAAAABAAAABgAAAAGOlDWKbkbyP2ULFAc38sgwQkhptlXHoWmXGfZW1FezagAAABQAAAABAAAABgAAAAHXkotywnA8z+r365/0701QSlWouXn8m0UOoshCtNHOYQAAABQAAAABAAAAB4THZS7qFJWajfSNuMVqxcuMY9xjQKQi+beuJ3r+SR/eAAAAB95JohirVjl4dFjxlLmq1NfP4zKTqd7AQtg9X3W2ZdKsAAAAAwAAAAAAAAAA88kRynOUwW72+g0BIAYN9ebc7R3fXgrNADWSaakDdT0AAAAGAAAAAY6UNYpuRvI/ZQsUBzfyyDBCSGm2VcehaZcZ9lbUV7NqAAAAEAAAAAEAAAACAAAADwAAAAdXYXliaWxsAAAAAA0AAAAgjXXdw0FBL/0kToFZIkkSVt8FwGrf55pYf7SZ9Rl0C/4AAAABAAAABgAAAAHXkotywnA8z+r365/0701QSlWouXn8m0UOoshCtNHOYQAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAY6UNYpuRvI/ZQsUBzfyyDBCSGm2VcehaZcZ9lbUV7NqAAAAAQHhmfEAAACQAAAE2AAAAAAAANKkAAAAATRG2dIAAABAp9c23Ig5n3dhNoyd4VLO7pnoL/AGIu/mPcLgRC2jlZjbaZw6c26bi048iIQEPv0YqZt1sdss3kk8AlaiBrcUBw==",
+  },
+  pickup: {
+    hash: "4f9438f2586c47c33f078bc702c03aa7b07f6592d7de62520b0152efe2ad2804",
+    ledger: 6497770,
+    at: 1798512511,
+    envelope:
+      "AAAAAgAAAADAZG0Ltd8ESWgIBNsiXqxFoDZuZqjWV/MTH67w4dUXyAAAbz4AYyXZAAAAAQAAAAEAAAAAAAAAAAAAAABrMx/zAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABjpQ1im5G8j9lCxQHN/LIMEJIabZVx6Fplxn2VtRXs2oAAAAGcGlja3VwAAAAAAABAAAADQAAACBDaB8X0GwnknKjynnpDzAgEojdsWKsMDK1ZEMGgjVCpwAAAAIAAAACAAAAAAAAAADV6wBBLTQryhehG0TUnd0Z0+4Rt3XwiLuobBEUdRgt2XuyJpP7bjkvAGMmTQAAABAAAAABAAAAAQAAABEAAAABAAAAAgAAAA8AAAAKcHVibGljX2tleQAAAAAADQAAACDV6wBBLTQryhehG0TUnd0Z0+4Rt3XwiLuobBEUdRgt2QAAAA8AAAAJc2lnbmF0dXJlAAAAAAAADQAAAEB2pshJ+8ZLX/+5N5pzQbP9/vTyzBIKXTmWAkitdw3z8YAUE6bquFDWuo29P8ZD+WQlcBc3O6aJaLmwmwv8jzcNAAAAAAAAAAGOlDWKbkbyP2ULFAc38sgwQkhptlXHoWmXGfZW1FezagAAAAZwaWNrdXAAAAAAAAEAAAANAAAAIENoHxfQbCeScqPKeekPMCASiN2xYqwwMrVkQwaCNUKnAAAAAAAAAAAAAAAAAAAAAY6UNYpuRvI/ZQsUBzfyyDBCSGm2VcehaZcZ9lbUV7NqAAAABnBpY2t1cAAAAAAAAQAAAA0AAAAgQ2gfF9BsJ5Jyo8p56Q8wIBKI3bFirDAytWRDBoI1QqcAAAAAAAAAAQAAAAAAAAAEAAAAAAAAAADV6wBBLTQryhehG0TUnd0Z0+4Rt3XwiLuobBEUdRgt2QAAAAYAAAABjpQ1im5G8j9lCxQHN/LIMEJIabZVx6Fplxn2VtRXs2oAAAAUAAAAAQAAAAYAAAAB15KLcsJwPM/q9+uf9O9NUEpVqLl5/JtFDqLIQrTRzmEAAAAUAAAAAQAAAAeEx2Uu6hSVmo30jbjFasXLjGPcY0CkIvm3rid6/kkf3gAAAAQAAAAAAAAAAMBkbQu13wRJaAgE2yJerEWgNm5mqNZX8xMfrvDh1RfIAAAABgAAAAAAAAAA1esAQS00K8oXoRtE1J3dGdPuEbd18Ii7qGwRFHUYLdkAAAAVe7Imk/tuOS8AAAAAAAAABgAAAAGOlDWKbkbyP2ULFAc38sgwQkhptlXHoWmXGfZW1FezagAAABAAAAABAAAAAgAAAA8AAAAHV2F5YmlsbAAAAAANAAAAIENoHxfQbCeScqPKeekPMCASiN2xYqwwMrVkQwaCNUKnAAAAAQAAAAYAAAAB15KLcsJwPM/q9+uf9O9NUEpVqLl5/JtFDqLIQrTRzmEAAAAQAAAAAQAAAAIAAAAPAAAAB0JhbGFuY2UAAAAAEgAAAAGOlDWKbkbyP2ULFAc38sgwQkhptlXHoWmXGfZW1FezagAAAAEAHFfNAAABIAAABQAAAAAAAABILgAAAAHh1RfIAAAAQIHvpknasjtd3InzYL3/JSAiLmq7sP8HC1RnI1mk30DYaSKxS47wt/Zzan7F8WseFVY/ojtMtF2o80OUS7geSQ0=",
+  },
+};
+
+test("a hash in the link counts only for a call about this waybill", async () => {
+  const { lie, pickup, trip2, trip3, contract } = recorded;
+  const gone = "ef".repeat(32);
+  type Server = NonNullable<Parameters<typeof lookUp>[2]>;
+  const server = {
+    getTransaction: async (hash: string) => {
+      const found = [lie, pickup].find((t) => t.hash === hash);
+      if (!found) return { status: "NOT_FOUND" };
+      return {
+        status: found === lie ? "FAILED" : "SUCCESS",
+        ledger: found.ledger,
+        createdAt: found.at,
+        envelopeXdr: xdr.TransactionEnvelope.fromXDR(found.envelope, "base64"),
+      };
+    },
+  } as unknown as Server;
+  const hashes = [pickup.hash, gone, lie.hash];
+  const refused: Seen = {
+    hash: lie.hash,
+    ledger: lie.ledger,
+    at: lie.at,
+    landed: false,
+    act: "prove",
+    claim: {
+      cold: true,
+      binding: "067ecd354508605e5439feb8222cbeab8f078dc93c632b6c550aa6c56bb81c0d",
+    },
+  };
+  expect(await lookUp(trip2, hashes, server, contract)).toEqual([refused]);
+  expect(await lookUp(trip3, hashes, server, contract)).toEqual([
+    { hash: pickup.hash, ledger: pickup.ledger, at: pickup.at, landed: true, act: "pickup" },
+  ]);
+  // The same call at another address is no call to this contract.
+  const other = "CAVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCVLQ3";
+  expect(await lookUp(trip2, hashes, server, other)).toEqual([]);
+  // One lookup without an answer is no answer at all, not a shorter list.
+  const down = { getTransaction: () => Promise.reject(Error("down")) } as unknown as Server;
+  expect(lookUp(trip2, hashes, down, contract)).rejects.toThrow("down");
 });
 
 test("a refused lie is named only from what was found on the ledger", async () => {

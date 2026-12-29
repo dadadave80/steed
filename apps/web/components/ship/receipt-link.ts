@@ -113,8 +113,12 @@ export type Seen = {
 const acts: readonly string[] = ["open", "pickup", "deliver", "prove", "refund"];
 
 /** Looks up every hash a link lists. A hash is only a claim: one that is not a call about this waybill is left out. */
-export async function lookUp(id: string, hashes: readonly string[]): Promise<Seen[]> {
-  const server = new stellar.Server(RPC_URL);
+export async function lookUp(
+  id: string,
+  hashes: readonly string[],
+  server: Pick<stellar.Server, "getTransaction"> = new stellar.Server(RPC_URL),
+  contract: string = WAYBILL_PIN.contract,
+): Promise<Seen[]> {
   const found = await Promise.all(
     hashes.map(async (hash): Promise<Seen | null> => {
       const tx = await server.getTransaction(hash);
@@ -129,10 +133,7 @@ export async function lookUp(id: string, hashes: readonly string[]): Promise<See
       if (call.type !== "hostFunctionTypeInvokeContract") return null;
       const { contractAddress, functionName, args } = call.invokeContract;
       const act = String(functionName) as Seen["act"];
-      if (
-        Address.fromScAddress(contractAddress).toString() !== WAYBILL_PIN.contract ||
-        !acts.includes(act)
-      )
+      if (Address.fromScAddress(contractAddress).toString() !== contract || !acts.includes(act))
         return null;
       const landed = tx.status === "SUCCESS";
       const about = act === "open" ? (landed ? tx.returnValue : undefined) : args[0];
