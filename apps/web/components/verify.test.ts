@@ -11,7 +11,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { example, sampleDigest, sampleLink, samplePin } from "../lib/samples";
 import { revisionStatus } from "./receipt-checks";
-import { ImportedReceipt, importRelease, VerifyReceipt } from "./verify";
+import { ImportedReceipt, importRelease, shipmentHref, VerifyReceipt } from "./verify";
 
 const active = { ...samplePin, epoch: "testnet-v1-" + "a".repeat(32) };
 const pins = { pin: active, examplePin: samplePin };
@@ -231,4 +231,23 @@ test("a single mismatched pin offers recovery without a misleading manifest, loo
   expect(html).not.toContain('type="radio"');
   expect(html).not.toContain(explorer);
   expect(html).not.toContain("Download release manifest");
+});
+
+test("a shipment link or a waybill link leads to its own page", () => {
+  const site = "https://steed.test";
+  const id = "ab".repeat(32);
+  expect(shipmentHref(` ${site}/shipment/${id}#s1.abc `, site)).toBe(`/shipment/${id}#s1.abc`);
+  // A link that lost its key still goes there. That page says what is missing.
+  expect(shipmentHref(`${site}/shipment/${id}`, site)).toBe(`/shipment/${id}`);
+  expect(shipmentHref(`${site}/waybill/${id}`, site)).toBe(`/waybill/${id}`);
+  for (const other of [
+    `https://other.test/shipment/${id}#s1.abc`,
+    `${site}/shipments/${id}`,
+    `${site}/shipment/zz`,
+    `${site}/r/${id}`,
+    "javascript:alert(1)",
+    id,
+    "",
+  ])
+    expect(shipmentHref(other, site)).toBeNull();
 });

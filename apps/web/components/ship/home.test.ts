@@ -1,0 +1,137 @@
+import { expect, test } from "bun:test";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import {
+  AppRouterContext,
+  type AppRouterInstance,
+} from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { createElement, type ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SHIPMENT, START } from "../../lib/ship/sample";
+import { latest } from "./companies";
+import { Home, underWay } from "./home";
+import { Start } from "./start";
+
+const unexpected = () => {
+  throw new Error("Unexpected navigation");
+};
+const router: AppRouterInstance = {
+  back: unexpected,
+  forward: unexpected,
+  refresh: unexpected,
+  push: unexpected,
+  replace: unexpected,
+  prefetch: unexpected,
+  bfcacheId: "test",
+};
+const text = (page: ReactElement) =>
+  renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: router }, page))
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+const headline = "The box was opened. Whose trip was it?";
+const under =
+  "Goods pass through several companies before they arrive. When a box was opened or got warm on the way, nobody can show on which trip.";
+const lime =
+  "Steed is supply chain and delivery on Stellar. It pays each carrier for its own trip, and shows which trip has no proof that the box stayed sealed and cold.";
+const banned = /\b(first|trustless|guaranteed cold|audited|tamper-proof|sponsor)\b/i;
+
+test("home says the signed words before any script runs", () => {
+  const page = text(createElement(Home, { solo: false }));
+  for (const words of [
+    headline,
+    under,
+    lime,
+    "Proven opened or out of range. Paid 85 of 115.",
+    "30 back to the shipper",
+    "205 XLM to three carriers + 30 back to the shipper = 235 XLM.",
+    "235 XLM for three trips Ship Order 204 You play all eight companies, including the cheat. No account, no wallet. About four minutes.",
+    "The contract is unaudited.",
+  ])
+    expect(page).toContain(words);
+  expect(page).not.toMatch(banned);
+  // The link waits for a finished shipment to exist.
+  expect(page).not.toContain("Read a finished shipment");
+});
+
+test("the single trip's home has the same promise and starts one waybill of 80", () => {
+  const page = text(createElement(Home, { solo: true }));
+  for (const words of [
+    headline,
+    under,
+    lime,
+    "80 XLM to move one box Fly the box You play every role, including the cheat. No account, no wallet. About two minutes.",
+    "if the box stays sealed, and between 2 and 8 °C",
+  ])
+    expect(page).toContain(words);
+  expect(page).not.toMatch(banned);
+  for (const gone of ["Ship Order 204", "235", "Sign in as your company"])
+    expect(page).not.toContain(gone);
+});
+
+test("start offers the browser's companies or a wallet", () => {
+  const page = text(createElement(Start));
+  for (const words of [
+    "Who are you today?",
+    "Play every company.",
+    "This browser makes eight Testnet companies and signs in as each one, the same way a real company does. Their keys stay in this browser. Start without a wallet",
+    "Sign in as your company. Connect a Stellar wallet and sign one message. It moves no money.",
+    "Connect a wallet",
+  ])
+    expect(page).toContain(words);
+});
+
+test("a shipment under way says what is locked and where the box is", () => {
+  const trip = (n: number, change: Partial<Trip>): Trip => ({
+    ...(SHIPMENT.trips[n] as Trip),
+    ...change,
+  });
+  const at = (...changes: Partial<Trip>[]): Shipment => ({
+    ...SHIPMENT,
+    id: "a",
+    shipmentId: "ab".repeat(32),
+    trips: changes.map((change, n) => trip(n, change)),
+  });
+  const plan = "/shipments/a/plan";
+  expect(underWay({ ...SHIPMENT, id: "a" })).toMatchObject({ href: null });
+  expect(underWay(at({}, {}, {}))).toEqual({
+    who: "Welcome back. Nothing is locked yet.",
+    where: "Order 204 has not started.",
+    href: plan,
+  });
+  expect(underWay(at({ status: "open" }, {}, {}))).toMatchObject({
+    who: "Welcome back. 80 XLM is still locked.",
+    href: plan,
+  });
+  const open = { status: "open" } as const;
+  const moving = { status: "moving", pickedAt: START } as const;
+  const passed = {
+    status: "cold",
+    pickedAt: START,
+    deliveredAt: START + 20,
+    closedAt: START + 30,
+  } as const;
+  expect(underWay(at(moving, open, open))).toEqual({
+    who: "Welcome back. 225 XLM is still locked.",
+    where: "The box is on trip 1 of 3, with Brine Line Marine since 08:00.",
+    href: "/shipments/a/trips/1",
+  });
+  expect(underWay(at(passed, open, open))).toEqual({
+    who: "Welcome back. 155 XLM is still locked.",
+    where: "The box is at Pier 9 Cold Store.",
+    href: "/shipments/a/trips/2",
+  });
+  const lost = { status: "refunded", pickedAt: START, closedAt: START + 999 } as const;
+  expect(underWay(at(lost, open, open))?.where).toBe(
+    "The box is with Brine Line Marine since 08:00. It was never signed for.",
+  );
+  expect(underWay(at(passed, { ...passed, status: "warm" }, passed))).toBeNull();
+});
+
+test("a company shows its furthest step, whichever lands last", () => {
+  const far = latest([
+    { seat: 2, step: "key" },
+    { seat: 2, step: "invited" },
+    { seat: 2, step: "account" },
+    { seat: 1, step: "account" },
+  ]);
+  expect([far.get(2), far.get(1), far.get(3)]).toEqual(["invited", "account", undefined]);
+});

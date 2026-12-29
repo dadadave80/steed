@@ -1,3 +1,399 @@
-export function Home() {
-  return <p>Home</p>;
+"use client";
+import { moneyOf } from "@steed/sdk/shipment";
+import type { Shipment } from "@steed/sdk/shipment-wire";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { EXAMPLE_LINK, RELEASE } from "../../lib/ship/release";
+import { stored, watchStore } from "../../lib/ship/store";
+import { clock, xlm } from "../../lib/ship/words";
+import { CompanyList, Go, PLAYED, PLAYED_SOLO, useOnline, useSetUp } from "./companies";
+import "./tokens.css";
+import "./home.css";
+
+const chain = [
+  { stop: "Factory", at: "Sorrel Biologics" },
+  {
+    trip: "Trip 1",
+    by: "Boat · Brine Line Marine",
+    pay: ["10", "50", "20"],
+    end: "Proven sealed and cold.",
+    paid: "Paid 80 of 80.",
+  },
+  { stop: "Port hub", at: "Pier 9 Cold Store" },
+  {
+    trip: "Trip 2",
+    by: "Truck · Kestrel Freight",
+    pay: ["15", "70", "30"],
+    back: true,
+    end: "Proven opened or out of range.",
+    paid: "Paid 85 of 115.",
+  },
+  { stop: "City depot", at: "Bayline Depot" },
+  {
+    trip: "Trip 3",
+    by: "Drone · Swift Wing Air",
+    pay: ["5", "25", "10"],
+    end: "Proven sealed and cold.",
+    paid: "Paid 40 of 40.",
+  },
+  { stop: "Clinic", at: "Harbor Street Clinic" },
+];
+
+function Example() {
+  return (
+    <>
+      <ol className="home-chain" aria-label="Order 204 as three trips between four stops">
+        {chain.map((part) =>
+          part.stop ? (
+            <li className="home-stop" key={part.stop}>
+              <p>
+                <b>{part.stop}</b>
+                <span>{part.at}</span>
+              </p>
+            </li>
+          ) : (
+            <li className="home-trip" key={part.trip}>
+              <p className="home-by">
+                <b>{part.trip}</b> · {part.by}
+              </p>
+              <ul className="home-stubs">
+                <li>
+                  <b>{part.pay?.[0]}</b>
+                  <small>at pickup</small>
+                </li>
+                <li>
+                  <b>{part.pay?.[1]}</b>
+                  <small>at delivery</small>
+                </li>
+                <li className={part.back ? "home-back" : undefined}>
+                  <b>{part.pay?.[2]}</b>
+                  <small>{part.back ? "back to the shipper" : "if it stays sealed and cold"}</small>
+                </li>
+              </ul>
+              <p className="home-end">
+                <b>{part.end}</b> <span>{part.paid}</span>
+              </p>
+            </li>
+          ),
+        )}
+      </ol>
+      <p className="home-total">
+        <b>205 XLM to three carriers + 30 back to the shipper = 235 XLM.</b> Example. Order 204, 400
+        vaccine doses, 2 to 8 °C.
+      </p>
+    </>
+  );
+}
+function OneTrip() {
+  return (
+    <ol className="home-chain home-one" aria-label="One trip between two stops">
+      <li className="home-stop">
+        <p>
+          <b>Factory</b>
+          <span>Sorrel Biologics</span>
+        </p>
+      </li>
+      <li className="home-trip">
+        <p className="home-by">
+          <b>One trip</b> · Boat · Brine Line Marine
+        </p>
+        <ul className="home-stubs">
+          <li>
+            <b>10</b>
+            <small>when both sign the pickup</small>
+          </li>
+          <li>
+            <b>50</b>
+            <small>when the receiver signs for the box</small>
+          </li>
+          <li>
+            <b>20</b>
+            <small>if the box stays sealed, and between 2 and 8 °C</small>
+          </li>
+        </ul>
+      </li>
+      <li className="home-stop">
+        <p>
+          <b>Port hub</b>
+          <span>Pier 9 Cold Store</span>
+        </p>
+      </li>
+    </ol>
+  );
+}
+
+/** What the slip says about a shipment that was already under way, and where to go on. null: it has ended. */
+export function underWay(s: Shipment): { who: string; where: string; href: string | null } | null {
+  const trips = s.trips.filter((t) => t.live).sort((a, b) => a.position - b.position);
+  const at = `/shipments/${encodeURIComponent(s.id)}`;
+  const locked = moneyOf(s.trips).locked;
+  const open = trips.find((t) => !["cold", "warm", "refunded"].includes(t.status));
+  if (!open) return null;
+  if (!s.shipmentId)
+    return { who: "Welcome back.", where: "The companies are not all set up yet.", href: null };
+  const who =
+    locked > 0n
+      ? `Welcome back. ${xlm(locked)} XLM is still locked.`
+      : "Welcome back. Nothing is locked yet.";
+  const href =
+    trips.some((t) => t.status === "planned" || t.status === "waiting") &&
+    !trips.some((t) => t.pickedAt !== null)
+      ? `${at}/plan`
+      : `${at}/trips/${open.position}`;
+  const last = trips.filter((t) => t.pickedAt !== null).at(-1);
+  const stop = s.stops.find((x) => x.position === last?.position)?.name ?? "the next stop";
+  const carrier = last?.carrier?.name ?? "the carrier";
+  const where = !last
+    ? `Order ${s.number} has not started.`
+    : last.deliveredAt !== null
+      ? `The box is at ${stop}.`
+      : last.status === "moving"
+        ? `The box is on trip ${last.position} of ${s.tripCount}, with ${carrier} since ${clock(last.pickedAt ?? 0)}.`
+        : `The box is with ${carrier} since ${clock(last.pickedAt ?? 0)}. It was never signed for.`;
+  return { who, where, href };
+}
+
+const lastHeld = (solo: boolean) => {
+  const ids = Object.keys(stored().shipments);
+  return solo
+    ? ids.includes("solo")
+      ? "solo"
+      : null
+    : (ids.filter((id) => id !== "solo").at(-1) ?? null);
+};
+type Back = { id: string; who: string; where: string; href: string | null; number: string };
+/** The shipment this browser has under way, read again from the Steed server. */
+function useBack(solo: boolean): Back | null {
+  const id = useSyncExternalStore(
+    watchStore,
+    () => lastHeld(solo),
+    () => null,
+  );
+  const [read, setRead] = useState<{ id: string; back: Back | null } | null>(null);
+  useEffect(() => {
+    if (!id || solo) return;
+    let gone = false;
+    (async () => {
+      const [{ mySeats }, { shipApi }] = await Promise.all([
+        import("../../lib/ship/setup"),
+        import("../../lib/ship/client"),
+      ]);
+      const shipper = (await mySeats()).find((s) => s.n === 1);
+      const shipment = shipper && (await shipApi(shipper).get(id));
+      const found = shipment ? underWay(shipment) : null;
+      if (!gone) setRead({ id, back: found && { id, number: shipment?.number ?? "", ...found } });
+    })().catch(async (error: unknown) => {
+      const { faultWords } = await import("../../lib/ship/client");
+      const none = (error as { code?: string }).code === "NOT_FOUND";
+      const where = faultWords(error)[0];
+      const back = {
+        id,
+        who: "Welcome back.",
+        where,
+        href: `/shipments/${encodeURIComponent(id)}`,
+        number: "204",
+      };
+      if (!gone) setRead({ id, back: none ? null : back });
+    });
+    return () => {
+      gone = true;
+    };
+  }, [id, solo]);
+  if (!id) return null;
+  if (solo)
+    return {
+      id,
+      who: "Welcome back.",
+      where: "Your last trip is still here.",
+      href: "/waybill",
+      number: "",
+    };
+  if (read?.id === id) return read.back;
+  return {
+    id,
+    who: "Welcome back.",
+    where: "",
+    href: `/shipments/${encodeURIComponent(id)}`,
+    number: "204",
+  };
+}
+
+function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof useSetUp> }) {
+  const router = useRouter();
+  const online = useOnline();
+  const back = useBack(solo);
+  const { state, stopped, begin } = setup;
+  let who = solo ? "80 XLM to move one box" : "235 XLM for three trips";
+  let action = solo ? "Fly the box" : "Ship Order 204";
+  let press = begin;
+  let again = false;
+  let fine = solo
+    ? "You play every role, including the cheat. No account, no wallet. About two minutes."
+    : "You play all eight companies, including the cheat. No account, no wallet. About four minutes.";
+  if (state !== "idle") {
+    who = "Getting Testnet XLM";
+    action = state === "done" ? "Opening the plan" : "Setting up the companies";
+    fine = `${solo ? "Four" : "Eight"} new companies are being set up. This can take 10 seconds.`;
+  } else if (!online) {
+    who = "You are offline.";
+    action = "Needs a connection";
+    fine = "Nothing is sent while you are.";
+  } else if (stopped) {
+    [who, fine, action] = stopped;
+  } else if (back) {
+    who = back.who;
+    action = solo ? "Carry on with your box" : `Carry on with Order ${back.number}`;
+    fine = back.where;
+    const { href } = back;
+    if (href) press = () => router.push(href);
+    again = true;
+  }
+  return (
+    <section className="home-slip" aria-label={solo ? "Start a trip" : "Start a shipment"}>
+      <p className="home-who" role={stopped && state === "idle" ? "alert" : undefined}>
+        {who}
+      </p>
+      <Go off={state !== "idle" || !online} onPress={press}>
+        {action}
+      </Go>
+      <p className="home-fine">
+        {fine}
+        {again && back?.href && (
+          <>
+            {" "}
+            <button type="button" onClick={begin}>
+              or start again
+            </button>
+          </>
+        )}
+        {stopped && state === "idle" && EXAMPLE_LINK && (
+          <>
+            {" "}
+            You can read <a href={EXAMPLE_LINK}>a finished shipment</a> while it recovers.
+          </>
+        )}
+      </p>
+    </section>
+  );
+}
+
+function Below() {
+  return (
+    <>
+      <section>
+        <h2>One board for every box and every XLM.</h2>
+        <p>See which trip is late, which money can come back, and which proof is due.</p>
+      </section>
+      <section>
+        <h2>Each carrier is paid for its own trip.</h2>
+        <p>
+          Pay at pickup. Pay again the moment the next stop signs. Nothing that happens on another trip
+          can take it back.
+        </p>
+      </section>
+      <section>
+        <h2>Three words, never two.</h2>
+        <p>
+          Proven sealed and cold. Proven opened or out of range. No proof filed. A carrier keeps its
+          readings. You get the answer.
+        </p>
+      </section>
+      <p className="home-wide">
+        <b>What nobody can check.</b> A proof covers the record, not the box. No seal and no record
+        covers a box while it sits at a stop. Fool the sensor, or cut into the box without opening the
+        seal, and the proof still passes. A seal says the box was opened. It does not say by whom, why,
+        or what was taken.
+      </p>
+    </>
+  );
+}
+function BelowOne() {
+  return (
+    <>
+      <section className="home-wide">
+        <h2>Whoever pays learns one thing: sealed and cold, or not.</h2>
+        <p>
+          If you pay a carrier to move cold goods, a signature tells you the box arrived. It says nothing
+          about the journey. Ask for the carrier’s file and you hold a file somebody could have edited.
+        </p>
+        <p>
+          Here a logger in the box signs its record of the seal and the temperature when the box arrives.
+          A zero-knowledge proof then shows whether every reading in that record passed. The readings
+          stay with the carrier.
+        </p>
+      </section>
+      <section>
+        <h2>What the carrier has</h2>
+        <p>16 readings across the journey.</p>
+      </section>
+      <section>
+        <h2>What everyone else gets</h2>
+        <p>
+          At least one of the 16 readings failed the check. Proven from the record the logger signed. No
+          readings attached.
+        </p>
+      </section>
+    </>
+  );
+}
+
+export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
+  const setup = useSetUp(solo);
+  const working = setup.state !== "idle";
+  return (
+    <div className="home">
+      <div className="home-hero">
+        <div className="home-words">
+          {working ? (
+            <>
+              <h1 className="home-making">
+                This browser is setting up {solo ? "four" : "eight"} Testnet companies.
+              </h1>
+              <p className="home-lead">Their keys stay in this browser.</p>
+              <CompanyList setup={setup} seats={solo ? PLAYED_SOLO : PLAYED} />
+            </>
+          ) : (
+            <>
+              <h1>The box was opened. Whose trip was it?</h1>
+              <p className="home-lead">
+                Goods pass through several companies before they arrive. When a box was opened or got
+                warm on the way, nobody can show on which trip.
+              </p>
+              <p className="home-claim">
+                Steed is supply chain and delivery on Stellar. It pays each carrier for its own trip, and
+                shows which trip has no proof that the box stayed sealed and cold.
+              </p>
+            </>
+          )}
+        </div>
+        {solo ? <OneTrip /> : <Example />}
+        <Slip solo={solo} setup={setup} />
+      </div>
+      <p className="sr-only" role="status">
+        {setup.state === "working"
+          ? "Getting Testnet XLM. The companies are being set up. This can take 10 seconds."
+          : setup.state === "done"
+            ? "Every company is set up. Opening the plan."
+            : ""}
+      </p>
+      <div className="home-more">
+        {solo ? <BelowOne /> : <Below />}
+        <p className="home-links">
+          {EXAMPLE_LINK && (
+            <a href={EXAMPLE_LINK}>{solo ? "Read a finished receipt" : "Read a finished shipment"}</a>
+          )}
+          {!solo && <Link href="/start">Sign in as your company</Link>}
+          <Link href="/docs">How the contract works</Link>
+          <Link href="/app">Earlier demos</Link>
+          <a href="https://github.com/dadadave80/steed">Source on GitHub</a>
+        </p>
+        <p className="home-limits">
+          Stellar Testnet only, so the money is worthless. The contract is unaudited. Trips, seals and
+          loggers are simulated. The proving key came from a test setup with one contributor. No customer
+          has been interviewed.
+        </p>
+      </div>
+    </div>
+  );
 }

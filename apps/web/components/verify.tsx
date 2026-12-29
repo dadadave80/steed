@@ -15,6 +15,19 @@ import { Statement } from "./receipt";
 import "./paper.css";
 import "./receipt-index.css";
 
+/** Where a shipment link or a waybill link of this site leads. That page checks the link itself. */
+export function shipmentHref(raw: string, origin: string) {
+  let link: URL;
+  try {
+    link = new URL(raw.trim(), origin);
+  } catch {
+    return null;
+  }
+  if (link.origin !== origin) return null;
+  if (/^\/shipment\/[0-9a-f]{64}\/?$/.test(link.pathname)) return link.pathname + link.hash;
+  return /^\/waybill\/[0-9a-f]{64}\/?$/.test(link.pathname) ? link.pathname : null;
+}
+
 type Input = "link" | "file" | "paste";
 
 type Source = "active" | "examples";
@@ -178,11 +191,15 @@ export function VerifyReceipt({
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const shipment = archiveOnly ? null : shipmentHref(raw, window.location.origin);
+    if (shipment) return router.push(shipment);
     const link = receiptLink(raw, window.location.origin, saved);
     if (!link)
       return fail({
         field: "link",
-        message: "Enter a public receipt ID or a receipt link from this Steed site.",
+        message: archiveOnly
+          ? "Enter a public receipt ID or a receipt link from this Steed site."
+          : "Enter a shipment link, a waybill link, or a receipt link or ID from this Steed site.",
       });
     if (archiveOnly && !link.saved)
       return fail({ field: "link", message: "The archive can only open saved Testnet examples." });
@@ -220,7 +237,8 @@ export function VerifyReceipt({
         <div>
           <form onSubmit={submit}>
             <label className="form-label">
-              Public link or receipt ID
+              {!archiveOnly && "Paste a shipment link, a waybill link or a receipt. "}
+              <span className={archiveOnly ? undefined : "sr-only"}>Public link or receipt ID</span>
               <input
                 ref={linkInput}
                 disabled={!ready}
