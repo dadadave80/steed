@@ -171,14 +171,14 @@
   margin-top: 22px;
   border-top: 1px solid var(--line);
 }
-.ship .invite .pay > ul.prices > li {
+.ship .invite .pay .price {
   display: grid;
   grid-template-columns: 5.5em minmax(0, 1fr);
   gap: 0 8px;
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
 }
-.ship .invite .pay > ul.prices > li b {
+.ship .invite .price b {
   font-weight: 800;
   color: var(--lime);
 }
@@ -205,6 +205,202 @@
   margin-top: 22px;
 }
 
+/* Sign for the box and report a problem. The count is the subject: no map, no picture. */
+.ship .stops.sign {
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+  padding-bottom: 0;
+}
+.ship .sign .signfor {
+  display: grid;
+  grid-template:
+    "head form" auto
+    "does form" 1fr / minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 clamp(32px, 5vw, 84px);
+  align-items: start;
+  padding-bottom: 22px;
+}
+.ship .sign .head {
+  grid-area: head;
+}
+.ship .sign .expect {
+  margin-top: 12px;
+  max-width: 46ch;
+  color: var(--soft);
+}
+.ship .sign .saved {
+  margin-top: 12px;
+  max-width: 52ch;
+}
+.ship .sign .saved a {
+  font-weight: 700;
+  color: var(--text);
+}
+.ship .sign .saved p + p {
+  margin-top: 6px;
+}
+.ship .sign .does {
+  grid-area: does;
+  max-width: 520px;
+  margin-top: clamp(14px, 2.4svh, 24px);
+  border-top: 1px solid var(--border);
+  font-size: var(--t-small);
+  color: var(--soft);
+}
+.ship .sign .does h2 {
+  padding-top: 12px;
+  font-size: var(--t-small);
+  font-weight: 740;
+  color: var(--text);
+}
+.ship .stops.sign .does ul > li {
+  position: relative;
+  margin-top: 8px;
+  padding-left: 18px;
+}
+.ship .stops.sign .does ul > li::before {
+  content: "";
+  position: absolute;
+  top: 0.62em;
+  left: 0;
+  width: 8px;
+  height: 2px;
+  background: var(--lime);
+}
+.ship .sign .does strong {
+  font-weight: 700;
+  color: var(--text);
+}
+.ship .sign .refuse {
+  margin-top: 14px;
+}
+.ship .sign .refuse a {
+  display: block;
+  width: fit-content;
+  padding: 10px 0;
+  font-size: var(--t-body);
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: underline;
+}
+.ship .sign pre {
+  margin: 10px 0 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  font:
+    500 var(--t-tag) / 1.6 "IBM Plex Mono",
+    monospace;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ship .sign .form {
+  grid-area: form;
+  display: grid;
+  gap: clamp(12px, 2.2svh, 20px);
+  max-width: 520px;
+}
+.ship .sign .form fieldset.all {
+  display: contents;
+}
+.ship .sign .form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ship .sign .form :is(legend, label) {
+  font-weight: 720;
+}
+.ship .sign .form legend {
+  float: left;
+  margin-right: 12px;
+  padding: 0;
+}
+.ship .sign .form legend + .hint {
+  margin-top: 0;
+  font-size: var(--t-small);
+  line-height: 1.64;
+  color: var(--soft);
+}
+.ship .sign .pick {
+  clear: both;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+}
+.ship .sign .pick label {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 9px;
+  font-size: var(--t-small);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ship .sign .pick label:has(:checked) {
+  border-color: var(--lime);
+  background: color-mix(in srgb, var(--lime) 10%, var(--night));
+}
+.ship .sign .pick input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+.ship .sign .count {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-top: 8px;
+}
+.ship .sign .count input {
+  width: 6.4ch;
+  min-height: 60px;
+  padding: 4px 12px;
+  border: 1.5px solid var(--field);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 2.2rem;
+  font-weight: 800;
+}
+.ship .sign .count span {
+  font-size: var(--t-lead);
+  color: var(--soft);
+}
+.ship .sign .over {
+  color: var(--orange);
+  font-size: var(--t-small);
+}
+.ship .sign textarea {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--field);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.4;
+  resize: vertical;
+}
+.ship .sign .deskslot {
+  margin: auto calc(-1 * var(--pad)) 0;
+  padding: 0 var(--gut) 16px;
+}
+
 @media (max-width: 759px) {
   .ship :is(.stops, .notice) {
     padding: 10px 18px 36px;
@@ -219,5 +415,22 @@
   }
   .ship .invite .go {
     width: 100%;
+  }
+  .ship .stops.sign {
+    padding-bottom: 0;
+  }
+  .ship .sign .signfor {
+    grid-template:
+      "head"
+      "form"
+      "does" / minmax(0, 1fr);
+    gap: 14px;
+  }
+  .ship .sign .does {
+    margin-top: 0;
+  }
+  .ship .sign .pick {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

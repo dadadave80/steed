@@ -1,6 +1,6 @@
 "use client";
 
-import type { Shipment, Terms } from "@steed/sdk/shipment-wire";
+import type { Company, Shipment, Terms } from "@steed/sdk/shipment-wire";
 import type { Chain } from "@steed/sdk/waybill-types";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -60,7 +60,7 @@ export function useSession(kind: "carrier" | "stop" = "stop") {
 }
 
 /** Reads from the Steed server now and every 10 seconds. A failed read keeps what was already there. */
-export function useRead<T>(read: (() => Promise<T>) | null) {
+export function useRead<T>(read: (() => Promise<T>) | null, every = 10_000) {
   const [data, setData] = useState<T>();
   const [fault, setFault] = useState<unknown>();
   const reload = useCallback(async () => {
@@ -74,9 +74,9 @@ export function useRead<T>(read: (() => Promise<T>) | null) {
   }, [read]);
   useEffect(() => {
     reload();
-    const timer = setInterval(reload, 10_000);
+    const timer = setInterval(reload, every);
     return () => clearInterval(timer);
-  }, [reload]);
+  }, [reload, every]);
   return { data, fault, reload };
 }
 
@@ -160,3 +160,65 @@ export function deadlines({ pickupBy, deliverBy }: Terms) {
     ? `Pick up within ${pickupBy / 60} minutes of the lock. Deliver within ${deliverBy / 60} minutes.`
     : `Pick up by ${clock(pickupBy)}. Deliver by ${clock(deliverBy)}.`;
 }
+
+/**
+ * The trip as one of its stops sees it. The company in the seat is asked first, then the others this browser holds.
+ * A company that is not one of the two is told what a stranger is told.
+ */
+export async function tripFor(
+  session: Session,
+  id: string,
+  position: number,
+  roles: readonly ("receiver" | "giver")[],
+) {
+  const seats = session.me
+    ? [session.me, ...session.seats.filter((seat) => seat !== session.me)]
+    : session.seats;
+  for (const role of roles)
+    for (const seat of seats) {
+      const shipment = await session
+        .api(seat)
+        .get(id)
+        .catch((error: unknown) => {
+          if (error instanceof ShipFault && error.status === 404) return null;
+          throw error;
+        });
+      const trip = shipment?.trips.find((t) => t.live && t.position === position);
+      if (shipment && trip && trip[role]?.address === seat.signer.address)
+        return { seat, shipment, trip };
+    }
+  throw new ShipFault(404, "NOT_FOUND", "There is no shipment here for this company.");
+}
+
+export function useTrip(id: string, position: number, roles: readonly ("receiver" | "giver")[]) {
+  const session = useSession("stop");
+  const which = roles.join();
+  const read = useCallback(
+    () => tripFor(session!, id, position, which.split(",") as ("receiver" | "giver")[]),
+    [session, id, position, which],
+  );
+  const { data, fault, reload } = useRead(session ? read : null, 5000);
+  return { session, data, fault, reload };
+}
+
+export function useOnline() {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const see = () => setOnline(navigator.onLine);
+    see();
+    addEventListener("online", see);
+    addEventListener("offline", see);
+    return () => {
+      removeEventListener("online", see);
+      removeEventListener("offline", see);
+    };
+  }, []);
+  return online;
+}
+
+/** The slip's two lines for who is acting, and the carrier's short name where this browser knows it. */
+export const whoYouAre = (seat: Seat) => `You are ${seat.name}, the ${seat.what.toLowerCase()}.`;
+export const shortName = (session: Session, carrier: Company | null) =>
+  session.seats.find((seat) => seat.signer.address === carrier?.address)?.short ??
+  carrier?.name ??
+  "the carrier";

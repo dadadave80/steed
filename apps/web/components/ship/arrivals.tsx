@@ -4,6 +4,7 @@ import "./stops.css";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback } from "react";
+import { countFiled } from "../../lib/ship/report";
 import { clock } from "../../lib/ship/words";
 import { allShipments, counted, Fault, Loading, SignedOut, useRead, useSession } from "./company";
 
@@ -89,10 +90,7 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
     const acts: Act[] = expired
       ? []
       : [{ label: `Hand over to ${carrier}`, ...(trip.status === "open" ? { href: page(trip) } : {}) }];
-    if (
-      before &&
-      !shipment.reports.some((r) => r.waybillId === before.waybillId && r.signer.address === me)
-    )
+    if (before && !countFiled(shipment.reports, before.waybillId, me))
       acts.push({ label: "Send your count", href: page(before, "/sign") });
     row("here", trip, lines, acts);
   }
@@ -100,16 +98,14 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
   // The last stop has no trip out. The box it signed for stays with it.
   for (const trip of incoming) {
     if (trip.deliveredAt === null || trip.position !== shipment.tripCount) continue;
-    const counted = shipment.reports.some(
-      (r) => r.waybillId === trip.waybillId && r.signer.address === me,
-    );
+    const saved = countFiled(shipment.reports, trip.waybillId, me);
     row(
       "here",
       trip,
       [
         `${order} Here since ${clock(trip.deliveredAt)}, ${Math.floor((now - trip.deliveredAt) / 60)} minutes.`,
       ],
-      [...(counted ? [] : [{ label: "Send your count", href: page(trip, "/sign") }]), receipt(trip)],
+      [...(saved ? [] : [{ label: "Send your count", href: page(trip, "/sign") }]), receipt(trip)],
     );
   }
   return rows;

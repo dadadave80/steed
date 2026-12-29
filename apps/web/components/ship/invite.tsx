@@ -101,15 +101,15 @@ export function InviteView({
       </header>
       {terms && from && to && (
         <section className="pay" aria-label="What this trip pays">
-          <ul className="prices">
-            <li>
+          <ul>
+            <li className="price">
               <b>{xlm(BigInt(terms.pickupFee))} XLM</b>{" "}
               <span>when you and {from.name} sign the pickup.</span>
             </li>
-            <li>
+            <li className="price">
               <b>{xlm(BigInt(terms.deliveryFee))} XLM</b> <span>when {to.name} signs for the box.</span>
             </li>
-            <li>
+            <li className="price">
               <b>{xlm(BigInt(terms.bonus))} XLM</b>{" "}
               <span>if the box stays sealed, and between 2 and 8 °C.</span>
             </li>
@@ -157,7 +157,7 @@ export function InviteView({
 
 export function Invite() {
   const session = useSession();
-  const taken = useRef<ReturnType<typeof takeToken>>(undefined as never);
+  const taken = useRef<ReturnType<typeof takeToken> | undefined>(undefined);
   const [link, setLink] = useState<ReturnType<typeof takeToken>>();
   const [preview, setPreview] = useState<InvitePreview>();
   const [fault, setFault] = useState<unknown>();
