@@ -22,7 +22,7 @@ async function world() {
       const read = await allShipments(made.api.as(me));
       const ledger = { at: null, stale: true, reason: null, ledger: null };
       const shipments = silent ? read.map((s) => ({ ...s, ledger })) : read;
-      return render(createElement(ArrivalsView, { shipments, me }));
+      return render(createElement(ArrivalsView, { shipments, me, seat: n }));
     },
   };
 }
@@ -54,9 +54,9 @@ test("a box comes, is here and is gone", async () => {
   expect(html).toContain("Coming to you");
   expect(html).toContain("Order 204, 400 doses. Arriving with Brine Line Marine. Due by 08:20.");
   // The box has not been out 15 seconds, so the button is grey and no link.
-  expect(html).not.toContain('href="/shipments/fake-1/trips/1/sign"');
+  expect(html).not.toContain('href="/shipments/fake-1/trips/1/sign?seat=6"');
   w.wait(6 * 60);
-  expect(await w.page(hub)).toContain('href="/shipments/fake-1/trips/1/sign"');
+  expect(await w.page(hub)).toContain('href="/shipments/fake-1/trips/1/sign?seat=6"');
   await w.press("deliver", 1);
   w.wait(7 * 60);
   html = await w.page(hub);
@@ -71,6 +71,24 @@ test("a box comes, is here and is gone", async () => {
   expect(await w.page(hub)).toContain("Nobody picked it up by 08:25. The box is still with you.");
 });
 
+test("the depot's links open the next page as the depot", async () => {
+  const w = await world();
+  await w.press("lock", 1);
+  for (const position of [1, 2]) {
+    await w.press("pickup", position);
+    w.wait(15);
+    if (position === 1) await w.press("deliver", 1);
+  }
+  const links = async () =>
+    [...(await w.page(depot)).matchAll(/href="(\/shipments\/[^"]+)"/g)].map((m) => m[1]);
+  expect(await links()).toEqual(["/shipments/fake-1/trips/2/sign?seat=7"]);
+  await w.press("deliver", 2);
+  expect(await links()).toEqual([
+    "/shipments/fake-1/trips/3?seat=7",
+    "/shipments/fake-1/trips/2/sign?seat=7",
+  ]);
+});
+
 test("a late carrier and the last stop", async () => {
   const w = await world();
   await w.press("lock", 1);
@@ -80,15 +98,15 @@ test("a late carrier and the last stop", async () => {
     "Brine Line Marine is due in 4 minutes. After 08:20 you can no longer sign for this box.",
   );
   w.wait(5 * 60);
-  expect(await w.page(hub)).toContain('href="/shipments/fake-1/trips/1/report?as=receiver"');
-  expect(await w.page(factory)).toContain('href="/shipments/fake-1/trips/1/report?as=giver"');
+  expect(await w.page(hub)).toContain('href="/shipments/fake-1/trips/1/report?as=receiver&amp;seat=6"');
+  expect(await w.page(factory)).toContain('href="/shipments/fake-1/trips/1/report?as=giver&amp;seat=5"');
   const html = await w.page(clinic);
   expect(html).toContain("Coming to you");
   expect(html).not.toContain("Hand over");
 });
 
 test("nothing coming says how a box gets there", () => {
-  const html = render(createElement(ArrivalsView, { shipments: [], me: "G" }));
+  const html = render(createElement(ArrivalsView, { shipments: [], me: "G", seat: 6 }));
   expect(html).toContain("Nothing is coming.");
   expect(html).toContain(
     "A shipper invites you with a link. When you accept, boxes on their way to you show here.",
@@ -120,7 +138,7 @@ test("a count still missing is offered after the box has left again", async () =
   await w.press("pickup", 2);
   const html = await w.page(hub);
   expect(html).toContain("Left with Kestrel Freight");
-  expect(html).toContain('href="/shipments/fake-1/trips/1/sign"');
+  expect(html).toContain('href="/shipments/fake-1/trips/1/sign?seat=6"');
   expect(html).toContain("Send your count");
 });
 

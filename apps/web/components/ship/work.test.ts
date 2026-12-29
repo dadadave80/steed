@@ -14,6 +14,7 @@ async function world() {
   const read = async (n: number) => ({
     shipments: await allShipments(made.api.as(seat(n).signer.address)),
     me: seat(n).signer.address,
+    seat: n,
   });
   return {
     play,
@@ -26,12 +27,12 @@ async function world() {
   };
 }
 const page = async (w: Awaited<ReturnType<typeof world>>, n: number) => {
-  const { shipments, me } = await w.read(n);
-  return render(createElement(WorkView, { shipments, me }));
+  const { shipments, me, seat } = await w.read(n);
+  return render(createElement(WorkView, { shipments, me, seat }));
 };
 const rows = async (w: Awaited<ReturnType<typeof world>>, n: number) => {
-  const { shipments, me } = await w.read(n);
-  return workRows(shipments, me);
+  const { shipments, me, seat } = await w.read(n);
+  return workRows(shipments, me, seat);
 };
 
 test("a carrier sees 15, 70, 30, its deadlines, and that the money can still be withdrawn", async () => {
@@ -53,7 +54,7 @@ test("a carrier sees 15, 70, 30, its deadlines, and that the money can still be 
     "Coming",
   ])
     expect(html).toContain(words);
-  expect(html).toContain('href="/shipments/fake-1/trips/2"');
+  expect(html).toContain('href="/shipments/fake-1/trips/2?seat=3"');
   expect(html).not.toContain("Brine Line");
 });
 
@@ -106,7 +107,7 @@ test("a pickup nobody signed and a withdrawn trip say what happened", async () =
 });
 
 test("an empty list says how a trip gets there", () => {
-  const html = render(createElement(WorkView, { shipments: [], me: "G" }));
+  const html = render(createElement(WorkView, { shipments: [], me: "G", seat: 2 }));
   expect(html).toContain("No trips yet.");
   expect(html).toContain("A shipper invites you with a link. When you accept, the trip shows here.");
 });
@@ -131,12 +132,12 @@ test("after the refund an expired trip still says why", async () => {
 
 test("with no ledger time the work list names none", async () => {
   const w = await world();
-  const { shipments, me } = await w.read(2);
+  const { shipments, me, seat } = await w.read(2);
   const silent = shipments.map((s) => ({
     ...s,
     ledger: { at: null, stale: true, reason: null, ledger: null },
   }));
-  const html = render(createElement(WorkView, { shipments: silent, me }));
+  const html = render(createElement(WorkView, { shipments: silent, me, seat }));
   expect(html).toContain('<p class="stale">Stellar is slow to answer.</p>');
   expect(html).not.toContain("00:00");
 });

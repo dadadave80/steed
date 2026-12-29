@@ -36,7 +36,7 @@ export type WorkRow = {
   href: string;
 };
 
-function workRow(shipment: Shipment, trip: Trip): WorkRow {
+function workRow(shipment: Shipment, trip: Trip, seat: number): WorkRow {
   const now = shipment.ledger.at ?? trip.seenAt ?? 0;
   const { terms, status, position } = trip;
   const { total, unit } = counted(shipment);
@@ -49,7 +49,8 @@ function workRow(shipment: Shipment, trip: Trip): WorkRow {
     bigint,
   ];
   const state = statusWords(trip, now);
-  const page = `/shipments/${shipment.id}/trips/${position}`;
+  // This browser can hold several companies, so the link says which one opens it.
+  const page = `/shipments/${shipment.id}/trips/${position}?seat=${seat}`;
   const locked =
     status === "open"
       ? pickup + delivery + bonus
@@ -128,17 +129,17 @@ function workRow(shipment: Shipment, trip: Trip): WorkRow {
 }
 
 /** The trips this company carries, the ones that need it first. */
-export function workRows(shipments: Shipment[], me: string): WorkRow[] {
+export function workRows(shipments: Shipment[], me: string, seat: number): WorkRow[] {
   const rank = { now: 0, coming: 1, done: 2 };
   return shipments
-    .flatMap((s) => s.trips.filter((t) => t.carrier?.address === me).map((t) => workRow(s, t)))
+    .flatMap((s) => s.trips.filter((t) => t.carrier?.address === me).map((t) => workRow(s, t, seat)))
     .sort((a, b) => rank[a.group] - rank[b.group]);
 }
 
 const groups = { now: "Do now", coming: "Coming", done: "Done" } as const;
 
-export function WorkView({ shipments, me }: { shipments: Shipment[]; me: string }) {
-  const rows = workRows(shipments, me);
+export function WorkView({ shipments, me, seat }: { shipments: Shipment[]; me: string; seat: number }) {
+  const rows = workRows(shipments, me, seat);
   const stale = shipments.find((s) => s.ledger.stale);
   const first = rows.find((row) => row.group === "now")?.key;
   return (
@@ -193,7 +194,7 @@ export const Work = forgettable(function Work() {
   const { data, fault, reload } = useRead(me ? read : null, pace);
   useSeatHeader(session, me, undefined, !!data?.some((s) => s.ledger.stale));
   if (session === null || (session && !me)) return <NoCompany session={session} />;
-  if (data && me) return <WorkView shipments={data} me={me.signer.address} />;
+  if (data && me) return <WorkView shipments={data} me={me.signer.address} seat={me.n} />;
   if (fault) return <Fault fault={fault} name={me?.name ?? "you"} onRetry={reload} />;
   return <Loading />;
 });

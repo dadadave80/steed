@@ -33,12 +33,14 @@ export type ArrivalRow = {
 
 const carrierOf = (trip: Trip) => called(trip.carrier, "the carrier");
 
-function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
+function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
   const now = shipment.ledger.at ?? 0;
   const { total, unit } = counted(shipment);
   const order = `Order ${shipment.number}, ${total} ${unit}.`;
   const live = shipment.trips.filter((t) => t.live);
-  const page = (t: Trip, more = "") => `/shipments/${shipment.id}/trips/${t.position}${more}`;
+  // This browser can hold several companies, so each link says which one opens it.
+  const page = (t: Trip, more = "") =>
+    `/shipments/${shipment.id}/trips/${t.position}${more}?seat=${seat}`;
   /** Without a ledger time there is nothing to count the minutes to. */
   const here = (since: number) =>
     `Here since ${clock(since)}${
@@ -72,7 +74,10 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
     const ready = trip.status === "moving" && !late && now >= (trip.pickedAt ?? 0) + 15;
     const acts: Act[] = [
       late
-        ? { label: "Sign a report", href: reportHref(shipment.id, trip.position, "receiver") }
+        ? {
+            label: "Sign a report",
+            href: reportHref(shipment.id, trip.position, "receiver", false, seat),
+          }
         : { label: "Sign for the box", ...(ready ? { href: page(trip, "/sign") } : {}) },
     ];
     const next = outgoing.find((t) => t.position === trip.position + 1);
@@ -99,7 +104,10 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
         [`Order ${shipment.number}. Left with ${carrier} at ${clock(trip.pickedAt)}.`],
         [
           receipt(trip),
-          { label: "Report a problem", href: reportHref(shipment.id, trip.position, "giver") },
+          {
+            label: "Report a problem",
+            href: reportHref(shipment.id, trip.position, "giver", false, seat),
+          },
           ...owed(before),
         ],
       );
@@ -134,14 +142,22 @@ function rowsOf(shipment: Shipment, me: string): ArrivalRow[] {
 }
 
 /** The boxes coming to this company, here now and gone. */
-export function arrivalRows(shipments: Shipment[], me: string) {
-  return shipments.flatMap((shipment) => rowsOf(shipment, me));
+export function arrivalRows(shipments: Shipment[], me: string, seat: number) {
+  return shipments.flatMap((shipment) => rowsOf(shipment, me, seat));
 }
 
 const groups = { coming: "Coming to you", here: "Here now", gone: "Gone" } as const;
 
-export function ArrivalsView({ shipments, me }: { shipments: Shipment[]; me: string }) {
-  const rows = arrivalRows(shipments, me);
+export function ArrivalsView({
+  shipments,
+  me,
+  seat,
+}: {
+  shipments: Shipment[];
+  me: string;
+  seat: number;
+}) {
+  const rows = arrivalRows(shipments, me, seat);
   const stale = shipments.find((s) => s.ledger.stale);
   const first = (["coming", "here", "gone"] as const)
     .flatMap((group) => rows.filter((row) => row.group === group))
@@ -213,7 +229,7 @@ export const Arrivals = forgettable(function Arrivals() {
   const { data, fault, reload } = useRead(me ? read : null, pace);
   useSeatHeader(session, me, undefined, !!data?.some((s) => s.ledger.stale));
   if (session === null || (session && !me)) return <NoCompany session={session} />;
-  if (data && me) return <ArrivalsView shipments={data} me={me.signer.address} />;
+  if (data && me) return <ArrivalsView shipments={data} me={me.signer.address} seat={me.n} />;
   if (fault) return <Fault fault={fault} name={me?.name ?? "you"} onRetry={reload} />;
   return <Loading />;
 });

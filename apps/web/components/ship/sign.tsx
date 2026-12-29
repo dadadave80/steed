@@ -240,7 +240,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
   async function press() {
     if (!session) return;
     if (slip.kind === "report") return router.push(reportHref(id, position, "receiver"));
-    if (slip.kind === "done") return router.push("/arrivals");
+    if (slip.kind === "done") return router.push(`/arrivals?seat=${seat.n}`);
     setBusy(true);
     setMessage("");
     const device = Math.floor(Date.now() / 1000);

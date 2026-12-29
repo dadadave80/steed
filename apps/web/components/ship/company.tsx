@@ -24,8 +24,8 @@ export type { Session };
 type Role = "receiver" | "giver";
 
 /** A report is signed by one side of a trip, and a report cannot be taken back. So the link names the side. */
-export const reportHref = (id: string, position: number, as: Role, refused = false) =>
-  `/shipments/${id}/trips/${position}/report?${refused ? "refused&" : ""}as=${as}`;
+export const reportHref = (id: string, position: number, as: Role, refused = false, seat?: number) =>
+  `/shipments/${id}/trips/${position}/report?${refused ? "refused&" : ""}as=${as}${seat ? `&seat=${seat}` : ""}`;
 
 /** A link that names no side leaves it to the company in the seat. */
 export function reportQuery(search: string): { roles: Role[]; refused: boolean } {

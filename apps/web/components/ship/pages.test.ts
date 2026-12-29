@@ -1,11 +1,12 @@
 // The sign and report pages with what they read stood in for, to reach what each one hands its button.
 import { afterEach, expect, spyOn, test } from "bun:test";
-import type { Trip } from "@steed/sdk/shipment-wire";
+import type { Report, Trip } from "@steed/sdk/shipment-wire";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { type ComponentProps, createElement, type FunctionComponent } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { fakeSigner } from "../../lib/ship/fake";
 import * as playing from "../../lib/ship/play";
+import { draftReport } from "../../lib/ship/report";
 import { SHIPMENT } from "../../lib/ship/sample";
 import type { Play, SlipProps } from "../../lib/ship/types";
 import * as company from "./company";
@@ -19,7 +20,11 @@ afterEach(() => {
 });
 
 /** The page for the receiver of trip 1, with the box on its way. lie: the ledger holds another fee than the page shows. */
-function open(page: FunctionComponent<{ id: string; position: number }>, lie = false) {
+function open(
+  page: FunctionComponent<{ id: string; position: number }>,
+  lie = false,
+  over: { trip?: Partial<Trip>; reports?: Report[]; read?: () => Promise<unknown> } = {},
+) {
   const now = Math.floor(Date.now() / 1000);
   const signer = fakeSigner("11".repeat(32));
   const seat = { n: 6 as const, name: "The hub", short: "Hub", what: "Stop", signer };
@@ -31,10 +36,11 @@ function open(page: FunctionComponent<{ id: string; position: number }>, lie = f
     pickedAt: now - 100,
     receiver: { address: signer.address, name: "The hub" },
     terms: { ...first.terms, pickupBy: now + 600, deliverBy: now + 1200 },
+    ...over.trip,
   };
   const shipment = {
     ...SHIPMENT,
-    reports: [],
+    reports: over.reports ?? [],
     trips: [trip],
     ledger: { at: now, stale: false, reason: null, ledger: 1 },
   };
@@ -59,7 +65,7 @@ function open(page: FunctionComponent<{ id: string; position: number }>, lie = f
     me: seat,
     chain: {
       time: async () => ({ kind: "ok", value: { at: now } }),
-      read: async () => ({ kind: "ok", value: [w] }),
+      read: over.read ?? (async () => ({ kind: "ok", value: [w] })),
       async send() {
         sent.deliveries++;
         return { kind: "failed", why: "other" };
@@ -87,7 +93,10 @@ function open(page: FunctionComponent<{ id: string; position: number }>, lie = f
       return createElement("div");
     }),
   );
-  const router = { push() {} } as unknown as ComponentProps<typeof AppRouterContext.Provider>["value"];
+  const went: string[] = [];
+  const router = { push: (to: string) => went.push(to) } as unknown as ComponentProps<
+    typeof AppRouterContext.Provider
+  >["value"];
   const html = render(
     createElement(
       AppRouterContext.Provider,
@@ -95,13 +104,42 @@ function open(page: FunctionComponent<{ id: string; position: number }>, lie = f
       createElement(page, { id: shipment.id, position: 1 }),
     ),
   );
-  return { html, sent, shipment, slip: slip! };
+  return { html, sent, shipment, went, slip: slip! };
 }
 const settle = () => new Promise((done) => setTimeout(done, 20));
 
 test("the link to refuse the box is the receiver's", () => {
   const { html, shipment } = open(SignFor);
   expect(html).toContain(`href="/shipments/${shipment.id}/trips/1/report?refused&amp;as=receiver"`);
+});
+
+test("a stop that has signed goes back to its own arrivals", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const address = fakeSigner("11".repeat(32)).address;
+  const waybillId = "ab".repeat(32);
+  const count: Report = {
+    id: "a",
+    waybillId,
+    signer: { address, name: null },
+    text: draftReport({
+      trip: { waybillId, receiver: { address, name: null } },
+      stop: address,
+      expected: 400,
+      entry: { how: "intact", counted: 400, note: "" },
+      time: now,
+    }),
+    signature: "c2ln",
+    note: "",
+    createdAt: now,
+  };
+  const { slip, went } = open(SignFor, false, {
+    trip: { status: "delivered", deliveredAt: now - 10 },
+    reports: [count],
+  });
+  expect(slip.action).toBe("Go to your arrivals");
+  slip.onPress();
+  await settle();
+  expect(went).toEqual(["/arrivals?seat=6"]);
 });
 
 test("two presses on the sign page deliver once", async () => {
