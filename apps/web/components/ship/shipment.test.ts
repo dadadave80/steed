@@ -145,6 +145,10 @@ test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () 
     action: "Open the shipment page",
     does: "share",
   });
+  // The number is the one in the order's own text, whatever a server lists beside it.
+  expect(shipmentSlip({ ...over, number: "999" }, shipper, time(), at).who).toBe(
+    "Order 204 has arrived.",
+  );
 });
 
 test("a pickup that landed first refuses the withdrawal, and the page says why", async () => {

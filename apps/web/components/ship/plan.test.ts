@@ -16,6 +16,7 @@ import { BoardView } from "./board";
 import {
   addTrip,
   afterLock,
+  deskSlip,
   draftOf,
   dropTrip,
   locksSeen,
@@ -160,6 +161,13 @@ test("a silent third lock reads 2 of 3 locked, and only the third is sent next",
     small: "Sending the same terms again is safe. The contract refuses a second copy.",
     does: "lock",
   });
+  // The plan's desk reads that from this browser's own notes.
+  const desk = { me, held: () => w.kept.shipment(w.id), signed: notesOf(w.kept) };
+  expect(deskSlip(desk, w.id, shipment, START, still)).toEqual(
+    planSlip(shipment, me, START, still, true),
+  );
+  const noteless = { ...desk, signed: { ...desk.signed, all: () => [] } };
+  expect(deskSlip(noteless, w.id, shipment, START, still)).toEqual(planSlip(shipment, me, START, still));
   // A browser without that note would sign these terms for the first time, and the slip does not call it a copy.
   expect(signedBefore(shipment, w, [])).toBe(false);
   expect(planSlip(shipment, me, START, still)).toMatchObject({

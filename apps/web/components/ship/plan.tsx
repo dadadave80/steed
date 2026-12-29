@@ -213,6 +213,15 @@ export function planSlip(
   return slip(lock, "Sending the same terms again is safe. The contract refuses a second copy.", "lock");
 }
 const times = (n: number) => (n === 2 ? "twice" : `${number(n)} times`);
+/** The slip of the plan's own desk. Whether a second send is a copy is read from this browser's notes. */
+export const deskSlip = (
+  office: Pick<Office, "held" | "signed"> & { me: Pick<Seat, "name"> },
+  id: string,
+  shipment: Shipment,
+  now: number,
+  at: PlanState,
+) =>
+  planSlip(shipment, office.me, now, at, signedBefore(shipment, office.held(id), office.signed.all()));
 
 export type PlanActions = {
   /** Whether it was saved. The typed terms stay on the page until they are. */
@@ -588,11 +597,7 @@ type PlanDeskProps = {
 /** The desk under the plan. A press locks what this page shows at that moment, and nothing else. */
 function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault }: PlanDeskProps) {
   const router = useRouter();
-  const signed = useMemo(
-    () => signedBefore(shipment, office.held(id), office.signed.all()),
-    [shipment, office, id],
-  );
-  const { does, ...slip } = planSlip(shipment, office.me, now, at, signed);
+  const { does, ...slip } = deskSlip(office, id, shipment, now, at);
   async function press() {
     if (does === "next") {
       const next = liveTrips(shipment.trips).find(

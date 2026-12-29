@@ -735,6 +735,14 @@ const losses: [string, (b: Browser) => void][] = [
     "loses the shipment id and does not say so",
     (b) => void Object.assign(b.world.kept, { saveShipment() {} }),
   ],
+  [
+    "keeps the shipment id and loses its number of stops without saying so",
+    (b) => {
+      const save = b.world.kept.saveShipment;
+      const lossy: typeof save = (id, held) => save(id, { ...held, stops: undefined });
+      Object.assign(b.world.kept, { saveShipment: lossy });
+    },
+  ],
   ["will not keep a note of the lock", (b) => void Object.assign(b.world.kept, { saveRun: refuses })],
   [
     "loses the note of the lock and does not say so",

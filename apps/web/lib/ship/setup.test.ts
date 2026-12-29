@@ -17,7 +17,7 @@ import { storeNotes, storeSealed } from "./office";
 import { makePlay, storeKept } from "./play";
 import { DRAFT, SEATS } from "./sample";
 import { type Ground, SetupFault, type SetupRow, setUp, setupWords } from "./setup";
-import { StoreFault, stored } from "./store";
+import { change, StoreFault, stored } from "./store";
 import { type Seat, ShipFault } from "./types";
 import { browserSeats } from "./wallet";
 
@@ -506,6 +506,58 @@ test("a seal whose answer is lost leaves the id kept, and the next press does no
   expect((await all(setUp(false, async () => deaf))).id).toBe(id);
   expect(sealed).toBe(1);
   expect((stored().shipments[id] as Held).sealed).toBe(held.sealed);
+});
+
+test("set-up asks for no seal when this browser kept another number of stops, or does not keep the number", async () => {
+  const { api, ground } = land();
+  let sealed = 0;
+  // The first seal does not reach the server. The id and the sample's four stops are kept by then.
+  let down = true;
+  const counts: Ground = {
+    ...ground,
+    api: (seat) => ({
+      ...ground.api(seat),
+      seal: async (...given) => {
+        if (down) throw new ShipFault(503, "UNAVAILABLE", "No answer.", true);
+        sealed++;
+        return ground.api(seat).seal(...given);
+      },
+    }),
+  };
+  expect(await caught(all(setUp(false, async () => counts)))).toMatchObject({ code: "UNAVAILABLE" });
+  down = false;
+  const [[id, held]] = Object.entries(stored().shipments) as [[string, Held]];
+  expect([held.stops, (await api.as(shipperOf()).get(id)).shipmentId]).toEqual([4, null]);
+  // Another number is kept for this shipment: it is not the one this browser fixed.
+  change((store) => {
+    store.shipments[id] = { ...held, stops: 5 } as never;
+  });
+  expect(await caught(all(setUp(false, async () => counts)))).toMatchObject({
+    code: "STALE_REVISION",
+  });
+  expect([sealed, (stored().shipments[id] as Held).stops]).toEqual([0, 5]);
+  change((store) => {
+    store.shipments[id] = { ...held, sealed: undefined, stops: undefined } as never;
+  });
+  // A store that drops the number and does not say so: the text just written reads back whole once, and without the
+  // number after that. Set-up reads the number back itself, and nothing is sealed.
+  const [get, set] = [localStorage.getItem.bind(localStorage), localStorage.setItem.bind(localStorage)];
+  let echo: string | null = null;
+  localStorage.setItem = (key, value) => {
+    echo = value;
+    set(key, value.replace(/,"stops":\d+/, ""));
+  };
+  localStorage.getItem = (key) => {
+    const once = echo;
+    echo = null;
+    return once ?? get(key);
+  };
+  expect(await caught(all(setUp(false, async () => counts)))).toBeInstanceOf(StoreFault);
+  expect([sealed, (stored().shipments[id] as Held).stops]).toEqual([0, undefined]);
+  // With a store that keeps both, the same shipment is sealed once.
+  Object.assign(localStorage, { getItem: get, setItem: set });
+  expect((await all(setUp(false, async () => counts))).id).toBe(id);
+  expect([sealed, stored().shipments[id]]).toEqual([1, expect.objectContaining({ stops: 4 })]);
 });
 
 test("a_dead_faucet_says_no_money_has_moved", async () => {
