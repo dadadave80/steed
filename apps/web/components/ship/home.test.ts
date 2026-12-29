@@ -6,6 +6,7 @@ import {
 } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { EXAMPLE_LINK } from "../../lib/ship/release";
 import { SHIPMENT, START } from "../../lib/ship/sample";
 import { latest } from "./companies";
 import { Home, underWay } from "./home";
@@ -49,7 +50,7 @@ test("home says the signed words before any script runs", () => {
     expect(page).toContain(words);
   expect(page).not.toMatch(banned);
   // The link waits for a finished shipment to exist.
-  expect(page).not.toContain("Read a finished shipment");
+  expect(page.includes("Read a finished shipment")).toBe(EXAMPLE_LINK !== null);
 });
 
 test("the single trip's home has the same promise and starts one waybill of 80", () => {
@@ -58,7 +59,7 @@ test("the single trip's home has the same promise and starts one waybill of 80",
     headline,
     under,
     lime,
-    "80 XLM to move one box Fly the box You play every role, including the cheat. No account, no wallet. About two minutes.",
+    "80 XLM to move one box Move the box You play every role, including the cheat. No account, no wallet. About two minutes.",
     "if the box stays sealed, and between 2 and 8 °C",
   ])
     expect(page).toContain(words);

@@ -225,7 +225,7 @@ function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof useSetU
   const back = useBack(solo);
   const { state, stopped, begin } = setup;
   let who = solo ? "80 XLM to move one box" : "235 XLM for three trips";
-  let action = solo ? "Fly the box" : "Ship Order 204";
+  let action = solo ? "Move the box" : "Ship Order 204";
   let press = begin;
   let again = false;
   let fine = solo
@@ -233,7 +233,8 @@ function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof useSetU
     : "You play all eight companies, including the cheat. No account, no wallet. About four minutes.";
   if (state !== "idle") {
     who = "Getting Testnet XLM";
-    action = state === "done" ? "Opening the plan" : "Setting up the companies";
+    action =
+      state === "done" ? (solo ? "Opening the trip" : "Opening the plan") : "Setting up the companies";
     fine = `${solo ? "Four" : "Eight"} new companies are being set up. This can take 10 seconds.`;
   } else if (!online) {
     who = "You are offline.";
@@ -270,7 +271,13 @@ function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof useSetU
         {action === "Try the faucet again" && EXAMPLE_LINK && (
           <>
             {" "}
-            You can read <a href={EXAMPLE_LINK}>a finished shipment</a> while it recovers.
+            {action === "Try the faucet again" ? (
+              <>
+                You can read <a href={EXAMPLE_LINK}>a finished shipment</a> while it recovers.
+              </>
+            ) : (
+              <a href={EXAMPLE_LINK}>Read a finished shipment</a>
+            )}
           </>
         )}
       </p>
@@ -374,7 +381,7 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
         {setup.state === "working"
           ? "Getting Testnet XLM. The companies are being set up. This can take 10 seconds."
           : setup.state === "done"
-            ? "Every company is set up. Opening the plan."
+            ? `Every company is set up. Opening the ${solo ? "trip" : "plan"}.`
             : ""}
       </p>
       <div className="home-more">
