@@ -98,10 +98,11 @@ export const storeSealed: Sealed = {
 };
 
 type Runs = Store["runs"];
-type Run = Runs[string] & { lock?: unknown; next?: unknown };
-function termsOf(lock: unknown): WaybillTerms | undefined {
+// The trip screen keeps its own locks under signed, in the same form, so each lock path reads the other's notes.
+type Run = Runs[string] & { signed?: unknown; next?: unknown };
+function termsOf(signed: unknown): WaybillTerms | undefined {
   try {
-    const kept = lock as { [name in keyof WaybillTerms]: string };
+    const kept = signed as { [name in keyof WaybillTerms]: string };
     return {
       ...kept,
       pickup_fee: BigInt(kept.pickup_fee),
@@ -123,7 +124,7 @@ export const notesOf = (runs: () => Runs, edit: (work: (runs: Runs) => void) => 
   all: () =>
     Object.entries(runs()).map(([id, run]: [string, Run]) => ({
       id,
-      terms: run.lock ? termsOf(run.lock) : undefined,
+      terms: run.signed ? termsOf(run.signed) : undefined,
       next: typeof run.next === "string" ? run.next : undefined,
     })),
   keep: ({ id, terms, next }) =>
@@ -131,7 +132,7 @@ export const notesOf = (runs: () => Runs, edit: (work: (runs: Runs) => void) => 
       const run: Run = kept[id] ?? { readings: [], salt: random(), refusals: [] };
       // JSON holds no bigint, so stroops and times are kept as text.
       if (terms)
-        run.lock = JSON.parse(
+        run.signed = JSON.parse(
           JSON.stringify(terms, (_, value) => (typeof value === "bigint" ? String(value) : value)),
         );
       if (next) run.next = next;
@@ -141,7 +142,7 @@ export const notesOf = (runs: () => Runs, edit: (work: (runs: Runs) => void) => 
     try {
       edit((kept) => {
         const run: Run | undefined = kept[id];
-        if (run) run.lock = undefined;
+        if (run) run.signed = undefined;
       });
     } catch {
       // A note that stays only makes the next lock more careful.

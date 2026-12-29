@@ -809,6 +809,12 @@ test("a lock's note sits with the waybill's run in the browser's store and comes
     const notes = storeNotes.all();
     expect(notes.map((note) => note.id).sort()).toEqual([...rows.keys()].sort());
     for (const { id, terms } of notes) expect(terms).toEqual(rows.get(id)?.terms);
+    // The trip screen keeps its locks in the same place and form, so each lock path reads the other's notes.
+    for (const [id, run] of Object.entries(stored().runs))
+      expect((run as { signed?: { nonce: string; bonus: string } }).signed).toMatchObject({
+        nonce: rows.get(id)?.terms.nonce,
+        bonus: String(rows.get(id)?.terms.bonus),
+      });
     // The run is one the play can go on with: no readings yet, and a salt for the logger's record.
     for (const run of Object.values(stored().runs))
       expect(run).toMatchObject({
