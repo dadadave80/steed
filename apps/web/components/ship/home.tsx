@@ -46,7 +46,7 @@ const chain = [
 const exampleMap = exampleFacts();
 // The same windows as home.css: wide and high enough for the map to stand beside the words.
 const MAP_BESIDE =
-  "(min-width: 1200px) and (min-height: 700px), (min-width: 1081px) and (min-height: 800px)";
+  "(min-width: 1200px) and (min-height: 720px), (min-width: 1081px) and (min-height: 810px)";
 
 function Example() {
   return (
