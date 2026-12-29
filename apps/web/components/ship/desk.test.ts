@@ -70,6 +70,7 @@ test("the money line always adds up", () => {
     expect(shown.length, ending.ending).toBeGreaterThan(1);
     expect(xlm(shown.reduce((a, b) => a + b, 0n)), ending.ending).toBe(ending.lockedInAll);
     expect(words(line), ending.ending).toContain(`= total ${ending.lockedInAll} XLM`);
+    expect(words(line), ending.ending).not.toContain("your trips only");
     expect(words(line), ending.ending).toContain(`Back to shipper Returned ${ending.backToShipper} `);
   }
 });

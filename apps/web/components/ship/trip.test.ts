@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { moneyOf } from "@steed/sdk/shipment";
+import type { Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain } from "@steed/sdk/waybill-types";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -7,6 +9,14 @@ import { type LivePlay, makePlay, type PlayWorld } from "../../lib/ship/play";
 import { START } from "../../lib/ship/sample";
 import { spoken } from "./desk";
 import { TripView, tripWords } from "./trip";
+
+/** The money line as it stands on the page: each label with its amount, then the sum. */
+const tally = (play: LivePlay, position: number) =>
+  [
+    ...renderToStaticMarkup(createElement(TripView, { play, position, solo: false, go() {} })).matchAll(
+      /<span class="lg">([^<]+)<\/span>.*?<dd>([^<]+)<\/dd>/g,
+    ),
+  ].map(([, label, amount]) => `${label} ${amount}`);
 
 const XLM = 10_000_000n;
 const code = (answer: Answer<unknown>) => (answer.kind === "refused" ? answer.code : answer.kind);
@@ -659,4 +669,65 @@ test("a press that failed has no check mark, and a refused lie has one", async (
   // The refusal is what the visitor came for. The slip says what was done.
   expect(code(await b.play.get().press("changeAnswer", 1))).toBe(307);
   expect([b.play.get().wrong, check()]).toEqual([false, true]);
+});
+
+test("a carrier reads only its own money, on every step of its trip", async () => {
+  const b = await browser();
+  const { play, pass, chain, world } = b;
+  const has = (seat: number) => `You have ${chain.balance(world.seats[seat - 1]!.signer.address) / XLM}`;
+  await delivered(b, 4);
+  expect(tally(play.get(), 1)).toEqual(["Back to shipper 0", "Locked 20", "You have 60"]);
+  await play.get().press("prove", 1);
+  // The stop hands the box over. It is no carrier, so it reads the whole shipment.
+  expect(tally(play.get(), 2)).toEqual(["Back to shipper 20", "Locked 155", "Carriers have 60"]);
+  await play.get().press("pickup", 2);
+  await pass(5);
+  expect(play.get().me.name).toBe("Kestrel Freight");
+  expect(tally(play.get(), 2)).toEqual(["Back to shipper 0", "Locked 100", "You have 15"]);
+  expect(tally(play.get(), 2)[2]).toBe(has(3));
+  // The sum is its own trips' too, and says so.
+  expect(page(play.get(), 2)).toContain("115 XLM, your trips only");
+  await pass(15);
+  await play.get().press("deliver", 2);
+  expect(tally(play.get(), 2)).toEqual(["Back to shipper 0", "Locked 30", "You have 85"]);
+  expect(tally(play.get(), 2)[2]).toBe(has(3));
+  await play.get().press("prove", 2);
+  await play.get().press("pickup", 3);
+  await pass(20);
+  await play.get().press("deliver", 3);
+  expect(play.get().me.name).toBe("Swift Wing Air");
+  expect(tally(play.get(), 3)).toEqual(["Back to shipper 0", "Locked 10", "You have 30"]);
+  expect(tally(play.get(), 3)[2]).toBe(has(4));
+  await play.get().press("prove", 3);
+  // The shipper reads the whole shipment again.
+  expect(tally(play.get(), 3)).toEqual(["Back to you 20", "Locked 0", "Carriers have 215"]);
+});
+
+test("a replaced carrier and a carrier with two trips read their own tries, and no other's", async () => {
+  const b = await browser();
+  const { play, pass, world } = b;
+  await delivered(b, null);
+  await play.get().press("prove", 1);
+  const now = play.get();
+  const [one, two, three] = now.shipment.trips as [Trip, Trip, Trip];
+  const as = (seat: number, trips: Trip[]): LivePlay => ({
+    ...now,
+    me: world.seats[seat - 1]!,
+    shipment: { ...now.shipment, trips },
+    money: moneyOf(trips),
+  });
+  await pass(5);
+  const at = { pickedAt: START + 60, deliveredAt: START + 90 };
+  // Trip 2 was taken from Kestrel Freight and given to Brine Line Marine, which also carried trip 1.
+  const gone: Trip = { ...two, live: false, status: "refunded", closedAt: START + 50 };
+  const again: Trip = { ...two, ...at, attempt: 1, carrier: one.carrier, status: "delivered" };
+  const trips = [one, gone, again, three];
+  expect(tally(as(2, trips), 2)).toEqual(["Back to shipper 0", "Locked 30", "You have 165"]);
+  expect(tally(as(3, trips), 2)).toEqual(["Back to shipper 115", "Locked 0", "You have 0"]);
+  // The new carrier of the replaced trip has the money of its own try only.
+  const other = {
+    ...again,
+    carrier: { address: world.seats[3]!.signer.address, name: "Marlow Haulage" },
+  };
+  expect(tally(as(4, [one, gone, other]), 2)).toEqual(["Back to shipper 0", "Locked 30", "You have 85"]);
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import { type Money, moneyOf } from "@steed/sdk/shipment";
 import type { Company, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type CSSProperties, useEffect, useRef } from "react";
@@ -55,6 +56,8 @@ export type TripWords = {
   slip: Slip;
   /** Whose words the money line uses. */
   as: "shipper" | "carrier" | undefined;
+  /** What the money line adds up: a carrier's own trips, or the whole shipment for everybody else. */
+  money: Money;
   bay: {
     caption: string;
     from: [string, string];
@@ -136,9 +139,12 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
   const trips = shipment.trips.filter((t) => t.live);
   const trip = trips.find((t) => t.position === position);
   const is = (company: Company | null | undefined) => !!company && company.address === me.signer.address;
-  const as = is(shipment.shipper) ? "shipper" : trips.some((t) => is(t.carrier)) ? "carrier" : undefined;
+  // Every try counts, so a carrier that was replaced still reads its own.
+  const own = is(shipment.shipper) ? [] : shipment.trips.filter((t) => is(t.carrier));
+  const as = is(shipment.shipper) ? "shipper" : own.length ? "carrier" : undefined;
+  const money = own.length ? moneyOf(own) : play.money;
   const none: Slip = { who: "", action: "", small: "", hot: false, does: null, link: null };
-  const plain = { silent: play.quiet, box: null, cheat: null, as, bay: null } as const;
+  const plain = { silent: play.quiet, box: null, cheat: null, as, money, bay: null } as const;
   // Until the ledger has answered, the page says nothing about any trip or any money. Silence has its own words.
   if (!play.ready)
     return {
@@ -662,7 +668,7 @@ export function TripView({
       )}
       {play.ready ? (
         <Desk
-          money={play.money}
+          money={words.money}
           trips={play.shipment.trips}
           as={words.as}
           at={position}

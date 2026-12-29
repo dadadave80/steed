@@ -100,7 +100,7 @@ export function Slip({ who, action, small, done, wrong, busy, onPress, hot, more
 }
 
 type Part = { label: string; phone: string; stroops: bigint };
-/** The terms of the money line. "To lock" gives way to "Back to shipper", and both show when both hold something. */
+/** The terms of the money line. With as "carrier", money is that carrier's own. "To lock" gives way to "Back to shipper", and both show when both hold something. */
 export function moneyLine(money: Money, as?: "shipper" | "carrier"): Part[] {
   const parts: Part[] = [
     { label: "Locked", phone: "Locked", stroops: money.locked },
@@ -120,7 +120,10 @@ export function moneyLine(money: Money, as?: "shipper" | "carrier"): Part[] {
   return parts;
 }
 
-/** Movements in and out of the waybills, not balances. The amounts always add up to the last one. */
+/**
+ * Movements in and out of the waybills, not balances. The amounts always add up to the last one. A carrier is given the
+ * money of its own trips only, and the sum says so.
+ */
 export function MoneyLine({ money, as }: { money: Money; as?: "shipper" | "carrier" }) {
   return (
     <dl className="tally">
@@ -139,7 +142,10 @@ export function MoneyLine({ money, as }: { money: Money; as?: "shipper" | "carri
           <span aria-hidden="true">=</span>
           <span className="vh">total</span>
         </dt>
-        <dd>{xlm(money.toLock + money.back + money.locked + money.carriers)} XLM</dd>
+        <dd>
+          {xlm(money.toLock + money.back + money.locked + money.carriers)} XLM
+          {as === "carrier" && ", your trips only"}
+        </dd>
       </div>
     </dl>
   );

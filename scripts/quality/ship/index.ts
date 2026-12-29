@@ -5,14 +5,17 @@ import { chromium, type Locator, type Page } from "@playwright/test";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { EXAMPLE_RECEIPT, RELEASE } from "../../../apps/web/lib/ship/release";
-import { PLAY, SEATS } from "../../../apps/web/lib/ship/sample";
+import { PLAY, SEATS, TRIPS } from "../../../apps/web/lib/ship/sample";
 import { STATE_WORDS, sealWords, xlm } from "../../../apps/web/lib/ship/words";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
 import { filesWith, readBuild, type Site, withSite } from "./serve";
 
 type Money = { toLock: string; locked: string; carriers: string; back: string };
-/** One press of a route: the screen it is on, the button, and the money line before it. */
-type Step = { screen: string; button: string; money: Money };
+/**
+ * One press of a route: the screen it is on, the button, and the money line before it. own: the screen is a carrier's,
+ * so the line is that carrier's own money.
+ */
+type Step = { screen: string; button: string; money: Money; own?: boolean };
 type Way = {
   size?: [number, number];
   touch?: boolean;
@@ -45,7 +48,12 @@ const SOLO: Step[] = (
     ["Settle with the real proof", money(20, 60)],
     ["Open the receipt", money(0, 60, 20)],
   ] as const
-).map(([button, money]) => ({ screen: "/waybill", button, money }));
+).map(([button, money]) => ({
+  screen: "/waybill",
+  button,
+  money,
+  own: button === "Open the box" || CHEAT.includes(button),
+}));
 
 const failures: string[] = [];
 const started = Date.now();
@@ -138,8 +146,8 @@ class Visitor {
     this.presses++;
     this.firstPress ||= Date.now();
   }
-  /** The money line as the visitor reads it, in XLM. */
-  async money(): Promise<Money> {
+  /** The money line as the visitor reads it, in XLM. own: whether it says that the money is the reader's own. */
+  async money(): Promise<Money & { own: boolean }> {
     const rows = await this.page
       .locator("dl.tally > div")
       .evaluateAll((all) =>
@@ -154,10 +162,13 @@ class Visitor {
       locked: of(/Locked/),
       carriers: of(/Carriers|You have/),
       back: of(/Returned/),
+      own: rows.some(([name = ""]) => /You have/.test(name)),
     };
   }
-  async holds(expected: Money) {
+  /** own: the line has to be a carrier's own money, and otherwise it has to be the whole shipment's. */
+  async holds(expected: Money, own = false) {
     const now = await this.money();
+    if (now.own !== own) return false;
     return (["toLock", "locked", "carriers", "back"] as const).every(
       (part) => now[part] === expected[part],
     );
@@ -244,8 +255,32 @@ async function fakeLedger(v: Visitor) {
   const words = await v.page.evaluate(() => sessionStorage.getItem("steed.ship.fake.1"));
   const { chain } = JSON.parse(words ?? "{}");
   const [, held] = chain.balances.$map.find(([who]: [string]) => who === WAYBILL_PIN.contract) ?? [];
+  type Row = {
+    state: string;
+    terms: { carrier: string } & Record<"pickup_fee" | "delivery_fee" | "bonus", { $big: string }>;
+  };
+  /** What one carrier's waybills still hold, by how far each has got. */
+  const heldFor = (carrier: string) =>
+    (chain.rows.$map as [string, Row][])
+      .filter(([, row]) => row.terms.carrier === carrier)
+      .reduce((sum, [, { state, terms }]) => {
+        const [pickup, delivery, bonus] = [terms.pickup_fee, terms.delivery_fee, terms.bonus].map(
+          (part) => BigInt(part.$big),
+        ) as [bigint, bigint, bigint];
+        const left: Record<string, bigint> = {
+          Open: pickup + delivery + bonus,
+          Moving: delivery + bonus,
+          Delivered: bonus,
+        };
+        return sum + (left[state] ?? 0n);
+      }, 0n);
+  const locks = chain.sent.filter((act: { kind: string }) => act.kind === "open");
   return {
     held: xlm(BigInt(held?.$big ?? 0)),
+    /** What is locked for the carrier of each trip, in the order the trips were locked. */
+    heldFor: locks.map((act: { terms: { carrier: string } }) =>
+      xlm(heldFor(act.terms.carrier)),
+    ) as string[],
     waybills: chain.rows.$map.map(
       ([, { terms }]: [string, { terms: { nonce: string } }]) => terms.nonce,
     ) as string[],
@@ -254,15 +289,17 @@ async function fakeLedger(v: Visitor) {
     ) as string[],
   };
 }
-/** The page's Locked is what the fake contract holds, and every lock that was sent has its waybill there. */
+/** The page's Locked is what the fake contract holds, for a carrier what it holds for that carrier, and every lock that was sent has its waybill there. */
 const agrees = (v: Visitor, when: string) =>
   v.must(`the ledger holds what the page says, ${when}`, () =>
     v.until("Locked is not what the contract holds, or a waybill is gone", async () => {
-      const { held, waybills, opens } = await fakeLedger(v);
+      const { held, heldFor, waybills, opens } = await fakeLedger(v);
+      const { locked, own } = await v.money();
+      const trip = Number(/\/trips\/(\d)/.exec(v.path())?.[1] ?? 1);
       return (
         opens.every((nonce) => waybills.includes(nonce)) &&
         (await v.page.locator("dl.tally").count()) > 0 &&
-        (await v.money()).locked === held
+        locked === (own ? heldFor[trip - 1] : held)
       );
     }),
   );
@@ -288,7 +325,7 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
       );
     if (step.button === "Sign for the box") await v.pass(16);
     await v.must(`${step.button}, with ${Object.values(step.money).join(" + ")}`, async () => {
-      await v.until("The money line is wrong", () => v.holds(step.money));
+      await v.until("The money line is wrong", () => v.holds(step.money, step.own));
       if (CHEAT.includes(step.button)) await openCheat(v);
       await v.until(
         "The button is not there",
@@ -363,11 +400,23 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
   }
 }
 
+/** What the carrier of one trip reads once the trip is on its way, or signed for: the money of that trip alone. */
+function ownMoney(position: number, delivered: boolean): Money {
+  const { pickupFee, deliveryFee, bonus } = TRIPS[position - 1]!;
+  const [first, second, last] = [pickupFee, deliveryFee, bonus].map((part) => Number(part) / 1e7);
+  return delivered ? money(last!, first! + second!) : money(second! + last!, first!);
+}
 /** The routes of the sample, without the rows that only wait and without the first screen. */
 const route = (name: keyof typeof PLAY): Step[] =>
   PLAY[name]
     .filter((step) => step.button && step.screen !== "/")
-    .map(({ screen, button, money }) => ({ screen, button, money }));
+    .map(({ screen, button, money, seat, states }) => {
+      const position = Number(/\/trips\/(\d)$/.exec(screen)?.[1]);
+      // Seats 2, 3 and 4 carry. The page is theirs from the pickup to the proof of their own trip.
+      return position && seat === position + 1
+        ? { screen, button, money: ownMoney(position, states[position - 1] === "delivered"), own: true }
+        : { screen, button, money };
+    });
 
 /** The end of a shipment on its own page. Answers the link it shares. */
 async function finish(v: Visitor, name: keyof typeof PLAY): Promise<string> {
@@ -766,7 +815,11 @@ async function toCheat(v: Visitor) {
     await v.page.goto(`/shipments/${await fakeId(v)}/trips/1/sign`);
     await v.pass(16);
     await v.press(v.button("Sign for 400 doses"));
-    await v.until("Not signed", () => v.holds(money(175, 60)));
+    // The stop's screen has the whole shipment's money. The seat may already have moved on to the carrier.
+    await v.until(
+      "Not signed",
+      async () => (await v.holds(money(175, 60))) || (await v.holds(ownMoney(1, true), true)),
+    );
   });
   await v.page.goto("/work?seat=2");
   await world(v);
@@ -856,7 +909,7 @@ async function steedDown(v: Visitor) {
   await v.must("a trip goes on without Steed", async () => {
     await v.press(v.button("Sign the pickup"));
     await v.until("The pickup is not on the page", () => v.button("Open the box").isVisible());
-    await v.until("The money line is wrong", () => v.holds(money(225, 10)));
+    await v.until("The money line is wrong", () => v.holds(ownMoney(1, false), true));
   });
   await v.picture("steed-trip");
   await v.must("a list says that Steed is not answering", async () => {
