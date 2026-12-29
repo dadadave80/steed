@@ -5,7 +5,7 @@ import { moneyOf, parseReport } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   clockFault,
   countFiled,
@@ -24,6 +24,7 @@ import {
   reportHref,
   SignedOut,
   shortName,
+  single,
   useOnline,
   useTrip,
   whoYouAre,
@@ -191,8 +192,7 @@ export function SignFor({ id, position }: { id: string; position: number }) {
   const router = useRouter();
   const [entry, setEntry] = useState<Entry>();
   const [busy, setBusy] = useState(false);
-  // Two presses can arrive before the next render. Only this stops the second one.
-  const sending = useRef(false);
+  const [once] = useState(single);
   const [slow, setSlow] = useState(false);
   const [message, setMessage] = useState("");
   useEffect(() => {
@@ -228,10 +228,9 @@ export function SignFor({ id, position }: { id: string; position: number }) {
   const trips = play.shipment.id === shipment.id ? play.shipment.trips : shipment.trips;
 
   async function press() {
-    if (!session || sending.current) return;
+    if (!session) return;
     if (slip.kind === "report") return router.push(reportHref(id, position, "receiver"));
     if (slip.kind === "done") return router.push("/arrivals");
-    sending.current = true;
     setBusy(true);
     setMessage("");
     const device = Math.floor(Date.now() / 1000);
@@ -261,7 +260,6 @@ export function SignFor({ id, position }: { id: string; position: number }) {
       }
     } finally {
       await reload();
-      sending.current = false;
       setBusy(false);
     }
   }
@@ -323,7 +321,7 @@ export function SignFor({ id, position }: { id: string; position: number }) {
               : slip.small,
             done: message || null,
             busy: busy || !online || slip.kind === "wait",
-            onPress: press,
+            onPress: () => once(press),
           }}
         />
       </div>

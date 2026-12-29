@@ -3,7 +3,7 @@
 import "./stops.css";
 import { moneyOf, parseReport } from "@steed/sdk/shipment";
 import type { Report, Trip } from "@steed/sdk/shipment-wire";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { clockFault, draftReport, type Entry, fileReport, unsavedWords } from "../../lib/ship/report";
 import { usePlay } from "../../lib/ship/types";
 import { clock, xlm } from "../../lib/ship/words";
@@ -14,6 +14,7 @@ import {
   reportQuery,
   SignedOut,
   shortName,
+  single,
   useOnline,
   useTrip,
   whoYouAre,
@@ -144,8 +145,7 @@ export function ReportScreen({ id, position }: { id: string; position: number })
   const online = useOnline();
   const [entry, setEntry] = useState<Entry>();
   const [busy, setBusy] = useState(false);
-  // Two presses can arrive before the next render. Only this stops the second one.
-  const sending = useRef(false);
+  const [once] = useState(single);
   const [message, setMessage] = useState("");
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
@@ -176,8 +176,7 @@ export function ReportScreen({ id, position }: { id: string; position: number })
   const ready = valid && !!trip.waybillId && online;
 
   async function sign() {
-    if (!session || sending.current || !ready) return;
-    sending.current = true;
+    if (!session || !ready) return;
     setBusy(true);
     setMessage("");
     // The time on the screen is the time that is signed.
@@ -197,7 +196,6 @@ export function ReportScreen({ id, position }: { id: string; position: number })
         }).catch((error: unknown) => setMessage(unsavedWords(error, "report")));
     } finally {
       await reload();
-      sending.current = false;
       setBusy(false);
     }
   }
@@ -226,7 +224,7 @@ export function ReportScreen({ id, position }: { id: string; position: number })
             small: "This report moves no money.",
             done: null,
             busy: busy || !ready,
-            onPress: sign,
+            onPress: () => once(sign),
           }}
         />
       </div>

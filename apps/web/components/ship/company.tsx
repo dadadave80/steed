@@ -220,6 +220,20 @@ export function useTrip(id: string, position: number, roles: readonly Role[] | u
   return { session, data, fault, reload };
 }
 
+/** Two presses can arrive before the next render. Only this stops the second one. */
+export function single() {
+  let busy = false;
+  return async (send: () => Promise<void>) => {
+    if (busy) return;
+    busy = true;
+    try {
+      await send();
+    } finally {
+      busy = false;
+    }
+  };
+}
+
 export function useOnline() {
   const [online, setOnline] = useState(true);
   useEffect(() => {

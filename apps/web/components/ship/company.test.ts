@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { fakePlay, fakeWorld } from "../../lib/ship/fake";
-import { reportHref, reportQuery, type Session, tripFor } from "./company";
+import { reportHref, reportQuery, type Session, single, tripFor } from "./company";
 
 async function session(seat: number): Promise<Session> {
   const made = await fakeWorld(() => 1800000000);
@@ -33,4 +33,19 @@ test("the links to a report carry the role", () => {
   expect(reportHref("a", 2, "receiver", true)).toBe("/shipments/a/trips/2/report?refused&as=receiver");
   expect(reportQuery("?refused&as=receiver")).toEqual({ roles: ["receiver"], refused: true });
   expect(reportQuery("?as=shipper")).toEqual({ roles: ["receiver", "giver"], refused: false });
+});
+
+test("two presses in one tick send once", async () => {
+  const once = single();
+  let sent = 0;
+  const send = async () => {
+    await Promise.resolve();
+    sent++;
+  };
+  await Promise.all([once(send), once(send)]);
+  expect(sent).toBe(1);
+  // A send that failed does not hold the button.
+  await once(() => Promise.reject(Error("x"))).catch(() => {});
+  await once(send);
+  expect(sent).toBe(2);
 });
