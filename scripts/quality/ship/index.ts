@@ -599,6 +599,45 @@ async function tabClosed(v: Visitor) {
   await agrees(v, "after three locks");
   await lockedOnce(v, 3);
 }
+/** The server answers from a copy that is a few seconds old, as the real one may, just after the locks landed. */
+async function oldCopy(v: Visitor) {
+  const { page } = v;
+  await page.goto("/work");
+  await world(v);
+  await page.evaluate(() => {
+    const { api, chain } = (window as unknown as FakeWindow).steedShip;
+    const as = api.as.bind(api);
+    let landed = 0;
+    api.as = (address) => {
+      const real = as(address);
+      return {
+        ...real,
+        async get(id) {
+          const answer = (await real.get(id)) as { trips: { position: number; status: string }[] };
+          if (chain.sent.filter((act) => act.kind === "open").length === 3) landed ||= Date.now();
+          if (!landed || Date.now() - landed > 3000) return answer;
+          const old = (trip: (typeof answer.trips)[number]) =>
+            trip.position === 3 ? { ...trip, status: "waiting" } : trip;
+          return { ...answer, trips: answer.trips.map(old) };
+        },
+      };
+    };
+  });
+  await v.must("the plan opens from the board", async () => {
+    await v.press(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Board" }));
+    await v.press(page.getByRole("link", { name: "Open the plan" }));
+    await v.until("No plan", () => v.button("Lock 235 XLM").isVisible());
+  });
+  await v.must("an old copy does not keep the visitor on the plan", async () => {
+    await v.press(v.button("Lock 235 XLM"));
+    let wrong = false;
+    await v.until("The seat did not move on", async () => {
+      wrong ||= (await v.words()).includes("did not go through");
+      return at("/shipments/[id]/trips/1").test(v.path());
+    });
+    assert(!wrong, "The page said that a lock which landed did not go through");
+  });
+}
 async function stellarDown(v: Visitor) {
   await firstPickup(v);
   await v.page.evaluate(() => {
@@ -790,6 +829,7 @@ async function fake(site: Site) {
     ),
     oneTrip(),
     journey(open("tab closed after one lock", {}), tabClosed),
+    journey(open("an old copy", {}), oldCopy),
     journey(open("faucet down", {}), faucetDown),
     journey(open("Stellar down", {}), stellarDown),
     journey(open("a slow ledger", {}), slowLedger),
