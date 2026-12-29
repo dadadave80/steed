@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createApi } from "@steed/api";
+import { createAuthRouter, prepareAccountSchema } from "@steed/auth-service";
+import { openStore } from "@steed/db";
+import { SQL } from "bun";
+import { TESTNET } from "../../../packages/accounts/src/protocol";
+import { openShipments } from "../../../packages/shipments/src/index";
+import { apiPort, web } from "../browser/host";
+
+export type Site = { origin: string };
+
+/** The build under apps/web, and which kind it is. */
+export async function readBuild() {
+  const next = resolve(web, ".next");
+  const settings = Bun.file(join(next, "required-server-files.json"));
+  assert(await settings.exists(), "Build the web app first");
+  const { env } = (await settings.json()).config;
+  const { rewrites } = await Bun.file(join(next, "routes-manifest.json")).json();
+  assert.equal(rewrites?.afterFiles?.length, 1, "Use the local build, with exactly one API rewrite");
+  return {
+    fake: env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1",
+    port: apiPort(rewrites.afterFiles[0].destination),
+  };
+}
+
+/** The files a browser can load whose text holds these words. */
+export async function filesWith(words: string): Promise<string[]> {
+  const found: string[] = [];
+  const at = resolve(web, ".next/static");
+  for await (const file of new Bun.Glob("**/*").scan({ cwd: at, onlyFiles: true }))
+    if ((await Bun.file(join(at, file)).text()).includes(words)) found.push(file);
+  return found;
+}
+
+/** The Steed server on loopback: v1's API, the sign-in router and shipments, on a database that goes with the run. */
+async function steed(origin: string, port: number) {
+  const folder = mkdtempSync(join(tmpdir(), "steed-ship-run-"));
+  const sqlitePath = join(folder, "steed.sqlite");
+  const encryptionKey = crypto.getRandomValues(new Uint8Array(32));
+  const epoch = `ship-run-${crypto.randomUUID()}`;
+  const place = { sqlitePath, encryptionKey, epoch };
+  const store = await openStore({ ...place, network: "testnet" });
+  const ships = await openShipments({ ...place, rpc: TESTNET.rpcUrl });
+  const accounts = new SQL("sqlite://:memory:");
+  await prepareAccountSchema(accounts);
+  const app = createApi({
+    store,
+    origins: [origin],
+    auth: createAuthRouter({ origin, db: accounts, epoch }),
+    mount: ships.mount,
+    shared: ships.shared,
+  });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port,
+    idleTimeout: 60,
+    fetch: (request) => app.fetch(request),
+  });
+  return async () => {
+    await server.stop(true);
+    await accounts.close();
+    await ships.close();
+    await store.close();
+    rmSync(folder, { recursive: true, force: true });
+  };
+}
+
+/** Serves the built pages on a free port, with the Steed server behind them when api is set. */
+export async function withSite<T>(api: boolean, run: (site: Site) => Promise<T>): Promise<T> {
+  const { port } = await readBuild();
+  const reserve = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const webPort = reserve.port;
+  await reserve.stop(true);
+  const origin = `http://localhost:${webPort}`;
+  const close = api ? await steed(origin, port) : async () => {};
+  const next = Bun.spawn(
+    [
+      ...[process.execPath, "--no-env-file", "--no-install", "--bun", "next", "start"],
+      ...["-H", "127.0.0.1", "-p", String(webPort)],
+    ],
+    {
+      cwd: web,
+      env: {
+        PATH: process.env.PATH,
+        NODE_ENV: "production",
+        NEXT_TELEMETRY_DISABLED: "1",
+        STEED_API_ORIGIN: `http://127.0.0.1:${port}`,
+      },
+      stdout: "ignore",
+      stderr: "inherit",
+      stdin: "ignore",
+    },
+  );
+  try {
+    for (const until = Date.now() + 40_000; ; await Bun.sleep(100)) {
+      assert(next.exitCode === null && Date.now() < until, "The built pages did not start");
+      const response = await fetch(origin, { signal: AbortSignal.timeout(2000) }).catch(() => null);
+      await response?.body?.cancel();
+      if (response?.ok) break;
+    }
+    return await run({ origin });
+  } finally {
+    next.kill("SIGTERM");
+    const late = setTimeout(() => next.kill("SIGKILL"), 5000);
+    await next.exited;
+    clearTimeout(late);
+    await close();
+  }
+}

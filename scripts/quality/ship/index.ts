@@ -1,0 +1,723 @@
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { chromium, type Locator, type Page } from "@playwright/test";
+import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
+import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { RELEASE } from "../../../apps/web/lib/ship/release";
+import { PLAY, SEATS } from "../../../apps/web/lib/ship/sample";
+import { STATE_WORDS, sealWords, xlm } from "../../../apps/web/lib/ship/words";
+import { TESTNET } from "../../../packages/accounts/src/protocol";
+import { filesWith, readBuild, type Site, withSite } from "./serve";
+
+type Money = { toLock: string; locked: string; carriers: string; back: string };
+/** One press of a route: the screen it is on, the button, and the money line before it. */
+type Step = { screen: string; button: string; money: Money };
+type Way = {
+  size?: [number, number];
+  touch?: boolean;
+  keyboard?: boolean;
+  still?: boolean;
+  /** Loads the page again after every press. */
+  reload?: boolean;
+};
+
+const usage =
+  "Usage: bun --no-env-file scripts/quality/ship/index.ts --fake | --testnet [--solo] [--shots <folder>]";
+const LIES = ["Change the answer", "Swap the readings"];
+const CHEAT = [...LIES, "Settle with the real proof"];
+const NEXT = "Go to the next step";
+const money = (locked: number, carriers: number, back = 0, toLock = 0): Money => ({
+  toLock: String(toLock),
+  locked: String(locked),
+  carriers: String(carriers),
+  back: String(back),
+});
+/** One trip alone, with the box opened. */
+const SOLO: Step[] = (
+  [
+    ["Lock 80 XLM", money(0, 0, 0, 80)],
+    ["Sign the pickup", money(80, 0)],
+    ["Open the box", money(70, 10)],
+    ["Sign for the box", money(70, 10)],
+    ["Change the answer", money(20, 60)],
+    ["Swap the readings", money(20, 60)],
+    ["Settle with the real proof", money(20, 60)],
+    ["Open the receipt", money(0, 60, 20)],
+  ] as const
+).map(([button, money]) => ({ screen: "/waybill", button, money }));
+
+const failures: string[] = [];
+const started = Date.now();
+const said = (words: string) =>
+  console.info(`${((Date.now() - started) / 1000).toFixed(1).padStart(6)} s  ${words}`);
+const reason = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error))
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: Playwright colours its messages
+    .replace(/\u001b\[\d+m/g, "")
+    .split("\n")
+    .filter((line) => line.trim())
+    .slice(0, 6)
+    .join(" / ");
+let shots: string | undefined;
+
+/** One visitor in one browser profile. Each check is told as it ends, and a failed one is kept for the end. */
+class Visitor {
+  presses = 0;
+  firstPress = 0;
+  firstRefusal = 0;
+  private pictures = 0;
+  constructor(
+    readonly name: string,
+    readonly page: Page,
+    readonly way: Way,
+    /** How long a step may take, and how the fake ledger's clock is moved on. */
+    readonly patience: number,
+    readonly pass: (seconds: number) => Promise<void>,
+  ) {}
+
+  /** Answers whether the check held. The journey decides whether it can go on without it. */
+  async check(what: string, work: () => Promise<unknown>): Promise<boolean> {
+    const label = `${this.name}: ${what}`;
+    try {
+      await work();
+      said(`pass  ${label}`);
+      return true;
+    } catch (error) {
+      failures.push(`${label}. At ${new URL(this.page.url()).pathname}. ${reason(error)}`);
+      said(`FAIL  ${label}`);
+      await this.picture("fail");
+      return false;
+    }
+  }
+  /** A check that nothing after it can do without. */
+  async must(what: string, work: () => Promise<unknown>) {
+    if (!(await this.check(what, work))) throw new Stopped();
+  }
+  async picture(what: string) {
+    if (!shots) return;
+    const file = `${this.name}-${String(++this.pictures).padStart(2, "0")}-${what}.png`.replace(
+      /[^\w.-]+/g,
+      "-",
+    );
+    await this.page.screenshot({ path: join(shots, file) }).catch(() => {});
+  }
+  async until(what: string, holds: () => Promise<unknown>, patience = this.patience) {
+    for (const end = Date.now() + patience; ; await Bun.sleep(100)) {
+      if (await holds().catch(() => false)) return;
+      if (Date.now() > end) throw Error(`${what}. The page says: ${await this.words()}`);
+    }
+  }
+  /** The headline and the slip, for a failure's message. */
+  async words() {
+    const parts = await this.page
+      .locator("h1, .slip, [role=alert]")
+      .allInnerTexts()
+      .catch(() => []);
+    return parts.join(" | ").replace(/\s+/g, " ").slice(0, 400);
+  }
+  async headline() {
+    return (await this.page.locator("h1").first().innerText()).replace(/\s+/g, " ").trim();
+  }
+  readonly slip = () => this.page.getByRole("region", { name: "What you can do" });
+  readonly button = (name: string) => this.slip().getByRole("button", { name, exact: true });
+  readonly path = () => new URL(this.page.url()).pathname;
+
+  async press(target: Locator) {
+    if (this.way.keyboard) {
+      for (let tabs = 0; ; tabs++) {
+        if (await target.evaluate((one) => one === document.activeElement)) break;
+        assert(tabs < 90, "The Tab key does not reach the button");
+        await this.page.keyboard.press("Tab");
+      }
+      assert(await target.evaluate((one) => one.matches(":focus-visible")), "The focus cannot be seen");
+      await this.page.keyboard.press("Enter");
+    } else if (this.way.touch) await target.tap({ timeout: this.patience });
+    else await target.click({ timeout: this.patience });
+    this.presses++;
+    this.firstPress ||= Date.now();
+  }
+  /** The money line as the visitor reads it, in XLM. */
+  async money(): Promise<Money> {
+    const rows = await this.page
+      .locator("dl.tally > div")
+      .evaluateAll((all) =>
+        all.map((row) => [
+          row.querySelector("dt")?.textContent ?? "",
+          row.querySelector("dd")?.textContent ?? "",
+        ]),
+      );
+    const of = (label: RegExp) => rows.find(([name = ""]) => label.test(name))?.[1] ?? "0";
+    return {
+      toLock: of(/To lock/),
+      locked: of(/Locked/),
+      carriers: of(/Carriers|You have/),
+      back: of(/Returned/),
+    };
+  }
+  async holds(expected: Money) {
+    const now = await this.money();
+    return (["toLock", "locked", "carriers", "back"] as const).every(
+      (part) => now[part] === expected[part],
+    );
+  }
+  async layout() {
+    const { wide, moving } = await this.page.evaluate(() => ({
+      wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      // The site switches motion off by making it end at once, so a very short change is not a movement.
+      moving: document
+        .getAnimations()
+        .filter(
+          (one) => one.playState === "running" && Number(one.effect?.getComputedTiming().duration) > 50,
+        ).length,
+    }));
+    assert(wide <= 0, `The page scrolls sideways by ${wide} px`);
+    if (this.way.still)
+      assert.equal(moving, 0, "Something moves although the visitor asked for no motion");
+  }
+}
+class Stopped extends Error {}
+
+const at = (screen: string) =>
+  new RegExp(`^${screen.replace(/[/.]/g, "\\$&").replace(/\[\w+\]/g, "[^/]+")}$`);
+
+/** Brings the visitor to the screen of the next step, the way the page offers. */
+async function arrive(v: Visitor, step: Step, id: string, before?: string) {
+  const here = () => at(step.screen).test(v.path());
+  if (step.screen.endsWith("/sign")) await v.pass(16);
+  // After the last trip the slip leads to the shipment page.
+  const ways = [NEXT, ...(step.screen === "/shipments/[id]" ? ["Open the shipment page"] : [])];
+  const way = async () => {
+    for (const name of ways) if (await v.button(name).count()) return v.button(name);
+    return null;
+  };
+  const offered = async () => here() || (await way()) !== null;
+  const moved = await v.check(`the page leads to ${step.screen}`, async () => {
+    // The page's own trip and the 15 seconds before a signature take their time. Any other step is on the slip at once.
+    const long = step.screen.endsWith("/sign") || before?.startsWith("or let the page");
+    await v.until(
+      "The seat did not move on",
+      offered,
+      long ? v.patience + 20_000 : Math.min(v.patience, 10_000),
+    );
+    const next = here() ? null : await way();
+    if (next) await v.press(next);
+    await v.until("The page did not open the next screen", async () => here());
+  });
+  // The failure stands. Opening the screen by its address shows whether the steps after it work.
+  if (!moved) await v.page.goto(step.screen.replace("[id]", id));
+}
+
+/** Waits for the cheat. When the page has put it away, that is a failure, and the link under the slip opens it. */
+async function openCheat(v: Visitor) {
+  const link = v.button("or try to cheat first");
+  const shown = () => v.page.getByRole("region", { name: "The cheat" }).isVisible();
+  await v.until("No cheat", async () => (await shown()) || (await link.isVisible()));
+  if (await shown()) return;
+  await v.check("the cheat is on the page by itself", async () => {
+    throw Error("The slip says File the proof, and the cheat is only a link under it");
+  });
+  await v.press(link);
+  await v.until("The link did not open the cheat", shown);
+}
+
+/** Plays one route, press by press. Before each press the screen, the money and the button have to be right. */
+async function play(v: Visitor, steps: readonly Step[], id: string) {
+  const { page } = v;
+  for (const [n, step] of steps.entries()) {
+    if (step.screen !== "/waybill" && n > 0 && !at(step.screen).test(v.path()))
+      await arrive(v, step, id, steps[n - 1]?.button);
+    if (step.button === "Sign for the box") await v.pass(16);
+    await v.must(`${step.button}, with ${Object.values(step.money).join(" + ")}`, async () => {
+      await v.until("The money line is wrong", () => v.holds(step.money));
+      if (CHEAT.includes(step.button)) await openCheat(v);
+      await v.until(
+        "The button is not there",
+        () => v.button(step.button).isVisible(),
+        v.patience + 20_000,
+      );
+    });
+    await v.check(`the layout before ${step.button}`, () => v.layout());
+    await v.picture(step.button);
+    if (step.button === "Open the box")
+      await v.check(sealWords(false), () =>
+        v.until("No closed seal", () => page.getByText(sealWords(false)).first().isVisible()),
+      );
+    const pressed = async () => {
+      await v.press(v.button(step.button));
+      await v.until("The press did nothing", async () => !(await v.button(step.button).isVisible()));
+      await v.until(
+        "The press never ended",
+        async () => !(await page.locator(".slip[data-busy]").count()),
+      );
+      assert(!(await v.button(step.button).isVisible()), `The press was dropped. ${await v.words()}`);
+    };
+    // A lost press stays a failure. A second one, once nothing is on its way, shows whether the rest works.
+    if (!(await v.check(`press ${step.button}`, pressed))) {
+      await v.until(
+        "The lie before never got to the ledger",
+        async () => !(await page.getByText("Sending the same lie").count()),
+      );
+      // The page still reads the ledger once more after the lie is on it.
+      if (!v.way.reload) await Bun.sleep(5000);
+      await v.must(`press ${step.button} again`, pressed);
+    }
+    if (step.button.startsWith("or let the page")) await v.pass(40);
+    if (v.way.reload) await page.reload();
+    if (step.button === "Open the box")
+      await v.check(sealWords(true), () =>
+        v.until("No opened seal", () => page.getByText(sealWords(true)).first().isVisible()),
+      );
+    const lie = LIES.indexOf(step.button) + 1;
+    if (lie) {
+      if (v.way.reload) await openCheat(v);
+      await v.must(`${step.button} is refused with error 307`, async () => {
+        await v.until("No stamp", async () => (await page.locator(".stamp").count()) === lie);
+        assert.match(
+          (await page.locator(".stamp").last().textContent()) ?? "",
+          /^REFUSED\s+Proof, error 307$/,
+        );
+        v.firstRefusal ||= Date.now();
+      });
+    }
+  }
+}
+
+/** The routes of the sample, without the rows that only wait and without the first screen. */
+const route = (name: keyof typeof PLAY): Step[] =>
+  PLAY[name]
+    .filter((step) => step.button && step.screen !== "/")
+    .map(({ screen, button, money }) => ({ screen, button, money }));
+
+/** The end of a shipment on its own page. Answers the link it shares. */
+async function finish(v: Visitor, name: keyof typeof PLAY): Promise<string> {
+  const { money, states } = PLAY[name].at(-1)!;
+  let link = "";
+  await v.must("the shipment page has every trip's end and the shared link", async () => {
+    await v.until("The money line is wrong", () => v.holds(money));
+    const words = await v.page.locator("main").innerText();
+    for (const state of states)
+      assert(
+        words.includes(state === "warm" ? STATE_WORDS.warm : STATE_WORDS.cold),
+        `${state} is not said`,
+      );
+    link = await v.page.getByLabel("Shipment link").inputValue();
+    assert.match(link, /\/shipment\/[0-9a-f]{64}#.{40,}/);
+  });
+  await v.picture("shipment");
+  return link;
+}
+/** The page behind the shared link. order is how it names the order, which only Steed's copy can tell. */
+async function stranger(v: Visitor, name: keyof typeof PLAY, order: string) {
+  await v.must("the shared link checks", async () => {
+    const bad = PLAY[name].at(-1)!.states.indexOf("warm") + 1;
+    const title = `${order} arrived. ${
+      bad ? `Trip ${bad} was proven opened or out of range.` : "Every trip is proven sealed and cold."
+    }`;
+    await v.until(`The headline is not: ${title}`, async () => (await v.headline()) === title);
+    await v.until("A check does not hold, or does not end", async () => {
+      const rows = await v.page.locator(".doc-claims").innerText();
+      return (
+        !rows.includes("Does not hold") && !/Waiting for|Searching/.test(rows) && rows.includes("Holds")
+      );
+    });
+  });
+  await v.check("the layout of the shared link", () => v.layout());
+  await v.picture("shared-link");
+}
+
+type Hosts = {
+  /** Whether the Steed server answers. "blocked" is a visitor's network that does not let it through. */
+  steed: "on" | "off" | "blocked";
+  /** The hosts a page may ask besides its own. None of them in a fake build, where the clock is the run's. */
+  others: string[];
+  fake?: boolean;
+};
+/** A new browser profile. Asking any other host is a failure. */
+async function profile(site: Site, name: string, way: Way, { steed, others, fake = false }: Hosts) {
+  const [width, height] = way.size ?? [1440, 900];
+  const context = await browser.newContext({
+    baseURL: site.origin,
+    viewport: { width, height },
+    hasTouch: way.touch,
+    isMobile: way.touch,
+    reducedMotion: way.still ? "reduce" : "no-preference",
+    serviceWorkers: "block",
+    locale: "en-US",
+    timezoneId: "UTC",
+  });
+  if (fake) await context.clock.install();
+  await context.route("**/*", (route) => {
+    const { origin, host, pathname } = new URL(route.request().url());
+    const server = origin === site.origin && pathname.startsWith("/api/");
+    if (server ? steed === "on" : origin === site.origin || others.includes(host))
+      return route.continue();
+    if (!server || steed !== "blocked") failures.push(`${name}: the page asked ${origin}${pathname}`);
+    return route.abort();
+  });
+  const page = await context.newPage();
+  page.on("pageerror", (error) =>
+    failures.push(`${name}: the page broke at ${new URL(page.url()).pathname}. ${reason(error)}`),
+  );
+  const pass = async (seconds: number) => {
+    if (fake) await context.clock.runFor(seconds * 1000);
+  };
+  return new Visitor(name, page, way, fake ? 6000 : 60_000, pass);
+}
+async function journey(made: Promise<Visitor>, work: (v: Visitor) => Promise<void>) {
+  const v = await made;
+  try {
+    await work(v);
+    said(`done  ${v.name}: ${v.presses} presses`);
+  } catch (error) {
+    if (!(error instanceof Stopped)) failures.push(`${v.name}: ${reason(error)}`);
+    said(`STOP  ${v.name}`);
+  }
+  if (v.firstRefusal)
+    said(
+      `      ${v.name}: ${((v.firstRefusal - v.firstPress) / 1000).toFixed(1)} s from the first press to the first refusal`,
+    );
+}
+
+/** From the home page to a plan that can be locked. Answers the companies the page says it made. */
+async function setUp(v: Visitor): Promise<Map<string, string>> {
+  const solo = RELEASE === "trip";
+  await v.page.goto("/");
+  await v.press(v.page.getByRole("button", { name: solo ? "Move the box" : "Ship Order 204" }));
+  const made = new Map<string, string>();
+  await v.until("The page did not go on from the home page", async () => {
+    const rows = await v.page
+      .locator(".companies li")
+      .evaluateAll((all) =>
+        all.map((one) => [
+          one.querySelector("b")?.textContent ?? "",
+          one.querySelector("[title]")?.getAttribute("title") ?? "",
+        ]),
+      );
+    for (const [name = "", address = ""] of rows) if (address) made.set(name, address);
+    return at(solo ? "/waybill" : "/shipments/[id]/plan").test(v.path());
+  });
+  await v.until("The page has no Lock button", () =>
+    v.button(solo ? "Lock 80 XLM" : "Lock 235 XLM").isVisible(),
+  );
+  return made;
+}
+async function shipment(v: Visitor, name: keyof typeof PLAY): Promise<string> {
+  const steps = route(name);
+  const last = steps.pop()!;
+  const id = v.path().split("/")[2] ?? "";
+  await play(v, steps, id);
+  await arrive(v, last, id);
+  const link = await finish(v, name);
+  await v.must(`${last.button} opens the shared link`, async () => {
+    await v.press(v.button(last.button));
+    await v.until("The shared link did not open", async () => at("/shipment/[id]").test(v.path()));
+  });
+  await stranger(v, name, "Order 204");
+  return link;
+}
+
+/** What the run reaches of the fake world, once a carrier's or a stop's list has put it on the window. */
+type Fake = {
+  chain: Record<"fund" | "time" | "read" | "send", (...given: unknown[]) => unknown> & {
+    sent: { kind: string }[];
+  };
+  api: { as(address: string): { get(id: string): Promise<unknown> } };
+};
+type FakeWindow = typeof globalThis & { steedShip: Fake; mend(): void };
+const fakeId = (v: Visitor) =>
+  v.page.evaluate(() => String(JSON.parse(sessionStorage.getItem("steed.ship.fake.1") ?? "{}").id));
+const world = (v: Visitor) => v.page.waitForFunction(() => "steedShip" in window);
+
+async function faucetDown(v: Visitor) {
+  await v.page.goto("/work");
+  await world(v);
+  await v.page.evaluate(() => {
+    const { chain } = (window as unknown as FakeWindow).steedShip;
+    const { fund } = chain;
+    chain.fund = () => {
+      throw Error("The faucet is down");
+    };
+    (window as unknown as FakeWindow).mend = () => {
+      chain.fund = fund;
+    };
+  });
+  await v.press(v.page.getByRole("link", { name: "Steed, home" }));
+  await v.must("a dead faucet says that no money has moved", async () => {
+    await v.press(v.page.getByRole("button", { name: "Ship Order 204" }));
+    await v.until("No word about the faucet", async () => {
+      const words = await v.page.locator(".home-slip").first().innerText();
+      return (
+        words.includes("The Testnet faucet is not answering.") && words.includes("No money has moved.")
+      );
+    });
+  });
+  await v.picture("faucet");
+  await v.must("the set-up goes on when the faucet is back", async () => {
+    await v.page.evaluate(() => (window as unknown as FakeWindow).mend());
+    await v.press(v.page.getByRole("button", { name: "Try the faucet again" }));
+    await v.until("The plan did not open", async () => at("/shipments/[id]/plan").test(v.path()));
+  });
+}
+/** Locks the fake world's own shipment and opens trip 1 from the factory's list, where the run can reach the world. */
+async function firstPickup(v: Visitor) {
+  await v.page.goto("/work");
+  await world(v);
+  const id = await fakeId(v);
+  await v.page.goto(`/shipments/${id}/plan`);
+  await v.must("the money is locked", async () => {
+    await v.press(v.button("Lock 235 XLM"));
+    await v.until("The money line is wrong", () => v.holds(money(235, 0)));
+  });
+  await v.page.goto("/arrivals?seat=5");
+  await world(v);
+  await v.press(v.page.getByRole("link", { name: "Hand over to Brine Line Marine" }));
+  await v.must("trip 1 waits for its pickup", () =>
+    v.until("No pickup", () => v.button("Sign the pickup").isVisible()),
+  );
+}
+async function stellarDown(v: Visitor) {
+  await firstPickup(v);
+  await v.page.evaluate(() => {
+    const { chain } = (window as unknown as FakeWindow).steedShip;
+    const { time, read } = chain;
+    chain.time = chain.read = async () => ({ kind: "silent", why: "down" });
+    (window as unknown as FakeWindow).mend = () => Object.assign(chain, { time, read });
+  });
+  await v.pass(4);
+  await v.must("silence is not called a refusal", async () => {
+    await v.until(
+      "The page does not say it",
+      async () => (await v.headline()) === "Stellar is not answering.",
+    );
+    await v.press(v.button("Sign the pickup"));
+    await v.until("No word about the press", async () =>
+      (await v.slip().innerText()).includes("That is not a refusal."),
+    );
+    assert(!/\brefused\b/i.test(await v.page.locator("main").innerText()), "The page says refused");
+    assert(await v.holds(money(235, 0)), "The money line changed");
+  });
+  await v.picture("silent");
+  await v.must("the page comes back with Stellar", async () => {
+    await v.page.evaluate(() => (window as unknown as FakeWindow).mend());
+    await v.pass(4);
+    await v.until(
+      "The trip did not come back",
+      async () => (await v.headline()) !== "Stellar is not answering.",
+    );
+  });
+  await v.must("a pickup whose answer is lost is sent once", async () => {
+    await v.page.evaluate(() => {
+      const { chain } = (window as unknown as FakeWindow).steedShip;
+      const { send } = chain;
+      chain.send = async (...given) => {
+        await send(...given);
+        return { kind: "silent", why: "timeout", hash: "0".repeat(64) };
+      };
+    });
+    await v.press(v.button("Sign the pickup"));
+    await v.until("The pickup is not on the page", () => v.button("Open the box").isVisible());
+    const sent = await v.page.evaluate(
+      () =>
+        (window as unknown as FakeWindow).steedShip.chain.sent.filter((act) => act.kind === "pickup")
+          .length,
+    );
+    assert.equal(sent, 1);
+  });
+}
+async function steedDown(v: Visitor) {
+  await firstPickup(v);
+  await v.page.evaluate(async () => {
+    const { api } = (window as unknown as FakeWindow).steedShip;
+    // The page's own fault class, so the screens read it as a server that does not answer.
+    const fault = await api
+      .as("")
+      .get("")
+      .catch((error: Error) => error.constructor as new (...given: unknown[]) => Error);
+    api.as = () =>
+      new Proxy({} as ReturnType<typeof api.as>, {
+        // Without a "then", or an await would take the stand-in for a promise.
+        get: (_, name) =>
+          name === "then"
+            ? undefined
+            : async () => {
+                throw new (fault as new (...given: unknown[]) => Error)(
+                  0,
+                  "NO_ANSWER",
+                  "Steed is not answering.",
+                  true,
+                );
+              },
+      });
+  });
+  await v.must("a trip goes on without Steed", async () => {
+    await v.press(v.button("Sign the pickup"));
+    await v.until("The pickup is not on the page", () => v.button("Open the box").isVisible());
+    await v.until("The money line is wrong", () => v.holds(money(225, 10)));
+  });
+  await v.picture("steed-trip");
+  await v.must("a list says that Steed is not answering", async () => {
+    await v.press(v.page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Board" }));
+    await v.until("The board did not open", async () => v.path() === "/board");
+    await v.until("The board does not say it", async () =>
+      (await v.page.locator("main").innerText()).includes("Steed is not answering."),
+    );
+  });
+  await v.picture("steed-board");
+}
+
+async function fake(site: Site) {
+  const open = (name: string, way: Way) =>
+    profile(site, name, way, { steed: "off", others: [], fake: true });
+  const whole = (name: keyof typeof PLAY) => async (v: Visitor) => {
+    if (!(await v.check("Ship Order 204 opens a plan that can be locked", () => setUp(v))))
+      // The failure stands. The fake world has a shipment of its own, and the rest is played on that one.
+      await v.page.goto(`/shipments/${await fakeId(v)}/plan`);
+    await shipment(v, name);
+  };
+  const phone: Way = { size: [390, 844], touch: true, reload: true };
+  await Promise.all([
+    journey(open("own hands, desktop, reload", { reload: true }), whole("trip1Warm")),
+    journey(open("brief route, phone, reload", phone), whole("pagePlaysTrip1")),
+    journey(
+      open("own hands, box shut, keyboard, no motion", { keyboard: true, still: true }),
+      whole("shut"),
+    ),
+    journey(open("one trip, phone, reload", phone), async (v) => {
+      await v.page.goto("/waybill");
+      await play(v, SOLO, "");
+      await receipt(v);
+    }),
+    journey(open("faucet down", {}), faucetDown),
+    journey(open("Stellar down", {}), stellarDown),
+    journey(open("Steed down", {}), steedDown),
+  ]);
+}
+async function receipt(v: Visitor) {
+  await v.must("the receipt says how the trip ended", async () => {
+    await v.until("No receipt", async () => at("/waybill/[id]").test(v.path()));
+    await v.until("The receipt does not say it", async () =>
+      (await v.page.locator("main").innerText()).includes(STATE_WORDS.warm),
+    );
+  });
+  await v.picture("receipt");
+}
+
+const { hostname: rpcHost } = new URL(TESTNET.rpcUrl);
+const server = new rpc.Server(TESTNET.rpcUrl);
+/** What the Waybill contract took from and paid to these companies since a ledger, from the asset's own transfers. */
+async function moved(since: number, companies: ReadonlySet<string>) {
+  const topic = (value: xdr.ScVal) => value.toXdr("base64");
+  const contract = new Address(WAYBILL_PIN.contract).toScVal();
+  const name = xdr.ScVal.scvSymbol("transfer");
+  const filters = [
+    [topic(name), topic(contract), "*", "*"],
+    [topic(name), "*", topic(contract), "*"],
+  ].map((topics) => ({ type: "contract" as const, contractIds: [WAYBILL_PIN.asset], topics: [topics] }));
+  const paid = new Map<string, bigint>();
+  let took = 0n;
+  const { sequence } = await server.getLatestLedger();
+  for (let cursor = ""; ; ) {
+    const page = await server.getEvents(
+      cursor ? { filters, cursor, limit: 200 } : { filters, startLedger: since, limit: 200 },
+    );
+    for (const event of page.events) {
+      const [, from, to] = event.topic.map((part) => String(scValToNative(part)));
+      const value = scValToNative(event.value) as bigint;
+      if (from === WAYBILL_PIN.contract && companies.has(to!))
+        paid.set(to!, (paid.get(to!) ?? 0n) + value);
+      if (to === WAYBILL_PIN.contract && companies.has(from!)) took += value;
+    }
+    const reached = Number(BigInt(page.cursor.split("-")[0]!) >> 32n);
+    if (page.cursor === cursor || (reached >= sequence && page.events.length < 200)) break;
+    cursor = page.cursor;
+  }
+  return { paid, took, held: [...paid.values()].reduce((left, value) => left - value, took) };
+}
+
+async function testnet(site: Site, solo: boolean) {
+  const name = solo ? "one trip on Testnet" : "brief route on Testnet";
+  const others = [rpcHost, "friendbot.stellar.org"];
+  const steed = RELEASE === "trip" ? "off" : "on";
+  const since = (await server.getLatestLedger()).sequence;
+  let companies = new Map<string, string>();
+  let link = "";
+  await journey(profile(site, name, {}, { steed, others }), async (v) => {
+    let faucet = 0;
+    v.page.on("request", (request) => {
+      if (new URL(request.url()).host === "friendbot.stellar.org") faucet++;
+    });
+    await v.must("the companies are set up", async () => {
+      companies = await setUp(v);
+    });
+    await v.check("the faucet was asked once", async () => assert.equal(faucet, 1));
+    if (solo) {
+      if (v.path() !== "/waybill") await v.page.goto("/waybill");
+      await play(v, SOLO, "");
+      await receipt(v);
+      link = v.page.url();
+    } else link = await shipment(v, "pagePlaysTrip1");
+  });
+
+  // Whatever the page said, the ledger has the last word. It is read also when the journey stopped.
+  const { paid, took, held } = await moved(since, new Set(companies.values()));
+  const got = (seat: number) => xlm(paid.get(companies.get(SEATS[seat - 1]!.name) ?? "") ?? 0n);
+  const [shipper, a, b, c] = [1, 2, 3, 4].map(got);
+  const ledger = `A ${a}, B ${b}, C ${c}, shipper ${shipper}, contract ${xlm(held)}, locked ${xlm(took)}`;
+  const due = solo
+    ? "A 60, B 0, C 0, shipper 20, contract 0, locked 80"
+    : "A 80, B 85, C 40, shipper 30, contract 0, locked 235";
+  said(`${ledger === due ? "pass" : "FAIL"}  the ledger says ${ledger}`);
+  if (ledger !== due) failures.push(`${name}: the ledger says ${ledger}. It should say ${due}.`);
+
+  if (!link) return;
+  said(`      ${link}`);
+  await journey(
+    profile(site, "a stranger, with /api/ blocked", {}, { steed: "blocked", others: [rpcHost] }),
+    async (v) => {
+      await v.page.goto(link);
+      if (solo) await receipt(v);
+      else await stranger(v, "pagePlaysTrip1", "This shipment");
+    },
+  );
+}
+
+const args = Bun.argv.slice(2);
+const folder = args.indexOf("--shots");
+if (folder >= 0) {
+  [, shots] = args.splice(folder, 2);
+  assert(shots, usage);
+  mkdirSync(shots, { recursive: true });
+}
+const mode = args.join(" ");
+let browser: Awaited<ReturnType<typeof chromium.launch>>;
+try {
+  assert(["--fake", "--testnet", "--testnet --solo"].includes(mode), usage);
+  const build = await readBuild();
+  assert.equal(
+    build.fake,
+    mode === "--fake",
+    build.fake
+      ? "This is a fake build. Build again without STEED_SHIP_FAKE"
+      : "This is a real build. Build it with STEED_SHIP_FAKE=1",
+  );
+  if (!build.fake) {
+    const files = await filesWith("fakeChain");
+    said(`${files.length ? "FAIL" : "pass"}  the_real_build_has_no_fake`);
+    if (files.length) failures.push(`the_real_build_has_no_fake: fakeChain is in ${files.join(", ")}`);
+  }
+  browser = await chromium.launch();
+  try {
+    await withSite(!build.fake && RELEASE !== "trip", (site) =>
+      build.fake ? fake(site) : testnet(site, mode.endsWith("--solo")),
+    );
+  } finally {
+    await browser.close();
+  }
+} catch (error) {
+  failures.push(reason(error));
+}
+for (const failure of failures) console.error(`FAILED  ${failure}`);
+said(failures.length ? `${failures.length} checks failed` : "every check passed");
+// The store and the sign-in router can keep a timer.
+process.exit(failures.length ? 1 : 0);
