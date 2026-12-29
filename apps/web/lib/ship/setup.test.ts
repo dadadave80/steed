@@ -101,8 +101,22 @@ test("eight companies are made and the shipment is ready to lock", async () => {
   expect(shipment.stops.map((s) => s.company?.name)).toEqual(DRAFT.stops.map((s) => s.name));
   expect(moneyOf(shipment.trips).locked).toBe(0n);
   expect(chain.held()).toBe(0n);
-  // The next press ships again with the same companies, and asks the faucet nothing.
-  const again = await all(setUp(false, async () => ground));
+  // Nothing of it is locked, so the next press goes on with it.
+  expect((await all(setUp(false, async () => ground))).id).toBe(id);
+  expect((await api.as(shipperOf()).list()).shipments).toHaveLength(1);
+  // Once a trip has its waybill, the next press ships again with the same companies and asks the faucet nothing.
+  const started: Ground = {
+    ...ground,
+    api: (seat) => ({
+      ...ground.api(seat),
+      get: async (asked) => {
+        const shipment = await ground.api(seat).get(asked);
+        if (asked !== id) return shipment;
+        return { ...shipment, trips: shipment.trips.map((t) => ({ ...t, waybillId: "ab".repeat(32) })) };
+      },
+    }),
+  };
+  const again = await all(setUp(false, async () => started));
   expect(again.id).not.toBe(id);
   expect([count.faucet, count.created, count.signIn]).toEqual([1, 1, 8]);
 });
@@ -129,9 +143,10 @@ test("setup_continues_after_a_reload", async () => {
 });
 
 test("setup goes on from every place it can stop", async () => {
-  const { api, count, ground } = land();
   const calls = ["company", "create", "invite", "accept", "get", "seal"] as const;
   for (const name of calls) {
+    held.clear();
+    const { api, count, ground } = land();
     let armed = true;
     const cut: Ground = {
       ...ground,
@@ -158,8 +173,10 @@ test("setup goes on from every place it can stop", async () => {
       true,
       true,
     ]);
+    // Going on leaves no second shipment behind.
+    expect((await api.as(shipperOf()).list()).shipments).toHaveLength(1);
+    expect(count.faucet).toBe(1);
   }
-  expect(count.faucet).toBe(1);
 });
 
 test("two tabs that set up together make one set of companies and one shipment", async () => {

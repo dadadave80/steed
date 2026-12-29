@@ -96,7 +96,7 @@ async function draft(api: ShipApi, shipper: string): Promise<Shipment> {
   if (last)
     try {
       const shipment = await api.get(last);
-      if (!shipment.shipmentId) return shipment;
+      if (!shipment.trips.some((t) => t.waybillId)) return shipment;
     } catch (error) {
       if (!(error instanceof ShipFault && error.code === "NOT_FOUND")) throw error;
     }
@@ -160,9 +160,15 @@ async function company(ground: Ground, seats: Seat[], tell: (row: SetupRow) => v
   }
   if (!shipment.shipmentId) {
     const kept = stored().shipments[shipment.id];
-    const address = (at: number) =>
-      shipment.stops.find((s) => s.position === at)?.company?.address as string;
     if (!kept) throw new StoreFault();
+    // The two ends are this browser's own companies, whatever the server names.
+    const address = (at: number) => {
+      const place = places.find((p) => p.slot === `stop:${at}`);
+      const own = seats.find((s) => s.n === place?.seat)?.signer.address;
+      if (!own || holder(`stop:${at}`)?.address !== own)
+        throw new ShipFault(409, "STALE_REVISION", "This plan changed somewhere else.", true);
+      return own;
+    };
     const id = shipmentId({
       key: kept.key,
       sponsor: shipper.signer.address,
