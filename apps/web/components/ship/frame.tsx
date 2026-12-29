@@ -15,7 +15,10 @@ import "./ship.css";
 export type Header = {
   seat: Seat | "anyone" | null;
   seats?: Seat[];
-  /** The shipment on screen. The seat menu reads from it what each company is and can do. */
+  /**
+   * The shipment on screen. The seat menu reads from it what each company is and can do. A member's answer holds only its
+   * own trips, so there only the member's own row is filled. Pass the shipper's answer to fill every row.
+   */
   shipment?: Shipment | null;
   onLook?(n: Seat["n"]): void;
   onForget?(): void;

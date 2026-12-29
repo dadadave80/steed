@@ -61,6 +61,12 @@ export function partOf(shipment: Shipment, seat: Seat): Part {
   return { role, part, can: can || (over ? "Nothing left to do" : "Nothing to do yet") };
 }
 
+/** The part of a company the answer speaks for. A member's answer leaves the other companies out, so it says nothing of them. */
+const partIn = (shipment: Shipment | null | undefined, seat: Seat): Part | null =>
+  shipment && (shipment.role === "shipper" || shipment.me === seat.signer.address)
+    ? partOf(shipment, seat)
+    : null;
+
 /** Up, Down and Escape in the seat menu. Enter is the row's own click. */
 export function seatKeys(
   event: { key: string; preventDefault(): void },
@@ -81,6 +87,7 @@ type MenuProps = {
   seats: Seat[];
   /** Shows that company's own screen. It changes who is looking and sends nothing. */
   onLook(n: Seat["n"]): void;
+  /** The other rows say what they can do only from the shipper's view. */
   shipment?: Shipment | null;
   /** Deletes the companies' keys from this browser. */
   onForget?(): void;
@@ -97,7 +104,7 @@ export function SeatMenu({ seat, seats, onLook, shipment, close }: MenuProps & {
       <ul>
         {seats.map((s) => {
           const here = s.n === seat.n;
-          const { part, can } = shipment ? partOf(shipment, s) : { part: s.what, can: "" };
+          const { part, can } = partIn(shipment, s) ?? { part: s.what, can: "" };
           return (
             <li key={s.n}>
               <button
@@ -149,7 +156,7 @@ export function SeatChip(props: MenuProps) {
   const how = mine ? "Playing" : "Signed in";
   const address = nameOf({ address: seat.signer.address, name: null });
   const name = mine ? seat.name : address;
-  const part = shipment ? partOf(shipment, seat).part : mine ? seat.what : seat.name;
+  const part = partIn(shipment, seat)?.part ?? (mine ? seat.what : seat.name);
   const label = `${how} ${name}${part && `, ${mine ? part.charAt(0).toLowerCase() + part.slice(1) : part}`}`;
   return (
     <>

@@ -85,6 +85,29 @@ test("Up and Down move through the companies, and Escape gives the focus back", 
   expect(closed).toBe(1);
 });
 
+test("a member's menu does not say who else is in the shipment", () => {
+  const kestrel = seats[2] as Seat;
+  const me = kestrel.signer.address;
+  const view: Shipment = {
+    ...SHIPMENT,
+    me,
+    role: "member",
+    stops: SHIPMENT.stops.slice(1, 3),
+    trips: SHIPMENT.trips.filter((t) => t.carrier?.address === me),
+  };
+  const html = render(
+    createElement(SeatMenu, { seat: kestrel, seats, onLook() {}, shipment: view, close() {} }),
+  );
+  expect(html).not.toContain("Not in this shipment");
+  expect(html).toContain("<b>Brine Line Marine</b><span></span><small>Boat carrier</small>");
+  expect(html).toContain(
+    "<b>Kestrel Freight</b><span>You are here</span><small>Carrier of trip 2</small>",
+  );
+  // For a moment after a change of seat the last company's answer is still on screen.
+  const chip = render(createElement(SeatChip, { seat, seats, onLook() {}, shipment: view }));
+  expect(chip).toContain('aria-label="Playing Brine Line Marine, boat carrier. Change company."');
+});
+
 test("the chip names the company, how it is played and its part", () => {
   const html = render(createElement(SeatChip, { seat, seats, onLook() {}, shipment: SHIPMENT }));
   expect(html).toContain('aria-label="Playing Brine Line Marine, carrier of trip 1. Change company."');
