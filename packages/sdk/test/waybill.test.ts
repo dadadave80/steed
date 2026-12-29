@@ -89,7 +89,7 @@ const contractData = (contract: string, key: xdr.ScVal, val: xdr.ScVal) =>
   ).toXdr("base64");
 function instanceEntry(
   contract: string,
-  change: { code?: string; config?: Record<string, unknown> } = {},
+  change: { code?: string; config?: Record<string, unknown>; more?: xdr.ScMapEntry[] } = {},
 ) {
   const config = {
     asset: WAYBILL_PIN.asset,
@@ -110,6 +110,7 @@ function instanceEntry(
             key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Config")]),
             val: waybillABI.nativeToScVal(config, udt("Config")),
           }),
+          ...(change.more ?? []),
         ],
       }),
     ),
@@ -467,9 +468,10 @@ test("a call that lands answers with its hash, ledger and time", async () => {
   expect(signed.address.signature.type).toBe("scvVec");
   expect(signed.address.signatureExpirationLedger).toBe(6_500_100);
   // Once to record who must sign, once more with the signatures in place.
-  expect(
-    w.calls.filter((call) => call.method === "simulateTransaction").map((c) => c.params.authMode),
-  ).toEqual([undefined, "enforce"]);
+  const asked = w.calls.filter((call) => call.method === "simulateTransaction");
+  expect(asked.map((c) => c.params.authMode)).toEqual([undefined, "enforce"]);
+  // Both ask for permissions that name their signer.
+  expect(asked.map((c) => c.params.useUpgradedAuth)).toEqual([true, true]);
 });
 
 test("every call is built as the contract takes it", async () => {
@@ -550,6 +552,21 @@ test("silence_is_never_refused", async () => {
     expect(await read.chain.opened(payer.address)).toEqual(expected as never);
     expect(await read.chain.send(pickup(), { payer, signers: [] })).toEqual(expected as never);
   }
+  // A send whose answer has a status nobody knows may have landed. It is silent with its hash, not a failure.
+  let offered = "";
+  const odd = world({
+    sendTransaction({ transaction }: { transaction: string }) {
+      offered = hex(TransactionBuilder.fromXDR(transaction, WAYBILL_PIN.passphrase).hash());
+      return { status: "SOMETHING_NEW", hash: offered };
+    },
+  });
+  expect(await odd.chain.send(pickup(), { payer: odd.account(), signers: [] })).toEqual({
+    kind: "silent",
+    why: "down",
+    hash: offered,
+  });
+  expect(offered).toMatch(/^[a-f0-9]{64}$/);
+  expect(odd.count("sendTransaction")).toBe(1);
   // Busy is tried again before it is given up, and a late answer is a real answer.
   const busy = world({ simulateTransaction: () => rpcError(-32004) });
   await busy.chain.ask({ kind: "refund", id: fill(3) });
@@ -682,6 +699,22 @@ test("a_closed_wallet_is_not_an_outage", async () => {
     } as never);
     expect(host.sent.length).toBe(0);
   }
+  // A call that would first have to pay an archived entry back in is not sent.
+  const archived = world({
+    simulateTransaction: (params: Record<string, unknown>) => ({
+      ...(archived.ledger.simulateTransaction!(params) as object),
+      restorePreamble: { minResourceFee: "1", transactionData: "AAAA" },
+    }),
+  });
+  expect(await archived.chain.send(pickup(), by(archived.account()))).toEqual({
+    kind: "failed",
+    why: "other",
+  });
+  expect(await archived.chain.ask({ kind: "refund", id: fill(3) })).toEqual({
+    kind: "failed",
+    why: "other",
+  });
+  expect(archived.count("sendTransaction")).toBe(0);
   // The same when the ledger itself stops the call, or turns the transaction away at the door.
   const stopped = world();
   const payer = stopped.account();
@@ -978,8 +1011,44 @@ test("reads_all_waybills_in_one_request", async () => {
     w.stored.set(instanceKey(contract), instanceEntry(contract, change));
     expect(await w.chain.read([moving.id])).toEqual({ kind: "failed", why: "other" });
   }
+  // The pinned settings with one more stored value beside them are not the pinned contract.
+  const more = [
+    new xdr.ScMapEntry({
+      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Owner")]),
+      val: new Address(WAYBILL_PIN.asset).toScVal(),
+    }),
+  ];
+  w.stored.set(instanceKey(contract), instanceEntry(contract, { more }));
+  expect(await w.chain.read([moving.id])).toEqual({ kind: "failed", why: "other" });
   w.stored.delete(instanceKey(contract));
   expect(await w.chain.read([moving.id])).toEqual({ kind: "failed", why: "other" });
+  // A stored value with one more field than a waybill, or with a field of another width, is not a waybill.
+  w.stored.set(instanceKey(contract), instanceEntry(contract));
+  const fields = (
+    xdr.LedgerEntryData.fromXdr(waybillEntry(contract, moving), "base64") as {
+      contractData: { val: { map: xdr.ScMapEntry[] } };
+    }
+  ).contractData.val.map;
+  const wider = [
+    ...fields,
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("zz"), val: xdr.ScVal.scvU32(1) }),
+  ];
+  const other = fields.map((field) =>
+    field.key.type === "scvSymbol" && String(field.key.sym) === "state"
+      ? new xdr.ScMapEntry({ key: field.key, val: xdr.ScVal.scvU64(1n) })
+      : field,
+  );
+  for (const odd of [wider, other]) {
+    w.stored.set(
+      waybillKey(contract, moving.id),
+      contractData(
+        contract,
+        xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Waybill"), xdr.ScVal.scvBytes(rawDigest(moving.id))]),
+        xdr.ScVal.scvMap(odd),
+      ),
+    );
+    expect(await w.chain.read([moving.id])).toEqual({ kind: "silent", why: "down" });
+  }
   // An entry that is not a waybill is not passed on as one.
   w.stored.set(instanceKey(contract), instanceEntry(contract));
   w.stored.set(
@@ -991,6 +1060,21 @@ test("reads_all_waybills_in_one_request", async () => {
     ),
   );
   expect(await w.chain.read([moving.id])).toEqual({ kind: "silent", why: "down" });
+
+  // The RPC takes 200 keys a request, and each request carries the contract's own entry: 199 waybills at a time.
+  const many = world({}, contract);
+  many.stored.set(waybillKey(contract, cold.id), waybillEntry(contract, cold));
+  const ids = Array.from({ length: 450 }, (_, n) =>
+    n === 430 ? cold.id : n.toString(16).padStart(64, "0"),
+  );
+  const read = await many.chain.read(ids);
+  expect(read.kind === "ok" && read.value.length).toBe(450);
+  expect(read.kind === "ok" && read.value.flatMap((found, n) => (found ? [n] : []))).toEqual([430]);
+  expect(read.kind === "ok" && read.value[430]).toEqual(cold);
+  const asked = many.calls.map((call) => call.params.keys as string[]);
+  expect(asked.map((keys) => keys.length)).toEqual([200, 200, 53]);
+  expect(asked.every((keys) => keys[0] === instanceKey(contract))).toBe(true);
+  expect(new Set(asked.flat()).size).toBe(451);
 });
 
 test("opened_reads_every_range", async () => {
@@ -1118,7 +1202,8 @@ test("opened_reads_every_range", async () => {
     kind: "ok",
     value: { ids: [], complete: false },
   });
-  // Events from another contract, or from a failed call, are not waybills.
+  // Events from another contract, from a failed call or of another shipper are not this shipper's waybills.
+  const elsewhere = new Address(Keypair.random().publicKey()).toScVal().toXdr("base64");
   const foreign = world({
     getEvents: ({ endLedger }: Ask) => ({
       events:
@@ -1126,6 +1211,8 @@ test("opened_reads_every_range", async () => {
           ? [
               event(latest, fill(5), WAYBILL_PIN.asset),
               { ...event(latest, fill(6)), inSuccessfulContractCall: false },
+              // Another shipper's waybill, from a node that did not keep to the filter.
+              { ...event(latest, fill(7)), topic: event(latest, fill(7)).topic.with(2, elsewhere) },
             ]
           : [],
       cursor: cursorAt(endLedger! - 1),
@@ -1265,19 +1352,25 @@ test("a refused lie is put on the ledger as a failed transaction", async () => {
     expect(await w.chain.recordRefusal(lie, { payer, limits })).toEqual(answer as never);
   }
   // The contract accepted the proof, so it was no lie. The caller reads the waybill to see what it did.
+  // Whatever events the node attaches to it, a transaction that succeeded did not refuse anything.
   w.state.lands = "SUCCESS";
-  w.state.events = undefined;
-  expect(await w.chain.recordRefusal(lie, { payer, limits })).toEqual({ kind: "failed", why: "other" });
-  expect(w.sent.length).toBe(6);
+  for (const events of [undefined, [REAL_307]]) {
+    w.state.events = events;
+    expect(await w.chain.recordRefusal(lie, { payer, limits })).toEqual({
+      kind: "failed",
+      why: "other",
+    });
+  }
+  expect(w.sent.length).toBe(7);
   // Silence is still silence, and only a proof can be recorded this way.
   w.state.lands = "NOT_FOUND";
   const lost = await w.chain.recordRefusal(lie, { payer, limits });
-  expect(lost.kind === "silent" && lost.hash).toBe(hex(w.sent[6]!.hash()));
+  expect(lost.kind === "silent" && lost.hash).toBe(hex(w.sent[7]!.hash()));
   expect(await w.chain.recordRefusal(pickup(), { payer, limits })).toEqual({
     kind: "failed",
     why: "other",
   });
-  expect(w.sent.length).toBe(7);
+  expect(w.sent.length).toBe(8);
 });
 
 test("a stale node's answer is not believed", async () => {

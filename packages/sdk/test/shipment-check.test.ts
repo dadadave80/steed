@@ -423,6 +423,16 @@ test("run late: trip 2 ran out and the same carrier started again, trip 3 opened
     S.made(2, 1, "cold", { at: T + 300, giver: P.shipper }),
   ]);
   expect([again.state, again.faults]).toEqual(["so-far", []]);
+  // Nobody else can: a restart names the giver of the trip that ran out, or the shipper.
+  for (const giver of [P.depot, P.factory, STRANGER]) {
+    const handed = await S.check([
+      S.made(1, 0, "cold"),
+      S.made(2, 0, "not-delivered"),
+      S.made(2, 1, "cold", { at: T + 300, giver }),
+    ]);
+    expect([handed.state, handed.faults]).toEqual(["fails", [gap("Trip 2, try 2", B, giver)]]);
+    expect(handed.notes.some((note) => note.includes("restart"))).toBe(false);
+  }
   // It is a gap when the second try starts while the first could still be signed for.
   const early = await S.check([
     S.made(1, 0, "cold"),
