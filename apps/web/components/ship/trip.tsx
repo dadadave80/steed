@@ -11,6 +11,8 @@ import { clock, sealWords, statusWords, xlm } from "../../lib/ship/words";
 import { Cheat, type CheatWords, cheatWords } from "./cheat";
 import { Desk, Slip as SlipView, useWait } from "./desk";
 import { useSay, useShipHeader } from "./frame";
+import { LiveMap } from "./live-map";
+import { mapFacts } from "./map-facts";
 import { LEAST_SECS, nameOf, shortOf } from "./ticket";
 import "./trip.css";
 
@@ -625,34 +627,40 @@ export function TripView({
           )}
           {bay && at && (
             <div className="map">
-              <figure className="bay" data-way={bay.way}>
-                <img src="/ship/bay-wide.webp" alt="" width="2976" height="1020" />
-                <svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true">
-                  <line {...route} />
-                  <circle cx={route.x1} cy={route.y1} r="1.1" />
-                  <circle cx={route.x2} cy={route.y2} r="1.1" />
-                </svg>
-                <figcaption>{bay.caption}</figcaption>
-                <p className="vh">{bay.summary}</p>
-                <p className="place from" aria-hidden="true">
-                  <b>{bay.from[0]}</b>
-                  <span>{bay.from[1]}</span>
-                </p>
-                <p className="place to" aria-hidden="true">
-                  <b>{bay.to[0]}</b>
-                  <span>{bay.to[1]}</span>
-                </p>
-                <p
-                  className="rider"
-                  aria-hidden="true"
-                  data-start={bay.at < 0.36 || undefined}
-                  data-end={bay.at > 0.55 || undefined}
-                  style={{ "--x": `${at.x}%`, "--y": `${at.y}%` } as CSSProperties}
-                >
-                  <i />
-                  <span className="plate">{bay.plate}</span>
-                </p>
-              </figure>
+              <LiveMap
+                className="bay-live"
+                facts={mapFacts({ ...play.shipment, now: play.now, focus: position })}
+                note={bay.caption.replace(" The picture is illustrative.", "")}
+              >
+                <figure className="bay" data-way={bay.way}>
+                  <img src="/ship/bay-wide.webp" alt="" width="2976" height="1020" />
+                  <svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true">
+                    <line {...route} />
+                    <circle cx={route.x1} cy={route.y1} r="1.1" />
+                    <circle cx={route.x2} cy={route.y2} r="1.1" />
+                  </svg>
+                  <figcaption>{bay.caption}</figcaption>
+                  <p className="vh">{bay.summary}</p>
+                  <p className="place from" aria-hidden="true">
+                    <b>{bay.from[0]}</b>
+                    <span>{bay.from[1]}</span>
+                  </p>
+                  <p className="place to" aria-hidden="true">
+                    <b>{bay.to[0]}</b>
+                    <span>{bay.to[1]}</span>
+                  </p>
+                  <p
+                    className="rider"
+                    aria-hidden="true"
+                    data-start={bay.at < 0.36 || undefined}
+                    data-end={bay.at > 0.55 || undefined}
+                    style={{ "--x": `${at.x}%`, "--y": `${at.y}%` } as CSSProperties}
+                  >
+                    <i />
+                    <span className="plate">{bay.plate}</span>
+                  </p>
+                </figure>
+              </LiveMap>
               <p className="credit">
                 Map services and data available from U.S. Geological Survey, National Geospatial Program.
               </p>

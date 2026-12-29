@@ -395,6 +395,11 @@
   .map {
     margin-top: clamp(20px, 3.4svh, 32px);
   }
+  .ship-map:is([data-state="trying"], [data-state="on"]) {
+    --map-shape: 2.3 / 1;
+    max-width: 920px;
+    margin-bottom: 22px;
+  }
   .tickets {
     display: grid;
     gap: 22px;

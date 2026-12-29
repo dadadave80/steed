@@ -8,6 +8,8 @@ import { EXAMPLE_LINK, EXAMPLE_RECEIPT, RELEASE } from "../../lib/ship/release";
 import { isSolo, SOLO, stored, watchStore } from "../../lib/ship/store";
 import { clock, xlm } from "../../lib/ship/words";
 import { CompanyList, Go, PLAYED, PLAYED_SOLO, useOnline, useSetUp } from "./companies";
+import { LiveMap } from "./live-map";
+import { exampleFacts } from "./map-facts";
 import "./tokens.css";
 import "./home.css";
 
@@ -39,6 +41,9 @@ const chain = [
   },
   { stop: "Clinic", at: "Harbor Street Clinic" },
 ];
+
+// The map on Home draws the same finished example as the three tickets under it.
+const exampleMap = exampleFacts();
 
 function Example() {
   return (
@@ -385,6 +390,12 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
             </>
           )}
         </div>
+        <LiveMap
+          className="home-map"
+          facts={solo ? null : exampleMap}
+          note="Example. Order 204."
+          credit
+        />
         {solo ? <OneTrip /> : <Example />}
         <Slip solo={solo} setup={setup} />
       </div>

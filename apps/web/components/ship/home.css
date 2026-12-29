@@ -460,6 +460,34 @@
   overflow-wrap: anywhere;
 }
 
+/* The live map stands beside the words, in the space above the tickets. The words keep to their half, so nothing moves when it arrives. */
+.home-map:is([data-state="trying"], [data-state="on"]) {
+  --map-shape: 1.7 / 1;
+  grid-area: 1 / 1 / 2 / -1;
+  justify-self: end;
+  align-self: center;
+  width: min(47%, calc((100svh - var(--nav) - 380px) * 1.7));
+  margin: 0 var(--edge) clamp(8px, 2svh, 20px) 0;
+}
+@media (min-width: 1081px) and (min-height: 800px) {
+  .home-hero:has(.home-map) .home-words {
+    grid-row: 1;
+  }
+  .home-hero:has(.home-map:not([data-state="off"])) .home-words > * {
+    max-width: 50%;
+  }
+}
+/* Where the first screen has no room beside the words, the map stands under the tickets. */
+@media (max-width: 1080px), (max-height: 799px) {
+  .home-map:is([data-state="trying"], [data-state="on"]) {
+    --map-shape: 1.9 / 1;
+    grid-area: 5 / 1 / 6 / -1;
+    justify-self: start;
+    order: 9;
+    width: min(100% - var(--edge) * 2, 920px);
+    margin: 22px var(--edge) 0;
+  }
+}
 @media (max-width: 1080px) and (min-width: 760px) {
   .home-hero {
     grid-template: 1fr auto auto auto / minmax(0, 1fr);

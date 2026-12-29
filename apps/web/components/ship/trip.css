@@ -240,6 +240,16 @@
     font-size: var(--t-tag);
     line-height: 1.3;
   }
+  /* The live map takes the still picture's place and size. */
+  & .bay-live:is([data-state="trying"], [data-state="on"]) {
+    width: min(56vw, calc((100svh - var(--nav) - var(--strip) - 190px) * 2));
+    min-width: 420px;
+
+    & .bay {
+      width: 100%;
+      min-width: 0;
+    }
+  }
 
   /* The cheat */
   & .stage.lies {
@@ -536,6 +546,13 @@
     }
     & .bay figcaption {
       display: none;
+    }
+    /* The same room as the still picture, so the seal and the temperature stay above the desk. */
+    & .bay-live:is([data-state="trying"], [data-state="on"]) {
+      --map-shape-small: 2 / 1;
+      grid-area: bay;
+      width: 100%;
+      min-width: 0;
     }
     & .bay .rider i {
       left: -8px;
