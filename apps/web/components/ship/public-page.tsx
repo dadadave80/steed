@@ -77,6 +77,8 @@ export type Copy = {
   reports: PaperReport[];
   /** Reports that did not check. They are counted and not shown. */
   refused: number;
+  /** Signed reports about a waybill this page has not read. That is no fault of the report. */
+  unplaced: number;
 };
 export type Found = { check: ShipmentCheck; now: number };
 
@@ -109,9 +111,11 @@ export function readCopy(sent: SharedShipment, link: ShipmentLink, tries: Shipme
 
   const reports: PaperReport[] = [];
   let refused = 0;
+  let unplaced = 0;
   for (const report of sent.reports) {
     const checked = checkReport(report, tries);
-    if (checked) reports.push(checked);
+    if (checked === "unplaced") unplaced++;
+    else if (checked) reports.push(checked);
     else refused++;
   }
   reports.sort((a, b) => a.index - b.index || a.fields.time - b.fields.time);
@@ -122,16 +126,19 @@ export function readCopy(sent: SharedShipment, link: ShipmentLink, tries: Shipme
     order,
     reports,
     refused,
+    unplaced,
   };
 }
-/** Null unless the stop it names signed exactly these words, about a trip of this shipment, in the role it had there. */
+/**
+ * Null unless the stop it names signed exactly these words, in the role it had on that trip. "unplaced" when the
+ * signature is good and the trip is not among the ones this page has read.
+ */
 export function checkReport(
   report: { text: string; signature: string; note: string },
   tries: ShipmentCheck["tries"],
-): PaperReport | null {
+): PaperReport | "unplaced" | null {
   const fields = parseReport(report.text);
-  const about = tries.find((t) => t.waybill.id === fields?.waybill);
-  if (!fields || !about || about.waybill.terms[fields.role] !== fields.stop) return null;
+  if (!fields) return null;
   const note = report.note ? orderHash(new TextEncoder().encode(report.note)) : "0".repeat(64);
   if (note !== fields.note) return null;
   try {
@@ -140,6 +147,9 @@ export function checkReport(
   } catch {
     return null;
   }
+  const about = tries.find((t) => t.waybill.id === fields.waybill);
+  if (!about) return "unplaced";
+  if (about.waybill.terms[fields.role] !== fields.stop) return null;
   return { fields, note: report.note, index: about.index };
 }
 
@@ -461,19 +471,25 @@ export function shipmentClaims(paper: Paper): Claim[] {
   if (unread) rows.push({ claim: reports, verdict: waiting ? "" : ends.later, why: wait });
   else if (!copy) rows.push(steed(reports, absent));
   else {
-    const { reports: shown, refused } = copy;
+    const { reports: shown, refused, unplaced } = copy;
+    const good = shown.length
+      ? `${shown.length === 1 ? "1 report. It" : `${shown.length} reports. Each`} was signed by the stop it names, about the trip it names. A report is one company's statement.`
+      : "";
+    const far = unplaced
+      ? `${unplaced === 1 ? "One report is about a trip" : `${upper(count(unplaced))} reports are about trips`} this page has not read. ${unplaced === 1 ? "It is" : "They are"} not shown.`
+      : "";
     rows.push(
       refused
         ? {
             claim: reports,
             verdict: ends.no,
-            why: `${refused === 1 ? "One report does" : `${refused} reports do`} not check. ${refused === 1 ? "It is" : "They are"} not shown.`,
+            why: `${refused === 1 ? "One report does" : `${refused} reports do`} not check. ${refused === 1 ? "It is" : "They are"} not shown.${far && ` ${far}`}`,
           }
-        : shown.length
+        : good || far
           ? {
               claim: reports,
-              verdict: ends.yes,
-              why: `${shown.length === 1 ? "1 report. It" : `${shown.length} reports. Each`} was signed by the stop it names, about the trip it names. A report is one company's statement.`,
+              verdict: far ? ends.later : ends.yes,
+              why: [good, far].filter(Boolean).join(" "),
             }
           : { claim: reports, verdict: ends.later, why: "Steed has no report from a stop yet." },
     );

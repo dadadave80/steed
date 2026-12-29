@@ -303,6 +303,24 @@ test("a link without its last trip never says arrived", async () => {
     "Cannot check now",
     "Public servers keep about seven days of events. After that this page cannot prove that nothing is hidden.",
   ]);
+  // The clinic did sign its report. The page has only not read that trip.
+  expect(claim(html, "Did the stops sign these reports?")).toEqual([
+    "Cannot check now",
+    "2 reports. Each was signed by the stop it names, about the trip it names. A report is one company's statement. One report is about a trip this page has not read. It is not shown.",
+  ]);
+  // A false signature stays false, whichever trip it names.
+  const forged = { ...reports[2]!, signature: reports[0]!.signature };
+  const lie = page(
+    await view(all, {
+      listed: short,
+      chain: stellar(all, after, null),
+      sent: copy({ reports: [reports[0]!, forged] }),
+    }),
+  );
+  expect(claim(lie, "Did the stops sign these reports?")).toEqual([
+    "Does not hold",
+    "One report does not check. It is not shown.",
+  ]);
   // A search that finishes finds the trip that the link left out, and the page says so.
   const found = page(await view(all, { listed: short }));
   expect(claim(found, "Is anything hidden?")).toEqual([
@@ -373,14 +391,19 @@ test("the three sample reports check, and an edited copy does not", async () => 
     expect(checkReport({ ...sample, note: `${sample.note} Nothing is wrong.` }, tries)).toBeNull();
     expect(checkReport({ ...sample, signature: "x" }, tries)).toBeNull();
   }
-  // Signed by a real company, about a trip it had no part in.
+  // A good signature about a trip that this page has not read.
   const depot = EXAMPLE.reports[1]!;
   expect(
     checkReport(
       depot,
       tries.filter((t) => t.index !== 2),
     ),
-  ).toBeNull();
+  ).toBe("unplaced");
+  // Signed by a real company about a trip it had no part in.
+  const outside = tries.map((t) =>
+    t.index === 2 ? { ...t, waybill: { ...t.waybill, terms: all[0]!.terms } } : t,
+  );
+  expect(checkReport(depot, outside)).toBeNull();
   const forged = { ...reports[1]!, text: reports[1]!.text.replace("Counted 380", "Counted 400") };
   const html = page(await view(all, { sent: copy({ reports: [reports[0]!, forged] }) }));
   expect(claim(html, "Did the stops sign these reports?")).toEqual([
