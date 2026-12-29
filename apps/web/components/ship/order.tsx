@@ -4,7 +4,8 @@ import { LADDER, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Draft } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useRef, useState } from "react";
-import { sorryWords, useOffice, useOnline } from "../../lib/ship/office";
+import { type Office, sorryWords, useOffice, useOnline } from "../../lib/ship/office";
+import { StoreFault } from "../../lib/ship/store";
 import { Loading, SignedOut, useHeader } from "./office-parts";
 import { writeOrder } from "./order-text";
 import { Field } from "./trip-form";
@@ -209,6 +210,20 @@ export function OrderView(props: { saving: boolean; sorry?: string; onSave(draft
   );
 }
 
+export const NOT_KEPT_ORDER =
+  "The order is saved, but this browser did not keep its own copy. Press again.";
+/**
+ * Saves a new order and keeps its key and its text in this browser. The text as it was typed here is what this browser
+ * seals and locks for, whatever the server shows later. Throws StoreFault when the browser did not keep it. Returns
+ * the shipment's id.
+ */
+export async function saveOrder(office: Pick<Office, "api" | "secrets">, draft: Draft, key: string) {
+  const { id, key: made } = await office.api.create(draft, key);
+  if (office.secrets(id, { key: made, orderFile: draft.orderFile }).order !== draft.orderFile)
+    throw new StoreFault();
+  return id;
+}
+
 /** Write an order. Saving it opens its plan. */
 export function OrderForm() {
   const office = useOffice();
@@ -229,17 +244,12 @@ export function OrderForm() {
     setSaving(true);
     setSorry(undefined);
     try {
-      const { id, key } = await office.api.create(draft, last.current.key);
-      try {
-        // The order as it was typed here is what this browser seals and locks for, whatever the server shows later.
-        office.secrets(id, { key, orderFile: draft.orderFile });
-      } catch {
-        // A browser that keeps nothing is stopped at the lock, where it is told so.
-      }
+      const id = await saveOrder(office, draft, last.current.key);
       router.push(`/shipments/${id}/plan`);
     } catch (fault) {
       const { head, line } = sorryWords(fault, office.me.name, navigator.onLine);
-      setSorry(`${head} ${line}`.trim());
+      // The server has the order by now. The next press sends the same key, so it stays one shipment.
+      setSorry(fault instanceof StoreFault ? NOT_KEPT_ORDER : `${head} ${line}`.trim());
       setSaving(false);
     }
   }

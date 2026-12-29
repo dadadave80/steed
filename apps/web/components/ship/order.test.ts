@@ -4,8 +4,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fakePlay, fakeWorld, storedWorld } from "../../lib/ship/fake";
 import { ORDER_FILE, SHIPMENT, START } from "../../lib/ship/sample";
-import { ShipFault } from "../../lib/ship/types";
-import { OrderView, readTyped, type TypedOrder } from "./order";
+import { StoreFault } from "../../lib/ship/store";
+import { type Seat, ShipFault } from "../../lib/ship/types";
+import { NOT_KEPT_ORDER, OrderView, readTyped, saveOrder, type TypedOrder } from "./order";
 import { orderLines, readOrder, writeOrder } from "./order-text";
 import { draftOf } from "./plan";
 
@@ -101,4 +102,34 @@ test("the form says who can read the order", () => {
   const html = renderToStaticMarkup(createElement(OrderView, { saving: false, onSave: () => {} }));
   expect(html).toContain("Only you and anyone with the shipment link can read it.");
   expect(html).toContain("Steed can read it. The ledger never sees it.");
+});
+
+test("an order is planned only when this browser kept its key and its text", async () => {
+  const w = await fakeWorld();
+  const api = w.api.as((w.seats[0] as Seat).signer.address);
+  const order = draft({ number: "206" });
+  const count = async () => (await api.list()).shipments.length;
+  const before = await count();
+  // The server saves the order, and the browser's store takes nothing.
+  const refuses = () => {
+    throw new StoreFault();
+  };
+  expect(
+    await saveOrder({ api, secrets: refuses }, order, "one").catch((fault) => fault),
+  ).toBeInstanceOf(StoreFault);
+  expect(NOT_KEPT_ORDER).not.toMatch(/nothing was sent|refused/i);
+  // A store that holds another text under this shipment is no better.
+  const other = () => ({ key: "4b".repeat(32), box: "b0".repeat(32), order: "another order" });
+  expect(await saveOrder({ api, secrets: other }, order, "one").catch((fault) => fault)).toBeInstanceOf(
+    StoreFault,
+  );
+  // The next press sends the same key, so it is the same shipment. Now the browser keeps what was typed.
+  const kept: { id: string; orderFile?: string }[] = [];
+  const keeps = (id: string, made: { orderFile?: string }) => {
+    kept.push({ id, orderFile: made.orderFile });
+    return { key: "4b".repeat(32), box: "b0".repeat(32), order: made.orderFile ?? "" };
+  };
+  const id = await saveOrder({ api, secrets: keeps }, order, "one");
+  expect(kept).toEqual([{ id, orderFile: order.orderFile }]);
+  expect(await count()).toBe(before + 1);
 });
