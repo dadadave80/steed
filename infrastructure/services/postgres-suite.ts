@@ -10,4 +10,5 @@ export const postgresSuite = [
   "apps/worker/test/expired-close.test.ts",
   "apps/worker/test/lease.test.ts",
   "packages/paid-service/test/quarantine.test.ts",
+  "packages/shipments",
 ];
