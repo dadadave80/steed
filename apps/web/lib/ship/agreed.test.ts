@@ -14,6 +14,7 @@ import {
   planAgreed,
   type Seen,
   sealedOf,
+  signedBefore,
   wholeId,
 } from "./agreed";
 import { ORDER_FILE, SHIPMENT, START } from "./sample";
@@ -402,4 +403,113 @@ test("the guard lets only a browser that kept the order's own text lock it", () 
   expect(asks({ key, box })).toEqual(not);
   // The page must show the very text this browser kept.
   expect(asks({ key, box, order: `${ORDER_FILE} ` })).toEqual({ kind: "stop", with: "sealed" });
+});
+
+/** The sample as a sealed plan with deadlines that are times, the browser that wrote it, and its guard. */
+function desk() {
+  const sponsor = SHIPMENT.shipper.address;
+  const held: Held = { key: "4b".repeat(32), box: "b0".repeat(32), order: ORDER_FILE };
+  const id = wholeId(SHIPMENT, held.key, sponsor) as string;
+  const now = START + 40;
+  const plan: Shipment = {
+    ...SHIPMENT,
+    shipmentId: id,
+    trips: SHIPMENT.trips.map((trip) => ({
+      ...trip,
+      terms: { ...trip.terms, pickupBy: now + 600, deliverBy: now + 1200 },
+    })),
+  };
+  const nothing: Seen = { sponsor, whole: true, ledger: [], signed: [], wanted: [], now };
+  const fixed: Held = { ...held, sealed: id, stops: plan.stops.length };
+  /** by: what the browser kept. seen: what the ledger and its notes hold. */
+  const asks = (answer: Shipment, { by = fixed, saw = plan, seen = {} as Partial<Seen> } = {}) =>
+    lockable({ route: plan.id, saw, answer, sponsor, held: by, now }, { ...nothing, ...seen });
+  return { sponsor, held, id, now, plan, asks };
+}
+
+test("the guard gives a step only to a live trip, whatever a dead row says", () => {
+  const { plan, asks } = desk();
+  const row = (position: number): Trip => ({
+    ...(plan.trips[position - 1] as Trip),
+    live: false,
+    carrier: other,
+    terms: { ...(plan.trips[position - 1] as Trip).terms, deliveryFee: "9000000000" },
+  });
+  const verdict = asks({ ...plan, trips: [...plan.trips, row(1), row(3)] });
+  const steps = verdict.kind === "go" ? verdict.steps.map((step) => step.trip) : verdict;
+  expect(steps).toEqual(plan.trips);
+  // Trip 2 waited on the page only as a dead row.
+  const proven = withTrip(plan, 2, (t) => ({ ...t, status: "cold" }));
+  const saw = { ...proven, trips: [...proven.trips, row(2)] };
+  expect(asks(plan, { saw })).toEqual({ kind: "stop", with: "plan" });
+});
+
+test("a plan that the guard cannot read is no plan to sign", () => {
+  const { plan, asks } = desk();
+  const odd: [string, Shipment][] = [
+    ["a fee", withTrip(plan, 2, (t) => ({ ...t, terms: { ...t.terms, bonus: "30.5" } }))],
+    ["a deadline", withTrip(plan, 2, (t) => ({ ...t, terms: { ...t.terms, pickupBy: START + 0.5 } }))],
+    ["no list of trips", { ...plan, trips: null as never }],
+  ];
+  for (const [name, answer] of odd)
+    expect([name, asks(answer, { saw: answer })]).toEqual([name, { kind: "stop", with: "plan" }]);
+});
+
+test("a run without signed terms is no lock that was signed before", () => {
+  const { held, plan, asks } = desk();
+  const verdict = asks(plan);
+  const signed = (verdict.kind === "go" ? verdict.steps : []).flatMap((step) =>
+    step.kind === "open" && step.terms ? [{ id: waybillId(step.terms), terms: step.terms }] : [],
+  );
+  expect(signed.length).toBe(3);
+  expect(signedBefore(plan, held, signed)).toBe(true);
+  // The page's own play and the logger keep a run under the same id. One such run among three is enough to say no.
+  const bare = signed.map((note, n) => (n === 1 ? { id: note.id } : note));
+  expect(signedBefore(plan, held, bare)).toBe(false);
+});
+
+test("one logger of this box on any trip and any try says that it locked before, on the ledger or in the notes", () => {
+  const { sponsor, held, id, plan, asks } = desk();
+  const first = plan.trips[0] as Trip;
+  /** A waybill of another shipment id with this logger. Only the logger ties it to this box. */
+  const signedWith = (seed: string, by = sponsor) => {
+    const terms: WaybillTerms = {
+      nonce: "77".repeat(32),
+      sponsor: by,
+      carrier: first.carrier?.address as string,
+      giver: first.giver?.address as string,
+      receiver: first.receiver?.address as string,
+      logger: loggerKey(seed),
+      pickup_fee: 1n,
+      delivery_fee: 1n,
+      bonus: 1n,
+      pickup_by: BigInt(START + 600),
+      deliver_by: BigInt(START + 1200),
+      prove_secs: 300,
+    };
+    return { id: waybillId(terms), terms };
+  };
+  const landed = { state: "Open", picked_at: 0, delivered_at: 0, closed_at: 0, root: null } as const;
+  /** The first lock in a browser that has no sealed id, with this waybill in one of the two places. */
+  const places = (one: ReturnType<typeof signedWith>): [string, Partial<Seen>][] => [
+    ["ledger", { ledger: [{ ...one, ...landed }] }],
+    ["notes", { signed: [one] }],
+  ];
+  for (const position of [1, 2, 3])
+    for (const attempt of [0, 1, 15])
+      for (const [place, seen] of places(signedWith(loggerSeed(held.box, position, attempt))))
+        expect([place, position, attempt, asks(plan, { by: held, seen })]).toEqual([
+          place,
+          position,
+          attempt,
+          { kind: "stop", with: "sealed" },
+        ]);
+  // Another box, or another shipper's waybill, says nothing about this one.
+  const strange = [
+    signedWith(loggerSeed("b1".repeat(32), 1, 0)),
+    signedWith(loggerSeed(held.box, 1, 0), first.carrier?.address),
+  ];
+  for (const one of strange)
+    for (const [, seen] of places(one))
+      expect(asks(plan, { by: held, seen })).toMatchObject({ kind: "go", id });
 });

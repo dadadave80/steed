@@ -767,7 +767,22 @@ for (const path of PATHS)
 
 // The trip screen shows names, and a server chooses them. The plan shows every address. The shipment's id covers only
 // the two end stops, so a stranger in the middle or as a carrier keeps the id as it is.
-const strangers: [string, (answer: Shipment, stranger: string) => Shipment][] = [
+/** This address holds the stop, gives the trip after it and receives the trip before it. The names stay. */
+function atStop(answer: Shipment, position: number, address: string): Shipment {
+  const put = <C extends { address: string } | null>(c: C) => (c ? { ...c, address } : c);
+  return {
+    ...answer,
+    stops: answer.stops.map((stop) =>
+      stop.position === position ? { ...stop, company: put(stop.company) } : stop,
+    ),
+    trips: answer.trips.map((trip) => ({
+      ...trip,
+      giver: trip.position === position + 1 ? put(trip.giver) : trip.giver,
+      receiver: trip.position === position ? put(trip.receiver) : trip.receiver,
+    })),
+  };
+}
+const strangers: [string, (answer: Shipment, stranger: string, b: Browser) => Shipment][] = [
   [
     "holds the second stop, under that stop's name",
     (answer, address) => {
@@ -793,13 +808,22 @@ const strangers: [string, (answer: Shipment, stranger: string) => Shipment][] = 
         carrier: trip.carrier && { ...trip.carrier, address },
       })),
   ],
+  // At an end stop only one role of one trip names the stranger. The server gives the shipment id that fits it.
+  [
+    "holds the first stop and gives trip 1, under that stop's name",
+    (answer, address, b) => resealed(b, atStop(answer, 0, address)),
+  ],
+  [
+    "holds the last stop and receives trip 3, under that stop's name",
+    (answer, address, b) => resealed(b, atStop(answer, 3, address)),
+  ],
 ];
 for (const [name, lie] of strangers)
   test(`the trip screen locks nothing when a company that is not this browser's ${name}`, async () => {
     const b = await browser();
     const stranger = fakeSigner("5a".repeat(32)).address;
     // The server says so from the first load, in every answer, so the screen shows it too.
-    b.told.lie = (answer) => lie(answer, stranger);
+    b.told.lie = (answer) => lie(answer, stranger, b);
     const page = await b.open("trip");
     const { ok, said } = await page.press();
     expect([ok, b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([false, 0, [], 0n]);
@@ -1194,3 +1218,136 @@ test("a tab on the plan and a tab on the trip screen lock once between them", as
     else Reflect.deleteProperty(globalThis, "navigator");
   }
 });
+
+// A row that is no longer a trip's live one is not on the page's plan, and no check of the plan reads it. The server may
+// put any carrier and any fee on it.
+/** Trip 1 once more, as a dead row that waits, for a stranger at 900 XLM. Its deadlines are times already. */
+function deadRow(answer: Shipment, position: number, waybillId: string | null = null): Shipment {
+  const live = answer.trips.find((trip) => trip.live && trip.position === position) as Trip;
+  const row: Trip = {
+    ...live,
+    live: false,
+    status: "planned",
+    waybillId,
+    carrier: { address: fakeSigner("5a".repeat(32)).address, name: live.carrier?.name ?? "" },
+    terms: { ...live.terms, pickupBy: START + 600, deliverBy: START + 1200, deliveryFee: "9000000000" },
+  };
+  return { ...answer, trips: [...answer.trips, row] };
+}
+for (const path of PATHS) {
+  test(`the ${path} screen signs only for the live trips when the server lists a dead row that waits, for a stranger at 900 XLM`, async () => {
+    const b = await browser();
+    const page = await b.open(path);
+    // The server takes every waybill it is told, for the live row first and then for the dead one.
+    const server = forgetful(await b.honest.get(b.world.id));
+    let extra: string | null = null;
+    b.told.api = {
+      ...server,
+      async link(id, position, attempt, waybill) {
+        const plan = await server.get(id);
+        const held = plan.trips.find((trip) => trip.live && trip.position === position)?.waybillId;
+        if (!held || held === waybill) return server.link(id, position, attempt, waybill);
+        extra = waybill;
+        return plan;
+      },
+    };
+    b.told.lie = (answer) => deadRow(answer, 1, extra);
+    expect((await page.press()).ok).toBe(true);
+    const own = (await b.honest.get(b.world.id)).trips.map((trip) => trip.carrier?.address);
+    expect(
+      b.world.chain.sent.map((act) => (act.kind === "open" ? act.terms.carrier : act.kind)),
+    ).toEqual(own as string[]);
+    expect([extra, b.world.chain.held()]).toEqual([null, 235n * XLM]);
+  });
+  test(`the ${path} screen signs nothing for a trip 2 that only a dead row on the page showed as waiting`, async () => {
+    const b = await browser();
+    const shows = (status: Trip["status"]) => (answer: Shipment) =>
+      deadRow(
+        withTrip(answer, 2, (trip) => ({ ...trip, status })),
+        2,
+      );
+    b.told.lie = shows("cold");
+    const page = await b.open(path);
+    b.told.lie = shows("planned");
+    const { ok, said } = await page.press();
+    expect([ok, said]).toEqual([false, SAID[path].plan as string]);
+    expect([b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([0, [], 0n]);
+  });
+}
+
+test("the trip screen locks no shipment that the server shows as not sealed", async () => {
+  const b = await browser();
+  const { api, asked } = counting({ ...(await b.honest.get(b.world.id)), shipmentId: null });
+  b.told.api = api;
+  const page = await b.open("trip");
+  expect((await page.press()).ok).toBe(false);
+  expect([asked, b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([[], 0, [], 0n]);
+  expect(b.world.kept.shipment(b.world.id)?.sealed).toBeUndefined();
+  b.mend();
+  await page.refresh();
+  expect((await page.press()).ok).toBe(true);
+  expect([b.opens(), b.world.chain.held()]).toEqual([3, 235n * XLM]);
+});
+
+test("the trip screen locks nothing when the server did not answer the read of that press", async () => {
+  const b = await browser();
+  const page = await b.open("trip");
+  const { api, asked } = counting(await b.honest.get(b.world.id));
+  // One read fails, and the server answers everything after it.
+  let reads = 0;
+  b.told.api = {
+    ...api,
+    get: (id) => (++reads === 1 ? Promise.reject(Error("down")) : api.get(id)),
+  };
+  expect((await page.press()).ok).toBe(false);
+  expect([asked, b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([[], 0, [], 0n]);
+  b.mend();
+  await page.refresh();
+  expect((await page.press()).ok).toBe(true);
+  expect([b.opens(), b.world.chain.held()]).toEqual([3, 235n * XLM]);
+});
+
+for (const path of PATHS) {
+  test(`a plan with a deadline that is no whole second gets no signature on the ${path} screen, and is not called locked`, async () => {
+    const b = await browser();
+    // The page shows it too, so the answer is the plan on the page.
+    b.told.lie = (answer) =>
+      withTrip(dated(answer, START), 2, (trip) => ({
+        ...trip,
+        terms: { ...trip.terms, pickupBy: trip.terms.pickupBy + 0.5 },
+      }));
+    await b.refused(path, "plan");
+    expect(b.world.kept.shipment(b.world.id)?.sealed).toBeUndefined();
+  });
+  test(`the ${path} screen signs nothing when the server moves the deadlines that this press wrote`, async () => {
+    const b = await browser();
+    const page = await b.open(path);
+    // Twenty seconds are inside the minute that another tab's own deadlines may be old.
+    b.told.lie = (answer) => ({
+      ...answer,
+      trips: answer.trips.map((trip) => {
+        const { pickupBy, deliverBy } = trip.terms;
+        return isOffset(pickupBy)
+          ? trip
+          : { ...trip, terms: { ...trip.terms, pickupBy: pickupBy - 20, deliverBy: deliverBy - 20 } };
+      }),
+    });
+    const { ok, said } = await page.press();
+    expect([ok, said]).toEqual([false, SAID[path].plan as string]);
+    expect([b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([0, [], 0n]);
+    b.mend();
+    await page.refresh();
+    expect((await page.press()).ok).toBe(true);
+    expect([b.opens(), b.world.chain.held()]).toEqual([3, 235n * XLM]);
+  });
+  test(`a lock from the ${path} screen that fails for sure twice leaves no note of a signed lock`, async () => {
+    const b = await browser();
+    b.told.chain.send = async () => ({ kind: "failed", why: "wallet" });
+    for (let press = 0; press < 2; press++) {
+      expect((await (await b.open(path)).press()).ok).toBe(false);
+      // The first press leaves the waybill's run behind, without signed terms. That run is no earlier send.
+      const runs = Object.values(b.world.kept.runs());
+      expect([runs.length, runs.filter((run) => run.signed).length]).toEqual([1, 0]);
+    }
+  });
+}
