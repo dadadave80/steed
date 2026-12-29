@@ -240,6 +240,8 @@ test("a shipment link or a waybill link leads to its own page", () => {
   // A link that lost its key still goes there. That page says what is missing.
   expect(shipmentHref(`${site}/shipment/${id}`, site)).toBe(`/shipment/${id}`);
   expect(shipmentHref(`${site}/waybill/${id}`, site)).toBe(`/waybill/${id}`);
+  // The proof is after the "#".
+  expect(shipmentHref(`${site}/waybill/${id}#w1.abc.def`, site)).toBe(`/waybill/${id}#w1.abc.def`);
   for (const other of [
     `https://other.test/shipment/${id}#s1.abc`,
     `${site}/shipments/${id}`,

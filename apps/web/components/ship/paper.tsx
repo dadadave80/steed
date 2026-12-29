@@ -4,6 +4,7 @@ import type { Chain } from "@steed/sdk/waybill-types";
 import { ArrowRight, Check, Minus, X } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
+import { RELEASE } from "../../lib/ship/release";
 import "./paper.css";
 
 // What the two paper pages share: the receipt of one trip and the shipment page. Both read Stellar themselves.
@@ -88,7 +89,7 @@ export function PaperEnd({ children }: { children: ReactNode }) {
     <footer className="doc-end">
       <p>{children}</p>
       <Link href="/" className="doc-go">
-        Ship your own order
+        {RELEASE === "trip" ? "Move a box" : "Ship your own order"}
         <ArrowRight aria-hidden="true" />
       </Link>
     </footer>
