@@ -108,11 +108,11 @@ const walletSaid: Record<string, readonly [string, string]> = {
   ],
   ACCOUNT_CHANGED: [
     "Your wallet is on another account.",
-    "Choose the account you connected, or connect again. Nothing was signed.",
+    "Choose the account you connected, or connect again. Nothing was sent.",
   ],
   WRONG_NETWORK: [
     "Your wallet is on another network.",
-    "Switch it to Stellar Testnet. Nothing was signed.",
+    "Switch it to Stellar Testnet. Nothing was sent.",
   ],
 };
 // A wallet's address starts with G. An account of the earlier demos starts with C.

@@ -94,11 +94,11 @@ test("each way a wallet does not sign has its own words", () => {
   ]);
   expect(words("WRONG_NETWORK")).toEqual([
     "Your wallet is on another network.",
-    "Switch it to Stellar Testnet. Nothing was signed.",
+    "Switch it to Stellar Testnet. Nothing was sent.",
   ]);
   expect(words("ACCOUNT_CHANGED")).toEqual([
     "Your wallet is on another account.",
-    "Choose the account you connected, or connect again. Nothing was signed.",
+    "Choose the account you connected, or connect again. Nothing was sent.",
   ]);
   // Only an address the wallet gives while it connects can be an account of the earlier demos.
   expect(words("ACCOUNT_CHANGED", true)?.[0]).toBe(
