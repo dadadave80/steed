@@ -88,7 +88,7 @@ const seated = (seats: Seat[]) => {
   const asked = Number(new URLSearchParams(location.search).get("seat"));
   return seats.find((s) => s.n === asked) ?? seats.find((s) => s.n === 1) ?? seats[0];
 };
-async function fakeOffice({ pageWorld }: typeof import("./fake")): Promise<Office> {
+async function fakeOffice({ pageWorld, pageKept }: typeof import("./fake")): Promise<Office> {
   const world = await pageWorld();
   const me = seated(world.seats) as Seat;
   const spare = world.seats.find((s) => s.n === SPARE);
@@ -100,7 +100,7 @@ async function fakeOffice({ pageWorld }: typeof import("./fake")): Promise<Offic
     spare: spare ? { name: spare.name, address: spare.signer.address, ready: async () => spare } : null,
     secrets: keep,
     held: (id) => stored().shipments[id],
-    signed: storeNotes,
+    signed: notesOf(pageKept),
     sealed: storeSealed,
   };
 }

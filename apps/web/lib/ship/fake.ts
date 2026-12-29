@@ -46,7 +46,7 @@ import {
 } from "./play";
 import { readings } from "./prove";
 import { DRAFT, SEATS, STOPS, TRIPS } from "./sample";
-import { stored } from "./store";
+import { StoreFault, stored } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { browserSeats } from "./wallet";
 
@@ -1169,30 +1169,45 @@ export function withCompanies(world: World): World {
 let page: Promise<World> | undefined;
 /** The fake build's one world. Every screen plays the same shipment, and it lasts as long as the tab, reloads included. */
 export function pageWorld() {
-  page ??= (async () => {
-    let fresh = false;
-    try {
-      fresh = !sessionStorage.getItem(FAKE_KEY);
-    } catch {
-      // Storage that cannot be read gives a new world, and nothing is kept for it.
-    }
-    const world = await storedWorld(sessionStorage);
+  page ??= storedWorld(sessionStorage).then((world) => {
     const { id, key, box } = world;
-    const shipper = world.seats[0]?.signer.address;
-    try {
-      // The plan and the trip screen keep their notes where a real build does, beside these secrets.
-      if (!storeKept.shipment(id)) storeKept.saveShipment(id, { key, box, order: DRAFT.orderFile });
-      // A new fake ledger holds none of the locks of the one before it, so the notes of those locks go with it.
-      for (const [waybill, run] of fresh ? Object.entries(storeKept.runs()) : [])
-        if (run.signed?.sponsor === shipper)
-          storeKept.saveRun(waybill, { ...run, signed: undefined, landed: undefined, next: undefined });
-    } catch {
-      // A browser that keeps nothing can still look at the shipment.
-    }
+    // The plan and the trip screen find the shipment's secrets where a real build keeps them.
+    if (!storeKept.shipment(id))
+      try {
+        storeKept.saveShipment(id, { key, box, order: DRAFT.orderFile });
+      } catch {
+        // A browser that keeps nothing can still look at the shipment.
+      }
     return withCompanies(world);
-  })();
+  });
   return page;
 }
+/** Session storage has this second key, and only a fake build writes it. */
+export const FAKE_RUNS = "steed.ship.fake.runs.1";
+function tabRuns(): ReturnType<Kept["runs"]> {
+  try {
+    return JSON.parse(sessionStorage.getItem(FAKE_RUNS) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+/**
+ * The fake build's store, for the plan and for the trip screen. Readings and the notes of locks are about the fake
+ * ledger's waybills, so they last as long as that ledger does: the tab. A new tab has a new ledger, and no notes of
+ * locks it never held.
+ */
+export const pageKept: Kept = {
+  ...storeKept,
+  run: (id) => tabRuns()[id],
+  runs: tabRuns,
+  saveRun(id, run) {
+    try {
+      sessionStorage.setItem(FAKE_RUNS, JSON.stringify({ ...tabRuns(), [id]: run }));
+    } catch {
+      throw new StoreFault();
+    }
+  },
+};
 
 /** A fake world as the play takes it. Its clock is the chain's, and waiting takes no time. */
 export function playWorld(world: World): PlayWorld {
@@ -1227,12 +1242,12 @@ const known = (world: World, id: string) =>
  */
 export const fakePlay = (world: World, id: string, solo = false) =>
   makePlay(playWorld(world), known(world, id), solo);
-/** The fake build's play. It uses the browser's own clock, timers and locks, and keeps its readings where a real build does. */
+/** The fake build's play. It uses the browser's own clock, timers and locks. */
 export async function pagePlay(id: string, solo = false) {
   const world = await pageWorld();
   return makePlay(
     Object.assign(playWorld(world), {
-      kept: storeKept,
+      kept: pageKept,
       clock: Date.now,
       wait: (ms: number) => new Promise<void>((done) => setTimeout(done, ms)),
       alone,
