@@ -30,6 +30,9 @@ export const NOT_THE_SEALED =
 export const NOT_KEPT =
   "This browser did not keep a note of the lock. Nothing was signed and nothing was sent.";
 /** What the page says when a plan's pickup time is over. The contract takes no such lock. */
+/** What the trip screen says when this browser kept neither the order nor a shipment id for it. It does not show the order. */
+export const NO_ORDER_HERE =
+  "This browser does not have this shipment's order. Lock from the plan, where the order is shown. Nothing was signed and nothing was sent.";
 export const LATE_PLAN = "The plan's times have passed. Nothing was signed and nothing was sent.";
 /** What the page says when a new try's giver is none of the three that a server can be asked for. */
 export const NO_SUCH_GIVER =

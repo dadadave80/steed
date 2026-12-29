@@ -28,6 +28,7 @@ import {
   isOffset,
   type KeptTerms,
   LATE_PLAN,
+  NO_ORDER_HERE,
   NO_SUCH_GIVER,
   NOT_ALL_READ,
   NOT_KEPT,
@@ -781,6 +782,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     if (saw.shipper.address !== shipper.signer.address) return no("signature");
     const held = secrets();
     if (!held || !base.shipmentId) return no();
+    // This screen does not show the order. A browser that kept neither it nor the id sealed from it locks from the
+    // plan, so that no order is locked for unseen.
+    if (!held.order && desk.sealed.of(id) === undefined)
+      return { answer: failed("other"), said: NO_ORDER_HERE };
     // A lock whose pickup time has passed is not sent. The contract would only answer Terms.
     const late = (t: Trip) =>
       t.live &&

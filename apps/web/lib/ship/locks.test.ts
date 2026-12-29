@@ -6,6 +6,7 @@ import type { Act, Chain, Signer } from "@steed/sdk/waybill-types";
 import {
   dated,
   type Held,
+  NO_ORDER_HERE,
   NOT_ALL_READ,
   NOT_KEPT,
   NOT_THE_LEDGER,
@@ -395,12 +396,12 @@ const turns: Turn[] = [
   },
   {
     // Every nonce of the changed shipment is new. Only the loggers of this browser's box say that it locked before.
-    name: "forgets the locks and changes the order, in a browser that lost its sealed id",
+    name: "forgets the locks and changes an end stop, in a browser that lost its sealed id",
     locked: [1, 3],
     turn: (b, before) => {
       const { key, box } = b.world;
-      b.world.kept.saveShipment(b.world.id, { key, box, order: "" });
-      b.told.api = forgetful(resealed(b, otherOrder(before)));
+      b.world.kept.saveShipment(b.world.id, { key, box, order: before.orderFile as string });
+      b.told.api = forgetful(resealed(b, otherEnd(before, b.seats)));
     },
     why: "sealed",
   },
@@ -483,6 +484,51 @@ for (const path of PATHS)
           : NOT_KEPT,
       );
     });
+
+// The plan shows the order's text. The trip screen does not.
+for (const lies of [false, true])
+  test(`a browser that kept no order does not lock from the trip screen${lies ? ", whatever order the server names" : ""}`, async () => {
+    const b = await browser();
+    const before = await b.honest.get(b.world.id);
+    const { key, box } = b.world;
+    b.world.kept.saveShipment(b.world.id, { key, box, order: "" });
+    if (lies) b.told.api = forgetful(resealed(b, otherOrder(before)));
+    const page = await b.open("trip");
+    const { ok, said } = await page.press();
+    expect([ok, b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([false, 0, [], 0n]);
+    expect(said).toBe(NO_ORDER_HERE);
+    // The server's text was not taken for this browser's own, and no shipment id was fixed for it.
+    expect(b.world.kept.shipment(b.world.id)).toEqual({ key, box, order: "" });
+    // The plan shows the order. Once it locked there, the trip screen goes on with the id that was fixed.
+    b.mend();
+    await b.lockFrom("plan", 1);
+    expect((await (await b.open("trip")).press()).ok).toBe(true);
+    expect([b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([3, 235n * XLM]);
+  });
+test("a browser that kept no order locks from the plan only for the order on the page", async () => {
+  const b = await browser();
+  const before = await b.honest.get(b.world.id);
+  const { key, box } = b.world;
+  b.world.kept.saveShipment(b.world.id, { key, box, order: "" });
+  const page = await b.open("plan");
+  // After the page was shown, the server names another order, with an id that fits it.
+  b.told.api = forgetful(resealed(b, otherOrder(before)));
+  const { ok, said } = await page.press();
+  expect([ok, b.told.signed, b.world.chain.sent, b.world.chain.held()]).toEqual([false, 0, [], 0n]);
+  expect(said).toBe(SAID.plan.plan as string);
+  expect(b.world.kept.shipment(b.world.id)).toEqual({ key, box, order: "" });
+  b.mend();
+  expect((await page.press()).ok).toBe(true);
+  expect(b.world.kept.shipment(b.world.id)?.sealed).toBe(before.shipmentId as string);
+  expect(b.world.chain.held()).toBe(235n * XLM);
+  // The browser loses the id too, and the server shows another order from the start, with the locks forgotten. The
+  // loggers of this box on the ledger say that this is no first lock.
+  b.pass(30);
+  b.world.kept.saveShipment(b.world.id, { key, box, order: "" });
+  b.told.api = forgetful(resealed(b, otherOrder(before)));
+  await b.refused("plan", "sealed");
+  expect(b.world.kept.shipment(b.world.id)).toEqual({ key, box, order: "" });
+});
 
 /** A send that is signed and gets no answer. It did not land, and what was sent is kept so that it can land later. */
 function unanswered() {
