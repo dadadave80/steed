@@ -1,0 +1,280 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { moneyOf } from "@steed/sdk/shipment";
+import { type FakeChain, fakeApi, fakeChain, fakeSigner, silence } from "./fake";
+import { DRAFT, SEATS } from "./sample";
+import { type Ground, SetupFault, type SetupRow, setUp } from "./setup";
+import { stored } from "./store";
+import { type Seat, ShipFault } from "./types";
+
+const XLM = 10_000_000n;
+let held: Map<string, string>;
+const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+const put = (value: unknown) =>
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value });
+beforeEach(() => {
+  held = new Map();
+  put({
+    getItem: (key: string) => held.get(key) ?? null,
+    setItem: (key: string, value: string) => void held.set(key, value),
+    removeItem: (key: string) => void held.delete(key),
+  });
+});
+afterEach(() => {
+  silence(0);
+  if (before) Object.defineProperty(globalThis, "localStorage", before);
+  else Reflect.deleteProperty(globalThis, "localStorage");
+});
+
+/** Stellar, the faucet and Steed in memory, with a count of what was asked of each. */
+function land() {
+  const chain: FakeChain = fakeChain(() => 1_800_000_000);
+  const api = fakeApi(chain);
+  const count = { faucet: 0, api: 0, signIn: 0, created: 0 };
+  const signedIn = new Set<string>();
+  const ground: Ground = {
+    chain: {
+      createAccounts(payer, addresses, each) {
+        count.created++;
+        return chain.createAccounts(payer, addresses, each);
+      },
+    },
+    sign: fakeSigner,
+    api(seat) {
+      count.api++;
+      return api.as(seat.signer.address);
+    },
+    async signIn(seat) {
+      if (signedIn.has(seat.signer.address)) return;
+      count.signIn++;
+      signedIn.add(seat.signer.address);
+    },
+    async faucet(address) {
+      count.faucet++;
+      if (chain.balance(address) > 0n) throw Error("already paid");
+      chain.fund(address, 10_000n * XLM);
+    },
+    exist: async (addresses) => new Set(addresses.filter((a) => chain.balance(a) > 0n)),
+    wait: async () => {},
+  };
+  return { chain, api, count, ground, signedIn };
+}
+async function all(run: AsyncGenerator<SetupRow, string>) {
+  const rows: SetupRow[] = [];
+  for (;;) {
+    const next = await run.next();
+    if (next.done) return { rows, id: next.value };
+    rows.push(next.value);
+  }
+}
+async function caught(run: Promise<unknown>) {
+  try {
+    await run;
+  } catch (error) {
+    return error;
+  }
+  throw Error("It did not throw.");
+}
+const steps = (rows: SetupRow[], step: SetupRow["step"]) =>
+  rows
+    .filter((r) => r.step === step)
+    .map((r) => r.seat)
+    .sort();
+const shipperOf = () =>
+  fakeSigner(stored().companies.find((c) => c.seat === 1)?.secret as string).address;
+
+test("eight companies are made and the shipment is ready to lock", async () => {
+  const { chain, api, count, ground } = land();
+  const { rows, id } = await all(setUp(false, async () => ground));
+  for (const step of ["key", "account", "signed in"] as const)
+    expect(steps(rows, step)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  for (const step of ["invited", "accepted"] as const)
+    expect(steps(rows, step)).toEqual([2, 3, 4, 5, 6, 7, 8]);
+  expect([count.faucet, count.created, count.signIn]).toEqual([1, 1, 8]);
+  const shipment = await api.as(shipperOf()).get(id);
+  expect(shipment.shipmentId).toMatch(/^[a-f0-9]{64}$/);
+  expect(shipment.key).toBe(stored().shipments[id]?.key);
+  expect(shipment.trips.map((t) => t.carrier?.name)).toEqual([
+    "Brine Line Marine",
+    "Kestrel Freight",
+    "Swift Wing Air",
+  ]);
+  expect(shipment.stops.map((s) => s.company?.name)).toEqual(DRAFT.stops.map((s) => s.name));
+  expect(moneyOf(shipment.trips).locked).toBe(0n);
+  expect(chain.held()).toBe(0n);
+  // The next press ships again with the same companies, and asks the faucet nothing.
+  const again = await all(setUp(false, async () => ground));
+  expect(again.id).not.toBe(id);
+  expect([count.faucet, count.created, count.signIn]).toEqual([1, 1, 8]);
+});
+
+test("setup_continues_after_a_reload", async () => {
+  const { api, count, ground, signedIn } = land();
+  let left = 4;
+  const closing: Ground = {
+    ...ground,
+    async signIn(seat) {
+      if (left-- <= 0) throw new ShipFault(0, "NO_ANSWER", "");
+      await ground.signIn(seat);
+    },
+  };
+  expect(await caught(all(setUp(false, async () => closing)))).toMatchObject({ code: "NO_ANSWER" });
+  expect(signedIn.size).toBe(4);
+  const keys = stored().companies;
+  Object.assign(count, { faucet: 0, signIn: 0, created: 0 });
+  const { id } = await all(setUp(false, async () => ground));
+  expect([count.faucet, count.created, count.signIn]).toEqual([0, 0, 4]);
+  expect(stored().companies).toEqual(keys);
+  expect(Object.keys(stored().shipments)).toEqual([id]);
+  expect((await api.as(shipperOf()).list()).shipments).toHaveLength(1);
+});
+
+test("setup goes on from every place it can stop", async () => {
+  const { api, count, ground } = land();
+  const calls = ["company", "create", "invite", "accept", "get", "seal"] as const;
+  for (const name of calls) {
+    let armed = true;
+    const cut: Ground = {
+      ...ground,
+      api(seat) {
+        const whole = ground.api(seat);
+        return {
+          ...whole,
+          // The change lands and its answer is lost.
+          [name]: async (...given: never[]) => {
+            const answer = await (whole[name] as (...given: never[]) => Promise<unknown>)(...given);
+            if (!armed) return answer;
+            armed = false;
+            throw new ShipFault(0, "NO_ANSWER", "");
+          },
+        };
+      },
+    };
+    const first = await caught(all(setUp(false, async () => cut)));
+    expect(first).toMatchObject({ code: "NO_ANSWER" });
+    const { id } = await all(setUp(false, async () => ground));
+    const shipment = await api.as(shipperOf()).get(id);
+    expect([name, shipment.shipmentId !== null, shipment.trips.every((t) => t.carrier)]).toEqual([
+      name,
+      true,
+      true,
+    ]);
+  }
+  expect(count.faucet).toBe(1);
+});
+
+test("two tabs that set up together make one set of companies and one shipment", async () => {
+  const { api, ground, chain } = land();
+  const runs = await Promise.all([
+    all(setUp(false, async () => ground)),
+    all(setUp(false, async () => ground)),
+  ]);
+  expect(runs[0]?.id).toBe(runs[1]?.id as string);
+  expect(stored().companies).toHaveLength(8);
+  expect((await api.as(shipperOf()).list()).shipments).toHaveLength(1);
+  expect(SEATS.length).toBe(9);
+  expect(chain.held()).toBe(0n);
+});
+
+test("solo_setup_calls_no_api", async () => {
+  const { chain, count, ground } = land();
+  const real = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = Object.assign(async (url: unknown) => {
+    asked.push(String(url));
+    return new Response("{}");
+  }, real);
+  try {
+    const { rows, id } = await all(setUp(true, async () => ground));
+    expect(id).toBe("solo");
+    expect(steps(rows, "account")).toEqual([1, 2, 5, 6]);
+    expect(rows.every((r) => r.step === "key" || r.step === "account")).toBe(true);
+  } finally {
+    globalThis.fetch = real;
+  }
+  expect(asked).toEqual([]);
+  expect([count.api, count.signIn, count.faucet, count.created]).toEqual([0, 0, 1, 1]);
+  expect(chain.balance(shipperOf())).toBe(9_850n * XLM);
+  expect(stored().shipments.solo?.key).toMatch(/^[a-f0-9]{64}$/);
+});
+
+test("a_dead_faucet_says_no_money_has_moved", async () => {
+  const { chain, count, ground } = land();
+  const dead: Ground = {
+    ...ground,
+    faucet: async () => {
+      throw Error("503");
+    },
+  };
+  const error = await caught(all(setUp(false, async () => dead)));
+  expect(error instanceof SetupFault && error.why).toBe("faucet");
+  expect([count.signIn, count.api, count.created, chain.held()]).toEqual([0, 0, 0, 0n]);
+  // The keys are kept, so trying the faucet again goes on with the same companies.
+  const keys = stored().companies;
+  await all(setUp(false, async () => ground));
+  expect(stored().companies).toEqual(keys);
+});
+
+test("a_blocked_or_full_local_storage_stops_before_any_money_moves", async () => {
+  const quota = () => {
+    throw new DOMException("full", "QuotaExceededError");
+  };
+  const stores = [
+    { getItem: () => null, setItem: quota, removeItem() {} },
+    { getItem: () => null, setItem() {}, removeItem() {} },
+    undefined,
+  ];
+  for (const solo of [false, true])
+    for (const store of stores) {
+      put(store);
+      const { count } = land();
+      let reached = false;
+      const error = await caught(
+        all(
+          setUp(solo, async () => {
+            reached = true;
+            throw Error("reached");
+          }),
+        ),
+      );
+      expect(error instanceof SetupFault && error.why).toBe("storage");
+      expect([reached, count.faucet, count.created]).toEqual([false, 0, 0]);
+    }
+});
+
+test("silence while the accounts are made is looked up, not sent again", async () => {
+  const landed = land();
+  silence(1, { lands: true });
+  await all(setUp(true, async () => landed.ground));
+  expect(landed.count.created).toBe(1);
+
+  held.clear();
+  const lost = land();
+  silence(1);
+  const error = await caught(all(setUp(true, async () => lost.ground)));
+  expect(error instanceof SetupFault && error.why).toBe("stellar");
+  expect(lost.count.created).toBe(1);
+});
+
+test("no secret is in anything the server is given", async () => {
+  const { ground } = land();
+  const given: string[] = [];
+  const spy: Ground = {
+    ...ground,
+    api: (seat: Seat) =>
+      new Proxy(ground.api(seat), {
+        get(whole, name, self) {
+          const call = Reflect.get(whole, name, self);
+          return typeof call !== "function"
+            ? call
+            : (...args: unknown[]) => {
+                given.push(JSON.stringify(args));
+                return call(...args);
+              };
+        },
+      }),
+  };
+  const { id } = await all(setUp(false, async () => spy));
+  const { companies, shipments } = stored();
+  for (const hidden of [...companies.map((c) => c.secret), shipments[id]?.box as string])
+    expect(given.some((text) => text.includes(hidden))).toBe(false);
+});
