@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
-import { nextOf, nextPress, nextStep } from "./next";
+import { carryOn, nextOf, nextPress, nextStep } from "./next";
 import { SHIPMENT, START } from "./sample";
 
 const T = START + 600;
@@ -239,4 +239,23 @@ test("the one button steps into the company that is next, and never into one thi
     href: "/shipment/ab#s1.key",
   });
   expect(nextPress(done, shipper, [])).toEqual({ label: "Open the shipment", href: home });
+});
+
+test("Home's one button opens the next press as the company whose press it is, whoever acts now", () => {
+  const seat = (n: number, address: string) => ({ n, signer: { address } });
+  const planned = shipment();
+  const [shipper, carrier] = [planned.shipper.address, planned.trips[0]?.carrier?.address as string];
+  const demo = [seat(1, shipper), seat(2, carrier)];
+  // The plan step. Brine Line Marine or a wallet acts now, and neither has this shipment: the address names the shipper.
+  expect(carryOn(planned, T, demo)).toEqual({
+    line: "Next: Alder Vale Medical locks 235 XLM for trips 1, 2 and 3.",
+    href: `${home}/plan?seat=1`,
+  });
+  // The refund step is on the shipper's board, never on the board of whoever acts.
+  expect(carryOn(shipment(open, open, open), terms.pickupBy + 10, demo)?.href).toBe("/board?seat=1");
+  // Another company's press names that company.
+  expect(carryOn(shipment(open, open, open), T, demo)?.href).toBe(`${home}/trips/1?seat=2`);
+  // A press of a company this browser does not hold, and a shipment that is over: Home keeps its own link.
+  expect(carryOn(shipment(open, open, open), T, [seat(1, shipper)])).toBeNull();
+  expect(carryOn(shipment(cold, later(warm, 100), later(cold, 200)), T + 600, demo)).toBeNull();
 });

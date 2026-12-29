@@ -171,6 +171,11 @@ function example(solo: boolean) {
   return EXAMPLE_LINK && { href: EXAMPLE_LINK, name: "our own finished sample shipment", note: "" };
 }
 type Back = { id: string; who: string; where: string; href: string | null; number: string };
+/**
+ * A page of the demo's shipment, opened as its shipper. Whoever acts now, a wallet or a carrier, has no such shipment,
+ * so a link with no seat in it would end on "There is no shipment here".
+ */
+export const asShipper = (href: string) => `${href}?seat=1`;
 /** The shipment this browser has under way, read again from the Steed server. */
 function useBack(solo: boolean): Back | null {
   const id = useSyncExternalStore(
@@ -183,7 +188,7 @@ function useBack(solo: boolean): Back | null {
     if (!id || solo) return;
     let gone = false;
     (async () => {
-      const [{ mySeats }, { shipApi }, { stepOf }] = await Promise.all([
+      const [{ mySeats }, { shipApi }, { carryOn }] = await Promise.all([
         import("../../lib/ship/setup"),
         import("../../lib/ship/client"),
         import("../../lib/ship/next"),
@@ -192,12 +197,12 @@ function useBack(solo: boolean): Back | null {
       const shipper = seats.find((s) => s.n === 1);
       const shipment = shipper && (await shipApi(shipper).get(id));
       const found = shipment ? underWay(shipment) : null;
-      // The slip says who is next, and its one button opens the screen where that press is, as that company.
-      const step =
-        shipment && shipper && found?.href
-          ? stepOf([shipment], shipment.ledger.at ?? 0, shipper.signer.address, seats)
-          : null;
-      const next = step?.press && step.next.who ? { where: step.line, href: step.press.href } : {};
+      // The slip says who is next, and its one button opens the screen where that press is, as that company. Home
+      // does not know who acts on the next screen, so every address names its company.
+      const step = shipment && found?.href ? carryOn(shipment, shipment.ledger.at ?? 0, seats) : null;
+      const next = step
+        ? { where: step.line, href: step.href }
+        : { href: found?.href ? asShipper(found.href) : null };
       if (!gone)
         setRead({ id, back: found && { id, number: shipment?.number ?? "", ...found, ...next } });
     })().catch(async (error: unknown) => {
@@ -208,7 +213,7 @@ function useBack(solo: boolean): Back | null {
         id,
         who: "Welcome back.",
         where,
-        href: `/shipments/${encodeURIComponent(id)}`,
+        href: asShipper(`/shipments/${encodeURIComponent(id)}`),
         number: "204",
       };
       if (!gone) setRead({ id, back: none ? null : back });
@@ -231,7 +236,7 @@ function useBack(solo: boolean): Back | null {
     id,
     who: "Welcome back.",
     where: "",
-    href: `/shipments/${encodeURIComponent(id)}`,
+    href: asShipper(`/shipments/${encodeURIComponent(id)}`),
     number: "204",
   };
 }

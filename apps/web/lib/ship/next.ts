@@ -229,3 +229,18 @@ export function stepOf(
     mine: next.who?.address === me,
   };
 }
+
+/**
+ * Where Home's one button leads for a shipment under way: the screen of the next press, as the company whose press it
+ * is. The address always names that company's seat, because Home does not know who acts on the next screen: a wallet
+ * or a carrier that opened the shipper's plan would be told that there is no such shipment. Null when the press is a
+ * company's that this browser does not hold, or the shipment is over.
+ */
+export function carryOn(
+  shipment: Shipment,
+  now: number,
+  seats: Parameters<typeof nextPress>[2],
+): { line: string; href: string } | null {
+  const step = stepOf([shipment], now, "", seats);
+  return step?.press && step.next.who ? { line: step.line, href: step.press.href } : null;
+}

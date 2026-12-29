@@ -9,8 +9,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { EXAMPLE_LINK, EXAMPLE_RECEIPT } from "../../lib/ship/release";
 import { SHIPMENT, START } from "../../lib/ship/sample";
 import { latest } from "./companies";
-import { Home, lastHeld, Slip, underWay } from "./home";
-import { Demo, Start } from "./start";
+import { asShipper, Home, lastHeld, Slip, underWay } from "./home";
+import { Demo, Press, Start } from "./start";
 
 const unexpected = () => {
   throw new Error("Unexpected navigation");
@@ -185,6 +185,42 @@ test("start offers a browser that already plays to carry on before it starts aga
   // A set-up that stopped early left companies and no shipment.
   expect(words(null)).toContain("Open the demo board");
   expect(on + words(null)).not.toMatch(banned);
+  // Whoever acts now, a wallet or a carrier, both links open as the demo's shipper. With no seat in them the shipment
+  // would open as the acting company, which has no such shipment.
+  const html = (last: string | null) =>
+    renderToStaticMarkup(
+      createElement(
+        AppRouterContext.Provider,
+        { value: router },
+        createElement(Demo, { plays: true, last, online: true, onBegin: unexpected }),
+      ),
+    );
+  expect(html("a b")).toContain('href="/shipments/a%20b?seat=1"');
+  expect(html(null)).toContain('href="/board?seat=1"');
+});
+
+test("start tells a wallet that is signed in so, and its own board comes before a new sign-in", () => {
+  const address = `G${"A".repeat(51)}WXYZ`;
+  const html = (wallet: { address: string; name: string | null } | null) =>
+    renderToStaticMarkup(
+      createElement(
+        AppRouterContext.Provider,
+        { value: router },
+        createElement(Press, { wallet, off: false, online: true, faucet: false, onConnect() {} }),
+      ),
+    );
+  const named = html({ address, name: "North Pier Foods" });
+  expect(named).toContain("You are signed in as North Pier Foods.");
+  // The link names the wallet's seat, so its company acts even when the demo did a moment ago.
+  expect(named).toContain('href="/board?seat=9"');
+  expect(named.indexOf("Go to your board")).toBeLessThan(named.indexOf("Connect Varial"));
+  expect(named.match(/start-first/g)?.length).toBe(1);
+  expect(named).toMatch(/class="start-second start-first" href="\/board\?seat=9"/);
+  expect(html({ address, name: null })).toContain("You are signed in as GAAA…WXYZ.");
+  const nobody = html(null);
+  expect(nobody).not.toContain("You are signed in");
+  expect(nobody).not.toContain("Go to your board");
+  expect(nobody).toMatch(/<button[^>]*class="start-second start-first"[^>]*>Connect Varial/);
 });
 
 test("a shipment under way says what is locked and where the box is", () => {
@@ -242,4 +278,9 @@ test("a company shows its furthest step, whichever lands last", () => {
     { seat: 1, step: "account" },
   ]);
   expect([far.get(2), far.get(1), far.get(3)]).toEqual(["invited", "account", undefined]);
+});
+
+test("home's own links into the demo's shipment open as its shipper", () => {
+  expect(asShipper("/shipments/a/plan")).toBe("/shipments/a/plan?seat=1");
+  expect(asShipper("/shipments/a%20b")).toBe("/shipments/a%20b?seat=1");
 });

@@ -2,9 +2,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState, useSyncExternalStore } from "react";
-import { keepActing } from "../../lib/ship/acting";
-import { stored, watchStore } from "../../lib/ship/store";
-import { type Seat, ShipFault } from "../../lib/ship/types";
+import { afterSignIn, keepActing } from "../../lib/ship/acting";
+import { type Store, stored, watchStore } from "../../lib/ship/store";
+import type { Seat } from "../../lib/ship/types";
 import { useInteractive } from "../parts";
 import { CompanyList, PLAYED, useOnline, useSetUp } from "./companies";
 import { lastHeld } from "./home";
@@ -42,19 +42,74 @@ export function Demo({
         No wallet? {begin("Ship Order 204 in the demo.")} You play all eight companies.
       </p>
     );
+  // The demo's shipper opens both, whoever acts now: a wallet or a carrier has no such shipment.
+  const carryOn = last ? `/shipments/${encodeURIComponent(last)}?seat=1` : "/board?seat=1";
   return (
     <p className="home-fine start-demo">
       The demo is under way in this browser.{" "}
-      <Link href={last ? `/shipments/${encodeURIComponent(last)}` : "/board"}>
-        {last ? "Carry on with Order 204" : "Open the demo board"}
-      </Link>
-      , or {begin("start again")}. Starting again makes a new shipment with the same companies, or goes
-      on with the last one if nothing was locked yet. Every key stays in this browser.
+      <Link href={carryOn}>{last ? "Carry on with Order 204" : "Open the demo board"}</Link>, or{" "}
+      {begin("start again")}. Starting again makes a new shipment with the same companies, or goes on
+      with the last one if nothing was locked yet. Every key stays in this browser.
     </p>
   );
 }
 
+/**
+ * The buttons of the sign-in. A wallet that is signed in already is told so and goes to its own board. Connecting stays
+ * possible, as the second way. off: a press would do nothing now.
+ */
+export function Press({
+  wallet,
+  off,
+  online,
+  faucet,
+  onConnect,
+}: {
+  wallet: Store["wallet"];
+  off: boolean;
+  online: boolean;
+  faucet: boolean;
+  onConnect(): void;
+}) {
+  const name = wallet && (wallet.name ?? `${wallet.address.slice(0, 4)}…${wallet.address.slice(-4)}`);
+  return (
+    <>
+      {name && (
+        <p>
+          <b>You are signed in as {name}.</b>
+        </p>
+      )}
+      <div className="start-press">
+        {name && (
+          <Link className="start-second start-first" href="/board?seat=9">
+            Go to your board
+          </Link>
+        )}
+        <button
+          type="button"
+          className={name ? "start-second" : "start-second start-first"}
+          aria-disabled={off || !online || undefined}
+          onClick={() => online && onConnect()}
+        >
+          {online ? "Connect Varial" : "Needs a connection"}
+        </button>
+        {faucet && (
+          <a
+            className="start-second"
+            href="https://lab.stellar.org/account/fund"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Get Testnet XLM<span className="sr-only"> (opens a new tab)</span>
+          </a>
+        )}
+      </div>
+    </>
+  );
+}
+
 const plays = () => stored().companies.some((c) => c.seat !== 9);
+const walletHeld = () => stored().wallet;
 export function Start() {
   const router = useRouter();
   const online = useOnline();
@@ -71,6 +126,7 @@ export function Start() {
     () => lastHeld(false),
     () => null,
   );
+  const signed = useSyncExternalStore(watchStore, walletHeld, () => null);
 
   async function connect() {
     if (busy.current || working) return;
@@ -97,14 +153,14 @@ export function Start() {
       const seat = walletSeat(address, null);
       await signIn(seat);
       // From here on the wallet's own company acts on every screen, and never a company of the demo.
+      keepActing(9, { address, name: null });
       const { name } = await shipApi(seat).company();
       keepActing(9, { address, name: name || null });
       if (name) return router.push("/board");
       setWallet({ at: "name", seat, saving: false });
     } catch (error) {
-      // A sign-in that Steed refused leaves nobody in the wallet's seat.
-      if (!connecting && error instanceof ShipFault)
-        keepActing(stored().acting === 9 ? null : stored().acting, null);
+      // A sign-in that Steed refused leaves nobody in the wallet's seat. Silence and a closed wallet change nothing.
+      if (!connecting) afterSignIn(error);
       const [{ walletWords }, { faultWords }] = await Promise.all([
         import("../../lib/ship/wallet"),
         import("../../lib/ship/client"),
@@ -189,26 +245,13 @@ export function Start() {
               </p>
             )}
           </div>
-          <div className="start-press">
-            <button
-              type="button"
-              className="start-second start-first"
-              aria-disabled={wallet.at === "waiting" || working || !online || undefined}
-              onClick={() => online && connect()}
-            >
-              {online ? "Connect Varial" : "Needs a connection"}
-            </button>
-            {wallet.at === "said" && wallet.faucet && (
-              <a
-                className="start-second"
-                href="https://lab.stellar.org/account/fund"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Get Testnet XLM<span className="sr-only"> (opens a new tab)</span>
-              </a>
-            )}
-          </div>
+          <Press
+            wallet={ready ? signed : null}
+            off={wallet.at === "waiting" || working}
+            online={online}
+            faucet={wallet.at === "said" && !!wallet.faucet}
+            onConnect={connect}
+          />
           <div className="start-play" data-ready={ready || undefined}>
             {working ? (
               <p className="home-fine start-demo" role="status">
