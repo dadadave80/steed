@@ -51,6 +51,7 @@ async function ground(over: Partial<Ground> = {}): Promise<Ground & { asked: str
     chain,
     waybillId: chain.waybillId,
     signIn: async (seat) => void asked.push(`sign in ${seat.n}`),
+    close: () => void asked.push("close"),
     signOut: async (n) => void asked.push(`sign out ${n}`),
     ninth: async () => null,
     connect: async () => wallet,
@@ -114,6 +115,15 @@ test("a key made for an invitation is kept, paid by the faucet, signed in, and f
   expect(next.me?.name).toStartWith("G");
   await g.api(seat).nameCompany("Marlow Haulage");
   expect((await openSession(g, "carrier", 0)).me?.n).toBe(2);
+});
+
+test("nobody joins, and no key is made, once the session is closed", async () => {
+  const g = await ground();
+  const session = await openSession(g, "carrier", 0);
+  session.close();
+  for (const how of ["key", "wallet"] as const) await expect(session.join(how)).rejects.toThrow();
+  expect(g.asked).toEqual(["close"]);
+  expect(kept.size).toBe(0);
 });
 
 test("a wallet signs in once it is on Testnet", async () => {

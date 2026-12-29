@@ -7,7 +7,7 @@ import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Chain, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import type { agreed } from "./agreed";
-import { faultWords, publicApi, shipApi, signIn, signOut } from "./client";
+import { close, faultWords, publicApi, shipApi, signIn, signOut } from "./client";
 import { JoinFault } from "./join";
 import { ORDER_FILE, SEATS } from "./sample";
 import { mySeats, onTestnet } from "./setup";
@@ -50,9 +50,11 @@ export type Session = {
   join(how: "wallet" | "key"): Promise<Seat>;
   /** Ends a seat's session on the server. Throws when the server did not say that it ended. */
   signOut(n: Seat["n"]): Promise<void>;
+  /** From here on nobody joins, signs in or asks for anything, until the page is loaded anew. */
+  close(): void;
 };
 /** What a session works with. The page uses Stellar Testnet and the Steed server. A test brings its own. */
-export type Ground = Pick<Session, "api" | "preview" | "chain" | "waybillId" | "signOut"> & {
+export type Ground = Pick<Session, "api" | "preview" | "chain" | "waybillId" | "signOut" | "close"> & {
   /** The companies this browser made. */
   made(): Promise<Seat[]>;
   signIn(seat: Seat): Promise<void>;
@@ -163,6 +165,7 @@ async function seatsOf(ground: Ground): Promise<{ seats: Seat[]; fault?: unknown
 
 export async function openSession(ground: Ground, kind: Kind, asked: number): Promise<Session> {
   const { seats, fault } = await seatsOf(ground);
+  let closed = false;
   async function wallet(): Promise<Seat> {
     let connecting = true;
     try {
@@ -230,8 +233,15 @@ export async function openSession(ground: Ground, kind: Kind, asked: number): Pr
     chain: ground.chain,
     waybillId: ground.waybillId,
     own: (...asked) => ownOf({ ...stored(), made: [...browserAddresses().values()] }, ...asked),
-    join: (how) => (how === "wallet" ? wallet() : key()),
+    async join(how) {
+      if (closed) throw new JoinFault(["Your companies are being forgotten.", "Nothing was accepted."]);
+      return how === "wallet" ? wallet() : key();
+    },
     signOut: ground.signOut,
+    close() {
+      closed = true;
+      ground.close();
+    },
   };
 }
 
@@ -264,6 +274,7 @@ export async function browserSession(kind: Kind, asked: number): Promise<Session
       api: shipApi,
       signIn,
       signOut,
+      close,
       preview: publicApi.preview,
       chain: waybillChain(TESTNET.rpcUrl),
       waybillId,
@@ -317,6 +328,7 @@ export async function fakeSession(
           )
         : {},
     signOut,
+    close,
     join: async () => seatOf(SPARE, fakeSigner(hex(crypto.getRandomValues(new Uint8Array(32))))),
   };
 }

@@ -325,7 +325,7 @@ test("a read-only Steed is not called busy", async () => {
   expect(waits).toEqual([]);
 });
 
-test("signing out ends the seat's session, and a read still going does not open it again", async () => {
+test("signing out ends the seat's session, whoever made it last", async () => {
   const live = client();
   const api = live.shipApi(shipper);
   await api.get("a");
@@ -334,12 +334,75 @@ test("signing out ends the seat's session, and a read still going does not open 
   site.cookies.set("1", { principalId: shipper.signer.address, csrfToken: "other-tab" });
   await live.signOut(1);
   expect([...site.cookies.keys()]).toEqual(["2"]);
-  expect(fault("NO_SESSION")(await caught(api.get("a")))).toBe(true);
-  expect(site.cookies.has("1")).toBe(false);
-  // Signing in on purpose works, and a seat with nobody in it is already out.
-  await live.signIn(shipper);
-  expect((await api.get("a")).id).toBe("a");
+  // A seat with nobody in it is already out.
   await live.signOut(9);
+});
+
+test("a sign-in that is waiting when the client closes opens no session", async () => {
+  const live = client();
+  const entering = [live.signIn(shipper), live.signIn(carrier)].map(caught);
+  // The first is on its way to the server, and the second waits for it.
+  while (!site.asked.length) await Bun.sleep(0);
+  live.close();
+  await Promise.all([live.signOut(1), live.signOut(2)]);
+  for (const error of await Promise.all(entering)) expect(fault("NO_SESSION")(error)).toBe(true);
+  expect(site.asked.map((a) => a.path)).not.toContain("/auth/verify");
+  expect(site.asked.filter((a) => a.path === "/guest-sessions")).toHaveLength(1);
+  expect(site.cookies.size).toBe(0);
+});
+
+test("a wallet that is still asking when the client closes is not waited for", async () => {
+  const live = client(false);
+  let prompts = 0;
+  const seat: Seat = {
+    ...carrier,
+    n: 9,
+    signer: {
+      ...carrier.signer,
+      message() {
+        prompts++;
+        return new Promise(() => {});
+      },
+    },
+  };
+  const entering = caught(live.signIn(seat));
+  while (!prompts) await Bun.sleep(0);
+  live.close();
+  expect(fault("NO_SESSION")(await entering)).toBe(true);
+  await live.signOut(9);
+  expect(site.asked.map((a) => a.path)).not.toContain("/auth/verify");
+  expect(site.cookies.has("9")).toBe(false);
+});
+
+test("a closed client asks nothing for a company, and can still sign seats out", async () => {
+  const live = client();
+  const api = live.shipApi(shipper);
+  await api.get("a");
+  live.close();
+  site.asked.length = 0;
+  for (const run of [
+    live.signIn(shipper),
+    live.signIn(carrier),
+    api.accept("token"),
+    api.get("a"),
+    live.shipApi(carrier).list(),
+    api.report("a", { text: "", signature: "", note: "" }),
+  ])
+    expect(fault("NO_SESSION")(await caught(run))).toBe(true);
+  expect(site.asked).toEqual([]);
+  await live.signOut(1);
+  expect(site.cookies.has("1")).toBe(false);
+});
+
+test("an answer that comes after the client closed is given to nobody", async () => {
+  const live = client();
+  const api = live.shipApi(shipper);
+  await api.get("a");
+  site.asked.length = 0;
+  const accepting = caught(api.accept("token"));
+  while (!site.asked.some((a) => a.path === "/invites/accept")) await Bun.sleep(0);
+  live.close();
+  expect(fault("NO_SESSION")(await accepting)).toBe(true);
 });
 
 test("a sign-out waits for a sign-in on its way", async () => {

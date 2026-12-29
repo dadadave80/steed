@@ -66,26 +66,41 @@ export function useSession(kind: Kind = "stop") {
 export const screenOf = (n: Seat["n"]) =>
   `${n === 1 ? "/board" : n >= 5 && n <= 8 ? "/arrivals" : "/work"}?seat=${n}`;
 
-const SPARE = 9;
+const EVERY_SEAT: Seat["n"][] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 /**
- * Signs every company of this browser out, and deletes their keys once all of them are. Answers the names of the ones
- * that may still be signed in, and then nothing is deleted.
+ * Closes the page's client, signs all nine seats out, and deletes the keys once all of them are. The page's own list
+ * of companies can be old, so it only gives the names. Answers the ones that may still be signed in, and then nothing
+ * is deleted.
  */
-export async function leave({ seats, signOut }: Pick<Session, "seats" | "signOut">): Promise<string[]> {
-  // Seat 9 can hold a wallet that this page could not ask about.
-  const names = new Map<Seat["n"], string>([[SPARE, "a connected wallet"]]);
-  for (const seat of seats) names.set(seat.n, seat.name);
+export async function leave({
+  seats,
+  close,
+  signOut,
+}: Pick<Session, "seats" | "close" | "signOut">): Promise<string[]> {
+  close();
+  const seatName = (n: Seat["n"]) =>
+    seats.find((seat) => seat.n === n)?.name ??
+    (n === 9 ? "seat 9, if a wallet is signed in" : `seat ${n}`);
   const still = await Promise.all(
-    [...names].map(([n, name]) =>
+    EVERY_SEAT.map((n) =>
       signOut(n).then(
         () => [],
-        () => [name],
+        () => [seatName(n)],
       ),
     ),
   );
   const left = still.flat();
   if (!left.length) forget();
   return left;
+}
+
+/** The client of this page is closed, so a link has to load its page anew and not only show it. */
+export function afresh(press: MouseEvent, go: (href: string) => void) {
+  const link = (press.target as Element | null)?.closest<HTMLAnchorElement>("a[href]");
+  const elsewhere = press.button || press.metaKey || press.ctrlKey || press.shiftKey || press.altKey;
+  if (!link || link.target || elsewhere) return;
+  press.preventDefault();
+  go(link.href);
 }
 
 /** left: undefined while the server is being asked. */
@@ -145,6 +160,16 @@ function Forgetting({ session }: { session: Session }) {
   useEffect(() => {
     run();
   }, [run]);
+  useEffect(() => {
+    const here = location.href;
+    const press = (event: MouseEvent) => afresh(event, (href) => location.assign(href));
+    addEventListener("click", press, true);
+    return () => {
+      removeEventListener("click", press, true);
+      // The back button showed another page in this same document.
+      if (location.href !== here) location.reload();
+    };
+  }, []);
   return (
     <ForgetView
       left={left}

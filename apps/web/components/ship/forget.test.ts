@@ -10,7 +10,7 @@ import { shipClient } from "../../lib/ship/client";
 import { fakeSeats } from "../../lib/ship/fake";
 import { stored } from "../../lib/ship/store";
 import { type Seat, STORE_KEY } from "../../lib/ship/types";
-import { ForgetView, leave } from "./company";
+import { afresh, ForgetView, leave } from "./company";
 
 const kept = new Map<string, string>();
 const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -34,25 +34,36 @@ afterEach(() => {
 const seats = fakeSeats();
 const all = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
-test("all nine companies are signed out, and then the keys go", async () => {
+const close = () => {};
+
+test("the client is closed, all nine companies are signed out, and then the keys go", async () => {
   const out: number[] = [];
+  let closed = false;
   const signOut = async (n: Seat["n"]) => {
+    expect(closed).toBe(true);
     expect(stored().companies).toHaveLength(1);
     out.push(n);
   };
-  expect(await leave({ seats, signOut })).toEqual([]);
+  const shut = () => {
+    closed = true;
+  };
+  expect(await leave({ seats, close: shut, signOut })).toEqual([]);
   expect(out.sort()).toEqual(all);
   expect(kept.has(STORE_KEY)).toBe(false);
 });
 
-test("seat 9 is signed out even when the page does not know who holds it", async () => {
+test("every seat is signed out, also the ones that the page does not know", async () => {
   const out: number[] = [];
   const signOut = async (n: Seat["n"]) => {
     out.push(n);
-    if (n === 9) throw Error("down");
+    if (n === 9 || n === 2 || n === 3) throw Error("down");
   };
-  expect(await leave({ seats: seats.slice(0, 2), signOut })).toEqual(["a connected wallet"]);
-  expect(out.sort()).toEqual([1, 2, 9]);
+  expect(await leave({ seats: seats.slice(0, 2), close, signOut })).toEqual([
+    seats[1]!.name,
+    "seat 3",
+    "seat 9, if a wallet is signed in",
+  ]);
+  expect(out.sort()).toEqual(all);
 });
 
 test("one sign-out that fails keeps the keys and names its company, and trying again finishes", async () => {
@@ -61,7 +72,7 @@ test("one sign-out that fails keeps the keys and names its company, and trying a
     if (n === 4 && down) throw Error("down");
   };
   const name = seats[3]!.name;
-  expect(await leave({ seats, signOut })).toEqual([name]);
+  expect(await leave({ seats, close, signOut })).toEqual([name]);
   expect(stored().companies).toHaveLength(1);
   const html = render(
     createElement(ForgetView, { left: [name], onRetry() {}, onDelete() {}, onKeep() {} }),
@@ -69,8 +80,30 @@ test("one sign-out that fails keeps the keys and names its company, and trying a
   for (const words of [name, "Nothing was deleted.", "Try again", "Delete the keys anyway", "Keep them"])
     expect(html).toContain(words);
   down = false;
-  expect(await leave({ seats, signOut })).toEqual([]);
+  expect(await leave({ seats, close, signOut })).toEqual([]);
   expect(kept.has(STORE_KEY)).toBe(false);
+});
+
+test("a link on the Forget page loads its page anew", () => {
+  const link = { href: "https://steed.test/arrivals", target: "" };
+  const target = { closest: (what: string) => (what === "a[href]" ? link : null) };
+  const press = (over: object = {}) => {
+    const went: string[] = [];
+    let stopped = false;
+    const click = {
+      ...{ target, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false },
+      preventDefault: () => {
+        stopped = true;
+      },
+      ...over,
+    } as unknown as MouseEvent;
+    afresh(click, (href) => went.push(href));
+    return { went, stopped };
+  };
+  expect(press()).toEqual({ went: [link.href], stopped: true });
+  // A new tab is a new page anyway, and a press beside a link goes nowhere.
+  expect(press({ metaKey: true })).toEqual({ went: [], stopped: false });
+  expect(press({ target: { closest: () => null } })).toEqual({ went: [], stopped: false });
 });
 
 test("the real server refuses the old cookies of nine companies afterwards", async () => {
@@ -118,7 +151,9 @@ test("the real server refuses the old cookies of nine companies afterwards", asy
       return (await app.request(`${origin}/api/v1/guest-sessions`, { headers })).status;
     };
     expect(await Promise.all(all.map(status))).toEqual(all.map(() => 200));
-    expect(await leave({ seats, signOut: client.signOut })).toEqual([]);
+    expect(
+      await leave({ seats: seats.slice(0, 2), close: client.close, signOut: client.signOut }),
+    ).toEqual([]);
     expect(await Promise.all(all.map(status))).toEqual(all.map(() => 401));
     expect(kept.has(STORE_KEY)).toBe(false);
   } finally {
