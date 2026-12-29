@@ -67,6 +67,9 @@ const samples = [
     "50c3234fd2e5a1eca2f23c82594ec6bbbdb60e3c3b02aa335eb11ae7c1ab8d9f",
   ],
 ] as const;
+/** Our own finished sample shipment. Written out here because the archive build carries nothing of lib/ship. */
+const sampleShipment =
+  "/shipment/84e6a76a3b484de4162d3e24b368063979482d669926238fa559d4b9770d3a5b#s1.AY5PUhnXDlksBAYhFgOc2MiNneH3-_OYV4LHyfxWKtQwb1L7ZGuZ246xTlVXw87QTrnN1U8isfVq3CA3qn5Vo4wSRXz6I0i2FZyljXHy6Cbdfbw7bCQsh52Bt5FWJrvuOqSU9hzKxjTaZfmWpUCvHctOmopufm6_JqE4E1R4bZOGBzF2i5IdhNND1ZAz31S1oTCbvkSZxdIqA48kCCLoZeDAQhBihEuqQ8f8DVdIH9bOr42mVkjK4ZTHLPh5g5wo9wNICibtrESqRUiDgpGVNsdQszEY2CKuhfJ7pugsRBGOy9EmZkVQzAIzTK8lpvXXWe-6nXzyTMPRqCN3fuUc-yXBwMQtQTpUkmItvXiZ9B_xynmVgD9jaA8DqHwyfRlzQa8";
 const verifyDownload = `PIN=/path/to/deployment.json
 RECEIPT=/path/to/receipt.json
 EXPECTED=replace_with_independently_obtained_digest
@@ -157,22 +160,19 @@ export default function Guide() {
                 the real proof pays the carrier all 80.
               </li>
               <li>
-                <strong>Sign for 400 doses.</strong> 15 seconds after the pickup, the next stop’s screen
-                opens by itself. The port hub signs, and the carrier gets 50.
-              </li>
-              <li>
-                Wait about five seconds, go back in your browser, then press{" "}
-                <strong>Go to the next step</strong>. It leads to the cheat.
+                <strong>Sign for 400 doses.</strong> The next stop’s screen opens by itself, 15 seconds
+                or a little more after the pickup. Leave the answers as they are. The port hub signs, the
+                carrier gets 50, and the cheat opens by itself. If you pick <strong>Opened</strong>, the
+                button reads <strong>Take the box and report a problem</strong>, and the trip goes on the
+                same way.
               </li>
               <li>
                 <strong>Change the answer.</strong> You send the real proof with another answer. The
-                contract refuses it with error 307. Wait until the page says{" "}
-                <strong>It failed on the public ledger too</strong>. A press made sooner may do nothing.
-                If so, press again.
+                contract refuses it with error 307.
               </li>
               <li>
                 <strong>Swap the readings.</strong> You send a real proof of 16 invented readings. The
-                contract refuses that too. Wait again.
+                contract refuses that too.
               </li>
               <li>
                 <strong>Settle with the real proof</strong> within five minutes of the delivery. An
@@ -181,10 +181,12 @@ export default function Guide() {
               </li>
               <li>
                 For trips 2 and 3, press <strong>Go to the next step</strong>,{" "}
-                <strong>Sign the pickup</strong> and <strong>Sign for 400 doses</strong>. Go back as
-                before, press <strong>Go to the next step</strong>, then <strong>File the proof</strong>.{" "}
-                <strong>Open the shipment page</strong> then gives you a link that anyone can open and
-                check.
+                <strong>Sign the pickup</strong>, <strong>Sign for 400 doses</strong> and{" "}
+                <strong>File the proof</strong>.
+              </li>
+              <li>
+                Press <strong>Open the shipment page</strong> twice. The first press opens the shipper’s
+                own page. The second opens the page that anyone with its link can read and check.
               </li>
             </ol>
             <p>
@@ -254,8 +256,45 @@ export default function Guide() {
             </p>
             <Snippet label="Stellar CLI · read one waybill">{readWaybill}</Snippet>
             <p>
-              These are single trips. We link no whole shipment here. Our scripts rehearsed whole
-              shipments on a throwaway copy of the same contract, before the seal was added.
+              Stellar’s public node keeps transactions for about seven days. After that a receipt can no
+              longer show the refused claims. It still checks the proof, where one was filed, until about
+              28 January 2027.
+            </p>
+            <h3>One finished shipment</h3>
+            <p>
+              {archiveOnly ? (
+                "Our own sample shipment"
+              ) : (
+                <Link className="inline-link" href={sampleShipment}>
+                  Our own sample shipment
+                </Link>
+              )}{" "}
+              has three trips and was finished on Testnet on 29 December 2026. It is not a customer’s:
+              one script of ours held every company’s key, and the goods, seals and loggers are made up.
+              In the record the box was opened on trip 2. That carrier’s two false claims were refused
+              with error 307. The carriers have 205 XLM and the shipper has 30 back.
+            </p>
+            <ul>
+              <li>
+                Two rows on its page say <strong>Cannot check now</strong>: the order, and the stops’
+                reports. Steed’s server has no copy of this sample.
+              </li>
+              <li>
+                From about 5 January 2027 the row <strong>Is anything hidden?</strong> can no longer be
+                checked. Stellar’s public node keeps events for seven days.
+              </li>
+              <li>The link works until about 28 January 2027, unless Testnet is reset sooner.</li>
+            </ul>
+            <p>
+              A receipt’s proof travels in its link. In the browser that played the trip, the link
+              carries the proof and the trip’s transactions, refused ones too. A shipment link has no
+              room for proofs, so a receipt opened from someone else’s shipment link can say{" "}
+              <strong>Cannot check now</strong> on that row.
+            </p>
+            <p>
+              The contract also holds waybills from our own test runs. None of them is a real shipment.
+              When we counted on 29 December 2026, four unfinished ones still held test money: two hold
+              20 XLM each, one holds 115 and one holds 40.
             </p>
           </section>
           <section id="proof-limits">
@@ -273,12 +312,13 @@ export default function Guide() {
             <h3>What nobody can check here</h3>
             <ul>
               <li>
-                A proof covers the record, not the box. Fool the sensor, or cut into the box without
-                opening the seal, and the proof still passes.
+                A proof covers the record, not the box. Keep the logger cold while the box warms, fool
+                the seal’s sensor, or cut into the box without opening the seal, and the proof still
+                passes.
               </li>
               <li>
-                Goods can be swapped before the box is sealed, or while it sits at a stop. No seal and no
-                record covers a box there.
+                Goods can be swapped before the box is sealed, or while it sits at a stop. The box is
+                opened at every stop, to count the goods. No seal and no record covers it there.
               </li>
               <li>
                 A broken seal does not say who opened the box, why, or what was taken. A customs check
@@ -289,6 +329,14 @@ export default function Guide() {
                 and that trip’s carrier both know that key.
               </li>
               <li>The trips, the seal and the logger are simulated.</li>
+              <li>
+                A shipment can be locked only from the browser that wrote its order. If you clear that
+                browser, you have to write the order again.
+              </li>
+              <li>
+                If a browser loses its own notes of a lock, but not the order, and Steed’s server also
+                forgets the lock, a second lock for the same trip is possible.
+              </li>
             </ul>
             <p>
               Every trip has the 2 to 8 °C rule, and we claim no support for other goods. Addresses,
