@@ -5,6 +5,7 @@ import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback } from "react";
 import { countFiled } from "../../lib/ship/report";
+import { proven, receiptHref } from "../../lib/ship/sent";
 import { clock } from "../../lib/ship/words";
 import {
   allShipments,
@@ -46,7 +47,10 @@ function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
     `Here since ${clock(since)}${
       shipment.ledger.at === null ? "" : `, ${Math.floor((now - since) / 60)} minutes`
     }.`;
-  const receipt = (t: Trip) => ({ label: "Open the receipt", href: `/waybill/${t.waybillId}` });
+  const receipt = (t: Trip) => ({
+    label: "Open the receipt",
+    href: receiptHref(t.waybillId ?? "", proven(t.status)),
+  });
   const incoming = live.filter((t) => t.receiver?.address === me);
   const outgoing = live.filter((t) => t.giver?.address === me);
   const rows: ArrivalRow[] = [];

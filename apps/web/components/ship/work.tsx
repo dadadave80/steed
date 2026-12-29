@@ -4,6 +4,7 @@ import "./stops.css";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback } from "react";
+import { proven, receiptHref } from "../../lib/ship/sent";
 import { clock, statusTone, statusWords, type Tone, xlm } from "../../lib/ship/words";
 import {
   allShipments,
@@ -82,7 +83,7 @@ function workRow(shipment: Shipment, trip: Trip, seat: number): WorkRow {
     action: "Open the receipt",
     line,
     terms: "",
-    href: trip.waybillId ? `/waybill/${trip.waybillId}` : page,
+    href: trip.waybillId ? receiptHref(trip.waybillId, proven(status)) : page,
   });
   if (status === "planned" || status === "waiting")
     return open("coming", "Read the terms", "Not locked yet.");

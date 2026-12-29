@@ -25,6 +25,7 @@ import { shipApi, signedIn, signIn } from "./client";
 import type { Lock } from "./lock";
 import { storeKept } from "./play";
 import { SEATS } from "./sample";
+import { noting } from "./sent";
 import { change, StoreFault, stored } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { answerWords, clock, STATE_WORDS, xlm } from "./words";
@@ -100,7 +101,7 @@ async function fakeOffice({ pageWorld, pageKept }: typeof import("./fake")): Pro
     me,
     seats: world.seats,
     api: shipApi(me),
-    chain: world.chain,
+    chain: noting(world.chain, waybillId),
     spare: spare ? { name: spare.name, address: spare.signer.address, ready: async () => spare } : null,
     secrets: keep,
     held: (id) => stored().shipments[id],
@@ -126,7 +127,7 @@ async function browserOffice(): Promise<Office | null> {
   };
   // A server that does not answer now is told by the page's own read.
   await enter(me).catch(() => {});
-  const chain = waybillChain(TESTNET.rpcUrl);
+  const chain = noting(waybillChain(TESTNET.rpcUrl), waybillId);
   const made = seats.find((s) => s.n === SPARE);
   const spare: Spare = {
     name: made?.name ?? (SEATS[SPARE - 1]?.name as string),

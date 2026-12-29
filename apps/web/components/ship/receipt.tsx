@@ -5,6 +5,7 @@ import { waybillId } from "@steed/sdk/waybill";
 import { WAYBILL_PIN, type Waybill } from "@steed/sdk/waybill-types";
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { fragmentOf } from "../../lib/ship/sent";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
 import {
   Claims,
@@ -29,6 +30,10 @@ import {
   type Seen,
 } from "./receipt-link";
 import { type Place, placeOf } from "./shipment-place";
+
+/** Whether there is a proof to check: the link carries one, and as far as this page knows the contract accepted one. */
+const checksProof = ({ link, reading }: ReceiptView) =>
+  !!link.proof && link.proof !== "damaged" && (reading.kind !== "read" || !!reading.waybill.root);
 
 /** What Stellar said about one id. now is the last closed ledger's time. */
 export type Reading =
@@ -592,7 +597,8 @@ export function ReceiptPaper({ view, again }: { view: ReceiptView; again?: () =>
           <section>
             <h2>Don’t take our word for it.</h2>
             <p className="doc-sub">
-              This page reads the contract on Stellar and checks the proof in your browser. No Steed
+              This page reads the contract on Stellar{" "}
+              {checksProof(view) ? "and checks the proof in your browser" : "in your browser"}. No Steed
               server is asked.
             </p>
             <Claims rows={receiptClaims(view)} />
@@ -653,6 +659,13 @@ export async function checkLimit(): Promise<Check> {
   }
 }
 
+/** How this page finds a transaction and checks a proof. A fake build asks its own ledger. */
+async function tools() {
+  if (process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1")
+    return (await import("../../lib/ship/fake")).pageReceipt();
+  return { find: lookUp, check: checkLinkedProof };
+}
+
 export function Receipt({ id }: { id: string }) {
   const start = useCallback(
     (): ReceiptView => ({
@@ -672,15 +685,25 @@ export function Receipt({ id }: { id: string }) {
     let gone = false;
     let next: ReturnType<typeof setTimeout> | undefined;
     let later: ReturnType<typeof setTimeout> | undefined;
-    // A fake trip is not on Testnet and its proof is only a mark, so there is nothing real to check in its link.
-    const fake = process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1";
-    const link = decodeReceiptLink(fake ? "" : window.location.hash);
+    let link = decodeReceiptLink(window.location.hash);
     const put = (part: Partial<ReceiptView>) => {
       if (!gone) set((was) => ({ ...was, ...part }));
     };
     set({ ...start(), link, place: placeOf(id) });
+    /** A link that lost its proof gets it back in the browser that filed it, and so does the address bar. */
+    const complete = ({ root }: Waybill) => {
+      if (link.proof) return;
+      const held = fragmentOf(id, !!root, link.hashes);
+      if (!held || `#${held}` === window.location.hash) return;
+      link = decodeReceiptLink(held);
+      window.history.replaceState(null, "", `#${held}`);
+      put({ link });
+    };
     const look = async () => {
-      const seen = await within(lookUp(id, link.hashes), 10);
+      const seen = await within(
+        tools().then(({ find }) => find(id, link.hashes)),
+        10,
+      );
       put({ seen });
       if (!seen && !gone) later = setTimeout(() => void look(), 15_000);
     };
@@ -695,9 +718,14 @@ export function Receipt({ id }: { id: string }) {
       put({ reading: shown });
       if (shown.kind !== "read") return;
       const { waybill } = shown;
+      complete(waybill);
       if (!waybill.closed_at) next = setTimeout(() => void read(shown), 5000);
-      if (waybill.root && link.proof && link.proof !== "damaged")
-        void checkLinkedProof(waybill, link.proof).then((proof) => put({ proof }));
+      const { proof } = link;
+      if (waybill.root && proof && proof !== "damaged")
+        void tools()
+          .then(({ check }) => check(waybill, proof))
+          .catch(() => "unready" as const)
+          .then((proof) => put({ proof }));
       if (kept) return;
       void checkLimit().then((limit) => put({ limit }));
       if (link.hashes.length) void look();

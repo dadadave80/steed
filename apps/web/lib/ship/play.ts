@@ -45,6 +45,7 @@ import {
 } from "./agreed";
 import { known, type Lock, lock as lockBy, send } from "./lock";
 import { ORDER_FILE, SEATS, SHIPMENT } from "./sample";
+import { noting } from "./sent";
 import { SOLO } from "./setup";
 import { change, stored } from "./store";
 import {
@@ -395,7 +396,8 @@ const faultLine = (error: unknown) =>
 
 /** Plays one shipment in a world. solo plays the sample's first trip alone and calls no server. */
 export function makePlay(world: PlayWorld, id: string, solo = false) {
-  const { chain, kept, logger } = world;
+  const { kept, logger } = world;
+  const chain = noting(world.chain, world.waybillId);
   const heard = new Set<(play: LivePlay) => void>();
   const waybills = new Map<string, Waybill>();
   const lids = new Set<number>();

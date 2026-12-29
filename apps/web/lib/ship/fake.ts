@@ -1,5 +1,6 @@
 // Stand-ins for Stellar and for the Steed server, kept in memory. For tests and for the fake build (STEED_SHIP_FAKE=1).
 // The chain follows the frozen Waybill contract's rules. The server follows the server plan's rules. Nothing leaves the page.
+
 import { hashParts, rawDigest, unsigned } from "@steed/schema";
 import {
   loggerSeed,
@@ -34,6 +35,7 @@ import {
   type WaybillTerms,
 } from "@steed/sdk/waybill-types";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
+import type { LinkedProof, Seen } from "../../components/ship/receipt-link";
 import {
   alone,
   type Kept,
@@ -134,6 +136,8 @@ export type ChainState = {
   balances: Map<string, bigint>;
   sent: Act[];
   count: number;
+  /** The transactions on the ledger, refused lies among them. */
+  log: (Landed & { act: Act; landed: boolean })[];
 };
 /** state: what an earlier chain remembered. changed: called after anything it remembers changes. */
 type Keep<State> = { state?: State; changed?: () => void };
@@ -176,6 +180,7 @@ export function fakeChain(
     balances.set(to, balance(to) + stroops);
   };
   let count = keep.state?.count ?? 0;
+  const log = keep.state?.log ?? [];
   const stamp = (): Landed => {
     const at = clock();
     return {
@@ -312,12 +317,13 @@ export function fakeChain(
     if (late) return q ? lost(q) : late;
     if (typeof verdict === "function") verdict();
     const landed = stamp();
+    log.push({ ...landed, act, landed: typeof verdict === "function" });
     return q ? lost(q, landed.hash) : ok(landed);
   }
 
   return {
     sent,
-    dump: () => ({ rows, truths, balances, sent, count }),
+    dump: () => ({ rows, truths, balances, sent, count, log }),
     now: clock,
     held: () => balance(contract),
     balance,
@@ -1181,6 +1187,34 @@ export function pageWorld() {
     return withCompanies(world);
   });
   return page;
+}
+/**
+ * What a receipt looks up and checks, on the fake ledger. A proof here is only a mark, so it holds when it is the one
+ * that the ledger took from the logger.
+ */
+export async function pageReceipt() {
+  const { chain } = await pageWorld();
+  const { log, truths } = chain.dump();
+  return {
+    async find(id: string, hashes: readonly string[]): Promise<Seen[]> {
+      return log.flatMap(({ act, ...one }) =>
+        hashes.includes(one.hash) && (act.kind === "open" ? chain.waybillId(act.terms) : act.id) === id
+          ? {
+              ...one,
+              act: act.kind,
+              ...(act.kind === "prove" ? { claim: { cold: act.cold, binding: act.binding } } : {}),
+            }
+          : [],
+      );
+    },
+    async check({ id, root }: Waybill, given: LinkedProof): Promise<"holds" | "fails"> {
+      const truth = truths.get(id);
+      const same = (["proof", "binding", "signature"] as const).every(
+        (one) => truth?.[one] === given[one],
+      );
+      return same && truth?.root === root ? "holds" : "fails";
+    },
+  };
 }
 /** Session storage has this second key, and only a fake build writes it. */
 export const FAKE_RUNS = "steed.ship.fake.runs.1";

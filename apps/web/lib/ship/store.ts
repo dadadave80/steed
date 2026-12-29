@@ -1,10 +1,13 @@
 // The one place that reads and writes this browser's storage. Everything sits under one key, for Testnet only.
 // A company's secret is its 32-byte ed25519 seed as 64 lower-case hex digits.
+import type { LinkedProof } from "../../components/ship/receipt-link";
 import { STORE_KEY, type Stored } from "./types";
 
 export type Store = Stored & {
   /** A carrier's simulated logger seed from its invitation link, by "<shipment id>/<trip number>". */
   loggers: { [place: string]: string };
+  /** What each receipt's link carries, by waybill id. sent.ts writes it and says what is in it. */
+  receipts: { [waybillId: string]: { proof?: LinkedProof; hashes: string[] } };
 };
 /** The single trip's entry in the store. Its key makes the waybill's nonce and its box makes the logger. */
 export const SOLO = "solo";
@@ -29,6 +32,7 @@ function parse(text: string | null): Store {
     shipments: record(kept.shipments) as Store["shipments"],
     runs: record(kept.runs) as Store["runs"],
     loggers: record(kept.loggers) as Store["loggers"],
+    receipts: record(kept.receipts) as Store["receipts"],
   };
 }
 // Reaching for localStorage throws where the browser blocks it, and there is none on the server.

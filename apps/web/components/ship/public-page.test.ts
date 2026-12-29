@@ -27,6 +27,7 @@ import {
   ShipmentPaper,
   shipmentPaper,
 } from "./public-page";
+import { encodeReceiptLink } from "./receipt-link";
 
 // The sample shipment on a ledger in memory. The ids are worked out for real, so the check is the real one.
 const seats = fakeSeats();
@@ -619,4 +620,26 @@ test("the link's receipts carry no key", async () => {
   for (const w of all) expect(html).toContain(`href="/waybill/${w.id}"`);
   expect(html).not.toContain(key);
   expect(shipmentPaper(await view(all)).order).toBe("Order 204");
+});
+
+test("the shipment page hands on the proof of a receipt when this browser holds it", async () => {
+  const proof = { proof: "01".repeat(256), binding: "02".repeat(32), signature: "03".repeat(64) };
+  const hashes = ["04".repeat(32)];
+  const [mine, other] = [trip(1), trip(2)];
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const text = JSON.stringify({ receipts: { [mine.id]: { proof, hashes } } });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: () => text },
+  });
+  try {
+    const html = renderToStaticMarkup(
+      createElement(ShipmentPaper, { view: await view([mine, other, trip(3)]) }),
+    );
+    expect(html).toContain(`href="/waybill/${mine.id}#${encodeReceiptLink({ proof, hashes })}"`);
+    expect(html).toContain(`href="/waybill/${other.id}"`);
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
 });

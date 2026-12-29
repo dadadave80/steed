@@ -35,6 +35,7 @@ import {
   useOnline,
   usePolled,
 } from "../../lib/ship/office";
+import { proven, receiptHref } from "../../lib/ship/sent";
 import type { Seat, SlipProps } from "../../lib/ship/types";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
 import { MoneyLine, Slip } from "./desk";
@@ -292,7 +293,7 @@ function TripRow({ trip, shipment, of }: { trip: Trip; shipment: Shipment; of: n
       </span>
       <p className="ways">
         {trip.waybillId && trip.status !== "waiting" && (
-          <Link className="link" href={`/waybill/${trip.waybillId}`}>
+          <Link className="link" href={receiptHref(trip.waybillId, proven(trip.status))}>
             Receipt of trip {trip.position}
           </Link>
         )}

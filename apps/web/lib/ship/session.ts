@@ -10,6 +10,7 @@ import { type agreed, sameGoods } from "./agreed";
 import { close, faultWords, publicApi, shipApi, signIn, signOut } from "./client";
 import { JoinFault } from "./join";
 import { ORDER_FILE, SEATS } from "./sample";
+import { noting } from "./sent";
 import { mySeats, onTestnet } from "./setup";
 import { change, StoreFault, stored } from "./store";
 import { type Seat, type ShipApi, ShipFault, type Stored } from "./types";
@@ -266,7 +267,7 @@ export async function browserSession(kind: Kind, asked: number): Promise<Session
       signOut,
       close,
       preview: publicApi.preview,
-      chain: waybillChain(TESTNET.rpcUrl),
+      chain: noting(waybillChain(TESTNET.rpcUrl), waybillId),
       waybillId,
       ninth,
       connect: connectWallet,
@@ -300,7 +301,7 @@ export async function fakeSession(
     me: seated(world.seats, kind, asked),
     api: (seat) => world.api.as(seat.signer.address),
     preview: (token) => world.api.as("").preview(token),
-    chain: world.chain,
+    chain: noting(world.chain, world.chain.waybillId),
     waybillId: world.chain.waybillId,
     own: (...asked) => {
       const { shipments, loggers } = stored();

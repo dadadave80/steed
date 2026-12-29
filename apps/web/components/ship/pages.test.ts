@@ -1,6 +1,6 @@
 // The sign and report pages with what they read stood in for, to reach what each one hands its button.
 import { afterEach, expect, spyOn, test } from "bun:test";
-import type { Report, Trip } from "@steed/sdk/shipment-wire";
+import type { Report, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Signer } from "@steed/sdk/waybill-types";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import * as React from "react";
@@ -10,15 +10,17 @@ import { NOT_THE_LEDGER } from "../../lib/ship/agreed";
 import { fakePlay, fakeSigner, fakeWorld } from "../../lib/ship/fake";
 import * as playing from "../../lib/ship/play";
 import { draftReport } from "../../lib/ship/report";
-import { SHIPMENT } from "../../lib/ship/sample";
+import { SHIPMENT, START } from "../../lib/ship/sample";
 import type { SlipProps } from "../../lib/ship/types";
 import { answerWords } from "../../lib/ship/words";
-import { Arrivals } from "./arrivals";
+import { Arrivals, ArrivalsView } from "./arrivals";
 import * as company from "./company";
 import * as desk from "./desk";
+import { encodeReceiptLink } from "./receipt-link";
 import { ReportScreen } from "./report";
+import { ShipmentView } from "./shipment";
 import { SignFor } from "./sign";
-import { Work } from "./work";
+import { Work, WorkView } from "./work";
 
 const stubs: { mockRestore(): void }[] = [];
 afterEach(() => {
@@ -335,5 +337,42 @@ test("the links of a list name the company in the seat", async () => {
     expect(links.length).toBeGreaterThan(0);
     for (const to of links) expect(to).toEndWith(`seat=${n}`);
     for (const stub of stubs.splice(0)) stub.mockRestore();
+  }
+});
+
+test("the receipts on every list and on the shipment page carry what this browser holds", () => {
+  const id = "ab".repeat(32);
+  const proof = { proof: "01".repeat(256), binding: "02".repeat(32), signature: "03".repeat(64) };
+  const hashes = ["04".repeat(32), "05".repeat(32)];
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const text = JSON.stringify({ receipts: { [id]: { proof, hashes } } });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: () => text },
+  });
+  try {
+    const now = START + 100;
+    const [first, ...rest] = SHIPMENT.trips as [Trip, ...Trip[]];
+    const over = { waybillId: id, pickedAt: START, deliveredAt: START + 20, closedAt: START + 40 };
+    const shipment = (status: Trip["status"]): Shipment => ({
+      ...SHIPMENT,
+      trips: [{ ...first, ...over, status }, ...rest],
+      ledger: { at: now, stale: false, reason: null, ledger: 1 },
+    });
+    const pages = (s: Shipment) => [
+      createElement(WorkView, { shipments: [s], me: first.carrier!.address, seat: 2 }),
+      createElement(ArrivalsView, { shipments: [s], me: first.giver!.address, seat: 5 }),
+      createElement(ShipmentView, { shipment: s, me: { n: 1, name: "" }, now, mine: [], link: null }),
+    ];
+    const links = (status: Trip["status"]) =>
+      pages(shipment(status)).map((one) => /href="\/waybill\/([^"]*)"/.exec(render(one))?.[1]);
+    const whole = `${id}#${encodeReceiptLink({ proof, hashes })}`;
+    expect(links("warm")).toEqual([whole, whole, whole]);
+    // A proof the contract did not accept is nobody's to pass on.
+    const bare = `${id}#${encodeReceiptLink({ proof: null, hashes })}`;
+    expect(links("refunded")).toEqual([bare, bare, bare]);
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else Reflect.deleteProperty(globalThis, "localStorage");
   }
 });

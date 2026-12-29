@@ -17,6 +17,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 import { EXAMPLE_LINK } from "../../lib/ship/release";
+import { receiptHref } from "../../lib/ship/sent";
 import { type ShipApi, ShipFault } from "../../lib/ship/types";
 import { clock, statusWords, xlm } from "../../lib/ship/words";
 import {
@@ -663,7 +664,7 @@ function Ticket({ t, earlier, paper }: { t: PaperTrip; earlier: PaperTrip[]; pap
         <span className="doc-whole">
           Paid {xlm(paidIn(t).carriers)} of {xlm(total(w))}.
         </span>{" "}
-        <Link prefetch={false} href={`/waybill/${w.id}`}>
+        <Link prefetch={false} href={receiptHref(w.id, w.root !== null)}>
           Receipt of trip {t.index}
         </Link>
       </p>
@@ -673,7 +674,7 @@ function Ticket({ t, earlier, paper }: { t: PaperTrip; earlier: PaperTrip[]; pap
           {moved(e)
             ? `The box was picked up on it by ${paper.who(e.waybill.terms.carrier)}.`
             : "The box never moved on it."}{" "}
-          <Link prefetch={false} href={`/waybill/${e.waybill.id}`}>
+          <Link prefetch={false} href={receiptHref(e.waybill.id, e.waybill.root !== null)}>
             Receipt
           </Link>
         </p>

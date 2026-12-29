@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { type CSSProperties, useEffect, useRef } from "react";
 import { isOffset } from "../../lib/ship/agreed";
 import { type LivePlay, usePlay } from "../../lib/ship/play";
+import { proven, receiptHref } from "../../lib/ship/sent";
 import type { Press } from "../../lib/ship/types";
 import { clock, sealWords, statusWords, xlm } from "../../lib/ship/words";
 import { Cheat, type CheatWords, cheatWords } from "./cheat";
@@ -203,7 +204,12 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
     const over = trips.every((t) => ["cold", "warm", "refunded"].includes(t.status));
     return solo
       ? over && trip.waybillId
-        ? { ...none, who, action: "Open the receipt", does: { go: `/waybill/${trip.waybillId}` } }
+        ? {
+            ...none,
+            who,
+            action: "Open the receipt",
+            does: { go: receiptHref(trip.waybillId, proven(status)) },
+          }
         : { ...none, who }
       : { ...none, who, action: "Open the shipment page", does: { go: `/shipments/${shipment.id}` } };
   };

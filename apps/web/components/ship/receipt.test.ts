@@ -6,6 +6,7 @@ import type { Chain, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import { scValToNative, xdr } from "@stellar/stellar-sdk";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { RELEASE } from "../../lib/ship/release";
 import { checkLimit, checkLinkedProof, ReceiptPaper, type ReceiptView, readReceipt } from "./receipt";
 import {
   decodeReceiptLink,
@@ -154,6 +155,31 @@ test("a trip with no proof says so, and does not say what happened to the box", 
   expect(claim(html, "The money adds up")?.[0]).toBe("Holds");
   expect(claim(html, "The limit was 2 to 8 °C")?.[0]).toBe("Holds");
   expect(html).not.toMatch(/Proven|stayed sealed|was opened/);
+});
+
+test("the page says that it checks a proof only when it has one to check", async () => {
+  const checks = "checks the proof in your browser";
+  expect(page(await receipt(coldBox, link(cold)))).toContain(checks);
+  const bare = `#${encodeReceiptLink({ proof: null, hashes: ["ab".repeat(32)] })}`;
+  for (const view of [
+    await receipt(coldBox),
+    await receipt(coldBox, bare),
+    await receipt(warmBox, link(warm).slice(0, 300)),
+    // A link can carry a proof that the contract never accepted.
+    await receipt(unproven, link(cold)),
+  ]) {
+    const html = page(view);
+    expect(html).not.toContain(checks);
+    expect(html).toContain("This page reads the contract on Stellar in your browser. No Steed server");
+  }
+}, 20_000);
+
+test("the end of a receipt offers what this release has", async () => {
+  const html = page(await receipt(coldBox));
+  const [here, gone] =
+    RELEASE === "trip" ? ["Move a box", "Ship your own order"] : ["Ship your own order", "Move a box"];
+  expect(html).toContain(here);
+  expect(html).not.toContain(gone);
 });
 
 test("one changed character in the proof is found, and the amounts stay", async () => {
