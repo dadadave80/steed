@@ -240,6 +240,22 @@ test("a trip is withdrawn before it is planned again, and the page says why", as
   expect(spareCost({ name: "Marlow Haulage", address: "G" })).toContain("50 XLM of your money");
 });
 
+test("the shipment page lists the goods and the number of the order's own text", async () => {
+  const { read, time } = await locked();
+  const shipment = await read();
+  expect(shipment.goods[0]?.quantity).toBe(400);
+  expect(show(shipment, time())).toContain("400 doses, Vaccine, single-dose vials");
+  // The server lists 400 doses and calls the order 999, beside a text that says 40 doses of order 204. Only the text
+  // is hashed into the shipment's id.
+  const lied = { ...shipment, number: "999", orderFile: shipment.orderFile?.replace("400", "40") };
+  expect(lied.orderFile).not.toBe(shipment.orderFile);
+  const html = show(lied, time());
+  expect(html).toContain("40 doses, Vaccine, single-dose vials");
+  expect(html).not.toMatch(/400|999/);
+  // A text that is no order lists no goods at all.
+  expect(show({ ...lied, orderFile: "not an order" }, time())).not.toMatch(/doses|400/);
+});
+
 test("a shipment with nothing locked opens its plan", () => {
   expect(show(SHIPMENT, START)).toContain("Order 204 is planned. Nothing is locked.");
   expect(

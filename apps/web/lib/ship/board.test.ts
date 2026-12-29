@@ -129,12 +129,22 @@ function row(r: (typeof BOARD.rows)[number]): Shipment {
       ...Object.fromEntries(Object.entries(e).filter(([key]) => key.endsWith("At"))),
     };
   });
+  const goods = [{ name: r.goods, quantity: r.quantity, unit: r.unit }];
   return {
     ...SHIPMENT,
     id: r.number,
     number: r.number,
+    // Each row has its own order text. A page names an order by the number in its text.
+    orderFile: JSON.stringify({
+      v: 1,
+      number: r.number,
+      goods,
+      deliverTo: r.deliverTo,
+      needBy: "",
+      note: "",
+    }),
     me: shipper.address,
-    goods: [{ name: r.goods, quantity: r.quantity, unit: r.unit }],
+    goods,
     tripCount: r.tripCount,
     stops,
     trips,

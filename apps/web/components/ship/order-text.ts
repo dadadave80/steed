@@ -15,12 +15,6 @@ export const writeOrder = ({ number, goods, deliverTo, needBy, note }: Order) =>
     note,
   });
 /**
- * The order's number a page shows. Where the order's text is given it is read from it, like the goods. A carrier or a
- * stop is given no text, and sees the number the server lists.
- */
-export const numberOf = (shipment: Pick<Shipment, "number" | "orderFile">): string =>
-  readOrder(shipment.orderFile)?.number ?? shipment.number;
-/**
  * The goods a page shows. Where the order's text is given they are read from it, because that text is what the
  * shipment's fingerprint covers. Null when that text is no order. A carrier or a stop is given no text, and sees the
  * goods the server lists.

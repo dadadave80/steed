@@ -2,6 +2,7 @@
 // now is always the last closed ledger's time, never the visitor's clock. Nothing here asks a server or a ledger.
 import { type Money, moneyOf, parseReport } from "@steed/sdk/shipment";
 import type { Mode, Report, Shipment, Trip } from "@steed/sdk/shipment-wire";
+import { readOrder } from "./agreed";
 import { clock, statusTone, statusWords, type Tone, xlm } from "./words";
 
 export type Need = {
@@ -97,9 +98,16 @@ export function arrived(shipment: Pick<Shipment, "stops" | "trips" | "tripCount"
   return !!box && box.trip.deliveredAt !== null && box.trip.position === shipment.tripCount;
 }
 
+/**
+ * The order's number a page shows. Where the order's text is given it is read from it, because that text is what the
+ * shipment's fingerprint covers. A carrier or a stop is given no text, and sees the number the server lists.
+ */
+export const numberOf = (shipment: Pick<Shipment, "number" | "orderFile">): string =>
+  readOrder(shipment.orderFile)?.number ?? shipment.number;
+
 /** One line for a whole shipment. A member sees its own trips only, so it is never told about every trip. */
 export function shipmentWords(shipment: Shipment, now: number): string {
-  const order = `Order ${shipment.number}`;
+  const order = `Order ${numberOf(shipment)}`;
   const box = boxAt(shipment);
   const whole = shipment.role === "shipper";
   if (!box) return whole ? `${order} has not started.` : `${order}. Your trip has not started.`;
@@ -207,7 +215,7 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
     ) =>
       found.push({
         shipment: shipment.id,
-        order: shipment.number,
+        order: numberOf(shipment),
         position: null,
         money: null,
         by: null,

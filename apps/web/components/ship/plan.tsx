@@ -14,6 +14,7 @@ import {
   lockWords,
   MODES,
   number,
+  numberOf,
   planFault,
   plural,
   shortAddress,
@@ -40,7 +41,7 @@ import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
 import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { Desk } from "./desk";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
-import { numberOf, orderLines } from "./order-text";
+import { orderLines } from "./order-text";
 import { Replace } from "./replace";
 import { Field, TripForm } from "./trip-form";
 

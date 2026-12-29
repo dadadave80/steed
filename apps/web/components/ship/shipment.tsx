@@ -16,6 +16,7 @@ import {
   liveTrips,
   lockedNow,
   needsYou,
+  numberOf,
   plural,
   readReport,
   refundWaiting,
@@ -38,7 +39,7 @@ import type { Seat, SlipProps } from "../../lib/ship/types";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
 import { MoneyLine, Slip } from "./desk";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
-import { goodsOf, numberOf, orderLines } from "./order-text";
+import { goodsOf, orderLines } from "./order-text";
 import { StripMap } from "./strip-map";
 import { Ticket } from "./ticket";
 
