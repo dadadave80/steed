@@ -519,7 +519,8 @@ export function waybillChain(
   /**
    * Hand a signed transaction to the network and wait for the ledger's word. From here on the hash is known, and
    * every answer that is not certain carries it. The transaction is offered again only after a node said it had
-   * no room for it. It is never built or signed twice.
+   * no room for it. It is never built or signed twice. record: the call is a lie that is meant to fail, and
+   * only the contract's own 307 is its success.
    */
   async function land(tx: Transaction, record = false): Promise<Answer<Landed>> {
     const id = hex(tx.hash());
@@ -552,9 +553,13 @@ export function waybillChain(
         if (found.status !== "SUCCESS" && found.status !== "FAILED") continue;
         const landed = { hash: id, ledger: whole(found.ledger), at: whole(found.createdAt) };
         tips.set(rpcUrl, Math.max(tips.get(rpcUrl) ?? 0, landed.ledger));
-        return found.status === "SUCCESS" || record
-          ? { kind: "ok", value: landed }
-          : failedOnLedger(found);
+        const ok = { kind: "ok", value: landed } as const;
+        if (!record) return found.status === "SUCCESS" ? ok : failedOnLedger(found);
+        // A recorded refusal is a transaction the contract itself failed with 307. One it accepted, or one that
+        // failed for another reason, shows no refused lie.
+        if (found.status === "SUCCESS") return fail("other");
+        const why = failedOnLedger(found);
+        return why.kind === "refused" && why.code === 307 ? ok : why;
       } catch {}
     }
   }
@@ -650,6 +655,8 @@ export function waybillChain(
     // Only a proof is sent on limits taken earlier: nobody has to sign for it. Every other call is asked again.
     send: (act, by) => submit(act, { ...by, limits: act.kind === "prove" ? by.limits : undefined }),
     // The call is sent as it is, with no permission but the payer's own transaction. Only a proof needs no more.
+    // ok means the ledger holds a transaction that the contract failed with 307. A failure for another reason
+    // answers with that reason. failed with "other" can also mean the contract accepted the proof: read the waybill.
     async recordRefusal(act, by) {
       if (act.kind !== "prove") return fail("other");
       return submit(act, { payer: by.payer, signers: [], limits: by.limits }, true);

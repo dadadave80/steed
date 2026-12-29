@@ -1192,15 +1192,35 @@ test("a refused lie is put on the ledger as a failed transaction", async () => {
   expect(w.count("simulateTransaction")).toBe(0);
   expect(w.sent[0]!.fee).toBe(String(18_118 + 10_000));
   expect(invoked(w.sent[0]!).call.args[2]!.toXdr("hex")).toBe(xdr.ScVal.scvBool(false).toXdr("hex"));
+  // It is a recorded refusal only when the contract itself turned the proof down. A call that came too late,
+  // one for a waybill already closed and one that ran out of resources are on the ledger too, and none of them
+  // shows a refused lie.
+  for (const [events, answer] of [
+    [[failure(xdr.ScError.sceContract(305))], { kind: "refused", code: 305 }],
+    [[failure(xdr.ScError.sceContract(304))], { kind: "refused", code: 304 }],
+    [
+      [failure(xdr.ScError.sceBudget(xdr.ScErrorCode.scecExceededLimit))],
+      { kind: "failed", why: "other" },
+    ],
+    [undefined, { kind: "failed", why: "other" }],
+  ] as const) {
+    w.state.events = events as string[] | undefined;
+    expect(await w.chain.recordRefusal(lie, { payer, limits })).toEqual(answer as never);
+  }
+  // The contract accepted the proof, so it was no lie. The caller reads the waybill to see what it did.
+  w.state.lands = "SUCCESS";
+  w.state.events = undefined;
+  expect(await w.chain.recordRefusal(lie, { payer, limits })).toEqual({ kind: "failed", why: "other" });
+  expect(w.sent.length).toBe(6);
   // Silence is still silence, and only a proof can be recorded this way.
   w.state.lands = "NOT_FOUND";
   const lost = await w.chain.recordRefusal(lie, { payer, limits });
-  expect(lost.kind === "silent" && lost.hash).toBe(hex(w.sent[1]!.hash()));
+  expect(lost.kind === "silent" && lost.hash).toBe(hex(w.sent[6]!.hash()));
   expect(await w.chain.recordRefusal(pickup(), { payer, limits })).toEqual({
     kind: "failed",
     why: "other",
   });
-  expect(w.sent.length).toBe(2);
+  expect(w.sent.length).toBe(7);
 });
 
 test("a stale node's answer is not believed", async () => {
