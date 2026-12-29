@@ -1,5 +1,5 @@
 "use client";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { BufferGeometry, Group, Material, Mesh, ShaderMaterial, Vector3 } from "three";
 import { BENDS, type MapFacts, type MapLeg, PLACES, type Way } from "./map-facts";
 import "./live-map.css";
@@ -763,6 +763,26 @@ const keys: { [key: string]: (map: Handle) => void } = {
   "-": (map) => map.zoom(1.22),
   "0": (map) => map.reset(),
 };
+
+/**
+ * Whether the window fits a media query. null on the server and at the first paint, so both draw the same page.
+ * A page uses it to give the map one place, because two maps are never alive at once.
+ */
+export function useFits(query: string): boolean | null {
+  const watch = useCallback(
+    (changed: () => void) => {
+      const list = matchMedia(query);
+      list.addEventListener("change", changed);
+      return () => list.removeEventListener("change", changed);
+    },
+    [query],
+  );
+  return useSyncExternalStore(
+    watch,
+    () => matchMedia(query).matches,
+    () => null,
+  );
+}
 
 /**
  * The bay in 3D, drawing the facts it is given and nothing else. children is the still picture or the strip map
