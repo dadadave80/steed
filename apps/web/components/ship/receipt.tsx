@@ -369,8 +369,8 @@ function Transactions({ reading, link, proof, seen }: ReceiptView) {
           ))}
         </ol>
         <p className="doc-note">
-          {refused.length > 0 &&
-            "The ledger shows that a call failed, not why. The reason came from the contract’s answer to the browser that sent it. "}
+          {refused.length > 0 && "The ledger shows that a call failed, not why. "}
+          {lies > 0 && "The reason came from the contract’s answer to the browser that sent it. "}
           These are the transactions this link lists. It may leave a refused attempt out.
         </p>
       </section>

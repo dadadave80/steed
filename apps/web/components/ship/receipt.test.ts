@@ -394,7 +394,7 @@ test("a refused proof is compared with the ledger's own, never with an unchecked
   // Nothing on the ledger and nothing that checked: the page does not guess.
   const unknown = page({ ...changed, seen: [lie] });
   expect(unknown).toContain("A proof the contract did not accept");
-  expect(unknown).not.toMatch(/Answer changed|invented|tried to cheat/);
+  expect(unknown).not.toMatch(/Answer changed|invented|tried to cheat|The reason came/);
   // The true proof sent twice is not a lie.
   const twice = page({ ...changed, seen: [truth, again] });
   expect(twice).toContain("A proof the contract did not accept");
