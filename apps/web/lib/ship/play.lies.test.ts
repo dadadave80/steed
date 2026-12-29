@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
-import type { Answer, Chain, Signer } from "@steed/sdk/waybill-types";
+import type { Act, Answer, Chain, Signer } from "@steed/sdk/waybill-types";
 import { dated, NOT_ALL_READ, NOT_THE_LEDGER, NOT_THE_PLAN, NOT_THE_RECORD } from "./agreed";
 import { fakeWorld, playWorld } from "./fake";
 import { makePlay, type PlayWorld } from "./play";
@@ -390,4 +390,65 @@ test("a lock that failed for sure leaves the trip free for other terms", async (
   const sent = chain.sent.at(-1);
   expect(sent?.kind === "open" && sent.terms.pickup_by).toBe(BigInt(START + 30 + 600));
   expect([opens(chain), chain.held()]).toEqual([1, 80n * XLM]);
+});
+
+/** A send that is signed and gets no answer. It did not land, and what was sent is kept so that it can land later. */
+function unanswered() {
+  const tried: Act[] = [];
+  const send: Chain["send"] = async (act, by) => {
+    await by.payer.transaction("");
+    tried.push(act);
+    return { kind: "silent", why: "timeout", hash: "ab".repeat(32) };
+  };
+  return { tried, send };
+}
+/** The wallet is closed. Nothing is signed, so nothing of this press can land. */
+const shut: Chain["send"] = async () => ({ kind: "failed", why: "wallet" });
+
+test("a single lock that fails for sure keeps the note of an earlier send that may still land", async () => {
+  const { world, chain, seats, tab, pass } = await browser();
+  const { tried, send } = unanswered();
+  const first = tab(true, { chain: { ...chain, send } });
+  await first.ready;
+  expect(code(await first.get().press("lock", 1))).toBe("silent");
+  const second = tab(true, { chain: { ...chain, send: shut } });
+  await second.ready;
+  expect(code(await second.get().press("lock", 1))).toBe("failed");
+  expect(Object.values(world.kept.runs()).filter((run) => run.signed).length).toBe(1);
+  // Half a minute later the lock is pressed again. The very same terms go out, with the first press's deadlines.
+  pass(30);
+  const third = tab(true);
+  await third.ready;
+  expect(code(await third.get().press("lock", 1))).toBe("ok");
+  expect(chain.sent).toEqual(tried);
+  // The first send lands after all. The contract has those terms already.
+  const late = await chain.send(tried[0] as Act, { payer: (seats[0] as Seat).signer, signers: [] });
+  expect([code(late), chain.held()]).toEqual([302, 80n * XLM]);
+});
+
+test("a lock that fails for sure keeps the note of an earlier send that may still land", async () => {
+  const { world, chain, seats, told, tab, pass } = await browser();
+  const before = await world.api.as((seats[0] as Seat).signer.address).get(world.id);
+  const { tried, send } = unanswered();
+  const first = tab(false, { chain: { ...chain, send } });
+  await first.ready;
+  expect(code(await first.get().press("lock", 1))).toBe("silent");
+  const second = tab(false, { chain: { ...chain, send: shut } });
+  await second.ready;
+  expect(code(await second.get().press("lock", 1))).toBe("failed");
+  expect([tried.length, chain.held()]).toEqual([1, 0n]);
+  // The server forgets the plan's times. New times would be new terms for a trip whose first lock may still land.
+  pass(30);
+  const third = tab(false, { api: () => forgetful(before) });
+  await third.ready;
+  const signed = told.signed;
+  expect(code(await third.get().press("lock", 1))).toBe("failed");
+  expect([chain.sent, told.signed, third.get().done]).toEqual([[], signed, NOT_THE_RECORD]);
+  // The first send lands. With the honest server the other two trips follow, and trip 1 is locked once.
+  const late = await chain.send(tried[0] as Act, { payer: (seats[0] as Seat).signer, signers: [] });
+  expect([late.kind, chain.held()]).toEqual(["ok", 80n * XLM]);
+  const honest = tab();
+  await honest.ready;
+  expect(code(await honest.get().press("lock", 1))).toBe("ok");
+  expect([opens(chain), chain.held()]).toEqual([3, 235n * XLM]);
 });

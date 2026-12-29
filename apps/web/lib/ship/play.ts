@@ -62,6 +62,8 @@ export type KeptTerms = {
 export type Run = Stored["runs"][string] & {
   /** The lock this browser signed for this waybill. It is written before the lock is sent. */
   signed?: KeptTerms;
+  /** How many times that lock was sent. Only a note with one send can be taken back by the press that made it. */
+  sends?: number;
   /** The page played this trip, because the visitor asked. */
   byPage?: boolean;
   /** Lies whose recording was sent and got no answer: the transaction of each. */
@@ -492,10 +494,13 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     }
     return found;
   }
-  /** Writes a lock down before it is sent. False when this browser did not keep it. */
+  /** Writes a lock down before it is sent, and counts the send. False when this browser did not keep it. */
   function remember(wid: string, terms: WaybillTerms) {
     try {
-      kept.saveRun(wid, { ...(kept.run(wid) ?? fresh()), signed: asKept(terms) });
+      const run = kept.run(wid) ?? fresh();
+      // A note that is here already stands for at least one send that may still land.
+      const earlier = run.signed ? (run.sends ?? 1) : 0;
+      kept.saveRun(wid, { ...run, signed: asKept(terms), sends: earlier + 1 });
     } catch {
       return false;
     }
@@ -790,8 +795,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const fine = sent.kind === "ok" || (sent.kind === "refused" && sent.code === 302);
     await sync();
     if (fine || waybills.has(wid)) return { answer: ok(null) };
-    // A failure or a refusal is certain: nothing landed. Only then may other terms be signed for this trip.
-    if (sent.kind !== "silent") forgetLock(wid);
+    // A failure or a refusal is certain: nothing of this send landed. Other terms may be signed for this trip only
+    // if no other send of these terms is out, so the note goes only when this press made it and nobody sent it since.
+    if (sent.kind !== "silent" && kept.run(wid)?.sends === 1) forgetLock(wid);
     return { answer: sent };
   }
   async function lockOne(payer: Signer): Promise<Step> {
