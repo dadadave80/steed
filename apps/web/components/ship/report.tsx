@@ -13,6 +13,7 @@ import {
   Loading,
   reportQuery,
   SignedOut,
+  Standing,
   shortName,
   single,
   useOnline,
@@ -202,6 +203,7 @@ export function ReportScreen({ id, position }: { id: string; position: number })
 
   return (
     <div className="stops sign">
+      <Standing online={online} ledger={shipment.ledger} />
       <ReportView
         trip={trip}
         carrier={shortName(session, trip.carrier)}

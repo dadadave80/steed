@@ -1,6 +1,6 @@
 "use client";
 
-import type { Company, Shipment, Terms } from "@steed/sdk/shipment-wire";
+import type { Company, Ledger, Shipment, Terms } from "@steed/sdk/shipment-wire";
 import type { Chain } from "@steed/sdk/waybill-types";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -232,6 +232,19 @@ export function single() {
       busy = false;
     }
   };
+}
+
+/** What a page with a send button says when what it shows may be old. */
+export function Standing({ online, ledger }: { online: boolean; ledger: Ledger }) {
+  if (online && !ledger.stale) return null;
+  const at = clock(ledger.at ?? 0);
+  return (
+    <p className="stale">
+      {online
+        ? `Stellar is slow to answer. This is what we saw at ${at}.`
+        : `You are offline. Nothing is sent while you are. This is what the page had at ${at}.`}
+    </p>
+  );
 }
 
 export function useOnline() {

@@ -23,6 +23,7 @@ import {
   Loading,
   reportHref,
   SignedOut,
+  Standing,
   shortName,
   single,
   useOnline,
@@ -267,6 +268,7 @@ export function SignFor({ id, position }: { id: string; position: number }) {
   return (
     <div className="stops sign">
       <div className="signfor">
+        <Standing online={online} ledger={shipment.ledger} />
         <div className="head">
           <h1>
             {trip.deliveredAt !== null

@@ -108,7 +108,7 @@
   font-size: var(--t-small);
   color: var(--soft);
 }
-.ship .lists .stale {
+.ship .stops .stale {
   margin-top: 10px;
   color: var(--orange);
 }

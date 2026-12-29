@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup as render } from "react-dom/server";
 import { fakePlay, fakeWorld } from "../../lib/ship/fake";
-import { reportHref, reportQuery, type Session, single, tripFor } from "./company";
+import { reportHref, reportQuery, type Session, Standing, single, tripFor } from "./company";
 
 async function session(seat: number): Promise<Session> {
   const made = await fakeWorld(() => 1800000000);
@@ -48,4 +50,16 @@ test("two presses in one tick send once", async () => {
   await once(() => Promise.reject(Error("x"))).catch(() => {});
   await once(send);
   expect(sent).toBe(2);
+});
+
+test("a page that is offline, or behind a slow Stellar, says what it is showing", () => {
+  const ledger = { at: 1800000000, stale: true, reason: null, sequence: 1 };
+  const said = (online: boolean, stale: boolean) =>
+    render(createElement(Standing, { online, ledger: { ...ledger, stale } }));
+  expect(said(true, true)).toContain("Stellar is slow to answer. This is what we saw at 08:00.");
+  expect(said(false, true)).toContain(
+    "You are offline. Nothing is sent while you are. This is what the page had at 08:00.",
+  );
+  expect(said(false, true)).not.toContain("slow");
+  expect(said(true, false)).toBe("");
 });
