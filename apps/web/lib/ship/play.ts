@@ -443,6 +443,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   let cheating: number | null = null;
   let pagePlays: number | null = null;
   let stopped = false;
+  /** The last press found another tab at the same work. */
+  let elsewhere = false;
   let play = still(solo);
   let turn: Promise<unknown> = Promise.resolve();
 
@@ -779,9 +781,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       cheatOn,
       playItself,
       refresh,
+      told,
     };
     for (const hear of heard) hear(play);
-      told,
   }
   /** Reads, lets the logger catch up and tells the screens. One at a time, so an older read never lands on a newer one. */
   function sync(server = false): Promise<Answer<unknown>> {
@@ -797,13 +799,13 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     return mine;
   }
   const refresh = async () => void (await sync(true));
-  const trip = (position: number) => play.shipment.trips.find((t) => t.live && t.position === position);
-
   function told(words: string) {
     done = words;
     wrong = false;
     emit();
   }
+  const trip = (position: number) => play.shipment.trips.find((t) => t.live && t.position === position);
+
   /** One trip's terms. whole and sponsor are this browser's own: the id worked out here and the address that signs. */
   function termsOf(
     t: Trip,
@@ -1338,6 +1340,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   async function run(p: Press, position: number): Promise<Answer<null>> {
     // One press sends once. A second press while the first is on its way sends nothing.
     if (busy) return failed("other");
+    elsewhere = false;
     // What the screen shows at the press. A lock signs this plan and no other.
     const saw = play.shipment;
     busy = p;
@@ -1377,6 +1380,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     }
     // Another tab is doing this very thing. This tab sends nothing and waits for the ledger.
     if (!step) {
+      elsewhere = true;
       await sync();
       return failed("other");
     }
@@ -1448,8 +1452,15 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         }
         const answer = await run(step, position);
         const early = answer.kind === "refused" && answer.code === 306;
-        // On any trouble the page stops playing, and the visitor carries on by hand.
-        if (answer.kind !== "ok" && !early) break;
+        // On any trouble the page stops playing, and the visitor carries on by hand. The trip is then not the page's,
+        // also after a reload, unless another tab goes on playing it.
+        if (answer.kind !== "ok" && !early) {
+          if (!elsewhere) {
+            pagePlayed.delete(position);
+            note(position, { byPage: false });
+          }
+          break;
+        }
         if (early) await world.wait(2000);
       }
     } finally {
@@ -1473,7 +1484,13 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   return {
     get: () => play,
     refresh,
-    ready: sync(true).then(() => {}),
+    ready: sync(true).then(() => {
+      // A trip the page was playing when the tab went away is played to its end.
+      const asked = liveTrips().find(
+        (t) => t.waybillId && kept.run(t.waybillId)?.byPage && !closed.includes(t.status),
+      );
+      if (asked) void playItself(asked.position);
+    }),
     subscribe(hear: (play: LivePlay) => void) {
       heard.add(hear);
       hear(play);

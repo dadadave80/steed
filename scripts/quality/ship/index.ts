@@ -321,7 +321,11 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
       if (!v.way.reload) await Bun.sleep(5000);
       await v.must(`press ${step.button} again`, pressed);
     }
-    if (step.button.startsWith("or let the page")) await v.pass(40);
+    if (step.button.startsWith("or let the page")) {
+      // The page goes on playing the trip after a reload in the middle of it.
+      if (v.way.reload) await page.reload();
+      await v.pass(40);
+    }
     const lie = LIES.indexOf(step.button) + 1;
     if (lie) await lieInView(v, step.button);
     if (v.way.reload) {

@@ -1001,6 +1001,49 @@ test("the_press_after_a_refused_lie_does_not_wait_for_the_ledger", async () => {
   expect(states(play.get())[0]).toBe("cold");
 });
 
+test("a_reload_while_the_page_plays_a_trip_goes_on_playing_it", async () => {
+  const { tab } = await browser();
+  // The first tab goes away while the box is on its way: it never comes back from its wait.
+  const gone = tab({ wait: () => new Promise(() => {}) });
+  await gone.ready;
+  await gone.get().press("lock", 1);
+  void gone.get().playItself(1);
+  for (let n = 0; n < 200 && states(gone.get())[0] !== "moving"; n++) await tick();
+  expect(states(gone.get())[0]).toBe("moving");
+
+  const again = tab();
+  await again.ready;
+  expect(again.get().pagePlays).toBe(1);
+  for (let n = 0; n < 2000 && again.get().pagePlays; n++) await tick();
+  expect(states(again.get())).toEqual(["cold", "open", "open"]);
+  expect([again.get().pagePlayed, again.get().cheat]).toEqual([[1], 2]);
+  // A trip that has ended is not played again.
+  const later = tab();
+  await later.ready;
+  expect(later.get().pagePlays).toBeNull();
+});
+
+test("a_trip_the_page_gave_up_is_the_visitors_also_after_a_reload", async () => {
+  const { chain, tab } = await browser();
+  const play = tab({
+    chain: {
+      ...chain,
+      send: async (act, by) =>
+        act.kind === "deliver" ? { kind: "silent", why: "down" } : chain.send(act, by),
+    },
+  });
+  await play.ready;
+  await play.get().press("lock", 1);
+  await play.get().playItself(1);
+  expect(states(play.get())[0]).toBe("moving");
+  expect([play.get().pagePlays, play.get().pagePlayed]).toEqual([null, []]);
+
+  // The page signs nothing more by itself, and never says that it played the trip.
+  const again = tab();
+  await again.ready;
+  expect([again.get().pagePlays, again.get().pagePlayed]).toEqual([null, []]);
+});
+
 test("a_reload_keeps_the_cheat_open_on_the_trip_that_was_chosen", async () => {
   const { tab, pass } = await browser();
   const play = tab();
