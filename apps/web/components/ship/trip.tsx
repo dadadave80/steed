@@ -607,6 +607,7 @@ export function TripView({
                 <p
                   className="rider"
                   aria-hidden="true"
+                  data-start={bay.at < 0.36 || undefined}
                   data-end={bay.at > 0.55 || undefined}
                   style={{ "--x": `${at.x}%`, "--y": `${at.y}%` } as CSSProperties}
                 >
@@ -625,6 +626,8 @@ export function TripView({
         money={play.money}
         trips={play.shipment.trips}
         as={words.as}
+        at={position}
+        tripCount={play.shipment.tripCount}
         slip={{
           who: slip.who,
           action: slip.action,

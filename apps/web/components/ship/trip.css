@@ -453,6 +453,47 @@
   }
 }
 
+/* A wide and low window. Both answers and the box stay above the desk. */
+@media (min-width: 1161px) and (max-height: 800px) {
+  .ship {
+    & .cheat {
+      grid-template-columns: minmax(0, 1fr) clamp(220px, 21vw, 290px);
+      gap: 0 32px;
+    }
+    & .cheat h1 {
+      font-size: 2.3rem;
+    }
+    & .cheat .lede {
+      max-width: 84ch;
+      margin-top: 6px;
+      font-size: var(--t-small);
+    }
+    & .moves {
+      margin-top: 10px;
+    }
+    & .moves > li {
+      grid-template-columns: minmax(0, 1fr) 190px;
+      min-height: 0;
+      padding: 8px 0;
+    }
+    & .moves p {
+      max-width: none;
+      margin-top: 2px;
+    }
+    & .forged {
+      width: 190px;
+      height: 74px;
+      padding: 0 14px;
+    }
+    & .forged .lie {
+      font-size: var(--t-body);
+    }
+    & .stamp {
+      font-size: 1.5rem;
+    }
+  }
+}
+
 @media (max-width: 1160px) {
   .ship {
     & .cheat {
@@ -469,10 +510,15 @@
 
 @media (max-width: 759px) {
   .ship {
+    /* The credit stands last, so the seal and the temperature stay above the desk. */
     & .stage {
-      grid-template: "say" "map" "temp" / minmax(0, 1fr);
+      grid-template: "say" "bay" "temp" "credit" / minmax(0, 1fr);
+      align-content: start;
       gap: 12px;
       padding: 8px var(--pad);
+    }
+    & .map {
+      display: contents;
     }
     & .say h1 {
       font-size: 1.5rem;
@@ -482,6 +528,7 @@
       font-size: var(--t-body);
     }
     & .bay {
+      grid-area: bay;
       width: 100%;
       min-width: 0;
     }
@@ -497,12 +544,11 @@
     }
     /* Near its start the plate stands over the mark, clear of the first stop's name under it. */
     & .bay .plate {
+      top: 13px;
+    }
+    & .bay .rider[data-start] .plate {
       top: auto;
       bottom: 13px;
-    }
-    & .bay .rider[data-end] .plate {
-      top: 13px;
-      bottom: auto;
     }
     & .temp {
       display: grid;
@@ -544,7 +590,12 @@
       margin-top: 6px;
     }
     & .credit {
-      margin-top: 6px;
+      grid-area: credit;
+      margin-top: 0;
+    }
+    /* With no seal and no temperature on the screen, the credit stands right under the picture. */
+    & .stage:not(:has(.temp)) .credit {
+      grid-area: temp;
     }
 
     & .stage.lies {
