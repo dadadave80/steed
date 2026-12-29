@@ -257,14 +257,21 @@ export function fakeChain(clock: Clock, contract: string = WAYBILL_PIN.contract)
     const q = hush();
     if (q && !q.lands) return lost(q);
     const names = signers.map((s) => s.address);
-    const verdict = judge(act, (address) => names.includes(address));
-    if (typeof verdict !== "function" && (verdict.kind === "failed" || !record)) return verdict;
+    const signed = (address: string) => names.includes(address);
+    const stops = (verdict: ReturnType<typeof judge>) =>
+      typeof verdict !== "function" && (verdict.kind === "failed" || !record) ? verdict : null;
+    const early = stops(judge(act, signed));
+    if (early) return q ? lost(q) : early;
     try {
       for (const signer of signers.slice(1)) await signer.authorize("");
       await signers[0]?.transaction("");
     } catch {
       return failed("wallet");
     }
+    // The ledger judges the call when it lands, not when it was built. Another call may have landed while the wallets signed.
+    const verdict = judge(act, signed);
+    const late = stops(verdict);
+    if (late) return q ? lost(q) : late;
     if (typeof verdict === "function") verdict();
     const landed = stamp();
     return q ? lost(q, landed.hash) : ok(landed);
@@ -305,12 +312,13 @@ export function fakeChain(clock: Clock, contract: string = WAYBILL_PIN.contract)
     async createAccounts(payer, addresses, each) {
       const q = hush();
       if (q && !q.lands) return lost(q);
-      if (balance(payer.address) < each * BigInt(addresses.length)) return failed("funds");
+      if (balance(payer.address) < each * BigInt(addresses.length)) return q ? lost(q) : failed("funds");
       try {
         await payer.transaction("");
       } catch {
         return failed("wallet");
       }
+      if (balance(payer.address) < each * BigInt(addresses.length)) return q ? lost(q) : failed("funds");
       for (const address of addresses) move(payer.address, address, each);
       const landed = stamp();
       return q ? lost(q, landed.hash) : ok(landed);
@@ -1134,6 +1142,8 @@ export function fakePlay(world: World, id: string, solo = false) {
     return recorded.kind === "ok" ? asked : recorded;
   }
   async function press(p: Press, position: number): Promise<Answer<null>> {
+    // One press sends once. A second press while the first is on its way sends nothing.
+    if (busy) return failed("other");
     busy = p;
     play = { ...play, busy };
     for (const hear of heard) hear(play);

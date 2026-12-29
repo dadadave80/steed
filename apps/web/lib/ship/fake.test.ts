@@ -318,6 +318,72 @@ test("silence answers silent, never refused, and says whether it was sent", asyn
   expect(await chain.ask({ kind: "refund", id })).toEqual({ kind: "silent", why: "busy" });
 });
 
+test("two calls started in one tick land once, as on the ledger", async () => {
+  const { chain, at } = world();
+  const opens = await Promise.all([chain.send(open, byShipper), chain.send(open, byShipper)]);
+  expect(opens.map(code)).toEqual(["ok", 302]);
+  expect([chain.held(), chain.balance(shipper.address)]).toEqual([80n * XLM, 9_920n * XLM]);
+  at(100);
+  const pickups = await Promise.all([
+    chain.send({ kind: "pickup", id }, byPickup),
+    chain.send({ kind: "pickup", id }, byPickup),
+  ]);
+  expect(pickups.map(code)).toEqual(["ok", 304]);
+  expect([chain.held(), chain.balance(carrier1.address)]).toEqual([70n * XLM, 10n * XLM]);
+  at(200);
+  const delivers = await Promise.all([
+    chain.send({ kind: "deliver", id }, byHub),
+    chain.send({ kind: "deliver", id }, byHub),
+  ]);
+  expect(delivers.map(code)).toEqual(["ok", 304]);
+  expect([chain.held(), chain.balance(carrier1.address)]).toEqual([20n * XLM, 60n * XLM]);
+  // A refusal that only shows after signing is still put on the ledger when it is to be recorded.
+  chain.truth(id, filing(true));
+  const proofs = await Promise.all([
+    chain.send({ kind: "prove", id, ...filing(true) }, byHub),
+    chain.recordRefusal({ kind: "prove", id, ...filing(true) }, { payer: carrier1, limits: "" }),
+  ]);
+  expect(proofs.map(code)).toEqual(["ok", "ok"]);
+  expect([chain.held(), chain.balance(carrier1.address)]).toEqual([0n, 80n * XLM]);
+  const poor = fakeSigner("78".repeat(32));
+  chain.fund(poor.address, 5n * XLM);
+  const made = await Promise.all([
+    chain.createAccounts(poor, [hub.address], 5n * XLM),
+    chain.createAccounts(poor, [depot.address], 5n * XLM),
+  ]);
+  expect(made.map(code)).toEqual(["ok", "failed"]);
+  expect([
+    chain.balance(poor.address),
+    chain.balance(hub.address),
+    chain.balance(depot.address),
+  ]).toEqual([0n, 5n * XLM, 0n]);
+});
+
+test("a silenced call answers silent even when the contract would refuse it", async () => {
+  const { chain } = world();
+  silence(2, { lands: true });
+  expect(await chain.send({ kind: "pickup", id }, byPickup)).toEqual({ kind: "silent", why: "down" });
+  expect(await chain.send(open, { payer: stranger, signers: [] })).toEqual({
+    kind: "silent",
+    why: "down",
+  });
+  expect(code(await chain.send({ kind: "pickup", id }, byPickup))).toBe(303);
+  // The refusal shows only after signing: the first call lands, the second is silenced.
+  silence(1, { why: "busy", lands: true });
+  const [lost, late] = await Promise.all([chain.send(open, byShipper), chain.send(open, byShipper)]);
+  expect(lost.kind === "silent" && /^[a-f0-9]{64}$/.test(lost.hash ?? "")).toBe(true);
+  expect(code(late)).toBe(302);
+  expect(chain.held()).toBe(80n * XLM);
+  silence(1, { why: "busy", lands: true });
+  const [first, second] = await Promise.all([
+    chain.send({ kind: "refund", id }, byShipper),
+    chain.send({ kind: "refund", id }, byShipper),
+  ]);
+  expect(first).toMatchObject({ kind: "silent", why: "busy" });
+  expect(code(second)).toBe(304);
+  expect(chain.held()).toBe(0n);
+});
+
 async function sealed() {
   const { chain, at } = world();
   const api = fakeApi(chain);
@@ -686,6 +752,24 @@ test("the fake play runs the sample to its end", async () => {
     [EXAMPLE.money.toLock, EXAMPLE.money.back, EXAMPLE.money.locked, EXAMPLE.money.carriers].map(Number),
   );
   expect(play.get().done).toBeTruthy();
+});
+
+test("two presses in one tick send once", async () => {
+  let now = START;
+  const w = await fakeWorld(() => now);
+  const play = fakePlay(w, w.id);
+  await play.ready;
+  const locks = await Promise.all([play.get().press("lock", 1), play.get().press("lock", 1)]);
+  expect(locks.map(code)).toEqual(["ok", "failed"]);
+  expect(w.chain.sent.filter((a) => a.kind === "open").length).toBe(3);
+  expect(w.chain.held()).toBe(235n * XLM);
+  expect(play.get().done).toBe("The money is locked.");
+  now += 5;
+  const pickups = await Promise.all([play.get().press("pickup", 1), play.get().press("pickup", 1)]);
+  expect(pickups.map(code)).toEqual(["ok", "failed"]);
+  expect(w.chain.sent.filter((a) => a.kind === "pickup").length).toBe(1);
+  expect(w.chain.balance(w.seats[1]!.signer.address)).toBe(10n * XLM);
+  expect([w.chain.held(), play.get().busy]).toEqual([225n * XLM, null]);
 });
 
 test("the fake play runs one trip with no server", async () => {
