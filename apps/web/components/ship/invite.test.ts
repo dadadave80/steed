@@ -351,13 +351,26 @@ test("what stopped the company before the accept is said in its own words", asyn
 });
 
 test("each answer the server gives to an accept has its own words", () => {
-  const said = [401, 403, 429, 503].map((status) =>
+  const said = [401, 429, 503].map((status) =>
     inviteFault(new ShipFault(status, "X", ""), "Alder Vale Medical").join(" "),
   );
   expect(said).toEqual([
     "Your sign-in ran out. Press accept again.",
-    "This account cannot act as a company. A company is a Stellar address that starts with G. Connect a wallet, or start without one.",
     "Too many tries. Wait a minute, then try again.",
     "Busy. Try again in a minute. ",
   ]);
+});
+
+test("a 403 on an accept names its real cause and never blames the account", () => {
+  const said = (code: string) =>
+    inviteFault(new ShipFault(403, code, ""), "Alder Vale Medical").join(" ");
+  // The web address of the page was refused, not the company.
+  for (const code of ["ORIGIN", "WRONG_SITE"])
+    expect(said(code)).toBe(
+      "Steed does not take sign-ins from this web address. The address of this page is the cause, not your account. If it starts with 127.0.0.1, open it at localhost.",
+    );
+  // Another tab took the sign-in. Loading this page again would lose the invitation, and the next press signs in anew.
+  expect(said("NOT_AUTHORIZED")).toBe("This sign-in was replaced or has ended. Press accept again.");
+  for (const code of ["ORIGIN", "WRONG_SITE", "NOT_AUTHORIZED", "X"])
+    expect(said(code)).not.toMatch(/cannot act as a company|starts with G/);
 });

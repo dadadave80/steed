@@ -4,6 +4,7 @@ import "./stops.css";
 import type { InvitePreview } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { faultWords } from "../../lib/ship/client";
 import { JoinFault } from "../../lib/ship/join";
 import { canStore, change, StoreFault } from "../../lib/ship/store";
 import { type Seat, ShipFault } from "../../lib/ship/types";
@@ -42,11 +43,12 @@ export function inviteFault(fault: unknown, shipper: string): [string, string] {
   if (fault instanceof ShipFault && fault.code === "EXPIRED")
     return ["This invitation ran out.", `Invitations last 72 hours. Ask ${shipper} for a new one.`];
   if (status === 401) return ["Your sign-in ran out.", "Press accept again."];
-  if (status === 403)
-    return [
-      "This account cannot act as a company.",
-      "A company is a Stellar address that starts with G. Connect a wallet, or start without one.",
-    ];
+  if (status === 403) {
+    // The client knows the cause: this page's web address, or a sign-in that another tab replaced. Loading this page
+    // again would lose the invitation, and the next press signs in anew.
+    const [head, line] = faultWords(fault);
+    return [head, (fault as ShipFault).code === "NOT_AUTHORIZED" ? "Press accept again." : line];
+  }
   if (status === 404) return ["This invitation was already used, or was taken back.", ""];
   if (status === 429) return ["Too many tries.", "Wait a minute, then try again."];
   if (status === 503) return ["Busy. Try again in a minute.", ""];
