@@ -279,6 +279,19 @@ test("after an accept with no answer, a broken browser retries it as the same co
     expect(w.made()).toBe(1);
   }));
 
+test("an accept with no answer, then a refusal to try, never says nothing was accepted", () =>
+  breaking(async () => {
+    // The first accept lands and only its answer is lost. The second never gets as far as the invitation.
+    const w = await joining([noAnswer, new ShipFault(429, "LIMIT", "")]);
+    const over = { joined: {}, link: { token: w.invite, seed } };
+    expect((await go(w, over))?.[0]).toBe("Steed did not answer.");
+    expect((await go(w, over))?.[0]).toBe("Too many tries.");
+    // Storage breaks between the two presses.
+    expect(() => keepSeed("fake-9", 1, seed)).toThrow();
+    expect(await go(w, over)).toEqual(inWithoutKey);
+    expect(w.made()).toBe(1);
+  }));
+
 test("an invitation refused before anything was accepted still checks the browser first", async () => {
   const w = await joining([]);
   const joined = {};
