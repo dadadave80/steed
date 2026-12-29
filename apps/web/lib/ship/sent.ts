@@ -83,7 +83,9 @@ export function noting<C extends Pick<Chain, "send">>(
  * transactions the link has already.
  */
 export function fragmentOf(id: string, accepted: boolean, listed: readonly string[] = []): string {
-  const held = stored().receipts[id];
+  const { receipts } = stored();
+  // The id may come from a server, and every object has a "constructor".
+  const held = Object.hasOwn(receipts, id) ? receipts[id] : undefined;
   if (!held) return "";
   const proof = (accepted && held.proof) || null;
   // A reader looks up twelve. After that many tries the newest count, the accepted proof among them.
@@ -94,6 +96,7 @@ export function fragmentOf(id: string, accepted: boolean, listed: readonly strin
 export const proven = (status: Trip["status"]) => status === "cold" || status === "warm";
 /** The address of a trip's receipt, with all that this browser holds for it. Our own sample's are in release.ts. */
 export function receiptHref(id: string, accepted: boolean): string {
-  const fragment = fragmentOf(id, accepted) || EXAMPLE_RECEIPTS[id];
+  const fragment =
+    fragmentOf(id, accepted) || (Object.hasOwn(EXAMPLE_RECEIPTS, id) && EXAMPLE_RECEIPTS[id]);
   return `/waybill/${id}${fragment ? `#${fragment}` : ""}`;
 }

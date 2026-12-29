@@ -160,3 +160,8 @@ test("a browser that keeps nothing still plays the trip", async () => {
   expect(play.get().shipment.trips[0]?.status).toBe("warm");
   expect(receiptHref(id, true)).toBe(`/waybill/${id}`);
 });
+
+test("a waybill named like a method of every object has a receipt link of its own", () => {
+  for (const id of ["constructor", "toString", "__proto__"])
+    expect(receiptHref(id, true)).toBe(`/waybill/${id}`);
+});
