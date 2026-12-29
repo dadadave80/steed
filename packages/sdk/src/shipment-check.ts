@@ -148,20 +148,23 @@ export async function checkShipment(
   });
 
   // 2. The search for waybills the link leaves out. It proves nothing is hidden only when every range was read
-  // to its end and it reaches back far enough to hold the link's own waybills.
+  // to its end and it reaches back far enough to hold the link's own waybills. A waybill named in an Opened event
+  // exists, so a read that does not hold it is older than the search. That is no answer. It is not a fault.
   let hidden: Verdict = "cannot-check";
   if (search.kind === "ok") {
     const seen = new Set(search.value.ids);
+    if (listed.some((id, n) => seen.has(id) && !first.value[n])) return unchecked("unread");
     const fresh = [...seen].filter((id) => !listed.includes(id));
     const more = fresh.length ? await chain.read(fresh).catch(() => QUIET) : null;
-    if (more === null || more.kind === "ok") {
+    const found = more === null ? [] : more.kind === "ok" ? more.value : null;
+    if (found && fresh.every((_, n) => found[n])) {
       const shown = tries.length;
       const covered = tries.every((t) => seen.has(t.waybill.id));
       fresh.forEach((id, n) => {
-        admit(id, more?.value[n], true);
+        admit(id, found[n], true);
       });
       if (tries.length > shown) hidden = "does-not-hold";
-      else if (search.value.complete && covered) hidden = "holds";
+      else if (search.value.complete && covered && shown) hidden = "holds";
     }
   }
   if (!tries.length) faults.push("None of these waybills belongs to this shipment");

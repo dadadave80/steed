@@ -178,6 +178,8 @@ test("no member at all fails with: None of these waybills belongs to this shipme
     others.map((w) => ({ id: w.id, why: "Its nonce belongs to no trip of this shipment" })),
   );
   expect(c.rows).toMatchObject({ oneShipment: "does-not-hold", custody: "does-not-hold" });
+  // With no waybill of its own, the check cannot say that none is hidden.
+  expect(c.rows.hidden).toBe("cannot-check");
   // The same for ids the contract does not hold, and for the rehearsal's other four links.
   const absent = await S.check([], { ids: ["ab".repeat(32)] });
   expect([absent.state, absent.faults]).toEqual([
@@ -186,6 +188,7 @@ test("no member at all fails with: None of these waybills belongs to this shipme
   ]);
   expect(absent.dropped).toEqual([{ id: "ab".repeat(32), why: "Not on the ledger" }]);
   expect(absent.rows.onLedger).toBe("does-not-hold");
+  expect(absent.rows.hidden).toBe("cannot-check");
   const real = whole();
   for (const other of [
     { orderHash: v.negatives.changed_order.order_hash },
@@ -300,6 +303,33 @@ test("a silent chain is unread, never fails", async () => {
   late.chain.read = async (ids) => (reads++ ? SILENT : read(ids));
   const cut = await checkShipment(S.id, S.link(waybills, [waybills[0]!.id]), late.chain, CONTRACT);
   expect([cut.state, cut.rows.hidden, shown(cut)]).toEqual(["so-far", "cannot-check", ["1.1 Cold"]]);
+});
+
+test("a read that is behind the search is no answer", async () => {
+  // The search and the read can be answered by two nodes. A waybill named in an Opened event exists, so a
+  // read that does not hold it is an old read. It is not a fault, and it does not show that nothing is hidden.
+  const [one, two, three] = whole() as [Waybill, Waybill, Waybill];
+  const all = [one.id, two.id, three.id];
+  // The search finds trip 3, and the read of it comes back empty.
+  const lagging = await S.check([one, two], { ids: [one.id, two.id], search: { found: all } });
+  expect([lagging.state, shown(lagging)]).toEqual(["so-far", ["1.1 Cold", "2.1 Warm"]]);
+  expect(lagging.rows.hidden).toBe("cannot-check");
+  expect([lagging.faults, lagging.notes, lagging.dropped]).toEqual([[], [], []]);
+  // The search finds trips 2 and 3, and only trip 3 can be read. Trip 2 is not said to be missing.
+  const half = await S.check([one, three], { ids: [one.id], search: { found: all } });
+  expect([half.state, shown(half), half.rows.hidden]).toEqual(["so-far", ["1.1 Cold"], "cannot-check"]);
+  expect([half.faults, half.notes]).toEqual([[], []]);
+  // The search finds a waybill the link lists, and the read of it comes back empty.
+  for (const read of [[], [two, three]]) {
+    const old = await S.check(read, { ids: all, search: { found: all } });
+    expect(old.state).toBe("unread");
+    expect(Object.values(old.rows)).toEqual(Array(7).fill("cannot-check"));
+    expect([old.tries, old.faults, old.notes, old.dropped]).toEqual([[], [], [], []]);
+  }
+  // An id that no event names and no read holds is still said to be missing.
+  const never = await S.check([one, two, three], { ids: [...all, "ab".repeat(32)] });
+  expect(never.dropped).toEqual([{ id: "ab".repeat(32), why: "Not on the ledger" }]);
+  expect([never.state, never.rows.onLedger]).toEqual(["arrived", "does-not-hold"]);
 });
 
 // The eleven runs of the rehearsal, each with the verdict the rehearsal's reader gave.
