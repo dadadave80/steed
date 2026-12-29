@@ -196,37 +196,65 @@ test("a server's answer must be the plan the shipper saw", () => {
   // Once they are times, they do not change again.
   expect(planAgreed(plan(now, offsets), plan(now - 20, offsets), now)).toBe("trip 1 pickupBy");
 
-  // A trip that waits for a lock in the answer waited on the page too. The page offers only those to lock.
-  for (const status of ["open", "moving", "delivered", "cold", "warm", "refunded"] as const)
-    expect(
-      planAgreed(
-        withTrip(saw, 2, (t) => ({ ...t, status })),
-        saw,
-        now,
-      ),
-    ).toBe("trip 2 status");
-  expect(
-    planAgreed(
-      withTrip(saw, 2, (t) => ({ ...t, status: "cold" })),
-      withTrip(saw, 2, (t) => ({ ...t, status: "waiting" })),
-      now,
-    ),
-  ).toBe("trip 2 status");
-  // The other way round is a lock that landed since: a resume, or a second tab.
-  expect(
-    planAgreed(
-      saw,
-      withTrip(saw, 2, (t) => ({ ...t, status: "open" })),
-      now,
-    ),
-  ).toBeNull();
-  expect(
-    planAgreed(
-      withTrip(saw, 2, (t) => ({ ...t, status: "waiting" })),
-      saw,
-      now,
-    ),
-  ).toBeNull();
+  // A trip's status is no part of the plan. A screen that reads the ledger itself is ahead of an honest server.
+  for (const status of ["open", "moving", "delivered", "cold", "warm", "refunded"] as const) {
+    const other = withTrip(saw, 1, (t) => ({ ...t, status }));
+    expect([planAgreed(other, saw, now), planAgreed(saw, other, now)]).toEqual([null, null]);
+  }
+});
+
+// A page offers to lock the trips it shows as waiting, and names their sum. Whether a trip is locked is the ledger's
+// to say, so only a trip that the ledger does not hold must have waited on the page.
+test("the guard signs only for a trip that the page showed as waiting", () => {
+  const sponsor = SHIPMENT.shipper.address;
+  const held: Held = { key: "4b".repeat(32), box: "b0".repeat(32), order: ORDER_FILE };
+  const id = wholeId(SHIPMENT, held.key, sponsor) as string;
+  const now = START + 40;
+  const plan: Shipment = { ...SHIPMENT, shipmentId: id };
+  const fixed = { ...held, sealed: id, stops: plan.stops.length };
+  const status = (of: Shipment, position: number, to: Trip["status"]) =>
+    withTrip(of, position, (t) => ({ ...t, status: to }));
+  /** What the guard says, and what it would do for each trip, beside these waybills. */
+  const asks = (saw: Shipment, answer: Shipment, ledger: Waybill[] = []) => {
+    const seen: Seen = { sponsor, whole: true, ledger, signed: [], wanted: [], now };
+    const verdict = lockable({ route: plan.id, saw, answer, sponsor, held: fixed, now }, seen);
+    return verdict.kind === "go" ? verdict.steps.map((step) => step.kind) : verdict;
+  };
+  const not = { kind: "stop", with: "plan" } as const;
+  expect(asks(plan, plan)).toEqual(["open", "open", "open"]);
+  expect(asks(status(plan, 2, "waiting"), plan)).toEqual(["open", "open", "open"]);
+  // The page did not offer trip 2, and the ledger does not hold it.
+  for (const shown of ["open", "moving", "delivered", "cold", "warm", "refunded"] as const) {
+    expect(asks(status(plan, 2, shown), plan)).toEqual(not);
+    expect(asks(status(plan, 2, shown), status(plan, 2, "waiting"))).toEqual(not);
+  }
+  // A lock that landed since the page was read: a resume, or a second tab.
+  expect(asks(plan, status(plan, 2, "open"))).toEqual(["open", "open"]);
+
+  // The trip screen reads the ledger itself and shows trip 1 as open. An honest server that has not read the ledger
+  // yet still calls it waiting. The ledger holds it, so nothing is signed for it and the other two are locked.
+  const first = plan.trips[0] as Trip;
+  const terms: WaybillTerms = {
+    nonce: tripNonce(held.key, id, 1, 0),
+    sponsor,
+    carrier: first.carrier?.address as string,
+    giver: first.giver?.address as string,
+    receiver: first.receiver?.address as string,
+    logger: loggerKey(loggerSeed(held.box, 1, 0)),
+    pickup_fee: BigInt(first.terms.pickupFee),
+    delivery_fee: BigInt(first.terms.deliveryFee),
+    bonus: BigInt(first.terms.bonus),
+    pickup_by: BigInt(START + 600),
+    deliver_by: BigInt(START + 1200),
+    prove_secs: first.terms.proveSecs,
+  };
+  const landed = { state: "Open", picked_at: 0, delivered_at: 0, closed_at: 0, root: null };
+  const waybill = { id: waybillId(terms), terms, ...landed } as Waybill;
+  const linked = withTrip(plan, 1, (t) => ({ ...t, status: "waiting", waybillId: waybill.id }));
+  for (const shown of ["open", "moving", "delivered", "cold", "warm"] as const)
+    expect(asks(status(linked, 1, shown), linked, [waybill])).toEqual(["locked", "open", "open"]);
+  // A waybill that the server links and the ledger does not hold makes no trip locked.
+  expect(asks(status(linked, 1, "open"), linked)).toEqual(not);
 });
 
 test("the sealed shipment id is kept once: the same id again is fine, and another is not taken", () => {

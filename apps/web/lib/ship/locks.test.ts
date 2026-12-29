@@ -848,6 +848,68 @@ for (const path of PATHS)
       expect([b.opens(), b.world.chain.held()]).toEqual([3, 235n * XLM]);
     });
 
+// An honest server learns of a lock only when it has read the ledger itself. Until then it calls a linked trip waiting,
+// while the trip screen already shows that trip as open from its own read. That is no other plan.
+const behind = (answer: Shipment): Shipment => ({
+  ...answer,
+  trips: answer.trips.map((trip) =>
+    trip.waybillId
+      ? {
+          ...trip,
+          status: "waiting",
+          pickedAt: null,
+          deliveredAt: null,
+          closedAt: null,
+          root: null,
+          seenLedger: null,
+          seenAt: null,
+        }
+      : trip,
+  ),
+});
+for (const path of PATHS)
+  for (const how of ["refreshed", "loaded again"])
+    test(`after one lock from the ${path} screen, a page that is ${how} locks the other two while the server still calls trip 1 waiting`, async () => {
+      const b = await browser();
+      b.told.lie = behind;
+      // The wallet closes after the first lock.
+      let sends = 0;
+      b.told.chain.send = async (act, by) =>
+        ++sends > 1 ? { kind: "failed", why: "wallet" } : b.world.chain.send(act, by);
+      const first = await b.open(path);
+      expect((await first.press()).ok).toBe(false);
+      b.told.chain = {};
+      expect([b.opens(), b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([
+        1,
+        1,
+        80n * XLM,
+      ]);
+      const [one] = (await b.office.api.get(b.world.id)).trips;
+      expect([one?.status, one?.waybillId]).toEqual([
+        "waiting",
+        [...b.world.chain.dump().rows.keys()][0] as string,
+      ]);
+      const page = how === "refreshed" ? first : await b.open(path);
+      await page.refresh();
+      expect((await page.press()).ok).toBe(true);
+      expect([b.opens(), b.world.chain.dump().rows.size, b.world.chain.held()]).toEqual([
+        3,
+        3,
+        235n * XLM,
+      ]);
+      // Each trip was signed for once.
+      const nonces = b.world.chain.sent.map((act) => (act.kind === "open" ? act.terms.nonce : ""));
+      expect(new Set(nonces).size).toBe(3);
+      // A press after that finds nothing missing, also when the server has caught up.
+      for (const lie of [behind, null]) {
+        b.told.lie = lie;
+        await page.refresh();
+        const signed = b.told.signed;
+        expect((await page.press()).ok).toBe(true);
+        expect([b.opens(), b.told.signed, b.world.chain.held()]).toEqual([3, signed, 235n * XLM]);
+      }
+    });
+
 // A browser holds an order only when it was typed or made there. One that holds the key, or even a shipment id, and no
 // order did not write it.
 for (const path of PATHS)

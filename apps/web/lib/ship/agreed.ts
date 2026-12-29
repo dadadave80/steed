@@ -90,8 +90,8 @@ export function agreed(
 /**
  * Whether a server answer is still the plan the shipper saw when they pressed. Call it after every answer on the way to
  * a lock. Parties, stops, order, fees, bonus and time limits must be the same. A deadline that the shipper saw as an
- * offset may come back as a time, if all of them were counted from one moment in the last minute before now. A trip
- * that waits for its lock in the answer waited on the page too. One that waited on the page may be locked by now.
+ * offset may come back as a time, if all of them were counted from one moment in the last minute before now. A trip's
+ * status is no part of this: a screen that reads the ledger itself is ahead of an honest server. lockable holds it.
  */
 export function planAgreed(saw: Shipment, answer: Shipment, now: number): string | null {
   if (answer.shipper.address !== saw.shipper.address) return "shipper";
@@ -112,7 +112,6 @@ export function planAgreed(saw: Shipment, answer: Shipment, now: number): string
     const at = `trip ${trip.position}`;
     const theirs = live(answer).find((t) => t.position === trip.position && t.attempt === trip.attempt);
     if (!theirs) return at;
-    if (waits(theirs) && !waits(trip)) return `${at} status`;
     for (const role of PARTIES)
       if (!trip[role] || theirs[role]?.address !== trip[role].address) return `${at} ${role}`;
     for (const part of ["pickupFee", "deliveryFee", "bonus", "proveSecs"] as const)
@@ -523,7 +522,8 @@ export type Verdict =
  * asked for. Its trips and stops are numbered as a plan is. Its order's text is an order, with the number and the
  * goods the page shows. It is the plan on the screen. This browser wrote the order, and the page shows that very text.
  * Its id, worked out here, is the one this browser sealed, with as many stops. With seen, each waiting trip gets the
- * one try that the ledger and this browser's notes allow, for the companies of the stops on the screen.
+ * one try that the ledger and this browser's notes allow, for the companies of the stops on the screen. A trip that
+ * the ledger does not hold is signed for only if it waited on the screen too.
  */
 export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen?: Seen): Verdict {
   const stop = (what: Extract<Verdict, { kind: "stop" }>["with"]): Verdict => ({
@@ -574,6 +574,10 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
         steps.push({ trip, kind: "locked", waybill: next.waybill.id });
         continue;
       }
+      // A page offers to lock the trips it shows as waiting, and names their sum. Nothing is signed for any other.
+      const offered = (t: Trip) =>
+        t.live && t.position === trip.position && t.attempt === trip.attempt && waits(t);
+      if (!saw.trips.some(offered)) return stop("plan");
       // A plan shows each stop's company and never a trip's own giver or receiver, so they must be those companies.
       const at = (position: number) => saw.stops.find((s) => s.position === position)?.company?.address;
       const [giver, receiver] = [trip.giver?.address, trip.receiver?.address];
