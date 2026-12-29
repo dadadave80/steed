@@ -2,10 +2,11 @@ import { expect, test } from "bun:test";
 import { tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain, Signer } from "@steed/sdk/waybill-types";
-import { NO_SUCH_GIVER, NOT_THE_LEDGER, notesOf } from "./agreed";
+import { NO_SUCH_GIVER, NOT_KEPT, NOT_THE_LEDGER, NOT_THE_RECORD, notesOf } from "./agreed";
 import { fakeWorld, playWorld } from "./fake";
 import { makePlay, type PlayWorld } from "./play";
 import { START } from "./sample";
+import { StoreFault } from "./store";
 import type { Seat, ShipApi } from "./types";
 
 const XLM = 10_000_000n;
@@ -179,6 +180,54 @@ test("a single lock that fails for sure keeps the note of an earlier send that m
   // The first send lands after all. The contract has those terms already.
   const late = await chain.send(tried[0] as Act, { payer: (seats[0] as Seat).signer, signers: [] });
   expect([code(late), chain.held()]).toEqual([302, 80n * XLM]);
+});
+
+test("the single trip is not locked again when no node returns the waybill that this browser saw land", async () => {
+  const { chain, told, tab, pass } = await browser();
+  const first = tab(true);
+  await first.ready;
+  expect(code(await first.get().press("lock", 1))).toBe("ok");
+  expect([opens(chain), chain.held()]).toEqual([1, 80n * XLM]);
+  // An hour on, the search is whole and finds nothing, and no waybill comes back by its id.
+  pass(3600);
+  const forgets: Partial<Chain> = {
+    opened: async () => ({ kind: "ok", value: { ids: [], complete: true } }),
+    read: async (ids) => ({ kind: "ok", value: ids.map(() => null) }),
+  };
+  const later = tab(true, { chain: { ...chain, ...forgets } });
+  await later.ready;
+  const signed = told.signed;
+  expect(code(await later.get().press("lock", 1))).toBe("failed");
+  expect(later.get().done).toBe(NOT_THE_RECORD);
+  expect([opens(chain), told.signed, chain.held()]).toEqual([1, signed, 80n * XLM]);
+});
+
+test("the single trip's key and box are kept before its lock is sent, and without them nothing is", async () => {
+  const { world, chain, told, tab } = await browser();
+  const full: PlayWorld["kept"] = {
+    ...world.kept,
+    saveShipment() {
+      throw new StoreFault();
+    },
+  };
+  const none = tab(true, { kept: full });
+  await none.ready;
+  expect(code(await none.get().press("lock", 1))).toBe("failed");
+  expect([none.get().done, told.signed, chain.sent, chain.held()]).toEqual([NOT_KEPT, 0, [], 0n]);
+  expect(world.kept.shipment("solo")).toBeUndefined();
+  // In a browser that keeps them, they are there when the lock goes out.
+  let atSend: unknown;
+  const send: Chain["send"] = (act, by) => {
+    atSend = structuredClone(world.kept.shipment("solo"));
+    return chain.send(act, by);
+  };
+  const play = tab(true, { chain: { ...chain, send } });
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  const hex = expect.stringMatching(/^[0-9a-f]{64}$/);
+  expect(atSend).toMatchObject({ key: hex, box: hex });
+  expect(world.kept.shipment("solo")).toEqual(atSend as never);
+  expect([opens(chain), chain.held()]).toEqual([1, 80n * XLM]);
 });
 
 test("a new try whose giver is the carrier before it is dated and locked", async () => {
