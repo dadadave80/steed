@@ -354,6 +354,39 @@ test("a refused lie is named only from what was found on the ledger", async () =
   expect(page({ ...view, seen: null })).not.toContain("Refused");
 }, 20_000);
 
+test("a refused proof is compared with the ledger's own, never with an unchecked link", async () => {
+  const row = (n: number, landed: boolean, isCold: boolean, binding = warm.binding): Seen => ({
+    hash: `0${n}`.repeat(32),
+    ledger: 6497768 + n,
+    at: closed - 10 + n,
+    landed,
+    act: "prove",
+    claim: { cold: isCold, binding },
+  });
+  const [lie, truth, again] = [row(1, false, true), row(2, true, false), row(3, false, false)];
+  // One character changed inside the binding.
+  const good = link(warm);
+  const bad = `${good.slice(0, 360)}${good[360] === "A" ? "Q" : "A"}${good.slice(361)}`;
+  const changed = await receipt(warmBox, bad);
+  const { proof } = changed.link;
+  expect(proof && proof !== "damaged" && proof.binding !== warm.binding).toBe(true);
+  expect(changed.proof).toBe("fails");
+  const named = page({ ...changed, seen: [lie, truth] });
+  expect(named).toContain("Answer changed to “sealed and cold”");
+  expect(named).not.toContain("invented");
+  // A link made to fit the lie does not turn it into the real record.
+  const crafted = page({ ...changed, seen: [row(1, false, true, made_up.binding), truth] });
+  expect(crafted).toContain("Proof of 16 invented readings");
+  // Nothing on the ledger and nothing that checked: the page does not guess.
+  const unknown = page({ ...changed, seen: [lie] });
+  expect(unknown).toContain("A proof the contract did not accept");
+  expect(unknown).not.toMatch(/Answer changed|invented|tried to cheat/);
+  // The true proof sent twice is not a lie.
+  const twice = page({ ...changed, seen: [truth, again] });
+  expect(twice).toContain("A proof the contract did not accept");
+  expect(twice).not.toMatch(/Answer changed|tried to cheat/);
+}, 20_000);
+
 test("a link with only transactions or nothing at all is not a damaged one", () => {
   const hashes = ["ab".repeat(32), "cd".repeat(32)];
   expect(decodeReceiptLink(`#${encodeReceiptLink({ proof: null, hashes })}`)).toEqual({

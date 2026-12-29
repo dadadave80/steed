@@ -287,7 +287,9 @@ export function receiptClaims({ id, reading, link, proof, limit }: ReceiptView) 
 const explorer = "https://stellar.expert/explorer/testnet/tx/";
 const seconds = (time: number) => new Date(time * 1000).toISOString().slice(11, 19);
 
-function transactionWords(row: Seen, w: Waybill, link: ReceiptLink): string {
+const UNNAMED = "A proof the contract did not accept";
+/** real: the binding of the true record, null when nothing has shown it. */
+function transactionWords(row: Seen, w: Waybill, real: string | null): string {
   const p = parts(w);
   const amount = (n: bigint) => xlm(n);
   if (row.landed)
@@ -304,14 +306,14 @@ function transactionWords(row: Seen, w: Waybill, link: ReceiptLink): string {
       }[p.ending as "no proof"],
     }[row.act];
   // Without the real proof to compare with, the page cannot tell one lie from the other.
-  const real = link.proof && link.proof !== "damaged" ? link.proof.binding : null;
-  if (!real || !row.claim) return "A proof the contract did not accept";
-  return row.claim.binding === real
-    ? `Answer changed to “${row.claim.cold ? "sealed and cold" : "opened or out of range"}”`
-    : "Proof of 16 invented readings";
+  if (!real || !row.claim) return UNNAMED;
+  if (row.claim.binding !== real) return "Proof of 16 invented readings";
+  // The true proof with the true answer, sent once more. That is no lie.
+  if (row.claim.cold === (w.state === "Cold")) return UNNAMED;
+  return `Answer changed to “${row.claim.cold ? "sealed and cold" : "opened or out of range"}”`;
 }
 
-function Transactions({ reading, link, seen }: ReceiptView) {
+function Transactions({ reading, link, proof, seen }: ReceiptView) {
   if (reading.kind !== "read")
     return (
       <section>
@@ -327,7 +329,14 @@ function Transactions({ reading, link, seen }: ReceiptView) {
   // A failed call other than a proof is somebody's mistake and moved nothing.
   const rows = (seen ?? []).filter((row) => row.landed || row.act === "prove");
   if (rows.length) {
-    const lies = rows.filter((row) => !row.landed).length;
+    // The binding the contract accepted. The link's own counts only after its proof has checked.
+    const accepted = rows.find((row) => row.landed && row.act === "prove")?.claim?.binding;
+    const real =
+      accepted ??
+      (proof === "holds" && link.proof && link.proof !== "damaged" ? link.proof.binding : null);
+    const told = rows.map((row) => ({ row, words: transactionWords(row, w, real) }));
+    const refused = told.filter(({ row }) => !row.landed);
+    const lies = refused.filter(({ words }) => words !== UNNAMED).length;
     return (
       <section>
         <h2>
@@ -338,11 +347,11 @@ function Transactions({ reading, link, seen }: ReceiptView) {
         </h2>
         <p className="doc-sub">Ledger times are in UTC.</p>
         <ol className="doc-list doc-transactions">
-          {rows.map((row) => (
+          {told.map(({ row, words }) => (
             <li key={row.hash} className={row.landed ? undefined : "is-refused"}>
               <time>{seconds(row.at)}</time>
               <p>
-                {!row.landed && <strong>Refused.</strong>} {transactionWords(row, w, link)}
+                {!row.landed && <strong>Refused.</strong>} {words}
               </p>
               <a href={explorer + row.hash} target="_blank" rel="noreferrer">
                 <span className="sr-only">Ledger </span>
@@ -352,7 +361,7 @@ function Transactions({ reading, link, seen }: ReceiptView) {
           ))}
         </ol>
         <p className="doc-note">
-          {lies > 0 &&
+          {refused.length > 0 &&
             "The ledger shows that a call failed, not why. The reason came from the contract’s answer to the browser that sent it. "}
           These are the transactions this link lists. It may leave a refused attempt out.
         </p>
