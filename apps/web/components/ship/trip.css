@@ -627,7 +627,21 @@
       margin-top: 2px;
       line-height: 1.3;
     }
+    /* The reason and the ledger line run under the slip at full width, so the second lie stays above the desk. */
+    & .moves > li > div:first-child {
+      display: contents;
+    }
+    & .moves h2,
+    & .moves h2 + p {
+      grid-column: 1;
+    }
+    & .moves .why,
+    & .moves .led {
+      grid-column: 1 / -1;
+      max-width: none;
+    }
     & .forged {
+      grid-area: 1 / 2 / span 2;
       width: 130px;
       height: auto;
       min-height: 78px;
