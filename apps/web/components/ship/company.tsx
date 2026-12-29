@@ -12,7 +12,10 @@ import {
   useRef,
   useState,
 } from "react";
+import { isDemo, screenOf as screenFor, wayBack } from "../../lib/ship/acting";
 import { about } from "../../lib/ship/asked";
+import { faultWords as clientWords } from "../../lib/ship/client";
+import { type Step, stepOf } from "../../lib/ship/next";
 import type { Kind, Session } from "../../lib/ship/session";
 import { forget } from "../../lib/ship/store";
 import { type Seat, type ShipApi, ShipFault } from "../../lib/ship/types";
@@ -62,9 +65,56 @@ export function useSession(kind: Kind = "stop") {
   return session;
 }
 
-/** The screen a company starts on when it is chosen in the seat menu. */
-export const screenOf = (n: Seat["n"]) =>
-  `${n === 1 ? "/board" : n >= 5 && n <= 8 ? "/arrivals" : "/work"}?seat=${n}`;
+/**
+ * The screen a company starts on when it is chosen in the seat menu. The seat in the address makes it the acting
+ * company, and from then on every plain link shows it.
+ */
+export const screenOf = (seat: Pick<Seat, "n" | "name">) => `${screenFor(seat)}?seat=${seat.n}`;
+
+/** Who is next and the one button, over a list or in place of an empty one. */
+export function NextLine({ step, button = "go" }: { step: Step; button?: string }) {
+  return (
+    <div className="nextstep" role="status">
+      <p>{step.line}</p>
+      {step.press && (
+        <Link className={button} href={step.press.href}>
+          {step.press.label}
+        </Link>
+      )}
+    </div>
+  );
+}
+/** The link a stranger reads, as a path on this site. Its code is loaded only when a shipment has ended. */
+export async function sharedPath(shipment: Shipment): Promise<string | null> {
+  const { shareLink } = await import("./shipment");
+  return shareLink(shipment, "");
+}
+/**
+ * What is next in the demo, for a company that has nothing to do itself. This browser holds the demo's shipper, and
+ * only the shipper's answer has every trip. A person's own company gets no step here: a carrier's or a stop's answer
+ * holds its own trips only, and a step read from that would be a guess.
+ */
+export function useStep(session: Session | null | undefined, me: Seat | null | undefined): Step | null {
+  const shipper = me && isDemo(me) ? session?.seats.find((s) => s.n === 1 && isDemo(s)) : undefined;
+  const read = useCallback(async () => {
+    const api = session!.api(shipper!);
+    const { shipments, ledger } = await api.list();
+    const mine = shipments.filter((s) => s.role === "shipper");
+    const over = (s: (typeof mine)[number]) =>
+      s.trips.filter((t) => t.live).every((t) => ["cold", "warm", "refunded"].includes(t.status));
+    const row = mine.find((s) => !over(s)) ?? mine[0];
+    if (!row) return null;
+    const whole = about(row.id, await api.get(row.id));
+    const now = whole.ledger.at ?? ledger.at ?? 0;
+    const end = stepOf([whole], now, "", []);
+    const shared = end && !end.next.who ? await sharedPath(whole).catch(() => null) : null;
+    return stepOf([whole], now, me!.signer.address, session!.seats, () => shared);
+  }, [session, shipper, me]);
+  const { data } = useRead(shipper ? read : null, 10_000);
+  if (!data?.next || !me) return null;
+  // The company's own press is already a row of its own list.
+  return data.next.who?.address === me.signer.address ? null : { line: data.line, press: data.press };
+}
 
 const EVERY_SEAT: Seat["n"][] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 /**
@@ -205,7 +255,10 @@ export function useSeatHeader(
     shipment,
     silent: silent ?? shipment?.ledger.stale,
     // Another seat reads everything again, so nothing of the last company stays on the page.
-    onLook: (n) => location.assign(screenOf(n)),
+    onLook: (n) => {
+      const next = session?.seats.find((s) => s.n === n);
+      if (next) location.assign(screenOf(next));
+    },
     onForget: () => {
       if (session) start(session);
     },
@@ -305,17 +358,16 @@ export function Loading() {
 function faultWords(fault: unknown, name: string): [string, string, [string, string]?] {
   const status = fault instanceof ShipFault ? fault.status : 0;
   if (status === 401) return ["Sign in to see this.", "", ["Sign in", "/start"]];
-  if (status === 403)
-    return [
-      "This account cannot act as a company.",
-      "A company is a Stellar address that starts with G. Connect a wallet, or start without one.",
-      ["Start without a wallet", "/start"],
-    ];
+  if (status === 403) {
+    // The client knows which of the causes it was: this page's web address, or a sign-in that another tab replaced.
+    const [head, line] = clientWords(fault);
+    return [head, line, ["Sign in", "/start"]];
+  }
   if (status === 404)
     return [
       `There is no shipment here for ${name}.`,
       "It may belong to another company, or it may not exist. Steed gives the same answer for both.",
-      ["Go to your work", "/work"],
+      wayBack(),
     ];
   if (fault instanceof ShipFault && fault.code === "PENDING_CHAIN")
     return ["Stellar did not answer, so nothing was changed.", ""];

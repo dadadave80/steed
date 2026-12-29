@@ -4,6 +4,7 @@ import "./stops.css";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback } from "react";
+import type { Step } from "../../lib/ship/next";
 import { countFiled } from "../../lib/ship/report";
 import { proven, receiptHref } from "../../lib/ship/sent";
 import { clock } from "../../lib/ship/words";
@@ -14,6 +15,7 @@ import {
   Fault,
   forgettable,
   Loading,
+  NextLine,
   NoCompany,
   pace,
   reportHref,
@@ -21,6 +23,7 @@ import {
   useRead,
   useSeatHeader,
   useSession,
+  useStep,
 } from "./company";
 
 /** A button with no href is grey: there is nothing to press yet. */
@@ -156,10 +159,13 @@ export function ArrivalsView({
   shipments,
   me,
   seat,
+  step,
 }: {
   shipments: Shipment[];
   me: string;
   seat: number;
+  /** Who is next, when it is not this company. */
+  step?: Step | null;
 }) {
   const rows = arrivalRows(shipments, me, seat);
   const stale = shipments.find((s) => s.ledger.stale);
@@ -171,10 +177,15 @@ export function ArrivalsView({
     <div className="stops lists">
       <h1>Your arrivals</h1>
       {stale && <Standing online ledger={stale.ledger} />}
+      {step && <NextLine step={step} />}
       {!rows.length && (
         <div className="empty">
           <h2>Nothing is coming.</h2>
-          <p>A shipper invites you with a link. When you accept, boxes on their way to you show here.</p>
+          {!step && (
+            <p>
+              A shipper invites you with a link. When you accept, boxes on their way to you show here.
+            </p>
+          )}
         </div>
       )}
       {(["coming", "here", "gone"] as const).map((group) => {
@@ -231,9 +242,11 @@ export const Arrivals = forgettable(function Arrivals() {
   const me = session?.me;
   const read = useCallback(() => allShipments(session!.api(me!)), [session, me]);
   const { data, fault, reload } = useRead(me ? read : null, pace);
+  const step = useStep(session, me);
   useSeatHeader(session, me, undefined, !!data?.some((s) => s.ledger.stale));
   if (session === null || (session && !me)) return <NoCompany session={session} />;
-  if (data && me) return <ArrivalsView shipments={data} me={me.signer.address} seat={me.n} />;
+  if (data && me)
+    return <ArrivalsView shipments={data} me={me.signer.address} seat={me.n} step={step} />;
   if (fault) return <Fault fault={fault} name={me?.name ?? "you"} onRetry={reload} />;
   return <Loading />;
 });

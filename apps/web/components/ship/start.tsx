@@ -1,8 +1,13 @@
 "use client";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useRef, useState } from "react";
-import type { Seat } from "../../lib/ship/types";
-import { CompanyList, Go, PLAYED, useOnline, useSetUp } from "./companies";
+import { type FormEvent, useRef, useState, useSyncExternalStore } from "react";
+import { keepActing } from "../../lib/ship/acting";
+import { stored, watchStore } from "../../lib/ship/store";
+import { type Seat, ShipFault } from "../../lib/ship/types";
+import { useInteractive } from "../parts";
+import { CompanyList, PLAYED, useOnline, useSetUp } from "./companies";
+import { lastHeld } from "./home";
 import "./tokens.css";
 import "./home.css";
 
@@ -11,6 +16,45 @@ type Wallet =
   | { at: "said"; title: string; more: string; faucet?: boolean }
   | { at: "name"; seat: Seat; saving: boolean; fault?: string };
 
+/**
+ * The small way into the demo under the sign-in. It starts the same set-up as Home. last: the shipment this browser
+ * started last, when it already plays the companies.
+ */
+export function Demo({
+  plays,
+  last,
+  online,
+  onBegin,
+}: {
+  plays: boolean;
+  last: string | null;
+  online: boolean;
+  onBegin(): void;
+}) {
+  const begin = (words: string) => (
+    <button type="button" aria-disabled={!online || undefined} onClick={() => online && onBegin()}>
+      {words}
+    </button>
+  );
+  if (!plays)
+    return (
+      <p className="home-fine start-demo">
+        No wallet? {begin("Ship Order 204 in the demo.")} You play all eight companies.
+      </p>
+    );
+  return (
+    <p className="home-fine start-demo">
+      The demo is under way in this browser.{" "}
+      <Link href={last ? `/shipments/${encodeURIComponent(last)}` : "/board"}>
+        {last ? "Carry on with Order 204" : "Open the demo board"}
+      </Link>
+      , or {begin("start again")}. Starting again makes a new shipment with the same companies, or goes
+      on with the last one if nothing was locked yet. Every key stays in this browser.
+    </p>
+  );
+}
+
+const plays = () => stored().companies.some((c) => c.seat !== 9);
 export function Start() {
   const router = useRouter();
   const online = useOnline();
@@ -19,6 +63,14 @@ export function Start() {
   const busy = useRef(false);
   const working = setup.state !== "idle";
   const { stopped } = setup;
+  // The server does not know this browser's companies, so the line about the demo stays out of sight until the page does.
+  const ready = useInteractive();
+  const playing = useSyncExternalStore(watchStore, plays, () => false);
+  const last = useSyncExternalStore(
+    watchStore,
+    () => lastHeld(false),
+    () => null,
+  );
 
   async function connect() {
     if (busy.current || working) return;
@@ -44,9 +96,15 @@ export function Start() {
       }
       const seat = walletSeat(address, null);
       await signIn(seat);
-      if ((await shipApi(seat).company()).name) return router.push("/board");
+      // From here on the wallet's own company acts on every screen, and never a company of the demo.
+      const { name } = await shipApi(seat).company();
+      keepActing(9, { address, name: name || null });
+      if (name) return router.push("/board");
       setWallet({ at: "name", seat, saving: false });
     } catch (error) {
+      // A sign-in that Steed refused leaves nobody in the wallet's seat.
+      if (!connecting && error instanceof ShipFault)
+        keepActing(stored().acting === 9 ? null : stored().acting, null);
       const [{ walletWords }, { faultWords }] = await Promise.all([
         import("../../lib/ship/wallet"),
         import("../../lib/ship/client"),
@@ -66,6 +124,7 @@ export function Start() {
     const { faultWords, shipApi } = await import("../../lib/ship/client");
     try {
       await shipApi(wallet.seat).nameCompany(name);
+      keepActing(9, { address: wallet.seat.signer.address, name });
       router.push("/board");
     } catch (error) {
       setWallet({ ...wallet, saving: false, fault: faultWords(error)[0] });
@@ -106,72 +165,69 @@ export function Start() {
     );
   return (
     <div className="home start">
-      <h1>Who are you today?</h1>
+      <h1>Sign in with your wallet.</h1>
       <div className="start-ways">
-        <section className="home-slip start-play">
-          <h2 role={stopped && !working ? "alert" : undefined}>
-            {working ? "Getting Testnet XLM" : stopped ? stopped[0] : "Play every company."}
-          </h2>
+        <section className="start-wallet" aria-label="Sign in">
           <p>
-            {working
-              ? "Eight new companies are being set up. This can take 10 seconds."
-              : stopped
-                ? stopped[1]
-                : "This browser makes eight Testnet companies and signs in as each one, the same way a real company does. Their keys stay in this browser."}
+            Steed works with one wallet, the Varial browser extension. Connect it and sign one message.
+            It moves no money.
           </p>
-          <Go off={working || !online} onPress={setup.begin}>
-            {!online
-              ? "Needs a connection"
-              : setup.state === "done"
-                ? "Opening the plan"
-                : working
-                  ? "Setting up the companies"
-                  : stopped
-                    ? stopped[2]
-                    : "Start without a wallet"}
-          </Go>
-        </section>
-        {working ? (
-          <CompanyList setup={setup} seats={PLAYED} />
-        ) : (
-          <section className="start-wallet">
-            <h2>Sign in as your company.</h2>
-            <p>Connect a Stellar wallet and sign one message. It moves no money.</p>
-            <div role="status">
-              {wallet.at === "waiting" && (
-                <p>
-                  <b>Waiting for your wallet.</b> It will show one message to sign. The message moves no
-                  money.
-                </p>
-              )}
-              {wallet.at === "said" && (
-                <p>
-                  <b>{wallet.title}</b> {wallet.more}
-                </p>
-              )}
-            </div>
-            <div className="start-press">
-              {wallet.at === "said" && wallet.faucet && (
-                <a
-                  className="start-second"
-                  href="https://lab.stellar.org/account/fund"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Get Testnet XLM<span className="sr-only"> (opens a new tab)</span>
-                </a>
-              )}
-              <button
-                type="button"
+          <p>
+            You get your own company and your own board. From there you write an order and invite your
+            carriers and stops.
+          </p>
+          <div role="status">
+            {wallet.at === "waiting" && (
+              <p>
+                <b>Waiting for your wallet.</b> It will show one message to sign. The message moves no
+                money.
+              </p>
+            )}
+            {wallet.at === "said" && (
+              <p>
+                <b>{wallet.title}</b> {wallet.more}
+              </p>
+            )}
+          </div>
+          <div className="start-press">
+            <button
+              type="button"
+              className="start-second start-first"
+              aria-disabled={wallet.at === "waiting" || working || !online || undefined}
+              onClick={() => online && connect()}
+            >
+              {online ? "Connect Varial" : "Needs a connection"}
+            </button>
+            {wallet.at === "said" && wallet.faucet && (
+              <a
                 className="start-second"
-                aria-disabled={wallet.at === "waiting" || !online || undefined}
-                onClick={() => online && connect()}
+                href="https://lab.stellar.org/account/fund"
+                target="_blank"
+                rel="noreferrer"
               >
-                {online ? "Connect a wallet" : "Needs a connection"}
-              </button>
-            </div>
-          </section>
-        )}
+                Get Testnet XLM<span className="sr-only"> (opens a new tab)</span>
+              </a>
+            )}
+          </div>
+          <div className="start-play" data-ready={ready || undefined}>
+            {working ? (
+              <p className="home-fine start-demo" role="status">
+                <b>Getting Testnet XLM.</b> Eight new companies are being set up. This can take 10
+                seconds.
+              </p>
+            ) : stopped ? (
+              <p className="home-fine start-demo" role="alert">
+                <b>{stopped[0]}</b> {stopped[1]}{" "}
+                <button type="button" onClick={() => online && setup.begin()}>
+                  {stopped[2]}
+                </button>
+              </p>
+            ) : (
+              <Demo plays={playing} last={last} online={online} onBegin={setup.begin} />
+            )}
+          </div>
+        </section>
+        {working && <CompanyList setup={setup} seats={PLAYED} />}
       </div>
     </div>
   );

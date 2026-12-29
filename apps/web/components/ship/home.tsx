@@ -183,14 +183,23 @@ function useBack(solo: boolean): Back | null {
     if (!id || solo) return;
     let gone = false;
     (async () => {
-      const [{ mySeats }, { shipApi }] = await Promise.all([
+      const [{ mySeats }, { shipApi }, { stepOf }] = await Promise.all([
         import("../../lib/ship/setup"),
         import("../../lib/ship/client"),
+        import("../../lib/ship/next"),
       ]);
-      const shipper = (await mySeats()).find((s) => s.n === 1);
+      const seats = await mySeats();
+      const shipper = seats.find((s) => s.n === 1);
       const shipment = shipper && (await shipApi(shipper).get(id));
       const found = shipment ? underWay(shipment) : null;
-      if (!gone) setRead({ id, back: found && { id, number: shipment?.number ?? "", ...found } });
+      // The slip says who is next, and its one button opens the screen where that press is, as that company.
+      const step =
+        shipment && shipper && found?.href
+          ? stepOf([shipment], shipment.ledger.at ?? 0, shipper.signer.address, seats)
+          : null;
+      const next = step?.press && step.next.who ? { where: step.line, href: step.press.href } : {};
+      if (!gone)
+        setRead({ id, back: found && { id, number: shipment?.number ?? "", ...found, ...next } });
     })().catch(async (error: unknown) => {
       const { faultWords } = await import("../../lib/ship/client");
       const none = (error as { code?: string }).code === "NOT_FOUND";
@@ -404,7 +413,7 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
               {finished.note && <small>{finished.note}</small>}
             </span>
           )}
-          {!solo && <Link href="/start">Sign in as your company</Link>}
+          {!solo && <Link href="/start">Sign in with your wallet</Link>}
           <Link href="/docs">How the contract works</Link>
           <Link href="/app">Earlier demos</Link>
           <a href="https://github.com/dadadave80/steed">Source on GitHub</a>

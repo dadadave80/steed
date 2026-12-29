@@ -1,13 +1,17 @@
 // The one place that reads and writes this browser's storage. Everything sits under one key, for Testnet only.
 // A company's secret is its 32-byte ed25519 seed as 64 lower-case hex digits.
 import type { LinkedProof } from "../../components/ship/receipt-link";
-import { STORE_KEY, type Stored } from "./types";
+import { type Seat, STORE_KEY, type Stored } from "./types";
 
 export type Store = Stored & {
   /** A carrier's simulated logger seed from its invitation link, by "<shipment id>/<trip number>". */
   loggers: { [place: string]: string };
   /** What each receipt's link carries, by waybill id. sent.ts writes it and says what is in it. */
   receipts: { [waybillId: string]: { proof?: LinkedProof; hashes: string[] } };
+  /** The seat whose company acts now, on every screen and in every tab. It says who is shown, never what a key signs. */
+  acting: Seat["n"] | null;
+  /** The wallet that signed in last and what its company calls itself, so a page can name it without asking the server. */
+  wallet: { address: string; name: string | null } | null;
 };
 /** The single trip's entry in the store. Its key makes the waybill's nonce and its box makes the logger. */
 export const SOLO = "solo";
@@ -22,6 +26,8 @@ export class StoreFault extends Error {
 
 const record = (value: unknown) =>
   value && typeof value === "object" && !Array.isArray(value) ? value : {};
+const seatNumber = (n: unknown) =>
+  Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 9 ? (n as Seat["n"]) : null;
 function parse(text: string | null): Store {
   let kept: Partial<Store> = {};
   try {
@@ -33,6 +39,11 @@ function parse(text: string | null): Store {
     runs: record(kept.runs) as Store["runs"],
     loggers: record(kept.loggers) as Store["loggers"],
     receipts: record(kept.receipts) as Store["receipts"],
+    acting: seatNumber(kept.acting),
+    wallet:
+      typeof kept.wallet?.address === "string"
+        ? { address: kept.wallet.address, name: kept.wallet.name ? String(kept.wallet.name) : null }
+        : null,
   };
 }
 // Reaching for localStorage throws where the browser blocks it, and there is none on the server.

@@ -59,6 +59,8 @@ test("everything sits under one key and comes back after a reload", () => {
     },
     loggers: { "id-1/2": "cd" },
     receipts: {},
+    acting: null,
+    wallet: null,
   });
 });
 
@@ -106,7 +108,15 @@ test("asking whether there is room leaves the store as it was", () => {
 test("text that is not a store is read as empty", () => {
   for (const text of ["", "{", "null", "[]", '{"companies":7,"runs":null}']) {
     storage.held.set(STORE_KEY, text);
-    expect(stored()).toEqual({ companies: [], shipments: {}, runs: {}, loggers: {}, receipts: {} });
+    expect(stored()).toEqual({
+      companies: [],
+      shipments: {},
+      runs: {},
+      loggers: {},
+      receipts: {},
+      acting: null,
+      wallet: null,
+    });
   }
 });
 

@@ -5,7 +5,7 @@ import { renderToStaticMarkup as render } from "react-dom/server";
 import { RELEASE } from "../../lib/ship/release";
 import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
-import { current, destinations, ShipFrame } from "./frame";
+import { actingHere, current, destinations, ShipFrame } from "./frame";
 import { partOf, SeatChip, SeatMenu, seatKeys, seatsToggled } from "./seat";
 
 let asked = 0;
@@ -135,20 +135,39 @@ test("a member's menu does not say who else is in the shipment", () => {
   );
   // For a moment after a change of seat the last company's answer is still on screen.
   const chip = render(createElement(SeatChip, { seat, seats, onLook() {}, shipment: view }));
-  expect(chip).toContain('aria-label="Playing Brine Line Marine, boat carrier. Change company."');
+  expect(chip).toContain('aria-label="Demo, Brine Line Marine, boat carrier. Change company."');
 });
 
 test("the chip names the company, how it is played and its part", () => {
   const html = render(createElement(SeatChip, { seat, seats, onLook() {}, shipment: SHIPMENT }));
-  expect(html).toContain('aria-label="Playing Brine Line Marine, carrier of trip 1. Change company."');
-  expect(html).toContain("Eight companies, one browser");
+  expect(html).toContain('aria-label="Demo, Brine Line Marine, carrier of trip 1. Change company."');
+  expect(html).toContain("<span>Demo</span>");
+  expect(html).toContain("The demo: eight companies, one browser");
+  expect(html).not.toContain("Your wallet");
+  expect(html).toContain("Sign in with your wallet");
   expect(html).toContain("You are here");
   expect(html).toContain('aria-current="true"');
   const wallet: Seat = { ...seat, n: 9, name: "", short: "", what: "" };
   const own = render(createElement(SeatChip, { seat: wallet, seats: [wallet], onLook() {} }));
-  expect(own).toContain("Signed in");
+  expect(own).toContain("<span>Signed in</span>");
   expect(own).toContain("GCAT…I55U");
-  expect(own).not.toContain("Playing");
+  expect(own).not.toContain("Demo");
+  expect(own).not.toContain("The demo");
+  // A wallet's company is called by the name it gave itself, and its address stays beside it.
+  const named: Seat = {
+    ...wallet,
+    name: "Delta Pharma",
+    short: "Delta Pharma",
+    what: "Connected wallet",
+  };
+  const both = render(createElement(SeatChip, { seat: named, seats: [...seats, named], onLook() {} }));
+  expect(both).toContain('aria-label="Signed in, Delta Pharma, GCAT…I55U. Change company."');
+  // The demo's eight and the wallet are two groups, each there only when it exists.
+  expect(both.indexOf("Your wallet")).toBeGreaterThan(0);
+  expect(both.indexOf("The demo: eight companies, one browser")).toBeGreaterThan(
+    both.indexOf("Your wallet"),
+  );
+  expect(both).not.toContain("Sign in with your wallet");
 });
 
 test("each row says what the company can do now", () => {
@@ -172,20 +191,59 @@ test("each row says what the company can do now", () => {
   expect(partOf(SHIPMENT, seats[5] as Seat).part).toBe("Port hub");
 });
 
-test("the menu follows the seat and marks where the reader is", () => {
-  const labels = (on: boolean) => destinations(on).map(([, label]) => label);
-  expect(labels(false)).toEqual(["Shipments", "Check a link", "Docs", "Earlier demos"]);
-  expect(labels(true)).toEqual([
-    ...(RELEASE === "trip" ? ["Shipments"] : ["Board", "Work", "Arrivals"]),
-    "Check a link",
-    "Docs",
-    "Earlier demos",
+test("the menu follows the company and marks where the reader is", () => {
+  const labels = (company: { n: number; name: string } | null) =>
+    destinations(company).map(([, label]) => label);
+  const rest = ["Check a link", "Docs"];
+  // The earlier demos are not in the menu. Home and Docs link to them at the foot.
+  expect(labels(null)).toEqual(["Shipments", ...rest]);
+  const one = (list: string) => [...(RELEASE === "trip" ? ["Shipments"] : [list]), ...rest];
+  // A company of the demo has one list, by what it is.
+  expect(labels(seats[0] as Seat)).toEqual(one("Board"));
+  for (const n of [2, 3, 4]) expect(labels(seats[n - 1] as Seat)).toEqual(one("Work"));
+  for (const n of [5, 6, 7, 8]) expect(labels(seats[n - 1] as Seat)).toEqual(one("Arrivals"));
+  expect(labels({ n: 9, name: "Marlow Haulage" })).toEqual(one("Work"));
+  // A person's own company can ship, carry and receive.
+  expect(labels({ n: 9, name: "GCAT…I55U" })).toEqual([
+    ...(RELEASE === "trip" ? ["Shipments"] : ["Shipping", "Carrying", "Receiving"]),
+    ...rest,
   ]);
+  expect(destinations({ n: 9, name: "Delta Pharma" }).map(([to]) => to)).toEqual(
+    RELEASE === "trip"
+      ? ["/", "/verify", "/docs"]
+      : ["/board", "/work", "/arrivals", "/verify", "/docs"],
+  );
   expect(current("/shipments/x/trips/1/sign", "stop")).toBe("/arrivals");
   expect(current("/shipments/x/trips/1", "carrier")).toBe("/work");
   expect(current("/shipments/x", "shipper")).toBe("/board");
   expect(current("/orders/new", "shipper")).toBe("/board");
   expect(current("/shipment/ab", undefined)).toBe("/");
+});
+
+test("a page that names no company shows the one that acts, and never on a shared page", () => {
+  const companies = seats.map((s) => ({ seat: s.n, secret: "" }));
+  const wallet = { address: `G${"B".repeat(51)}WXYZ`, name: null };
+  const full = RELEASE === "shipments";
+  for (const path of ["/", "/start", "/invite"]) {
+    // The demo alone starts as its shipper, and follows the remembered company.
+    expect(actingHere(path, { companies, wallet: null, acting: null })?.name).toBe(
+      full ? "Alder Vale Medical" : undefined,
+    );
+    expect(actingHere(path, { companies, wallet: null, acting: 2 })?.name).toBe(
+      full ? "Brine Line Marine" : undefined,
+    );
+    // A wallet that signed in acts, in a browser that also plays the demo.
+    expect(actingHere(path, { companies, wallet, acting: 9 })?.name).toBe(
+      full ? "GBBB…WXYZ" : undefined,
+    );
+    expect(actingHere(path, { companies, wallet, acting: 1 })?.name).toBe(
+      full ? "Alder Vale Medical" : undefined,
+    );
+    expect(actingHere(path, { companies: [], wallet: null, acting: 9 })).toBeNull();
+  }
+  // These pages say that no company is signed in on them.
+  for (const path of ["/shipment/ab", "/waybill/ab", "/waybill"])
+    expect(actingHere(path, { companies, wallet, acting: 9 })).toBeNull();
 });
 
 test("the frame has one live region and one main part", () => {

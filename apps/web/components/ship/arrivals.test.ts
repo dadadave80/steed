@@ -113,6 +113,19 @@ test("nothing coming says how a box gets there", () => {
   );
 });
 
+test("a list with nothing to sign says who is next, with one press to be them", () => {
+  const step = {
+    line: "Next: Brine Line Marine picks up the box by 08:25.",
+    press: { label: "Go on as Brine Line Marine", href: "/shipments/a/trips/1?seat=2" },
+  };
+  const html = render(createElement(ArrivalsView, { shipments: [], me: "G", seat: 1, step }));
+  expect(html).toContain("Next: Brine Line Marine picks up the box by 08:25.");
+  expect(html).toContain(
+    '<a class="go" href="/shipments/a/trips/1?seat=2">Go on as Brine Line Marine</a>',
+  );
+  expect(html).not.toContain("A shipper invites you with a link.");
+});
+
 test("a trip the shipper withdrew does not read as expired", async () => {
   const w = await world();
   await w.press("lock", 1);

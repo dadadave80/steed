@@ -75,11 +75,15 @@ test("a browser with no company has a session with nobody in the seat, and can s
   expect(session.fault).toBeUndefined();
 });
 
-test("each screen opens as the first company of its kind, or as the one the address bar names", async () => {
+test("every list opens as the one acting company, and a seat in the address becomes that company", async () => {
   hold(1, 2, 3, 4, 5, 6, 7, 8);
-  expect((await open({}, "carrier")).me?.name).toBe("Brine Line Marine");
-  expect((await open({}, "stop")).me?.n).toBe(6);
+  // Work and Arrivals no longer pick a company of their own kind: the shipper who opens them is still the shipper.
+  expect((await open({}, "carrier")).me?.name).toBe("Alder Vale Medical");
+  expect((await open({}, "stop")).me?.n).toBe(1);
   expect((await open({}, "carrier", 4)).me?.n).toBe(4);
+  // The next page has no seat in its address, on any list.
+  expect((await open({}, "stop")).me?.n).toBe(4);
+  expect((await open({}, "carrier")).me?.n).toBe(4);
   hold(1, 5);
   expect((await open({}, "carrier")).me?.n).toBe(1);
 });
@@ -113,7 +117,10 @@ test("a key made for an invitation is kept, paid by the faucet, signed in, and f
   expect(next.me?.signer.address).toBe(seat.signer.address);
   // It is not the sample's ninth company, so it does not take its name.
   expect(next.me?.name).toStartWith("G");
+  // The company that accepted is the one that acts, until another is chosen.
   await g.api(seat).nameCompany("Marlow Haulage");
+  expect((await openSession(g, "carrier", 0)).me?.n).toBe(9);
+  expect((await openSession(g, "carrier", 2)).me?.n).toBe(2);
   expect((await openSession(g, "carrier", 0)).me?.n).toBe(2);
 });
 

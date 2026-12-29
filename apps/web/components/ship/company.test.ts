@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { fakePlay, fakeWorld } from "../../lib/ship/fake";
-import { SHIPMENT } from "../../lib/ship/sample";
+import { SEATS, SHIPMENT } from "../../lib/ship/sample";
 import { ShipFault } from "../../lib/ship/types";
 import {
   allShipments,
@@ -103,13 +103,16 @@ test("with no company the page asks for a sign-in, or says why it cannot tell", 
   expect(page(null)).toContain("Try again");
 });
 
-test("the seat menu opens each company's own screen", () => {
-  expect([1, 2, 6, 9].map((n) => screenOf(n as 1))).toEqual([
+test("the seat menu opens each company's own screen, and the address names it", () => {
+  const demo = (n: number) => ({ n: n as 1, name: SEATS[n - 1]?.name as string });
+  expect([1, 2, 6, 9].map((n) => screenOf(demo(n)))).toEqual([
     "/board?seat=1",
     "/work?seat=2",
     "/arrivals?seat=6",
     "/work?seat=9",
   ]);
+  // A person's own company starts on its board.
+  expect(screenOf({ n: 9, name: "Delta Pharma" })).toBe("/board?seat=9");
 });
 
 test("the desk shows what the page has just read over an older play", () => {

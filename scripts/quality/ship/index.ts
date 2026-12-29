@@ -942,9 +942,13 @@ async function steedDown(v: Visitor) {
   });
   await v.picture("steed-trip");
   await v.must("a list says that Steed is not answering", async () => {
-    await v.press(v.page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Board" }));
-    await v.until("The board did not open", async () => v.path() === "/board");
-    await v.until("The board does not say it", async () =>
+    // The menu has the one list of the company on screen: the carrier's work, or the next stop's arrivals.
+    const own = /^(Board|Work|Arrivals)/;
+    await v.press(v.page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: own }));
+    await v.until("The company's list did not open", async () =>
+      ["/board", "/work", "/arrivals"].includes(v.path()),
+    );
+    await v.until("The list does not say it", async () =>
       (await v.page.locator("main").innerText()).includes("Steed is not answering."),
     );
   });

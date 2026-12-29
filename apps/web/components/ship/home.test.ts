@@ -10,7 +10,7 @@ import { EXAMPLE_LINK, EXAMPLE_RECEIPT } from "../../lib/ship/release";
 import { SHIPMENT, START } from "../../lib/ship/sample";
 import { latest } from "./companies";
 import { Home, lastHeld, Slip, underWay } from "./home";
-import { Start } from "./start";
+import { Demo, Start } from "./start";
 
 const unexpected = () => {
   throw new Error("Unexpected navigation");
@@ -142,16 +142,49 @@ test("home goes back to the newest shipment, and never takes an older single tri
   }
 });
 
-test("start offers the browser's companies or a wallet", () => {
+test("start has one job: sign in with a wallet, and it names the wallet", () => {
   const page = text(createElement(Start));
   for (const words of [
-    "Who are you today?",
-    "Play every company.",
-    "This browser makes eight Testnet companies and signs in as each one, the same way a real company does. Their keys stay in this browser. Start without a wallet",
-    "Sign in as your company. Connect a Stellar wallet and sign one message. It moves no money.",
-    "Connect a wallet",
+    "Sign in with your wallet.",
+    "Steed works with one wallet, the Varial browser extension. Connect it and sign one message. It moves no money.",
+    "You get your own company and your own board. From there you write an order and invite your carriers and stops.",
+    "Connect Varial",
+    "No wallet? Ship Order 204 in the demo. You play all eight companies.",
   ])
     expect(page).toContain(words);
+  // The demo is a small line under the one button, not a second big choice.
+  expect(page.indexOf("No wallet?")).toBeGreaterThan(page.indexOf("Connect Varial"));
+  const html = renderToStaticMarkup(
+    createElement(AppRouterContext.Provider, { value: router }, createElement(Start)),
+  );
+  expect(html.match(/class="home-go"/g)).toBeNull();
+  expect(html.match(/<h1/g)?.length).toBe(1);
+  for (const gone of ["Who are you today?", "Play every company.", "Start without a wallet"])
+    expect(page).not.toContain(gone);
+  expect(page).not.toMatch(banned);
+});
+
+test("start offers a browser that already plays to carry on before it starts again", () => {
+  const words = (last: string | null) =>
+    renderToStaticMarkup(
+      createElement(
+        AppRouterContext.Provider,
+        { value: router },
+        createElement(Demo, { plays: true, last, online: true, onBegin: unexpected }),
+      ),
+    )
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ");
+  const on = words("a");
+  expect(on).toContain("The demo is under way in this browser.");
+  expect(on.indexOf("Carry on with Order 204")).toBeGreaterThan(0);
+  expect(on.indexOf("start again")).toBeGreaterThan(on.indexOf("Carry on with Order 204"));
+  expect(on).toContain(
+    "Starting again makes a new shipment with the same companies, or goes on with the last one if nothing was locked yet. Every key stays in this browser.",
+  );
+  // A set-up that stopped early left companies and no shipment.
+  expect(words(null)).toContain("Open the demo board");
+  expect(on + words(null)).not.toMatch(banned);
 });
 
 test("a shipment under way says what is locked and where the box is", () => {

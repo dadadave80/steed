@@ -5,8 +5,8 @@ import type { Shipment } from "@steed/sdk/shipment-wire";
 import { ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { isDemo } from "../../lib/ship/acting";
 import { RELEASE } from "../../lib/ship/release";
-import { SEATS } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { LEAST_SECS, nameOf } from "./ticket";
@@ -107,46 +107,62 @@ type MenuProps = {
 const counts = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
 
 export function SeatMenu({ seat, seats, onLook, shipment, close }: MenuProps & { close(): void }) {
+  // The demo's companies and a person's own company are two groups. Each is there only when it exists.
+  const demo = seats.filter(isDemo);
+  const own = seats.filter((s) => !isDemo(s));
+  const rows = (some: Seat[]) => (
+    <ul>
+      {some.map((s) => {
+        const here = s.n === seat.n;
+        const { part, can } = partIn(shipment, s) ?? { part: s.what, can: "" };
+        return (
+          <li key={s.n}>
+            <button
+              type="button"
+              data-seat={s.n}
+              data-idle={idle.includes(can) || undefined}
+              aria-current={here || undefined}
+              onClick={() => {
+                close();
+                onLook(s.n);
+              }}
+            >
+              <b>{s.name || nameOf({ address: s.signer.address, name: null })}</b>
+              <span>{here ? "You are here" : can}</span>
+              <small>{part}</small>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
   return (
     <>
-      <h2>
-        {seats.length === 1 ? "One company" : `${counts[seats.length] ?? seats.length} companies`}, one
-        browser
-      </h2>
-      <ul>
-        {seats.map((s) => {
-          const here = s.n === seat.n;
-          const { part, can } = partIn(shipment, s) ?? { part: s.what, can: "" };
-          return (
-            <li key={s.n}>
-              <button
-                type="button"
-                data-seat={s.n}
-                data-idle={idle.includes(can) || undefined}
-                aria-current={here || undefined}
-                onClick={() => {
-                  close();
-                  onLook(s.n);
-                }}
-              >
-                <b>{s.name || nameOf({ address: s.signer.address, name: null })}</b>
-                <span>{here ? "You are here" : can}</span>
-                <small>{part}</small>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      {own.length > 0 && (
+        <>
+          <h2>{own.some((s) => s.what === "Connected wallet") ? "Your wallet" : "Your company"}</h2>
+          {rows(own)}
+        </>
+      )}
+      {demo.length > 0 && (
+        <>
+          <h2>
+            The demo:{" "}
+            {demo.length === 1
+              ? "one company"
+              : `${(counts[demo.length] ?? String(demo.length)).toLowerCase()} companies`}
+            , one browser
+          </h2>
+          {rows(demo)}
+        </>
+      )}
     </>
   );
 }
 
-/** A company this browser made has a name from the sample. Any other seat is a connected wallet. */
-const played = (seat: Seat) => SEATS.some((s) => s.n === seat.n && s.name === seat.name);
-
 /** Who you are, on every screen, and the menu that lets you look around as another company. */
 export function SeatChip(props: MenuProps) {
-  const { seat, shipment, onForget } = props;
+  const { seat, seats, shipment, onForget } = props;
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
   const [sure, setSure] = useState(false);
@@ -162,19 +178,20 @@ export function SeatChip(props: MenuProps) {
     box?.addEventListener("toggle", toggled);
     return () => box?.removeEventListener("toggle", toggled);
   }, [rows]);
-  const mine = played(seat);
-  const how = mine ? "Playing" : "Signed in";
+  const mine = isDemo(seat);
+  // A demo company is one this browser plays. Any other is a person's own: a wallet's name, or its short address.
+  const how = mine ? "Demo" : "Signed in";
   const address = nameOf({ address: seat.signer.address, name: null });
-  const name = mine ? seat.name : address;
-  const part = partIn(shipment, seat)?.part ?? (mine ? seat.what : seat.name);
-  const label = `${how} ${name}${part && `, ${mine ? part.charAt(0).toLowerCase() + part.slice(1) : part}`}`;
+  const name = seat.name || address;
+  const part = partIn(shipment, seat)?.part ?? (mine ? seat.what : address === name ? "" : address);
+  const label = `${how}, ${name}${part && `, ${mine ? part.charAt(0).toLowerCase() + part.slice(1) : part}`}`;
   return (
     <>
       <button type="button" className="seat" popoverTarget={id} aria-label={`${label}. Change company.`}>
         <span>{how}</span>
         <b>
           <span className="lg">{name}</span>
-          <span className="sh">{mine ? seat.short : address}</span>
+          <span className="sh">{seat.short || address}</span>
         </b>
         <ChevronDown aria-hidden="true" />
       </button>
@@ -222,9 +239,9 @@ export function SeatChip(props: MenuProps) {
             </>
           ) : (
             <>
-              {mine && RELEASE === "shipments" && (
+              {!seats.some((s) => !isDemo(s)) && RELEASE === "shipments" && (
                 <Link href="/start" onClick={close}>
-                  Connect a wallet
+                  Sign in with your wallet
                 </Link>
               )}
               {onForget && (

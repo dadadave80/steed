@@ -50,13 +50,50 @@ test("the board says who is looking, how much there is and the ledger's own time
   expect(text).toContain("read from Stellar at 08:00.");
 });
 
-test("an empty board says what to do first, and where a carrier's trips are", () => {
+test("an empty board says what to do first, how others are invited, and where a carrier's trips are", () => {
   expect(show([])).toContain(
-    "No shipments yet. Write an order, plan its trips, and lock each trip's money with your own key. New order or play Order 204 with eight companies in this browser",
+    "No shipments yet. Write an order, plan its trips, and lock each trip's money with your own key. On the plan you make one invitation link for each carrier and each stop. Each of them opens its link and accepts with its own wallet. New order or ship Order 204 in the demo",
   );
   expect(show([], { books: { shipments: [], ledger, carries: 2, next: null } })).toContain(
     "You carry 2 trips. Go to your work.",
   );
+});
+
+test("a board with nothing for the shipper says who is next and offers one press to be them", () => {
+  const open: Shipment = {
+    ...late,
+    shipmentId: "ab",
+    trips: late.trips.map((t) => ({ ...t, terms: { ...t.terms, pickupBy: START + 5700 } })),
+  };
+  const step = {
+    line: "Next: Brine Line Marine picks up the box by 09:35.",
+    press: { label: "Go on as Brine Line Marine", href: "/shipments/order-204/trips/1?seat=2" },
+  };
+  const html = renderToStaticMarkup(
+    createElement(BoardView, {
+      books: { shipments: [open], ledger, carries: 0, next: null },
+      me: { name: "Alder Vale Medical" },
+      busy: [],
+      said: {},
+      onReturn: () => {},
+      step,
+    }),
+  );
+  expect(words(html)).toContain("Next: Brine Line Marine picks up the box by 09:35.");
+  expect(words(html)).not.toContain("Nothing needs you.");
+  expect(html).toContain(
+    '<a class="btn main" href="/shipments/order-204/trips/1?seat=2">Go on as Brine Line Marine</a>',
+  );
+  // A wallet's own shipment: the same line, and no button to act as somebody else.
+  const own = show([open], { step: { ...step, press: null } });
+  expect(own).toContain("Next: Brine Line Marine picks up the box by 09:35.");
+  expect(own).not.toContain("Go on as");
+  // What needs the shipper itself comes first, with its own button.
+  const needs = show([SHIPMENT], { step });
+  expect(needs).toContain("One thing needs you.");
+  expect(needs).not.toContain("Go on as");
+  // With no step at all the old words stand.
+  expect(show([open])).toContain("Nothing needs you.");
 });
 
 test("a row that waits says so, and an old ledger hides the time left", () => {

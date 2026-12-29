@@ -2,6 +2,7 @@
 // Setting up the browser's companies, as Home and Start both show it.
 import { useRouter } from "next/navigation";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { keepActing } from "../../lib/ship/acting";
 import { SEATS } from "../../lib/ship/sample";
 import type { SetupRow } from "../../lib/ship/setup";
 import type { Seat } from "../../lib/ship/types";
@@ -56,6 +57,8 @@ export function useSetUp(solo: boolean): SetUp {
       for (;;) {
         const next = await run.next();
         if (next.done) {
+          // The demo starts with its shipper, on every screen.
+          keepActing(1);
           setState("done");
           router.push(solo ? "/waybill" : `/shipments/${encodeURIComponent(next.value)}/plan`);
           return;

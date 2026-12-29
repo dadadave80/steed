@@ -112,6 +112,25 @@ test("an empty list says how a trip gets there", () => {
   expect(html).toContain("A shipper invites you with a link. When you accept, the trip shows here.");
 });
 
+test("a list with nothing to do now says who is next, with one press to be them", () => {
+  const step = {
+    line: "Next: Pier 9 Cold Store signs for the box by 08:40.",
+    press: { label: "Go on as Pier 9 Cold Store", href: "/shipments/a/trips/1/sign?seat=6" },
+  };
+  const html = render(createElement(WorkView, { shipments: [], me: "G", seat: 1, step }));
+  expect(html).toContain("Next: Pier 9 Cold Store signs for the box by 08:40.");
+  expect(html).toContain(
+    '<a class="go" href="/shipments/a/trips/1/sign?seat=6">Go on as Pier 9 Cold Store</a>',
+  );
+  // The demo's next step stands in place of the words about an invitation.
+  expect(html).not.toContain("A shipper invites you with a link.");
+  const alone = render(
+    createElement(WorkView, { shipments: [], me: "G", seat: 9, step: { ...step, press: null } }),
+  );
+  expect(alone).toContain("Next: Pier 9 Cold Store signs for the box by 08:40.");
+  expect(alone).not.toContain("Go on as");
+});
+
 // A build without the flag drops an import only when the test of the flag stands in front of it, in the same expression.
 test("the fake is imported only behind the flag, written out at the import", async () => {
   let loads = 0;

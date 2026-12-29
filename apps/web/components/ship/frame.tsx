@@ -4,8 +4,18 @@ import type { Shipment } from "@steed/sdk/shipment-wire";
 import { Menu } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { askedSeat, heldSeats, isDemo, keepActing, screenOf, whoActs } from "../../lib/ship/acting";
 import { RELEASE } from "../../lib/ship/release";
+import { type Store, stored, watchStore } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
 import { Mark } from "../parts";
 import { partOf, type Role, SeatChip } from "./seat";
@@ -40,18 +50,27 @@ export function useShipHeader(header: Header) {
   useEffect(() => () => show(nobody), [show]);
 }
 
-/** The menu. A company sees its own three lists, and a visitor sees the way in. */
-export function destinations(company: boolean): [string, string][] {
-  const own: [string, string][] = [
-    ["/board", "Board"],
-    ["/work", "Work"],
-    ["/arrivals", "Arrivals"],
-  ];
+type Named = { n: number; name: string };
+/**
+ * The menu. A visitor sees the way in. A company of the demo sees the one list that is its own: the shipper its board,
+ * a carrier its work, a stop its arrivals. A person's own company can ship, carry and receive, so it has all three,
+ * named by what they are for. The earlier demos are not in the menu: Home and Docs link to them at the foot.
+ */
+export function destinations(company: Named | null): [string, string][] {
+  const lists: Record<string, string> = { "/board": "Board", "/work": "Work", "/arrivals": "Arrivals" };
+  const own: [string, string][] = !company
+    ? []
+    : isDemo(company)
+      ? [[screenOf(company), lists[screenOf(company)] as string]]
+      : [
+          ["/board", "Shipping"],
+          ["/work", "Carrying"],
+          ["/arrivals", "Receiving"],
+        ];
   return [
     ...(company && RELEASE === "shipments" ? own : ([["/", "Shipments"]] as [string, string][])),
     ["/verify", "Check a link"],
     ["/docs", "Docs"],
-    ["/app", "Earlier demos"],
   ];
 }
 /** The menu item a path belongs to. A shipment belongs to the list its reader came from. */
@@ -64,26 +83,58 @@ export function current(path: string, role: Role | undefined): string {
   return role === "carrier" ? "/work" : "/board";
 }
 
+/**
+ * The company a page names in its header when its own screen names none: Home, the sign-in page, an invitation. It is
+ * read from this browser's store alone. null: this browser has no company, or the page says of itself that no company
+ * is signed in on it.
+ */
+export function actingHere(
+  path: string,
+  store: Pick<Store, "companies" | "wallet" | "acting">,
+): Named | null {
+  const root = path.split("/")[1];
+  if (RELEASE !== "shipments" || root === "shipment" || root === "waybill") return null;
+  return whoActs(heldSeats(store), 0, store.acting);
+}
+type Kept = Pick<Store, "companies" | "wallet" | "acting">;
+const nothing: Kept = { companies: [], wallet: null, acting: null };
+
 export function ShipFrame({ children }: { children: ReactNode }) {
   const path = usePathname() ?? "/";
   const [header, setHeader] = useState<Header>(nobody);
   const [said, setSaid] = useState({ n: 0, text: "" });
   // The server does not know the seat, so the chip stays out of sight until the page does.
   const [ready, setReady] = useState(false);
+  const store = useSyncExternalStore<Kept>(watchStore, stored, () => nothing);
+  const shown = useRef<number | null>(null);
   const [frame] = useState<Frame>(() => ({
-    show: setHeader,
+    show(next) {
+      setHeader(next);
+      // The company a screen names is the one that acts from here on, on every other screen too. It is kept when it
+      // changes in this tab and not again on every render, so a tab left open does not take the seat back.
+      const n = next.seat !== null && next.seat !== "anyone" ? next.seat.n : null;
+      if (n !== null && n !== shown.current) keepActing(n);
+      shown.current = n;
+    },
     say: (text) => setSaid((last) => ({ n: last.n + 1, text })),
   }));
   useEffect(() => setReady(true), []);
+  // A seat in an address becomes the acting company on every screen, also on the ones that read no seat themselves.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the address is read again on every new path
+  useEffect(() => {
+    const asked = askedSeat(location.search);
+    if (Number.isInteger(asked) && asked >= 1 && asked <= 9) keepActing(asked as Seat["n"]);
+  }, [path]);
   const menu = useRef<HTMLDivElement>(null);
   const { seat, seats, shipment, onLook, onForget, waiting, silent } = header;
   const company = seat !== null && seat !== "anyone" ? seat : null;
+  const own = ready ? actingHere(path, store) : null;
   const at = current(path, company && shipment ? partOf(shipment, company).role : undefined);
   const count: Record<string, number | undefined> = {
     "/work": waiting?.work,
     "/arrivals": waiting?.arrivals,
   };
-  const links = destinations(company !== null).map(([to, label]) => (
+  const links = destinations(company ?? (seat === null ? own : null)).map(([to, label]) => (
     <Link
       key={to}
       href={to}
@@ -127,6 +178,15 @@ export function ShipFrame({ children }: { children: ReactNode }) {
                 <p className="note">No company is signed in on this page.</p>
               </div>
             </>
+          ) : own ? (
+            <Link
+              className="seat"
+              href={screenOf(own)}
+              aria-label={`${isDemo(own) ? "Demo" : "Signed in"}, ${own.name}. Open its ${screenOf(own).slice(1)}.`}
+            >
+              <span>{isDemo(own) ? "Demo" : "Signed in"}</span>
+              <b>{own.name}</b>
+            </Link>
           ) : (
             // The one-trip release has no page to sign in on.
             RELEASE === "shipments" && (

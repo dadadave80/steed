@@ -7,6 +7,7 @@ import type { Ledger, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Answer, Chain, Landed, Waybill } from "@steed/sdk/waybill-types";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { actingNow, askedSeat, wayBack } from "./acting";
 import {
   agreed,
   type Held,
@@ -21,13 +22,14 @@ import {
   wholeId,
 } from "./agreed";
 import { carrierName, day, listed, plural, tripTotal } from "./board";
-import { shipApi, signedIn, signIn } from "./client";
+import { faultWords, shipApi, signedIn, signIn } from "./client";
 import type { Lock } from "./lock";
 import { storeKept } from "./play";
 import { SEATS } from "./sample";
 import { noting } from "./sent";
 import { change, StoreFault, stored } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
+import { madeHere } from "./wallet";
 import { answerWords, clock, STATE_WORDS, xlm } from "./words";
 
 export type Spare = {
@@ -88,11 +90,8 @@ export function keep(id: string, shipment: Pick<Shipment, "key">, order = "") {
 export const storeNotes = notesOf(storeKept);
 export const storeSealed = sealedOf(storeKept);
 
-/** The seat the address bar asks for. The shipper holds seat 1. */
-const seated = (seats: Seat[]) => {
-  const asked = Number(new URLSearchParams(location.search).get("seat"));
-  return seats.find((s) => s.n === asked) ?? seats.find((s) => s.n === 1) ?? seats[0];
-};
+/** The company that acts now: the same one on every screen. A seat in the address wins and is remembered. */
+const seated = (seats: Seat[]) => actingNow(seats, askedSeat(location.search));
 async function fakeOffice({ pageWorld, pageKept }: typeof import("./fake")): Promise<Office> {
   const world = await pageWorld();
   const me = seated(world.seats) as Seat;
@@ -115,20 +114,22 @@ const SPARE = 9;
 export const EACH = 50n * 10_000_000n;
 /** The companies this browser made, on Stellar Testnet. Null when it made none. */
 async function browserOffice(): Promise<Office | null> {
-  const [{ mySeats, onTestnet }, { waybillChain }] = await Promise.all([
+  const [{ mySeats, onTestnet }, { waybillChain }, { seatsHere }] = await Promise.all([
     import("./setup"),
     import("@steed/sdk/waybill"),
+    import("./session"),
   ]);
-  const seats = await mySeats();
+  // A wallet that is signed in holds seat 9, and its company has a board of its own.
+  const { seats } = await seatsHere();
   const me = seated(seats);
   if (!me) return null;
   const enter = async (seat: Seat) => {
     if (!(await signedIn(seat))) await signIn(seat);
   };
-  // A server that does not answer now is told by the page's own read.
-  await enter(me).catch(() => {});
+  // A server that does not answer now is told by the page's own read. A wallet is never asked to sign by a page load.
+  if (madeHere(me)) await enter(me).catch(() => {});
   const chain = noting(waybillChain(TESTNET.rpcUrl), waybillId);
-  const made = seats.find((s) => s.n === SPARE);
+  const made = (await mySeats()).find((s) => s.n === SPARE);
   const spare: Spare = {
     name: made?.name ?? (SEATS[SPARE - 1]?.name as string),
     address: made?.signer.address ?? null,
@@ -543,17 +544,16 @@ export function sorryWords(fault: unknown, who: string, online = true): Sorry {
     return sorry("Something broke on this page.", "Nothing was sent. Load it again.");
   const { code, message, status } = fault;
   if (code === "NO_SESSION") return sorry("Sign in to see this.", "", ["Sign in", "/start"]);
-  if (code === "NOT_AUTHORIZED")
-    return sorry(
-      "This account cannot act as a company.",
-      "A company is a Stellar address that starts with G. Connect a wallet, or start without one.",
-      ["Start without a wallet", "/start"],
-    );
+  if (status === 403 || code === "NOT_AUTHORIZED") {
+    // The client knows which of the causes it was: this page's web address, or a sign-in that another tab replaced.
+    const [head, line] = faultWords(fault);
+    return sorry(head, line, ["Sign in", "/start"]);
+  }
   if (code === "NOT_FOUND")
     return sorry(
       `There is no shipment here for ${who}.`,
       "It may belong to another company, or it may not exist. Steed gives the same answer for both.",
-      ["Go to your work", "/work"],
+      wayBack(),
     );
   if (code === "LIMIT_EXCEEDED")
     return /today|daily|a day/i.test(message)

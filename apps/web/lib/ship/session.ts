@@ -6,6 +6,7 @@ import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Chain, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
+import { actingNow, isDemo, keepActing, keepWallet } from "./acting";
 import { type agreed, sameGoods } from "./agreed";
 import { close, faultWords, publicApi, shipApi, signIn, signOut } from "./client";
 import { JoinFault } from "./join";
@@ -110,19 +111,10 @@ export function ownOf(
     }),
   };
 }
-/** The company the address bar asks for, else a company of its own, else the sample's first one of this kind. */
-export function seated(seats: Seat[], kind: Kind, asked: number): Seat | null {
-  return (
-    seats.find((s) => s.n === asked) ??
-    seats.find((s) => s.n === SPARE && s.name !== marlow) ??
-    seats.find((s) => s.n === (kind === "carrier" ? 2 : 6)) ??
-    seats[0] ??
-    null
-  );
-}
-
 /** Seat 9 is one session on the server, so one company holds it: a wallet that is signed in, else the one made here. */
-async function seatsOf(ground: Ground): Promise<{ seats: Seat[]; fault?: unknown }> {
+export async function seatsOf(
+  ground: Pick<Ground, "made" | "api" | "ninth">,
+): Promise<{ seats: Seat[]; fault?: unknown }> {
   const made = await ground.made();
   const spare = made.find((s) => s.n === SPARE);
   const eight = made.filter((s) => s !== spare);
@@ -134,13 +126,13 @@ async function seatsOf(ground: Ground): Promise<{ seats: Seat[]; fault?: unknown
   let fault: unknown;
   try {
     const address = await ground.ninth();
-    if (address && address !== spare?.signer.address)
-      return {
-        seats: [
-          ...eight,
-          walletSeat(address, await nameOf(walletSeat(address, null)).catch(() => null)),
-        ],
-      };
+    if (address && address !== spare?.signer.address) {
+      const name = await nameOf(walletSeat(address, null)).catch(() => null);
+      keepWallet({ address, name: name || null });
+      return { seats: [...eight, walletSeat(address, name)] };
+    }
+    // The server answered, and no wallet holds the seat any more.
+    keepWallet(null);
   } catch (error) {
     fault = error;
   }
@@ -154,7 +146,8 @@ async function seatsOf(ground: Ground): Promise<{ seats: Seat[]; fault?: unknown
   };
 }
 
-export async function openSession(ground: Ground, kind: Kind, asked: number): Promise<Session> {
+/** kind is the list the page shows. It no longer chooses the company: the acting one is the same on every screen. */
+export async function openSession(ground: Ground, _kind: Kind, asked: number): Promise<Session> {
   const { seats, fault } = await seatsOf(ground);
   let closed = false;
   async function wallet(): Promise<Seat> {
@@ -170,6 +163,7 @@ export async function openSession(ground: Ground, kind: Kind, asked: number): Pr
         ]);
       const seat = walletSeat(address, null);
       await ground.signIn(seat);
+      keepActing(SPARE, { address, name: null });
       return seat;
     } catch (error) {
       if (error instanceof JoinFault) throw error;
@@ -213,11 +207,12 @@ export async function openSession(ground: Ground, kind: Kind, asked: number): Pr
       const [head, line] = faultWords(error);
       throw new JoinFault([head, line || "Nothing was accepted. Try again."]);
     });
+    keepActing(SPARE, null);
     return seat;
   }
   return {
     seats,
-    me: seated(seats, kind, asked),
+    me: actingNow(seats, asked),
     fault,
     api: ground.api,
     preview: ground.preview,
@@ -235,6 +230,9 @@ export async function openSession(ground: Ground, kind: Kind, asked: number): Pr
     },
   };
 }
+
+/** The companies this browser can act as now, on Testnet: the ones it made, and a wallet that is signed in. */
+export const seatsHere = () => seatsOf({ made: mySeats, api: shipApi, ninth });
 
 /** Who holds seat 9's session. The client can only ask that for an address it already knows. */
 async function ninth(): Promise<string | null> {
@@ -290,7 +288,7 @@ export async function browserSession(kind: Kind, asked: number): Promise<Session
 /** The fake build's session. Its companies are the fake world's, and a new key is a company nobody has met. */
 export async function fakeSession(
   { fakePlay, fakeSigner, pageWorld }: typeof import("./fake"),
-  kind: Kind,
+  _kind: Kind,
   asked: number,
 ): Promise<Session> {
   const world = await pageWorld();
@@ -298,7 +296,7 @@ export async function fakeSession(
   Object.assign(window, { steedShip: { ...world, play: () => fakePlay(world, world.id) } });
   return {
     seats: world.seats,
-    me: seated(world.seats, kind, asked),
+    me: actingNow(world.seats, asked),
     api: (seat) => world.api.as(seat.signer.address),
     preview: (token) => world.api.as("").preview(token),
     chain: noting(world.chain, world.chain.waybillId),

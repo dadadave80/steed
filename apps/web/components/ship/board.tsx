@@ -3,7 +3,7 @@
 import { moneyOf } from "@steed/sdk/shipment";
 import type { Ledger, Shipment } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   boardMoney,
   boxAt,
@@ -16,6 +16,7 @@ import {
   rowWords,
   totalOf,
 } from "../../lib/ship/board";
+import { type Step, stepOf } from "../../lib/ship/next";
 import {
   type Books,
   giveBack,
@@ -29,6 +30,7 @@ import {
 } from "../../lib/ship/office";
 import type { Seat } from "../../lib/ship/types";
 import { clock, xlm } from "../../lib/ship/words";
+import { NextLine, sharedPath } from "./company";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { StripMap } from "./strip-map";
 
@@ -95,6 +97,8 @@ export type BoardProps = {
   onReturn(need: Need): void;
   onOlder?(): void;
   online?: boolean;
+  /** Who is next when nothing needs the shipper, and the one button if there is one. */
+  step?: Step | null;
 };
 
 function By({ need, now, stale }: { need: Need; now: number; stale: boolean }) {
@@ -117,7 +121,7 @@ function By({ need, now, stale }: { need: Need; now: number; stale: boolean }) {
 }
 
 export function BoardView(props: BoardProps) {
-  const { books, me, busy, said, done, sorry, stale, onReturn, onOlder, online = true } = props;
+  const { books, me, busy, said, done, sorry, stale, onReturn, onOlder, online = true, step } = props;
   const { shipments, ledger, carries } = books;
   const now = ledger.at ?? 0;
   const needs = needsYou(shipments, now);
@@ -130,13 +134,15 @@ export function BoardView(props: BoardProps) {
           <h1>No shipments yet.</h1>
         </div>
         <p className="you">
-          Write an order, plan its trips, and lock each trip's money with your own key.
+          Write an order, plan its trips, and lock each trip's money with your own key. On the plan you
+          make one invitation link for each carrier and each stop. Each of them opens its link and
+          accepts with its own wallet.
         </p>
         <p className="ways">
           <Link className="btn main" href="/orders/new">
             New order
           </Link>
-          <Link href="/">or play Order 204 with eight companies in this browser</Link>
+          <Link href="/">or ship Order 204 in the demo</Link>
         </p>
         {carries > 0 && (
           <p className="you">
@@ -151,15 +157,22 @@ export function BoardView(props: BoardProps) {
       {stale && <Stale>{stale}</Stale>}
       <div className="pagehead">
         <div>
-          <h1>{needs.length ? things : "Nothing needs you."}</h1>
+          <h1>{needs.length ? things : (step?.line ?? "Nothing needs you.")}</h1>
           <p className="you">
             You are {me.name}, the shipper. {plural(shipments.length, "shipment")}.
             {ledger.at !== null && ` It is ${clock(ledger.at)} on the ledger.`}
           </p>
         </div>
-        <Link className="btn" href="/orders/new">
-          New order
-        </Link>
+        <p className="ways">
+          {!needs.length && step?.press && (
+            <Link className="btn main" href={step.press.href}>
+              {step.press.label}
+            </Link>
+          )}
+          <Link className="btn" href="/orders/new">
+            New order
+          </Link>
+        </p>
       </div>
       <p className="did" role="status">
         {done}
@@ -311,6 +324,31 @@ export function Board() {
   const [done, setDone] = useState<string>();
   const [sorry, setSorry] = useState<string>();
   useHeader(office, null, data?.ledger.stale);
+  // The link a stranger reads is made only for a shipment that has ended.
+  const me = office?.me.signer.address ?? "";
+  const seats = office?.seats;
+  const plain = data && seats ? stepOf(data.shipments, data.ledger.at ?? 0, me, seats) : null;
+  const ended = plain && !plain.next.who ? plain.shipment : null;
+  const endedAt = ended && `${ended.id}/${ended.updatedAt}`;
+  const [shared, setShared] = useState<{ at: string; path: string | null }>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the shipment is read again only when it changed
+  useEffect(() => {
+    let gone = false;
+    if (ended && endedAt)
+      sharedPath(ended).then(
+        (path) => gone || setShared({ at: endedAt, path }),
+        () => {},
+      );
+    return () => {
+      gone = true;
+    };
+  }, [endedAt]);
+  const step =
+    data && seats
+      ? stepOf(data.shipments, data.ledger.at ?? 0, me, seats, () =>
+          shared?.at === endedAt ? shared.path : null,
+        )
+      : null;
   if (office === null) return <SignedOut />;
   if (!office || (!data && fault === undefined)) return <Loading />;
   if (!data) return <SorryPage fault={fault} who={office.me.name} online={online} onRetry={reload} />;
@@ -341,6 +379,7 @@ export function Board() {
       online={online}
       onReturn={back}
       onOlder={() => setPages((n) => n + 1)}
+      step={step}
     />
   );
 }
