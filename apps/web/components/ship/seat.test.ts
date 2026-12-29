@@ -1,0 +1,139 @@
+import { expect, test } from "bun:test";
+import type { Shipment } from "@steed/sdk/shipment-wire";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
+import { renderToStaticMarkup as render } from "react-dom/server";
+import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
+import type { Seat } from "../../lib/ship/types";
+import { current, destinations, ShipFrame } from "./frame";
+import { partOf, SeatChip, SeatMenu, seatKeys } from "./seat";
+
+let asked = 0;
+const never = () => {
+  asked++;
+  return Promise.reject(Error("Choosing a seat asked for a signature"));
+};
+const seats: Seat[] = SEATS.slice(0, 8).map(({ n, name, short, what, address }) => ({
+  n,
+  name,
+  short,
+  what,
+  signer: { address, message: never, authorize: never, transaction: never },
+}));
+const seat = seats[1] as Seat;
+type Any = ReactElement<{ children?: ReactNode; onClick?: () => void; "data-seat"?: number }>;
+function find(node: ReactNode, out: Any[] = []): Any[] {
+  if (Array.isArray(node)) for (const n of node) find(n, out);
+  else if (isValidElement(node)) {
+    out.push(node as Any);
+    find((node as Any).props.children, out);
+  }
+  return out;
+}
+const locked = (n: number, more: object): Shipment => ({
+  ...SHIPMENT,
+  trips: SHIPMENT.trips.map((t) => ({
+    ...t,
+    status: "open",
+    seenAt: START + 259,
+    terms: { ...t.terms, pickupBy: START + t.terms.pickupBy, deliverBy: START + t.terms.deliverBy },
+    ...(t.position === n ? more : {}),
+  })),
+});
+
+test("choosing a seat sends nothing", () => {
+  const real = globalThis.fetch;
+  let sent = 0;
+  globalThis.fetch = (() => {
+    sent++;
+    return Promise.reject(Error("Choosing a seat sent a request"));
+  }) as unknown as typeof fetch;
+  try {
+    const looked: number[] = [];
+    const tree = SeatMenu({ seat, seats, onLook: (n) => looked.push(n), close() {} });
+    const rows = find(tree).filter((e) => e.props["data-seat"]);
+    expect(rows.length).toBe(8);
+    for (const row of rows) row.props.onClick?.();
+    expect(looked).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(asked).toBe(0);
+    expect(sent).toBe(0);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("Up and Down move through the companies, and Escape gives the focus back", () => {
+  let on = -1;
+  let closed = 0;
+  const rows = [0, 1, 2].map((n) => ({ focus: () => (on = n) }));
+  const press = (key: string) => {
+    let stopped = false;
+    seatKeys({ key, preventDefault: () => (stopped = true) }, rows, on, () => closed++);
+    return stopped;
+  };
+  press("ArrowDown");
+  expect(on).toBe(0);
+  press("ArrowDown");
+  press("ArrowDown");
+  press("ArrowDown");
+  expect(on).toBe(0);
+  press("ArrowUp");
+  expect(on).toBe(2);
+  // Enter is the row's own click.
+  expect(press("Enter")).toBe(false);
+  expect(closed).toBe(0);
+  expect(press("Escape")).toBe(true);
+  expect(closed).toBe(1);
+});
+
+test("the chip names the company, how it is played and its part", () => {
+  const html = render(createElement(SeatChip, { seat, seats, onLook() {}, shipment: SHIPMENT }));
+  expect(html).toContain('aria-label="Playing Brine Line Marine, carrier of trip 1. Change company."');
+  expect(html).toContain("Eight companies, one browser");
+  expect(html).toContain("You are here");
+  expect(html).toContain('aria-current="true"');
+  const wallet: Seat = { ...seat, n: 9, name: "", short: "", what: "" };
+  const own = render(createElement(SeatChip, { seat: wallet, seats: [wallet], onLook() {} }));
+  expect(own).toContain("Signed in");
+  expect(own).toContain("GCAT…I55U");
+  expect(own).not.toContain("Playing");
+});
+
+test("each row says what the company can do now", () => {
+  const can = (s: Shipment, n: number) => partOf(s, seats[n - 1] as Seat).can;
+  expect(can(SHIPMENT, 1)).toBe("Can lock the money");
+  expect(can(SHIPMENT, 2)).toBe("Nothing to do yet");
+  const open = locked(1, {});
+  expect(can(open, 2)).toBe("Can sign the pickup");
+  expect(can(open, 5)).toBe("Can sign the pickup");
+  // Trip 2 is open too, but its box is not at the hub yet.
+  expect(can(open, 3)).toBe("Nothing to do yet");
+  expect(can(open, 6)).toBe("Nothing to do yet");
+  const moving = locked(1, { status: "moving", pickedAt: START + 250 });
+  expect(can(moving, 1)).toBe("Can watch the shipment");
+  expect(can(moving, 6)).toBe("Can sign for the box in 6 s");
+  expect(can(locked(1, { status: "moving", pickedAt: START + 244 }), 6)).toBe("Can sign for the box");
+  expect(
+    can(locked(1, { status: "delivered", pickedAt: START + 200, deliveredAt: START + 250 }), 2),
+  ).toBe("Can file the proof");
+  expect(can(locked(1, { seenAt: START + 700 }), 1)).toBe("Can return 80 XLM");
+  expect(partOf(SHIPMENT, seats[5] as Seat).part).toBe("Port hub");
+});
+
+test("the menu follows the seat and marks where the reader is", () => {
+  const labels = (on: boolean) => destinations(on).map(([, label]) => label);
+  expect(labels(false)).toEqual(["Shipments", "Check a link", "Docs", "Earlier demos"]);
+  expect(labels(true)).toEqual(["Board", "Work", "Arrivals", "Check a link", "Docs", "Earlier demos"]);
+  expect(current("/shipments/x/trips/1/sign", "stop")).toBe("/arrivals");
+  expect(current("/shipments/x/trips/1", "carrier")).toBe("/work");
+  expect(current("/shipments/x", "shipper")).toBe("/board");
+  expect(current("/orders/new", "shipper")).toBe("/board");
+  expect(current("/shipment/ab", undefined)).toBe("/");
+});
+
+test("the frame has one live region and one main part", () => {
+  const html = render(createElement(ShipFrame, null, "words"));
+  expect(html.match(/role="status"/g)?.length).toBe(1);
+  expect(html).toContain('<main id="main">words</main>');
+  expect(html).toContain("Stellar Testnet");
+  expect(html).toContain('href="/start"');
+});

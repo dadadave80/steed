@@ -1,0 +1,227 @@
+"use client";
+
+import { moneyOf } from "@steed/sdk/shipment";
+import type { Shipment } from "@steed/sdk/shipment-wire";
+import { ChevronDown } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useId, useRef, useState } from "react";
+import { SEATS } from "../../lib/ship/sample";
+import type { Seat } from "../../lib/ship/types";
+import { xlm } from "../../lib/ship/words";
+import { LEAST_SECS, nameOf } from "./ticket";
+
+export type Role = "shipper" | "carrier" | "stop";
+export type Part = { role?: Role; part: string; can: string };
+const idle = ["Nothing to do yet", "Nothing left to do", "Not in this shipment"];
+
+/** What a company is in this shipment, and what it can do now. Every deadline is judged by the ledger's time. */
+export function partOf(shipment: Shipment, seat: Seat): Part {
+  const me = seat.signer.address;
+  const live = shipment.trips.filter((t) => t.live);
+  const mine = live.filter((t) => t.carrier?.address === me);
+  const stop = shipment.stops.find((s) => s.company?.address === me);
+  const role: Role | undefined =
+    shipment.shipper.address === me ? "shipper" : mine.length ? "carrier" : stop && "stop";
+  const part =
+    role === "shipper"
+      ? "Shipper"
+      : role === "carrier"
+        ? `Carrier of ${mine.length > 1 ? "trips" : "trip"} ${mine.map((t) => t.position).join(" and ")}`
+        : seat.what || (stop ? `Stop ${stop.position + 1}` : "");
+  if (!role) return { part, can: "Not in this shipment" };
+
+  let late = 0n;
+  let can = "";
+  for (const t of live) {
+    const now = t.seenAt ?? 0;
+    const is = (company: { address: string } | null) => company?.address === me;
+    const before = live.find((x) => x.position === t.position - 1);
+    if (t.status === "open") {
+      if (now >= t.terms.pickupBy) late += moneyOf([t]).locked;
+      else if ((!before || before.deliveredAt !== null) && (is(t.carrier) || is(t.giver)))
+        can ||= "Can sign the pickup";
+    } else if (t.status === "moving") {
+      const left = LEAST_SECS - (now - (t.pickedAt ?? now));
+      if (now >= t.terms.deliverBy) late += moneyOf([t]).locked;
+      else if (is(t.carrier)) can ||= "Has the box";
+      else if (is(t.receiver)) can ||= `Can sign for the box${left > 0 ? ` in ${left} s` : ""}`;
+    } else if (t.status === "delivered") {
+      if (now >= (t.deliveredAt ?? 0) + t.terms.proveSecs) late += moneyOf([t]).locked;
+      else if (is(t.carrier)) can ||= "Can file the proof";
+    }
+  }
+  if (role === "shipper")
+    can =
+      late > 0n
+        ? `Can return ${xlm(late)} XLM`
+        : live.some((t) => t.status === "planned")
+          ? "Can lock the money"
+          : "Can watch the shipment";
+  const over = live.every((t) => ["cold", "warm", "refunded"].includes(t.status));
+  return { role, part, can: can || (over ? "Nothing left to do" : "Nothing to do yet") };
+}
+
+/** Up, Down and Escape in the seat menu. Enter is the row's own click. */
+export function seatKeys(
+  event: { key: string; preventDefault(): void },
+  rows: readonly { focus(): void }[],
+  on: number,
+  close: () => void,
+) {
+  const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+  if (step)
+    rows[on < 0 && step < 0 ? rows.length - 1 : (on + step + rows.length) % rows.length]?.focus();
+  else if (event.key === "Escape") close();
+  else return;
+  event.preventDefault();
+}
+
+type MenuProps = {
+  seat: Seat;
+  seats: Seat[];
+  /** Shows that company's own screen. It changes who is looking and sends nothing. */
+  onLook(n: Seat["n"]): void;
+  shipment?: Shipment | null;
+  /** Deletes the companies' keys from this browser. */
+  onForget?(): void;
+};
+const counts = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+
+export function SeatMenu({ seat, seats, onLook, shipment, close }: MenuProps & { close(): void }) {
+  return (
+    <>
+      <h2>
+        {seats.length === 1 ? "One company" : `${counts[seats.length] ?? seats.length} companies`}, one
+        browser
+      </h2>
+      <ul>
+        {seats.map((s) => {
+          const here = s.n === seat.n;
+          const { part, can } = shipment ? partOf(shipment, s) : { part: s.what, can: "" };
+          return (
+            <li key={s.n}>
+              <button
+                type="button"
+                data-seat={s.n}
+                data-idle={idle.includes(can) || undefined}
+                aria-current={here || undefined}
+                onClick={() => {
+                  close();
+                  onLook(s.n);
+                }}
+              >
+                <b>{s.name || nameOf({ address: s.signer.address, name: null })}</b>
+                <span>{here ? "You are here" : can}</span>
+                <small>{part}</small>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+/** A company this browser made has a name from the sample. Any other seat is a connected wallet. */
+const played = (seat: Seat) => SEATS.some((s) => s.n === seat.n && s.name === seat.name);
+
+/** Who you are, on every screen, and the menu that lets you look around as another company. */
+export function SeatChip(props: MenuProps) {
+  const { seat, shipment, onForget } = props;
+  const id = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  const [sure, setSure] = useState(false);
+  const close = () => menu.current?.hidePopover();
+  const rows = () => [...(menu.current?.querySelectorAll<HTMLElement>("[data-seat]") ?? [])];
+  useEffect(() => {
+    // The focus goes to the company you are now. React does not pass on a popover's own toggle event.
+    const box = menu.current;
+    const toggled = (event: Event) => {
+      setSure(false);
+      if ((event as ToggleEvent).newState !== "open") return;
+      const all = [...(box?.querySelectorAll<HTMLElement>("[data-seat]") ?? [])];
+      (all.find((row) => row.hasAttribute("aria-current")) ?? all[0])?.focus({ preventScroll: true });
+    };
+    box?.addEventListener("toggle", toggled);
+    return () => box?.removeEventListener("toggle", toggled);
+  }, []);
+  const mine = played(seat);
+  const how = mine ? "Playing" : "Signed in";
+  const address = nameOf({ address: seat.signer.address, name: null });
+  const name = mine ? seat.name : address;
+  const part = shipment ? partOf(shipment, seat).part : mine ? seat.what : seat.name;
+  const label = `${how} ${name}${part && `, ${mine ? part.charAt(0).toLowerCase() + part.slice(1) : part}`}`;
+  return (
+    <>
+      <button type="button" className="seat" popoverTarget={id} aria-label={`${label}. Change company.`}>
+        <span>{how}</span>
+        <b>
+          <span className="lg">{name}</span>
+          <span className="sh">{mine ? seat.short : address}</span>
+        </b>
+        <ChevronDown aria-hidden="true" />
+      </button>
+      {/* A popover closes on Escape or on a press outside, and gives the focus back to the chip. */}
+      <div
+        id={id}
+        ref={menu}
+        popover="auto"
+        className="pop seats"
+        role="dialog"
+        aria-label="Change company"
+        onKeyDown={(event) => {
+          const all = rows();
+          seatKeys(event, all, all.indexOf(document.activeElement as HTMLElement), close);
+        }}
+      >
+        <SeatMenu {...props} close={close} />
+        {mine && (
+          <p className="note">
+            Each company has its own key, made in this browser. Each one signs in the way a real company
+            does.
+          </p>
+        )}
+        {sure ? (
+          <p className="note" role="alert">
+            This deletes their keys. Money still locked can come back to the shipper's address after its
+            deadline.
+          </p>
+        ) : null}
+        <p className="links">
+          {sure ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  onForget?.();
+                }}
+              >
+                Forget them now
+              </button>
+              <button type="button" onClick={() => setSure(false)}>
+                Keep them
+              </button>
+            </>
+          ) : (
+            <>
+              {mine && (
+                <Link href="/start" onClick={close}>
+                  Connect a wallet
+                </Link>
+              )}
+              {onForget && (
+                <button type="button" onClick={() => setSure(true)}>
+                  Forget these companies
+                </button>
+              )}
+              <button type="button" onClick={close}>
+                Close
+              </button>
+            </>
+          )}
+        </p>
+      </div>
+    </>
+  );
+}

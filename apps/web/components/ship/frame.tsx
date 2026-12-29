@@ -1,0 +1,150 @@
+"use client";
+
+import type { Shipment } from "@steed/sdk/shipment-wire";
+import { Menu } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { RELEASE } from "../../lib/ship/release";
+import type { Seat } from "../../lib/ship/types";
+import { Mark } from "../parts";
+import { partOf, type Role, SeatChip } from "./seat";
+import "./ship.css";
+
+/** What a screen tells the header. seat: null is nobody, and "anyone" is a public page. */
+export type Header = {
+  seat: Seat | "anyone" | null;
+  seats?: Seat[];
+  /** The shipment on screen. The seat menu reads from it what each company is and can do. */
+  shipment?: Shipment | null;
+  onLook?(n: Seat["n"]): void;
+  onForget?(): void;
+  /** How many things wait under Work and under Arrivals. */
+  waiting?: { work?: number; arrivals?: number };
+  /** Stellar gave no answer. */
+  silent?: boolean;
+};
+const nobody: Header = { seat: null };
+type Frame = { show(header: Header): void; say(text: string): void };
+const Context = createContext<Frame>({ show() {}, say() {} });
+
+/** Speaks one sentence in the page's one live region. */
+export const useSay = () => useContext(Context).say;
+/** A screen calls this on every render. When the screen goes, the header forgets it. */
+export function useShipHeader(header: Header) {
+  const { show } = useContext(Context);
+  useEffect(() => show(header));
+  useEffect(() => () => show(nobody), [show]);
+}
+
+/** The menu. A company sees its own three lists, and a visitor sees the way in. */
+export function destinations(company: boolean): [string, string][] {
+  const own: [string, string][] = [
+    ["/board", "Board"],
+    ["/work", "Work"],
+    ["/arrivals", "Arrivals"],
+  ];
+  return [
+    ...(company && RELEASE === "shipments" ? own : ([["/", "Shipments"]] as [string, string][])),
+    ["/verify", "Check a link"],
+    ["/docs", "Docs"],
+    ["/app", "Earlier demos"],
+  ];
+}
+/** The menu item a path belongs to. A shipment belongs to the list its reader came from. */
+export function current(path: string, role: Role | undefined): string {
+  const [, root, , , , end] = path.split("/");
+  if (root === "board" || root === "orders") return "/board";
+  if (root === "work" || root === "arrivals") return `/${root}`;
+  if (root !== "shipments") return "/";
+  if (end === "sign" || end === "report" || role === "stop") return "/arrivals";
+  return role === "carrier" ? "/work" : "/board";
+}
+
+export function ShipFrame({ children }: { children: ReactNode }) {
+  const path = usePathname() ?? "/";
+  const [header, setHeader] = useState<Header>(nobody);
+  const [said, setSaid] = useState({ n: 0, text: "" });
+  // The server does not know the seat, so the chip stays out of sight until the page does.
+  const [ready, setReady] = useState(false);
+  const [frame] = useState<Frame>(() => ({
+    show: setHeader,
+    say: (text) => setSaid((last) => ({ n: last.n + 1, text })),
+  }));
+  useEffect(() => setReady(true), []);
+  const menu = useRef<HTMLDivElement>(null);
+  const { seat, seats, shipment, onLook, onForget, waiting, silent } = header;
+  const company = seat !== null && seat !== "anyone" ? seat : null;
+  const at = current(path, company && shipment ? partOf(shipment, company).role : undefined);
+  const count: Record<string, number | undefined> = {
+    "/work": waiting?.work,
+    "/arrivals": waiting?.arrivals,
+  };
+  const links = destinations(company !== null).map(([to, label]) => (
+    <Link
+      key={to}
+      href={to}
+      aria-current={to === at ? (to === path ? "page" : "true") : undefined}
+      onClick={() => menu.current?.hidePopover()}
+    >
+      {label}
+      {count[to] ? (
+        <sup>
+          {count[to]}
+          <span className="vh"> waiting</span>
+        </sup>
+      ) : null}
+    </Link>
+  ));
+  return (
+    <Context value={frame}>
+      <header className="top">
+        <Link className="home" href="/" aria-label="Steed, home">
+          <Mark />
+          Steed
+        </Link>
+        <nav className="bar" aria-label="Main">
+          {links}
+        </nav>
+        <div className="chip" data-ready={ready || undefined}>
+          {company ? (
+            <SeatChip
+              seat={company}
+              seats={seats ?? [company]}
+              shipment={shipment}
+              onLook={onLook ?? (() => {})}
+              onForget={onForget}
+            />
+          ) : seat === "anyone" ? (
+            <>
+              <button type="button" className="seat" popoverTarget="ship-anyone">
+                <b>Anyone with the link</b>
+              </button>
+              <div id="ship-anyone" popover="auto" className="pop seats">
+                <p className="note">No company is signed in on this page.</p>
+              </div>
+            </>
+          ) : (
+            <Link className="seat" href="/start">
+              <b>Sign in</b>
+            </Link>
+          )}
+        </div>
+        <p className="network" data-silent={silent || undefined}>
+          <i />
+          <span>{silent ? "Stellar is not answering" : "Stellar Testnet"}</span>
+        </p>
+        <button type="button" className="menu" popoverTarget="ship-menu" aria-label="Menu">
+          <Menu aria-hidden="true" />
+        </button>
+        <div id="ship-menu" ref={menu} popover="auto" className="pop">
+          <nav aria-label="Menu">{links}</nav>
+        </div>
+      </header>
+      <main id="main">{children}</main>
+      <div className="vh" role="status">
+        <span key={said.n}>{said.text}</span>
+      </div>
+    </Context>
+  );
+}

@@ -1,46 +1,201 @@
+"use client";
+
+import type { Money } from "@steed/sdk/shipment";
+import { ArrowRight, Check } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { DeskProps, SlipProps } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
+import { useSay } from "./frame";
 import { Ticket } from "./ticket";
 
-/** Who you are, the one thing you can do now, and what the last press did. */
-export function Slip({ who, action, small, done, busy, onPress }: SlipProps) {
+type Said = Pick<SlipProps, "done" | "who" | "action">;
+/** hot turns the button orange, for the presses that cheat. more is a second, smaller way out, beside the small print. */
+export type SlipMore = SlipProps & { hot?: boolean; more?: ReactNode };
+
+const start = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+/** What the live region says after a press: what was done, who you are now, what is next. */
+export function spoken(before: Said, now: Said): string {
+  const next = now.who !== before.who || now.action !== before.action;
+  return [
+    now.done !== before.done && now.done,
+    now.who !== before.who && now.who.replace(/^You are /, "You are now "),
+    next && now.action && `Next: ${start(now.action)}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** The small print while a press waits for the ledger. After ten seconds it says that the ledger is slow. */
+export function useWait(busy: boolean): string | null {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setTimeout(() => setSlow(true), 10_000);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [busy]);
+  if (!busy) return null;
+  return slow
+    ? "This ledger is slow. You can close the tab. The shipment is saved."
+    : "Waiting for the next Stellar ledger. About 5 seconds.";
+}
+
+/** Who you are, the one thing you can do now, and what the last press did. An empty action has no button. */
+export function Slip({ who, action, small, done, busy, onPress, hot, more }: SlipMore) {
+  const say = useSay();
+  const root = useRef<HTMLElement>(null);
+  const last = useRef<Said>({ done, who, action });
+  useEffect(() => {
+    // The button's words while it waits are not a next step.
+    if (busy) return;
+    const now = { done, who, action };
+    const before = last.current;
+    last.current = now;
+    const text = spoken(before, now);
+    if (text) say(text);
+    if (before.who !== who && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+      root.current?.animate([{ translate: "0 100%" }, { translate: "0 0" }], {
+        duration: 380,
+        easing: "cubic-bezier(0.18, 0.8, 0.2, 1)",
+      });
+  }, [done, who, action, busy, say]);
+  useEffect(() => {
+    if (busy) say(`${action}.`);
+  }, [busy, action, say]);
   return (
-    <section aria-label="What you can do">
-      <p>{who}</p>
-      <button type="button" aria-disabled={busy} onClick={busy ? undefined : onPress}>
-        {action}
-      </button>
-      <p>{small}</p>
-      <p role="status">{done}</p>
+    <section className="slip" aria-label="What you can do" data-busy={busy || undefined} ref={root}>
+      {done && (
+        <p className="done">
+          <Check aria-hidden="true" />
+          <span>{done}</span>
+        </p>
+      )}
+      <p className="who">{who}</p>
+      {action && (
+        <button
+          type="button"
+          className="go"
+          data-hot={hot || undefined}
+          aria-disabled={busy}
+          onClick={busy ? undefined : onPress}
+        >
+          {action}
+          {!busy && <ArrowRight aria-hidden="true" />}
+        </button>
+      )}
+      {(small || more) && (
+        <p className="fine">
+          {small} {more}
+        </p>
+      )}
     </section>
   );
 }
 
-/** The money line, the trips and the slip. The amounts are movements in and out of the waybills, not balances. */
-export function Desk({ money, trips, slip }: DeskProps) {
-  const parts: [string, bigint][] = [
-    ["Locked", money.locked],
-    ["Carriers have", money.carriers],
+type Part = { label: string; phone: string; stroops: bigint };
+/** The terms of the money line. "To lock" gives way to "Back to shipper", and both show when both hold something. */
+export function moneyLine(money: Money, as?: "shipper" | "carrier"): Part[] {
+  const parts: Part[] = [
+    { label: "Locked", phone: "Locked", stroops: money.locked },
+    {
+      label: as === "carrier" ? "You have" : "Carriers have",
+      phone: as === "carrier" ? "You have" : "Carriers",
+      stroops: money.carriers,
+    },
   ];
-  if (money.toLock === 0n || money.back > 0n) parts.unshift(["Back to shipper", money.back]);
-  if (money.toLock > 0n) parts.unshift(["To lock", money.toLock]);
-  const total = money.toLock + money.back + money.locked + money.carriers;
-  const done = ["cold", "warm", "refunded"];
-  const open = trips.find((trip) => trip.live && !done.includes(trip.status));
+  if (money.toLock === 0n || money.back > 0n)
+    parts.unshift({
+      label: as === "shipper" ? "Back to you" : "Back to shipper",
+      phone: "Returned",
+      stroops: money.back,
+    });
+  if (money.toLock > 0n) parts.unshift({ label: "To lock", phone: "To lock", stroops: money.toLock });
+  return parts;
+}
+
+/** Movements in and out of the waybills, not balances. The amounts always add up to the last one. */
+export function MoneyLine({ money, as }: { money: Money; as?: "shipper" | "carrier" }) {
   return (
-    <section aria-label="This shipment">
-      <p>
-        {parts.map(([label, stroops]) => `${label} ${xlm(stroops)}`).join(" + ")} ={" "}
-        <strong>{xlm(total)} XLM</strong>
-      </p>
-      <ol>
-        {trips.map((trip) => (
-          <li key={`${trip.position}.${trip.attempt}`}>
-            <Ticket trip={trip} folded={trip !== open} />
-          </li>
-        ))}
-      </ol>
-      <Slip {...slip} />
+    <dl className="tally">
+      {moneyLine(money, as).map((part, n) => (
+        <div key={part.label}>
+          <dt>
+            {n > 0 && <span aria-hidden="true">+</span>}
+            <span className="lg">{part.label}</span>
+            <span className="sh">{part.phone}</span>
+          </dt>
+          <dd>{xlm(part.stroops)}</dd>
+        </div>
+      ))}
+      <div className="sum">
+        <dt>
+          <span aria-hidden="true">=</span>
+          <span className="vh">total</span>
+        </dt>
+        <dd>{xlm(money.toLock + money.back + money.locked + money.carriers)} XLM</dd>
+      </div>
+    </dl>
+  );
+}
+
+/**
+ * The money line, the trips and the slip. The trip in play is open and the others are folded. When every trip is over,
+ * the last one stays open. as says whose words the money line uses.
+ */
+export function Desk({
+  money,
+  trips,
+  slip,
+  as,
+}: DeskProps & { slip: SlipMore; as?: "shipper" | "carrier" }) {
+  const over = ["cold", "warm", "refunded"];
+  const live = trips.filter((trip) => trip.live);
+  const open = live.find((trip) => !over.includes(trip.status)) ?? live.at(-1);
+  const many = trips.length > 4;
+  const rail = useRef<HTMLOListElement>(null);
+  const at = open && trips.indexOf(open);
+  useEffect(() => {
+    // A long rail scrolls sideways. The trip in play starts in view.
+    const box = rail.current;
+    const row = at === undefined ? null : (box?.children[at] as HTMLElement | undefined);
+    if (box && row) box.scrollLeft = row.offsetLeft - box.offsetLeft;
+  }, [at]);
+  return (
+    <section className="desk" aria-label="This shipment">
+      <MoneyLine money={money} as={as} />
+      <div className="deskrow">
+        <ol
+          className="rail"
+          ref={rail}
+          aria-label={`${trips.length === 1 ? "The trip" : "The trips"} of this shipment`}
+          data-many={many || undefined}
+          tabIndex={many ? 0 : undefined}
+        >
+          {trips.map((trip) => (
+            <li key={`${trip.position}.${trip.attempt}`} data-open={trip === open || undefined}>
+              <Ticket
+                trip={trip}
+                folded={trip !== open}
+                of={live.length > 1 ? live.length : undefined}
+              />
+            </li>
+          ))}
+        </ol>
+        {trips.length > 1 && (
+          <p className="marks" aria-hidden="true">
+            {trips.map((trip) => (
+              <i
+                key={`${trip.position}.${trip.attempt}`}
+                data-now={trip === open || undefined}
+                data-is={trip.status}
+              />
+            ))}
+          </p>
+        )}
+        <Slip {...slip} />
+      </div>
     </section>
   );
 }
