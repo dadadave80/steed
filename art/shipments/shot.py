@@ -1,4 +1,5 @@
 import sys, argparse
+sys.dont_write_bytecode = True
 from pathlib import Path
 from math import radians as deg
 sys.path.insert(0,str(Path(__file__).resolve().parent))
