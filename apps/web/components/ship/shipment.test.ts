@@ -11,7 +11,7 @@ import { SHIPMENT, START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { planHead, planSlip } from "./plan";
-import { Replace, termsAgain } from "./replace";
+import { Replace, spareCost, TakeBack, termsAgain } from "./replace";
 import { activity, type ShipmentProps, ShipmentView, shareLink, shipmentSlip } from "./shipment";
 
 const words = (html: string) =>
@@ -214,11 +214,27 @@ test("a trip is withdrawn before it is planned again, and the page says why", as
       ),
     );
   expect(await ask()).toContain("Replace this trip");
+  const first = (late: boolean, returning = false) =>
+    words(
+      renderToStaticMarkup(
+        createElement(TakeBack, { late, money: "115 XLM", busy: false, returning, onPress: () => {} }),
+      ),
+    ).trim();
+  expect(first(false)).toBe(
+    "Withdraw first. If the new waybill were opened first, two carriers would hold a funded offer for one trip. Take back 115 XLM",
+  );
+  expect(first(false, true)).toContain("Taking back 115 XLM");
+  expect(first(true)).toBe("Return 115 XLM");
   await back(2);
   const form = await ask();
   expect(form).toContain("Plan trip 2, second try");
   expect(form).toContain("Kestrel Freight again");
   expect(form).toContain("Save trip 2");
+  const spare = { name: "Marlow Haulage", address: null, ready: async () => Promise.reject() };
+  expect(await ask({ spare })).toContain(
+    "This browser makes Marlow Haulage when you choose it, and pays it 50 XLM of your money for its fees.",
+  );
+  expect(spareCost({ name: "Marlow Haulage", address: "G" })).toContain("50 XLM of your money");
 });
 
 test("a shipment with nothing locked opens its plan", () => {

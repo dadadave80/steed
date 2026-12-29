@@ -1,9 +1,9 @@
 "use client";
 
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { carrierName, isClock, lockedNow, refundWaiting, tries, unlocked } from "../../lib/ship/board";
-import type { Again, Spare } from "../../lib/ship/office";
+import { type Again, EACH, type Spare } from "../../lib/ship/office";
 import { xlm } from "../../lib/ship/words";
 import { Field, TripForm, type TripTerms } from "./trip-form";
 
@@ -22,6 +22,12 @@ export function termsAgain({ terms }: Pick<Trip, "terms">, now: number): TripTer
   };
 }
 
+/** Who pays for the ninth company. The shipper's own key signs that payment, so the page says it first. */
+export const spareCost = ({ name, address }: Pick<Spare, "name" | "address">) =>
+  address
+    ? `If ${name} has no account on Stellar yet, this browser pays it ${xlm(EACH)} XLM of your money for its fees.`
+    : `This browser makes ${name} when you choose it, and pays it ${xlm(EACH)} XLM of your money for its fees.`;
+
 export type ReplaceProps = {
   shipment: Shipment;
   trip: Trip;
@@ -37,6 +43,39 @@ export type ReplaceProps = {
   onAgain(trip: Trip, to: Again): Promise<boolean>;
   onSpare(trip: Trip): void;
 };
+
+/** The first of the two presses: the old offer's money comes back before a new one is made. */
+export function TakeBack(props: {
+  late: boolean;
+  money: string;
+  busy: boolean;
+  returning: boolean;
+  words?: ReactNode;
+  onPress(): void;
+}) {
+  const { late, money, busy, returning, words, onPress } = props;
+  return (
+    <div className="again">
+      {!late && (
+        <p>
+          Withdraw first. If the new waybill were opened first, two carriers would hold a funded offer
+          for one trip.
+        </p>
+      )}
+      <button
+        type="button"
+        className="btn main"
+        aria-disabled={busy || returning}
+        onClick={busy || returning ? undefined : onPress}
+      >
+        {returning
+          ? `${late ? "Returning" : "Taking back"} ${money}`
+          : `${late ? "Return" : "Take back"} ${money}`}
+      </button>
+      {words}
+    </div>
+  );
+}
 
 /** Take a trip's money back before the pickup, then plan the trip again. In that order, and the page says why. */
 export function Replace(props: ReplaceProps) {
@@ -65,27 +104,7 @@ export function Replace(props: ReplaceProps) {
           </button>
         </>
       );
-    return (
-      <div className="again">
-        {!late && (
-          <p>
-            Withdraw first. If the new waybill were opened first, two carriers would hold a funded offer
-            for one trip.
-          </p>
-        )}
-        <button
-          type="button"
-          className="btn main"
-          aria-disabled={busy || returning}
-          onClick={busy || returning ? undefined : () => onTakeBack(trip)}
-        >
-          {returning
-            ? `${late ? "Returning" : "Taking back"} ${money}`
-            : `${late ? "Return" : "Take back"} ${money}`}
-        </button>
-        {words}
-      </div>
-    );
+    return <TakeBack {...{ late, money, busy, returning, words }} onPress={() => onTakeBack(trip)} />;
   }
 
   const never = trip.status === "refunded" && trip.pickedAt === null;
@@ -108,6 +127,9 @@ export function Replace(props: ReplaceProps) {
           >
             Let this browser play {spare.name}
           </button>
+        )}
+        {!trip.carrier && spare && trip.attempt > 0 && (
+          <small className="hint">{spareCost(spare)}</small>
         )}
         <button type="button" className="link" onClick={() => setOpen(true)}>
           Change this trip
@@ -150,6 +172,9 @@ export function Replace(props: ReplaceProps) {
               {text}
             </label>
           ))}
+          {spare && choices.some(([key]) => key === "spare") && (
+            <small className="hint">{spareCost(spare)}</small>
+          )}
         </fieldset>
         {chosen === "other" && (
           <Field
