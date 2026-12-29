@@ -6,7 +6,7 @@ import type { Chain, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import { scValToNative, xdr } from "@stellar/stellar-sdk";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { EXAMPLE_RECEIPT, RELEASE } from "../../lib/ship/release";
+import { EXAMPLE_RECEIPT, EXAMPLE_RECEIPTS, RELEASE } from "../../lib/ship/release";
 import { checkLimit, checkLinkedProof, ReceiptPaper, type ReceiptView, readReceipt } from "./receipt";
 import {
   decodeReceiptLink,
@@ -188,7 +188,9 @@ test("our own sample is a whole receipt and says whose it is", async () => {
   const words = "This is Steed’s own sample.";
   const view = await receipt(coldBox);
   expect(page(view)).not.toContain(words);
-  expect(page({ ...view, id: path.slice(9) })).toContain(words);
+  for (const id of [path.slice(9), ...Object.keys(EXAMPLE_RECEIPTS)])
+    expect(page({ ...view, id })).toContain(words);
+  expect(page({ ...view, id: "constructor" })).not.toContain(words);
 });
 
 test("the end of a receipt offers what this release has", async () => {

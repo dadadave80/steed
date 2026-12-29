@@ -5,7 +5,7 @@ import { waybillId } from "@steed/sdk/waybill";
 import { WAYBILL_PIN, type Waybill } from "@steed/sdk/waybill-types";
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { EXAMPLE_RECEIPT } from "../../lib/ship/release";
+import { EXAMPLE_RECEIPT, EXAMPLE_RECEIPTS } from "../../lib/ship/release";
 import { fragmentOf } from "../../lib/ship/sent";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
 import {
@@ -563,7 +563,7 @@ export function ReceiptPaper({ view, again }: { view: ReceiptView; again?: () =>
           </div>
         )}
         <p className="doc-story">{line}</p>
-        {id === SAMPLE && (
+        {(id === SAMPLE || Object.hasOwn(EXAMPLE_RECEIPTS, id)) && (
           <p className="doc-notice">
             This is Steed’s own sample. We made this waybill on Testnet with made-up companies and a
             simulated logger.
