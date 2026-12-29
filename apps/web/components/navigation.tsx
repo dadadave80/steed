@@ -30,8 +30,24 @@ const destinations = [
   ["/lab", "Proof lab"],
   ["/docs", "Docs"],
 ] as const;
+// Docs and the link check belong to the shipments product too. There they show its menu, so nobody leaves it unawares.
+const product = [
+  ["/", "Shipments"],
+  ["/verify", "Check a link"],
+  ["/docs", "Docs"],
+] as const;
+const sharedPage = (path: string, archive: boolean) =>
+  !archive && (path === "/docs" || path === "/verify");
+/** The menu of a page outside the shipment screens. The archive holds the earlier demos alone. */
+export const menuFor = (path: string, archive: boolean): readonly (readonly [string, string])[] =>
+  sharedPage(path, archive) ? product : destinations;
+/** Whether a page says under its header that it is one of the earlier demos. The desk says it on its own page. */
+export const earlierLine = (path: string, archive: boolean) =>
+  !archive && !sharedPage(path, archive) && path !== "/app";
+
 export function Navigation() {
   const path = usePathname();
+  const shared = sharedPage(path, archiveOnly);
   const interactive = useInteractive();
   const [show, setShow] = useState(false);
   const example = path === "/examples" || path.startsWith("/examples/");
@@ -48,7 +64,7 @@ export function Navigation() {
           ? "Guest"
           : "Account";
   const accessLabel = w.accessNotice ? "Review access" : w.walletIssue ? "Check wallet" : identity;
-  const links = destinations.map(([to, label]) => {
+  const links = menuFor(path, archiveOnly).map(([to, label]) => {
     const current =
       path === to ||
       (path === "/recover" && to === "/budgets") ||
@@ -100,7 +116,8 @@ export function Navigation() {
                       ? "Testnet"
                       : "Local rehearsal"}
           </span>
-          {!archiveOnly && (
+          {/* The account here is the earlier demos' own. The product's pages have their own sign-in. */}
+          {!archiveOnly && !shared && (
             <button
               className="account-toggle"
               type="button"
@@ -130,11 +147,21 @@ export function Navigation() {
       <Drawer title="Navigate" open={show} onClose={() => setShow(false)}>
         <nav className="mobile-nav" aria-label="Mobile navigation">
           {links}
-          <Link href="/verify" onClick={() => setShow(false)}>
-            Verify receipt
-          </Link>
+          {!shared && (
+            <Link href="/verify" onClick={() => setShow(false)}>
+              Verify receipt
+            </Link>
+          )}
         </nav>
       </Drawer>
+      {earlierLine(path, archiveOnly) && (
+        <p className="px-(--pad) pt-4 text-(--muted)">
+          These are Steed’s earlier demos. They still run.{" "}
+          <Link className="font-semibold text-(--text) underline" href="/">
+            Shipments
+          </Link>
+        </p>
+      )}
       {!archiveOnly && <Access />}
     </>
   );
@@ -585,6 +612,13 @@ function Access() {
       onClose={close}
       lock={running}
     >
+      <p className="muted mb-5">
+        This sign-in is for the earlier demos only. It does not sign you in to{" "}
+        <Link className="font-semibold underline" href="/" onClick={close}>
+          Shipments
+        </Link>
+        .
+      </p>
       {w.accessNotice && !running && (
         <p className="feedback warn mb-5" role="status">
           {accessNotice(w.accessNotice, mode)}
