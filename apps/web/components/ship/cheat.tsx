@@ -55,14 +55,19 @@ export function cheatWords(p: {
       why,
       stamped: !!lie,
       asking: p.busy === press,
-      // Only a page that is sending says so. After a reload, or after no answer, it says what it does not know.
+      // Only a page that is sending says so, and "no answer" is said only when Stellar gave none. After a reload
+      // in the middle the page says what it does not know.
       ledger: !lie
         ? null
         : lie.hash
           ? `It failed on the public ledger too, in transaction ${lie.hash.slice(0, 8)}.`
           : p.sending.includes(press)
             ? "Sending the same lie to the public ledger."
-            : "This page does not know whether the same lie is on the public ledger. Stellar gave no answer.",
+            : lie.ended === "silent"
+              ? "Stellar gave no answer about the public ledger."
+              : lie.ended === "no"
+                ? "This lie was not recorded on the public ledger."
+                : "This page does not know if it is on the public ledger.",
     };
   };
   return {

@@ -909,15 +909,47 @@ test("a_lie_whose_recording_gets_no_answer_does_not_stay_sending", async () => {
   ]);
   land();
   expect(code(await lie)).toBe(307);
+  // The recording ended without an answer, and the note says so. The page that was reloaded reads the same note.
   expect([play.get().lies[1], play.get().recording[1]]).toEqual([
-    [{ press: "changeAnswer", hash: "" }],
+    [{ press: "changeAnswer", hash: "", ended: "silent" }],
     undefined,
   ]);
+  await again.refresh();
+  expect(again.get().lies[1]).toEqual([{ press: "changeAnswer", hash: "", ended: "silent" }]);
   // The second lie's recording was sent, and its answer was lost. Its transaction is looked up until it is found.
   expect(code(await play.get().press("swapReadings", 1))).toBe(307);
-  expect(play.get().lies[1]?.[1]).toEqual({ press: "swapReadings", hash: "" });
+  expect(play.get().lies[1]?.[1]).toEqual({ press: "swapReadings", hash: "", ended: "silent" });
   found = true;
   await play.refresh();
   expect(play.get().lies[1]?.[1]).toEqual({ press: "swapReadings", hash });
   expect(chain.held()).toBe(175n * XLM);
+});
+
+test("a_lie_whose_recording_failed_for_sure_is_not_called_unanswered", async () => {
+  // Three ways a recording ends with an answer and without the lie on the ledger as a refused proof.
+  const ends: Answer<never>[] = [
+    { kind: "failed", why: "funds" },
+    { kind: "failed", why: "other" },
+    { kind: "refused", code: 305 },
+  ];
+  for (const end of ends) {
+    const { chain, tab, pass } = await browser();
+    const play = tab({ chain: { ...chain, recordRefusal: async () => end } });
+    await play.ready;
+    await play.get().press("lock", 1);
+    pass(5);
+    await play.get().press("pickup", 1);
+    pass(20);
+    await play.get().press("deliver", 1);
+    expect(code(await play.get().press("changeAnswer", 1))).toBe(307);
+    expect([play.get().lies[1], play.get().recording[1]]).toEqual([
+      [{ press: "changeAnswer", hash: "", ended: "no" }],
+      undefined,
+    ]);
+    // After a reload the page still knows how it ended.
+    const again = tab();
+    await again.ready;
+    expect(again.get().lies[1]).toEqual([{ press: "changeAnswer", hash: "", ended: "no" }]);
+    expect(chain.held()).toBe(175n * XLM);
+  }
 });

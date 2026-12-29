@@ -111,16 +111,23 @@ test("the button, both headlines and both lies use the seal's words", () => {
 
 test("a lie that is asked, refused and recorded says each of those and no more", () => {
   const at = (
-    lies: { press: "changeAnswer" | "swapReadings"; hash: string }[],
+    lies: { press: "changeAnswer" | "swapReadings"; hash: string; ended?: "silent" | "no" }[],
     busy = null as null | "swapReadings",
     sending: ("changeAnswer" | "swapReadings")[] = [],
   ) => cheatWords({ position: 2, opened: true, lamps: lamps(3), bonus: 30n * XLM, lies, busy, sending });
   expect(at([]).title).toBe("You opened the box on trip 2. Now say you didn't.");
   expect(at([]).lede).toEndWith("You want the last 30 XLM anyway.");
-  // Only a page that is sending says so. After a reload, or after no answer, it says what it does not know.
-  expect(at([{ press: "changeAnswer", hash: "" }]).moves[0]!.ledger).toBe(
-    "This page does not know whether the same lie is on the public ledger. Stellar gave no answer.",
+  // Only a page that is sending says so. After a reload in the middle it says what it does not know.
+  const unknown = at([{ press: "changeAnswer", hash: "" }]).moves[0]!.ledger;
+  expect(unknown).toBe("This page does not know if it is on the public ledger.");
+  // "No answer" is said only when Stellar gave none.
+  expect(at([{ press: "changeAnswer", hash: "", ended: "silent" }]).moves[0]!.ledger).toBe(
+    "Stellar gave no answer about the public ledger.",
   );
+  // A recording that failed for sure, or that the contract answered with another error, is not on the ledger.
+  const not = at([{ press: "changeAnswer", hash: "", ended: "no" }]).moves[0]!.ledger;
+  expect(not).toBe("This lie was not recorded on the public ledger.");
+  for (const line of [unknown, not]) expect(line).not.toMatch(/no answer|refused/i);
   const sending = at([{ press: "changeAnswer", hash: "" }], null, ["changeAnswer"]).moves[0]!;
   expect([sending.stamped, sending.sent, sending.why, sending.ledger]).toEqual([
     true,

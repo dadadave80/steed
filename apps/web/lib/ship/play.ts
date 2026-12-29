@@ -57,10 +57,17 @@ export type KeptTerms = {
   [K in keyof WaybillTerms]: WaybillTerms[K] extends bigint ? string : WaybillTerms[K];
 };
 /**
+ * A lie the contract refused when asked. hash: the failed transaction that records it on the ledger, or empty.
+ * ended: how the recording ended when it left no transaction. silent: Stellar gave no answer. no: it failed for sure,
+ * or the contract answered with another error. Neither: this browser does not know, as after a reload in the middle.
+ */
+export type Refusal = Stored["runs"][string]["refusals"][number] & { ended?: "silent" | "no" };
+/**
  * What this browser keeps about one waybill: the logger's raw readings, the record's salt and the lies it tried.
  * The rest is kept beside them under the same waybill id, because the store has no other place for it.
  */
-export type Run = Stored["runs"][string] & {
+export type Run = Omit<Stored["runs"][string], "refusals"> & {
+  refusals: Refusal[];
   /**
    * The lock this browser signed for this waybill. It is written before the lock is sent. The shipper's board keeps
    * its locks under this name and in this form too, so each screen reads the other's.
@@ -1033,11 +1040,15 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     );
     return mine;
   }
-  /** Notes a refused lie. hash: the failed transaction it stands in on the ledger. lost: one that was sent and got no answer. */
-  function saveLie(wid: string, press: Lie, hash: string, lost?: string) {
+  /**
+   * Notes a refused lie. hash: the failed transaction it stands in on the ledger. ended: how its recording ended
+   * without one. lost: a transaction that was sent and got no answer.
+   */
+  function saveLie(wid: string, press: Lie, hash: string, ended?: Refusal["ended"], lost?: string) {
     const run = kept.run(wid);
     if (!run) return;
-    const refusals = [...run.refusals.filter((lie) => lie.press !== press), { press, hash }];
+    const lie: Refusal = ended ? { press, hash, ended } : { press, hash };
+    const refusals = [...run.refusals.filter((made) => made.press !== press), lie];
     try {
       kept.saveRun(wid, { ...run, refusals, lost: { ...run.lost, [press]: lost } });
     } catch {
@@ -1281,8 +1292,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       chain.recordRefusal(lie, { payer: liar.signer, limits: limit }),
     ).finally(() => sending.delete(going));
     if (recorded.kind === "ok") saveLie(wid, p, recorded.value.hash);
-    // Sent, and the answer was lost. The transaction is looked up now and at every later read of the server.
-    else if (recorded.kind === "silent" && recorded.hash) saveLie(wid, p, "", recorded.hash);
+    // No answer. A transaction that was sent is looked up now and at every later read of the server.
+    else if (recorded.kind === "silent") saveLie(wid, p, "", "silent", recorded.hash);
+    // It failed for sure, or the contract answered with another error. The refused lie is not on the ledger.
+    else saveLie(wid, p, "", "no");
     await findLost();
     await sync();
     return { answer: asked, said };
