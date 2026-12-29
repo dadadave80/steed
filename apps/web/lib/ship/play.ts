@@ -748,6 +748,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         "Open",
         (x) => x.picked_at > 0,
       );
+      // The proof files are asked for now, so they are here before the box is.
+      if (answer.kind === "ok") logger.warm?.();
       return {
         answer,
         said: as([t.giver?.name, t.carrier?.name], `pickup signed. ${name} has ${fee(pickup)}.`),

@@ -1,0 +1,607 @@
+/* The trip screen above the desk: the stage with the seal, the temperature and the bay, and the cheat. Every rule sits inside .ship. */
+.ship {
+  & .stage {
+    flex: 1 0 auto;
+    display: grid;
+    grid-template:
+      "say map" auto
+      "temp map" 1fr / minmax(0, 1fr) auto;
+    gap: 0 clamp(28px, 4vw, 64px);
+    align-items: start;
+    padding: clamp(10px, 2.4svh, 26px) var(--pad) 12px;
+    background: linear-gradient(color-mix(in srgb, var(--panel), #1a3a40 34%), var(--night) 70%);
+  }
+  & .say {
+    grid-area: say;
+
+    & h1 {
+      text-wrap: balance;
+    }
+    & .lead {
+      max-width: 44ch;
+      margin-top: 10px;
+      color: var(--soft);
+      font-size: var(--t-lead);
+      line-height: 1.36;
+      text-wrap: pretty;
+    }
+  }
+
+  /* The seal and the temperature. Only the carrier's screen has them. */
+  & .temp {
+    grid-area: temp;
+    max-width: 430px;
+    margin-top: clamp(14px, 2.6svh, 26px);
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+
+    &:has(.bad) {
+      max-width: 490px;
+    }
+    & dl {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 4px 22px;
+    }
+    & dl div {
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+    }
+    /* The seal is read first and stands second. */
+    & .seal {
+      order: 1;
+    }
+    & dt {
+      color: var(--soft);
+      font-size: var(--t-small);
+      font-weight: 560;
+    }
+    & dd {
+      color: var(--good);
+      font-size: 2.6rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+      letter-spacing: -0.04em;
+      white-space: nowrap;
+    }
+    & dd.bad {
+      color: var(--bad);
+    }
+    & dd small {
+      font-size: var(--t-small);
+      font-weight: 700;
+      letter-spacing: -0.012em;
+    }
+    /* With the seal open the temperature's word stands under the number, so the line keeps its height as the word changes. */
+    &:has(.seal .bad) .reads small {
+      display: block;
+      margin-top: 6px;
+    }
+    & .seal dd {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: var(--t-lead);
+      font-weight: 740;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    & .lock {
+      width: 1.15em;
+      height: 1.15em;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    & > svg {
+      display: block;
+      width: 100%;
+      height: 74px;
+      margin-top: 10px;
+      overflow: visible;
+    }
+    & .band {
+      fill: var(--lime);
+      opacity: 0.16;
+    }
+    & .limit {
+      stroke: var(--lime);
+      stroke-width: 1;
+      stroke-dasharray: 3 5;
+      vector-effect: non-scaling-stroke;
+    }
+    & circle {
+      fill: var(--lime);
+    }
+    & circle.bad {
+      fill: var(--orange);
+    }
+    & p {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: var(--t-tag);
+      line-height: 1.4;
+    }
+  }
+
+  /* The bay, with this trip's two stops and the box's mark on the way between them. */
+  & .map {
+    grid-area: map;
+  }
+  & .bay {
+    position: relative;
+    width: min(56vw, calc((100svh - var(--nav) - var(--strip) - 190px) * 2));
+    min-width: 420px;
+    aspect-ratio: 2 / 1;
+    overflow: hidden;
+    border-radius: 6px;
+    background: var(--panel);
+
+    & img {
+      position: absolute;
+      left: -31.5%;
+      top: -3%;
+      width: 155%;
+      max-width: none;
+      height: auto;
+      filter: saturate(0.74) brightness(0.72);
+    }
+    & svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    & line {
+      stroke: var(--lime);
+      stroke-width: 3px;
+      stroke-dasharray: 2 5;
+      stroke-linecap: round;
+      vector-effect: non-scaling-stroke;
+    }
+    &[data-way="truck"] line {
+      stroke-dasharray: none;
+    }
+    &[data-way="drone"] line {
+      stroke-width: 2px;
+      stroke-dasharray: 9 7;
+    }
+    & circle {
+      fill: var(--text);
+    }
+    & figcaption,
+    & .place,
+    & .plate {
+      position: absolute;
+      padding: 5px 9px 6px;
+      border-radius: 5px;
+      background: color-mix(in srgb, var(--night), transparent 14%);
+      font-size: var(--t-tag);
+      font-weight: 620;
+      line-height: 1.25;
+      white-space: nowrap;
+    }
+    & figcaption {
+      left: 3%;
+      top: 6%;
+      color: var(--soft);
+    }
+    & .place b {
+      display: block;
+      font-weight: 760;
+    }
+    & .place span {
+      color: var(--soft);
+    }
+    & .from {
+      left: 3%;
+      bottom: 5%;
+    }
+    & .to {
+      right: 3%;
+      top: 6%;
+    }
+    & .rider {
+      position: absolute;
+      left: var(--x);
+      top: var(--y);
+    }
+    & .rider i {
+      position: absolute;
+      left: -11px;
+      top: -11px;
+      width: 22px;
+      height: 22px;
+      border: 3px solid var(--night);
+      border-radius: 50%;
+      background: var(--lime);
+    }
+    & .plate {
+      left: 0;
+      top: 20px;
+      background: var(--lime);
+      color: var(--ink);
+      font-weight: 720;
+    }
+    & .rider[data-end] .plate {
+      left: auto;
+      right: 0;
+    }
+  }
+  & .credit {
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: var(--t-tag);
+    line-height: 1.3;
+  }
+
+  /* The cheat */
+  & .stage.lies {
+    display: flex;
+    background: color-mix(in srgb, var(--night), #06141a 50%);
+  }
+  & .cheat {
+    flex: 1;
+    display: grid;
+    grid-template: auto 1fr / minmax(0, 1.42fr) minmax(0, 1fr);
+    gap: 0 clamp(28px, 4vw, 72px);
+
+    & header {
+      grid-column: 1 / -1;
+    }
+    & h1 {
+      font-size: var(--t-head);
+      letter-spacing: -0.04em;
+    }
+    & h1 span {
+      display: inline-block;
+    }
+    & .lede {
+      max-width: 62ch;
+      margin-top: clamp(6px, 1.4svh, 14px);
+      color: var(--soft);
+      text-wrap: pretty;
+    }
+  }
+  /* The two lies share the height that is left, so the heading stays put when an answer comes back. */
+  & .moves {
+    display: grid;
+    grid-auto-rows: minmax(auto, 1fr);
+    max-height: 460px;
+    margin-top: clamp(10px, 2.2svh, 24px);
+    border-top: 1px solid var(--border);
+    list-style: none;
+
+    & > li {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 224px;
+      align-items: center;
+      gap: 4px 32px;
+      min-height: clamp(112px, 16.4svh, 150px);
+      padding: clamp(9px, 1.7svh, 18px) 0;
+      border-bottom: 1px solid var(--border);
+    }
+    & h2 {
+      line-height: 1.15;
+      letter-spacing: -0.03em;
+    }
+    & p {
+      max-width: 58ch;
+      margin-top: 4px;
+      color: var(--soft);
+      font-size: var(--t-small);
+      line-height: 1.36;
+    }
+    & .why {
+      color: var(--text);
+      font-weight: 640;
+    }
+  }
+  & .or {
+    max-width: 92ch;
+    margin-top: clamp(7px, 1.4svh, 14px);
+    color: var(--soft);
+    font-size: var(--t-small);
+  }
+  /* The forged slip. It comes back from the contract stamped. */
+  & .forged {
+    --stamp: #b93600;
+    position: relative;
+    justify-self: end;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    width: 224px;
+    height: clamp(80px, 11.6svh, 100px);
+    padding: 0 18px;
+    border-radius: 3px;
+    background: var(--slip);
+    color: var(--ink);
+    rotate: -1.2deg;
+
+    & .lie {
+      display: flex;
+      flex-direction: column;
+      margin: 0;
+      color: inherit;
+      font-size: var(--t-lead);
+      font-weight: 760;
+      line-height: 1.16;
+      letter-spacing: -0.03em;
+    }
+    & s {
+      color: var(--slip-soft);
+      font-size: var(--t-small);
+      font-weight: 560;
+      letter-spacing: -0.01em;
+      text-decoration-thickness: 2.5px;
+      text-decoration-color: var(--ink);
+    }
+    & .bars {
+      display: grid;
+      grid-template-columns: repeat(16, 1fr);
+      align-items: end;
+      gap: 3px;
+      height: 34px;
+      margin-bottom: 7px;
+    }
+    & .bars b {
+      border-radius: 1px;
+      background: var(--ink);
+    }
+    & small {
+      font-size: var(--t-tag);
+      font-weight: 640;
+      letter-spacing: -0.015em;
+    }
+    &:has(.stamp) .lie {
+      opacity: 0.26;
+    }
+    &[data-asking] .lie {
+      opacity: 0.6;
+    }
+  }
+  & .moves > li:nth-child(2) .forged {
+    rotate: 1.1deg;
+  }
+  & .stamp {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    padding: 6px 12px 7px;
+    border: 4px solid var(--stamp);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--slip), transparent 10%);
+    color: var(--stamp);
+    font-size: 1.8rem;
+    font-weight: 850;
+    line-height: 1;
+    letter-spacing: -0.02em;
+    text-align: center;
+    white-space: nowrap;
+    translate: -50% -50%;
+    rotate: -6deg;
+
+    & em {
+      display: block;
+      margin-top: 3px;
+      font-size: var(--t-tag);
+      font-style: normal;
+      font-weight: 700;
+      line-height: 1.1;
+      letter-spacing: 0;
+    }
+  }
+  /* The box, with a lamp for every reading. An orange lamp lies over each one that fails. */
+  & .evid {
+    align-self: center;
+    justify-self: center;
+    width: min(100%, clamp(250px, 54svh, 540px));
+    pointer-events: none;
+
+    & > div {
+      position: relative;
+    }
+    & img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    & .lamp {
+      position: absolute;
+      left: calc(818 / 1160 * 100%);
+      top: calc(394 / 840 * 100%);
+      width: calc(130 / 1160 * 100%);
+      height: calc(220 / 840 * 100%);
+      background: url("/ship/box-lamps.webp") 0 0 / 100% 100%;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ship {
+    /* The box's mark moves with the ledger's clock, one read at a time. */
+    & .bay .rider {
+      transition:
+        left 3s linear,
+        top 3s linear;
+    }
+    & .temp circle {
+      transition: cy 0.6s var(--ease);
+    }
+    & .stamp {
+      animation: ship-stamp 0.32s var(--ease) both;
+    }
+  }
+}
+@keyframes ship-stamp {
+  from {
+    opacity: 0;
+    rotate: -13deg;
+    scale: 1.7;
+  }
+  to {
+    opacity: 1;
+    rotate: -6deg;
+    scale: 1;
+  }
+}
+
+@media (max-width: 1160px) {
+  .ship {
+    & .cheat {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    & .evid {
+      display: none;
+    }
+    & .cheat h1 span {
+      display: block;
+    }
+  }
+}
+
+@media (max-width: 759px) {
+  .ship {
+    & .stage {
+      grid-template: "say" "map" "temp" / minmax(0, 1fr);
+      gap: 12px;
+      padding: 8px var(--pad);
+    }
+    & .say h1 {
+      font-size: 1.5rem;
+    }
+    & .say .lead {
+      margin-top: 6px;
+      font-size: var(--t-body);
+    }
+    & .bay {
+      width: 100%;
+      min-width: 0;
+    }
+    & .bay figcaption {
+      display: none;
+    }
+    & .bay .rider i {
+      left: -8px;
+      top: -8px;
+      width: 16px;
+      height: 16px;
+      border-width: 2px;
+    }
+    /* Near its start the plate stands over the mark, clear of the first stop's name under it. */
+    & .bay .plate {
+      top: auto;
+      bottom: 13px;
+    }
+    & .bay .rider[data-end] .plate {
+      top: 13px;
+      bottom: auto;
+    }
+    & .temp {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      column-gap: 18px;
+      max-width: none;
+      margin-top: 0;
+      padding-top: 10px;
+    }
+    & .temp dl {
+      display: contents;
+    }
+    & .temp dl div {
+      flex-direction: column;
+      gap: 4px;
+    }
+    & .temp .reads {
+      grid-area: 1 / 1 / 3 / 2;
+    }
+    & .temp .seal {
+      grid-area: 1 / 2;
+    }
+    & .temp dd {
+      font-size: 2.1rem;
+    }
+    & .temp:has(.seal .bad) .reads small {
+      display: inline;
+    }
+    & .temp .seal dd {
+      font-size: var(--t-body);
+    }
+    & .temp > svg {
+      grid-area: 2 / 2;
+      height: 38px;
+      margin-top: 0;
+    }
+    & .temp p {
+      grid-column: 1 / -1;
+      margin-top: 6px;
+    }
+    & .credit {
+      margin-top: 6px;
+    }
+
+    & .stage.lies {
+      padding: 12px var(--pad) 10px;
+    }
+    & .cheat {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+    }
+    & .cheat .lede {
+      margin-top: 7px;
+      font-size: var(--t-small);
+      line-height: 1.36;
+    }
+    & .moves {
+      grid-auto-rows: auto;
+      max-height: none;
+      margin-top: 10px;
+    }
+    & .moves > li {
+      grid-template-columns: minmax(0, 1fr) 130px;
+      align-items: start;
+      gap: 0 14px;
+      min-height: clamp(92px, 15.4svh, 132px);
+      padding: 9px 0;
+    }
+    & .moves p {
+      margin-top: 2px;
+      line-height: 1.3;
+    }
+    & .forged {
+      width: 130px;
+      height: auto;
+      min-height: 78px;
+      padding: 9px 11px;
+    }
+    & .forged .lie {
+      font-size: var(--t-small);
+    }
+    & .forged s {
+      font-size: var(--t-tag);
+      line-height: 1.2;
+    }
+    & .forged .bars {
+      gap: 2px;
+      height: 24px;
+      margin-bottom: 5px;
+    }
+    & .stamp {
+      padding: 5px 6px;
+      border-width: 3px;
+      font-size: 1.2rem;
+    }
+    & .or {
+      margin-top: 8px;
+      line-height: 1.32;
+    }
+  }
+}
