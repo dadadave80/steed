@@ -142,6 +142,23 @@ test("a waybill needs a sealed shipment and a company in all three places", asyn
   expect((await register(w, s, 3, "ab".repeat(32))).status).toBe(200);
 });
 
+test("the ledger's time comes from getHealth, never from this server's clock", async () => {
+  await using w = await world();
+  const s = await planned(w);
+  await lock(w, s);
+  w.chain.at.time = w.now() - 40;
+  const clocks = w.chain.health();
+  const now = await see(w, s.id);
+  expect(now.ledger).toEqual({
+    stale: false,
+    reason: null,
+    ledger: w.chain.at.ledger,
+    at: w.now() - 40,
+  });
+  expect(at(now).seenAt).toBe(w.now() - 40);
+  expect(w.chain.health()).toBe(clocks + 1);
+});
+
 test("12 · locked terms are shown as locked, with the plan beside them", async () => {
   await using w = await world();
   const s = await planned(w);
