@@ -312,7 +312,7 @@ type Turn = {
   /** How many of the three trips are locked before the server turns. */
   locked: (0 | 1 | 3)[];
   /** Makes the server, Stellar or this browser's store what the test is about. before: the plan before any lock. */
-  turn(b: Browser, before: Shipment): void;
+  turn(b: Browser, before: Shipment): void | Promise<void>;
   why: Why;
 };
 /** The server answers the same way everywhere, so the page shows it too. */
@@ -321,10 +321,13 @@ const everywhere = (lie: (answer: Shipment, b: Browser) => Shipment) => (b: Brow
 };
 const turns: Turn[] = [
   // A trip number is hashed to the same bytes as 1 and as "1". A number past the last stop is a trip nobody sees.
+  // The server lists such a trip beside the real ones, and agrees to every time and waybill it is told for it.
   ...(
     [
       ["trip 1 a second time", 1],
       ["trip 1 a second time, as text", "1"],
+      ["a trip 4 of three", 4],
+      ["a trip 9 of three", 9],
       ["a trip 0", 0],
       ["a trip -1", -1],
       ["a trip 1.5", 1.5],
@@ -334,7 +337,9 @@ const turns: Turn[] = [
     ([name, position]): Turn => ({
       name: `lists ${name}`,
       locked: [0, 1, 3],
-      turn: everywhere((answer) => copied(answer, position)),
+      async turn(b) {
+        b.told.api = forgetful(copied(await b.honest.get(b.world.id), position));
+      },
       why: "plan",
     }),
   ),
@@ -410,7 +415,7 @@ for (const { name, locked, turn, why } of turns)
           if (first) await b.lockFrom(first, n);
           const kept = structuredClone(b.world.kept.shipment(b.world.id));
           b.pass(30);
-          turn(b, before);
+          await turn(b, before);
           await b.refused(then, why);
           expect(b.world.chain.dump().rows.size).toBe(n);
 

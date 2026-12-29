@@ -162,15 +162,18 @@ export function wholeId(plan: Shipment, key: string, sponsor: string): string | 
 }
 
 /**
- * Whether a plan's numbers can be signed for. Every live trip has its own whole number from 1 up, and a try from 0 to
- * 15. A trip number is hashed to the same bytes as 1 and as "1", so text is no number here.
+ * Whether a plan's numbers can be signed for. Stops count from 0 with none missing. Every live trip has its own whole
+ * number from 1 to the last stop, and a try from 0 to 15. A trip number is hashed to the same bytes as 1 and as "1",
+ * so text is no number here.
  */
 export function numbered(plan: Shipment): boolean {
   const whole = (n: unknown, from: number, to: number): n is number =>
     typeof n === "number" && Number.isInteger(n) && n >= from && n <= to;
+  const stops = plan.stops.map((stop) => stop.position).sort((a, b) => a - b);
   const live = plan.trips.filter((trip) => trip.live);
   return (
-    live.every((t) => whole(t.position, 1, Number.MAX_SAFE_INTEGER) && whole(t.attempt, 0, TRIES - 1)) &&
+    stops.every((position, n) => position === n) &&
+    live.every((t) => whole(t.position, 1, stops.length - 1) && whole(t.attempt, 0, TRIES - 1)) &&
     new Set(live.map((t) => t.position)).size === live.length
   );
 }
