@@ -92,7 +92,7 @@ async function person(context: BrowserContext, key?: Keypair) {
         },
       })
     ).authenticatorId;
-  const authenticatorId = await device("internal");
+  const first = await device("internal");
   cdp.on("WebAuthn.credentialAsserted", () => void prompts++);
   cdp.on("WebAuthn.credentialAdded", () => void prompts++);
   return {
@@ -101,18 +101,29 @@ async function person(context: BrowserContext, key?: Keypair) {
     key,
     prompts: () => prompts,
     verified: (isUserVerified: boolean) =>
-      cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified }),
-    forget: () => cdp.send("WebAuthn.clearCredentials", { authenticatorId }),
+      cdp.send("WebAuthn.setUserVerified", { authenticatorId: first, isUserVerified }),
+    forget: () => cdp.send("WebAuthn.clearCredentials", { authenticatorId: first }),
     /**
-     * Plugs in a second device for the next new passkey. Between the first use of the old passkey and the making of the
-     * new one nobody touches the first device. Answers a way to read what the second one holds.
+     * Plugs in a second device for the five prompts of a backup. Only the device that a prompt is meant for is touched,
+     * and the old passkey is asked first and fourth. Answers a way to read what the second one holds.
      */
     async other() {
       const id = await device("usb");
-      const touch = (enabled: boolean) =>
-        cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled });
-      cdp.once("WebAuthn.credentialAsserted", () => void touch(false));
-      cdp.once("WebAuthn.credentialAdded", () => void touch(true));
+      const touch = async (second: boolean) => {
+        for (const [authenticatorId, enabled] of [
+          [first, !second],
+          [id, second],
+        ] as const)
+          await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled });
+      };
+      await touch(false);
+      const next = [true, true, false, true, false];
+      const turn = () => {
+        const second = next.shift();
+        if (second !== undefined) void touch(second);
+      };
+      cdp.on("WebAuthn.credentialAsserted", turn);
+      cdp.on("WebAuthn.credentialAdded", turn);
       return async () => {
         const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId: id });
         assert.equal(credentials.length, 1, "The second device does not hold one passkey");
@@ -121,7 +132,7 @@ async function person(context: BrowserContext, key?: Keypair) {
     },
     /** This device holds that passkey from now on. */
     takes: (credential: Credential) =>
-      cdp.send("WebAuthn.addCredential", { authenticatorId, credential }),
+      cdp.send("WebAuthn.addCredential", { authenticatorId: first, credential }),
     /** The transactions this browser kept a note of, for its receipts. */
     hashes: () =>
       page.evaluate(() => {
@@ -508,7 +519,9 @@ async function agree(a: Person, b: Person, origin: string, pictures: string, tri
   await field("Unit").fill("vials");
   await field("Deliver to").fill("Harbour clinic");
   await field("Town or place").fill("Eastport");
-  await field("Needed by").fill(new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 16));
+  await field("Needed by, in UTC").fill(
+    new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 16),
+  );
   await on(a, "Next: the route").click();
   await field("Stop 1, company").fill("Alder Vale");
   await field("Stop 1, town or place").fill("Westport");
@@ -721,7 +734,11 @@ async function three(a: Person, b: Person, origin: string) {
   await on(a, "Lock trips 2 and 3, 160 XLM").click();
   await dialog(a).getByText("Trip 2 of 3.").waitFor();
   await approve(a, "80 XLM");
-  await says(/The passkey prompt was closed|You closed the passkey prompt/);
+  // The browser gives a device that says nothing its time.
+  const closed = a.page
+    .getByRole("alert")
+    .getByText("The signing prompt was closed. Nothing was signed.");
+  await closed.waitFor({ timeout: 90_000 });
   await shot(a, "54-the-device-said-no");
   await a.verified(true);
   await moves(shipper, start, -80n);
@@ -772,7 +789,6 @@ async function backup(a: Person, b: Person, c: Person, origin: string) {
   await dialog(c).getByText("Another passkey can open this company too.").waitFor({ timeout: 60_000 });
   await shot(c, "63-the-other-passkey");
   await press(c, "Yes, I added it");
-  await press(c, "Continue");
   await dialog(c).waitFor({ state: "hidden" });
   assert.equal(await c.wallet(), shipper);
   await c.page.getByText("This order was written in another browser.").first().waitFor();
