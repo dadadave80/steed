@@ -40,6 +40,17 @@ export function whyNobody(fault?: unknown, asked = 0): unknown {
   return undefined;
 }
 
+/** Whoever tells the company's name does not know its passkey, so the one this browser has for the same company stays. */
+const withPasskey = (now: Store["wallet"], given: Store["wallet"]): Store["wallet"] =>
+  given && !given.passkey && now?.passkey && now.address === given.address
+    ? { ...given, passkey: now.passkey }
+    : given;
+const sameWallet = (a: Store["wallet"], b: Store["wallet"]) =>
+  a?.address === b?.address &&
+  a?.name === b?.name &&
+  a?.passkey?.credentialId === b?.passkey?.credentialId &&
+  a?.passkey?.publicKey === b?.passkey?.publicKey &&
+  a?.passkey?.ruleId === b?.passkey?.ruleId;
 /**
  * Remembers the acting seat for every screen and tab. null forgets it. A browser that keeps nothing is left alone.
  * wallet: the wallet that signed in, or null when none is. A name of null is a name not known yet, so the name this
@@ -48,11 +59,9 @@ export function whyNobody(fault?: unknown, asked = 0): unknown {
 export function keepActing(n: Seat["n"] | null, given?: Store["wallet"]) {
   const now = stored();
   const known = given && given.name === null && now.wallet?.address === given.address;
-  const wallet = known ? now.wallet : given;
-  const same =
-    wallet === undefined ||
-    (now.wallet?.address === wallet?.address && now.wallet?.name === wallet?.name);
-  if (now.acting === n && same) return;
+  const wallet =
+    given && withPasskey(now.wallet, known ? { ...given, name: now.wallet?.name ?? null } : given);
+  if (now.acting === n && (wallet === undefined || sameWallet(now.wallet, wallet))) return;
   try {
     change((store) => {
       store.acting = n;
@@ -61,9 +70,10 @@ export function keepActing(n: Seat["n"] | null, given?: Store["wallet"]) {
   } catch {}
 }
 /** Keeps what the server said of the wallet in seat 9: its address and name, or that none is signed in. */
-export function keepWallet(wallet: Store["wallet"]) {
+export function keepWallet(given: Store["wallet"]) {
   const now = stored().wallet;
-  if (now?.address === wallet?.address && now?.name === wallet?.name) return;
+  const wallet = withPasskey(now, given);
+  if (sameWallet(now, wallet)) return;
   try {
     change((store) => {
       store.wallet = wallet;
@@ -78,6 +88,22 @@ export function keepWallet(wallet: Store["wallet"]) {
 export function afterSignIn(error: unknown) {
   if (error instanceof ShipFault && (error.status === 401 || error.status === 403))
     keepActing(null, null);
+}
+
+const hearers = new Set<() => void>();
+let turn = 0;
+/** Goes up when the dialog closes signed in, and after a sign-out. The pages that show a company open it again. */
+export const signInTurn = {
+  now: () => turn,
+  /** Answers the way to stop. */
+  watch(heard: () => void) {
+    hearers.add(heard);
+    return () => void hearers.delete(heard);
+  },
+};
+export function pageSignedIn() {
+  turn++;
+  for (const heard of [...hearers]) heard();
 }
 
 /** The seat the address asks for, or 0. */

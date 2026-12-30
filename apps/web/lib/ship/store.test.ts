@@ -134,3 +134,40 @@ test("a watcher hears a change and a forget, and an unchanged store is the same 
   change(() => {});
   expect(heard).toBe(2);
 });
+
+test("a passkey is kept only beside its own C address, and only whole", () => {
+  const address = `C${"A".repeat(55)}`;
+  const passkey = { credentialId: "Y3JlZA", publicKey: `B${"a".repeat(86)}`, ruleId: 0 };
+  const read = (wallet: unknown) => {
+    storage.held.set(STORE_KEY, JSON.stringify({ wallet }));
+    return stored().wallet;
+  };
+  expect(read({ address, name: "Delta Pharma", passkey: { ...passkey, more: 1 } })).toEqual({
+    address,
+    name: "Delta Pharma",
+    passkey,
+  });
+  expect(read({ address, name: null, passkey: { ...passkey, ruleId: 3 } })?.passkey?.ruleId).toBe(3);
+  // An ordinary address signs by itself, so nothing of a passkey belongs to it.
+  const ordinary = `G${"A".repeat(55)}`;
+  expect(read({ address: ordinary, name: null, passkey })).toStrictEqual({
+    address: ordinary,
+    name: null,
+  });
+  for (const broken of [
+    null,
+    [],
+    "x",
+    { ...passkey, credentialId: "" },
+    { ...passkey, credentialId: "a+b" },
+    { ...passkey, credentialId: "a".repeat(256) },
+    { ...passkey, publicKey: "Y3JlZA" },
+    { ...passkey, publicKey: `A${"a".repeat(86)}` },
+    { ...passkey, publicKey: 7 },
+    { ...passkey, ruleId: -1 },
+    { ...passkey, ruleId: 0.5 },
+    { ...passkey, ruleId: 2 ** 32 },
+    { ...passkey, ruleId: "0" },
+  ])
+    expect(read({ address, name: null, passkey: broken })).toStrictEqual({ address, name: null });
+});

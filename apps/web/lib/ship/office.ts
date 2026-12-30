@@ -27,6 +27,7 @@ import type { Lock } from "./lock";
 import { storeKept } from "./play";
 import { SEATS } from "./sample";
 import { noting } from "./sent";
+import { SIGN_IN } from "./sign-in-types";
 import { change, StoreFault, stored } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { madeHere } from "./wallet";
@@ -566,12 +567,12 @@ export function sorryWords(fault: unknown, who: string, online = true): Sorry {
   if (!(fault instanceof ShipFault))
     return sorry("Something broke on this page.", "Nothing was sent. Load it again.");
   const { code, message, status } = fault;
-  if (code === "NO_SESSION") return sorry("Sign in to see this.", "", ["Sign in", "/start"]);
-  if (code === SIGN_IN_ENDED) return sorry(message, "", ["Sign in", "/start"]);
+  if (code === "NO_SESSION") return sorry("Sign in to see this.", "", ["Sign in", SIGN_IN]);
+  if (code === SIGN_IN_ENDED) return sorry(message, "", ["Sign in", SIGN_IN]);
   if (status === 403 || code === "NOT_AUTHORIZED") {
     // The client knows which of the causes it was: this page's web address, or a sign-in that another tab replaced.
     const [head, line] = faultWords(fault);
-    return sorry(head, line, ["Sign in", "/start"]);
+    return sorry(head, line, ["Sign in", SIGN_IN]);
   }
   if (code === "NOT_FOUND")
     return sorry(

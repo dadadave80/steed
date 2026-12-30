@@ -204,6 +204,14 @@ export type LivePlay = Play & {
   refresh(): Promise<void>;
   /** Puts on the slip what another screen of this play has just done. */
   told(words: string): void;
+  /** One company's half of a pickup, for the other company to finish on its own device. */
+  half: {
+    /** Asks this company's key once and answers the part after "#", and when it ends (ms). */
+    sign(position: number): Promise<Answer<{ hash: string; until: number }>>;
+    /** What a link's hash is worth on this trip. Signs nothing. */
+    read(position: number, hash: string): { from: Company; until: number } | "other" | "late" | null;
+    finish(position: number, hash: string): Promise<Answer<null>>;
+  };
 };
 type Own = {
   seats?: readonly { n: Seat["n"]; address: string }[];
@@ -353,6 +361,11 @@ function oneTrip(seats: readonly Seat[]): Shipment {
     trips: SHIPMENT.trips.slice(0, 1).map((trip) => ({ ...trip, carrier, giver, receiver })),
   };
 }
+const noHalf: LivePlay["half"] = {
+  sign: async () => failed("other"),
+  read: () => null,
+  finish: async () => failed("other"),
+};
 /** The sample standing still, for the moment before the ledger answers and for a build that holds no keys. */
 function still(solo: boolean): LivePlay {
   const shipment = solo ? oneTrip([]) : SHIPMENT;
@@ -386,6 +399,7 @@ function still(solo: boolean): LivePlay {
     playItself: idle,
     refresh: idle,
     told: () => {},
+    half: noHalf,
   };
 }
 
@@ -720,6 +734,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       playItself,
       refresh,
       told,
+      half: noHalf,
     };
     for (const hear of heard) hear(play);
   }

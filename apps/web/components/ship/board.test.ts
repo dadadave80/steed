@@ -199,6 +199,6 @@ test("no fault of Steed or Stellar is called a refusal", () => {
   // A wallet whose sign-in ran out is told that, not only to sign in. A server that is silent is not a missing sign-in.
   expect(
     sorryWords(new ShipFault(401, "SIGN_IN_ENDED", "Your sign-in ran out after an hour."), ""),
-  ).toEqual({ head: "Your sign-in ran out after an hour.", line: "", go: ["Sign in", "/start"] });
+  ).toEqual({ head: "Your sign-in ran out after an hour.", line: "", go: ["Sign in", "#sign-in"] });
   expect(sorryWords(new ShipFault(0, "NO_ANSWER", "Steed is not answering."), "").go).toBeUndefined();
 });

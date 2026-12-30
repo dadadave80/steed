@@ -51,8 +51,11 @@ export type Session = {
     shipment: Pick<Shipment, "shipmentId" | "goods" | "shipper">,
     trip: Pick<Trip, "position" | "attempt">,
   ): Own;
-  /** A company to accept an invitation with, signed in. Throws JoinFault or StoreFault. */
-  join(how: "wallet" | "key"): Promise<Seat>;
+  /**
+   * A company to accept an invitation with, signed in. own: the one that holds seat 9 now, with nothing asked of the
+   * person. Throws JoinFault or StoreFault.
+   */
+  join(how: "own" | "wallet" | "key"): Promise<Seat>;
   /** Ends a seat's session on the server. Throws when the server did not say that it ended. */
   signOut(n: Seat["n"]): Promise<void>;
   /** From here on nobody joins, signs in or asks for anything, until the page is loaded anew. */
@@ -176,6 +179,15 @@ export async function openSession(ground: Ground, _kind: Kind, asked: number): P
       );
     }
   }
+  async function own(): Promise<Seat> {
+    const { seats, fault } = await seatsOf(ground);
+    const seat = seats.find((s) => s.n === SPARE);
+    if (seat) return seat;
+    if (fault === undefined)
+      throw new JoinFault(["Nobody is signed in.", "Nothing was accepted. Sign in, then accept."]);
+    const [head, line] = faultWords(fault);
+    throw new JoinFault([head, line || "Nothing was accepted. Try again."]);
+  }
   async function key(): Promise<Seat> {
     // The key is kept before anything is asked of anyone, so a closed tab loses nothing.
     change((store) => {
@@ -223,7 +235,7 @@ export async function openSession(ground: Ground, _kind: Kind, asked: number): P
     own: (...asked) => ownOf({ ...stored(), made: [...browserAddresses().values()] }, ...asked),
     async join(how) {
       if (closed) throw new JoinFault(["Your companies are being forgotten.", "Nothing was accepted."]);
-      return how === "wallet" ? wallet() : key();
+      return { own, wallet, key }[how]();
     },
     signOut: ground.signOut,
     close() {

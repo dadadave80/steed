@@ -11,9 +11,14 @@ export type Store = Stored & {
   receipts: { [waybillId: string]: { proof?: LinkedProof; hashes: string[] } };
   /** The seat whose company acts now, on every screen and in every tab. It says who is shown, never what a key signs. */
   acting: Seat["n"] | null;
-  /** The wallet that signed in last and what its company calls itself, so a page can name it without asking the server. */
-  wallet: { address: string; name: string | null } | null;
+  /**
+   * The company that signed in to seat 9 last and what it calls itself, so a page can name it without asking the
+   * server. passkey: what a company with a C address signs with. All of it is public.
+   */
+  wallet: { address: string; name: string | null; passkey?: Passkey } | null;
 };
+/** Which passkey signs for a company: its id, its public key and the account's rule for it. No secret is in it. */
+export type Passkey = { credentialId: string; publicKey: string; ruleId: number };
 /** The single trip's entry in the store. Its key makes the waybill's nonce and its box makes the logger. */
 export const SOLO = "solo";
 /** Whether an entry is a single trip: the one going on now, or an older one kept as "solo:<n>". */
@@ -29,6 +34,27 @@ const record = (value: unknown) =>
   value && typeof value === "object" && !Array.isArray(value) ? value : {};
 const seatNumber = (n: unknown) =>
   Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 9 ? (n as Seat["n"]) : null;
+/** A passkey as it was kept, or null. Only a whole one beside a C address counts. */
+function passkeyOf(address: string, kept: unknown): Passkey | null {
+  const { credentialId, publicKey, ruleId } = record(kept) as Partial<Passkey>;
+  return /^C[A-Z2-7]{55}$/.test(address) &&
+    typeof credentialId === "string" &&
+    /^[\w-]{1,255}$/.test(credentialId) &&
+    typeof publicKey === "string" &&
+    // The 65 bytes of a P-256 point, as base64url. The first of them is always 4.
+    /^B[\w-]{86}$/.test(publicKey) &&
+    Number.isInteger(ruleId) &&
+    (ruleId as number) >= 0 &&
+    (ruleId as number) < 2 ** 32
+    ? { credentialId, publicKey, ruleId: ruleId as number }
+    : null;
+}
+function walletOf(kept: Partial<NonNullable<Store["wallet"]>> | null | undefined): Store["wallet"] {
+  if (typeof kept?.address !== "string") return null;
+  const passkey = passkeyOf(kept.address, kept.passkey);
+  const name = kept.name ? String(kept.name) : null;
+  return { address: kept.address, name, ...(passkey && { passkey }) };
+}
 function parse(text: string | null): Store {
   let kept: Partial<Store> = {};
   try {
@@ -41,10 +67,7 @@ function parse(text: string | null): Store {
     loggers: record(kept.loggers) as Store["loggers"],
     receipts: record(kept.receipts) as Store["receipts"],
     acting: seatNumber(kept.acting),
-    wallet:
-      typeof kept.wallet?.address === "string"
-        ? { address: kept.wallet.address, name: kept.wallet.name ? String(kept.wallet.name) : null }
-        : null,
+    wallet: walletOf(kept.wallet),
   };
 }
 // Reaching for localStorage throws where the browser blocks it, and there is none on the server.

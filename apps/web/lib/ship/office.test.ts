@@ -34,7 +34,7 @@ const said = () => sorryWords(noOffice() ?? new ShipFault(401, "NO_SESSION", "")
 test("the board says why nobody is in its office", () => {
   // Nobody ever signed in here.
   expect(officeSeat([], 0)).toBeNull();
-  expect(said()).toEqual({ head: "Sign in to see this.", line: "", go: ["Sign in", "/start"] });
+  expect(said()).toEqual({ head: "Sign in to see this.", line: "", go: ["Sign in", "#sign-in"] });
 
   // The wallet acted last, and its sign-in has ended. The demo's companies are still here. None of them is shown.
   keepActing(9, { address, name: "North Pier Foods" });
@@ -42,7 +42,7 @@ test("the board says why nobody is in its office", () => {
   expect(said()).toEqual({
     head: "Your sign-in ran out after an hour.",
     line: "",
-    go: ["Sign in", "/start"],
+    go: ["Sign in", "#sign-in"],
   });
 
   // Steed did not say who is signed in. That is not a missing sign-in, so the page offers to try again.
@@ -59,7 +59,11 @@ test("the board says why nobody is in its office", () => {
 
   // A tab still asks for the wallet's board. It is not Brine Line Marine's, and the page says so.
   expect(officeSeat(demo, 9)).toBeNull();
-  expect(said()).toEqual({ head: "Your wallet is not signed in.", line: "", go: ["Sign in", "/start"] });
+  expect(said()).toEqual({
+    head: "Your wallet is not signed in.",
+    line: "",
+    go: ["Sign in", "#sign-in"],
+  });
   expect(stored().acting).toBe(2);
   expect(officeSeat(demo, 9, silent)).toBeNull();
   expect(said().head).toBe("Steed is not answering.");

@@ -171,7 +171,7 @@ test("nobody joins, and no key is made, once the session is closed", async () =>
   const g = await ground();
   const session = await openSession(g, "carrier", 0);
   session.close();
-  for (const how of ["key", "wallet"] as const) await expect(session.join(how)).rejects.toThrow();
+  for (const how of ["key", "wallet", "own"] as const) await expect(session.join(how)).rejects.toThrow();
   expect(g.asked).toEqual(["close"]);
   expect(kept.size).toBe(0);
 });
@@ -181,6 +181,26 @@ test("a wallet signs in once it is on Testnet", async () => {
   const seat = await (await openSession(g, "carrier", 0)).join("wallet");
   expect(seat.signer.address).toBe(wallet);
   expect(g.asked).toEqual(["sign in 9"]);
+  expect(stored().companies).toEqual([]);
+});
+
+test("an invitation is accepted as the company that is signed in, and never as a made-up one", async () => {
+  let ninth: Ground["ninth"] = async () => null;
+  const g = await ground({ ninth: () => ninth() });
+  const session = await openSession(g, "carrier", 0);
+  const words = () =>
+    session.join("own").then(
+      () => null,
+      (e: unknown) => (e as JoinFault).words,
+    );
+  expect(await words()).toEqual(["Nobody is signed in.", "Nothing was accepted. Sign in, then accept."]);
+  // Somebody signs in while the page is open. The same session finds the company.
+  ninth = async () => wallet;
+  const seat = await session.join("own");
+  expect([seat.n, seat.signer.address]).toEqual([9, wallet]);
+  ninth = () => Promise.reject(new ShipFault(0, "NO_ANSWER", ""));
+  expect((await words())?.[0]).toBe("Steed is not answering.");
+  expect(g.asked).toEqual([]);
   expect(stored().companies).toEqual([]);
 });
 

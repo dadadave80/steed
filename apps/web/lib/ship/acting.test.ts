@@ -6,11 +6,14 @@ import {
   heldSeats,
   isDemo,
   keepActing,
+  keepWallet,
   namedOnce,
+  pageSignedIn,
   screenOf,
   seatedNow,
   seatInAddress,
   seatShown,
+  signInTurn,
   whoActs,
   whyNobody,
 } from "./acting";
@@ -309,4 +312,41 @@ test("the store names the companies without the server", () => {
   expect(heldSeats({ companies: [], wallet: { address, name: "Delta Pharma" } })).toEqual([
     { n: 9, name: "Delta Pharma" },
   ]);
+});
+
+test("the pages hear that somebody signed in, until they stop listening", () => {
+  const before = signInTurn.now();
+  const heard: string[] = [];
+  const stop = signInTurn.watch(() => heard.push("office"));
+  const last = signInTurn.watch(() => {
+    heard.push("play");
+    last();
+  });
+  pageSignedIn();
+  expect(signInTurn.now()).toBe(before + 1);
+  pageSignedIn();
+  stop();
+  pageSignedIn();
+  expect(heard).toEqual(["office", "play", "office"]);
+  expect(signInTurn.now()).toBe(before + 3);
+});
+
+test("the passkey of the company in the seat stays when only its name is told, and goes with the company", () => {
+  const passkey = { credentialId: "Y3JlZA", publicKey: `B${"a".repeat(86)}`, ruleId: 0 };
+  const address = `C${"A".repeat(55)}`;
+  keepActing(9, { address, name: null, passkey });
+  expect(stored().wallet).toEqual({ address, name: null, passkey });
+  // The server says a name, or a page keeps what it knows. Neither knows the passkey.
+  keepWallet({ address, name: "Delta Pharma" });
+  expect(stored().wallet).toEqual({ address, name: "Delta Pharma", passkey });
+  keepActing(9, { address, name: null });
+  expect(stored().wallet).toEqual({ address, name: "Delta Pharma", passkey });
+  // The company's backup passkey signs in: it takes the first one's place.
+  keepActing(9, { address, name: null, passkey: { ...passkey, ruleId: 1 } });
+  expect(stored().wallet).toEqual({ address, name: "Delta Pharma", passkey: { ...passkey, ruleId: 1 } });
+  const other = `C${"B".repeat(55)}`;
+  keepWallet({ address: other, name: null });
+  expect(stored().wallet).toEqual({ address: other, name: null });
+  keepWallet(null);
+  expect(stored().wallet).toBeNull();
 });
