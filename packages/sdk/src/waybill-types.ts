@@ -9,7 +9,7 @@ export const WAYBILL_PIN = {
   asset: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
 } as const;
 
-/** Everything the sponsor signs. Addresses are G accounts, nonce and logger are 64 hex digits, money is stroops. */
+/** Everything the sponsor signs. Addresses start with G, or with C for a passkey company. nonce and logger are 64 hex digits, money is stroops. */
 export type WaybillTerms = {
   nonce: string;
   sponsor: string;
@@ -49,7 +49,8 @@ export type Answer<T> =
   | { kind: "ok"; value: T }
   | { kind: "refused"; code: keyof typeof WAYBILL_ERRORS }
   // Certain: nothing landed, and the contract gave no code.
-  | { kind: "failed"; why: "wallet" | "signature" | "funds" | "other" }
+  // funds: the company's own money. fee: the account that pays the network fees for it, see Signer.feePayer.
+  | { kind: "failed"; why: "wallet" | "signature" | "funds" | "fee" | "other" }
   // Not certain. hash: it was sent, and may have landed.
   | { kind: "silent"; why: "busy" | "down" | "timeout"; hash?: string };
 
@@ -64,6 +65,16 @@ export type Signer = {
   authorize(preimage: string): Promise<string>;
   /** Signs as the payer. Takes a transaction envelope as base64 XDR and answers the signed envelope as base64 XDR. */
   transaction(xdr: string): Promise<string>;
+  /**
+   * Only for a company that cannot pay network fees itself. Answers the G address that pays, ready to pay.
+   * transaction() then signs as that address. It is never a company in the call.
+   */
+  feePayer?(): Promise<string>;
+  /**
+   * Only for a company whose signature is not a plain ed25519 one. Takes the whole authorization entry and gives it
+   * back signed, both as base64 XDR, good until that ledger.
+   */
+  entry?(entry: string, until: number): Promise<string>;
 };
 /**
  * The logger's record and one answer about it. Every field but cold is lower-case hex with no prefix.
@@ -84,6 +95,11 @@ export interface Chain {
   /** Prove and refund. Sends nothing. */
   ask(act: Act): Promise<Answer<{ limits: string }>>;
   send(act: Act, by: { payer: Signer; signers: Signer[]; limits?: string }): Promise<Answer<Landed>>;
+  /**
+   * One company's own permission for a pickup, for the other company to finish it with. Sends nothing. entry is
+   * base64 XDR and until is the last ledger it is good for. Only for a pickup.
+   */
+  half(act: Act, signer: Signer): Promise<Answer<{ entry: string; until: number }>>;
   recordRefusal(act: Act, by: { payer: Signer; limits: string }): Promise<Answer<Landed>>;
   opened(sponsor: string): Promise<Answer<{ ids: string[]; complete: boolean }>>;
   createAccounts(payer: Signer, addresses: readonly string[], each: bigint): Promise<Answer<Landed>>;

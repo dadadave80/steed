@@ -764,7 +764,7 @@ for (const [name, second, why] of [
   [
     "meets a closed wallet",
     { kind: "failed", why: "wallet" },
-    "You closed the wallet. Trips 2 and 3 were not locked.",
+    "The signing prompt was closed. Trips 2 and 3 were not locked.",
   ],
 ] as const)
   test(`a first lock that landed is on the slip when the second ${name}`, async () => {
@@ -852,7 +852,7 @@ test("a refund whose answer was lost and that landed later is already back at th
 });
 
 for (const [why, words] of [
-  ["wallet", "You closed the wallet. Nothing was signed."],
+  ["wallet", "The signing prompt was closed. Nothing was signed."],
   ["funds", "This account does not hold enough XLM. Nothing moved."],
 ] as const)
   for (const kind of ["pickup", "deliver", "prove", "refund"] as const)

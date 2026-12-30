@@ -213,7 +213,7 @@ test("what stops a company says so, and nobody is signed in", async () => {
   };
   const no = (error: unknown) => () => Promise.reject(error);
   expect(await stopped("wallet", { connect: no(new AccountError("CANCELLED")) })).toBe(
-    "You closed the wallet.",
+    "The signing prompt was closed.",
   );
   expect(await stopped("wallet", { connect: no(Error("x")) })).toBe("No company was connected.");
   expect(await stopped("wallet", { onTestnet: async () => false })).toBe(

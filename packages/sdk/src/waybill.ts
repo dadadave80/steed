@@ -100,6 +100,8 @@ class Stop extends Error {
 }
 const fail = (why: Extract<Certain, { kind: "failed" }>["why"]): Certain => ({ kind: "failed", why });
 const stop = (why: Parameters<typeof fail>[0]) => new Stop(fail(why));
+/** A payer without money: the company's own, or the small account that pays the fees for it. */
+type Empty = "funds" | "fee";
 const quiet = (error: unknown): Quiet["why"] => (error instanceof Silence ? error.why : "down");
 function unsent(error: unknown): Certain | Quiet {
   return error instanceof Stop ? error.answer : { kind: "silent", why: quiet(error) };
@@ -156,11 +158,11 @@ function failedOnLedger(found: Json): Certain {
   } catch {}
   return fail("other");
 }
-/** Why the network would not take a transaction at all. */
-function turnedAway(result: unknown): Certain {
+/** Why the network would not take a transaction at all. empty: what it is called when its source cannot pay. */
+function turnedAway(result: unknown, empty: Empty): Certain {
   try {
     const { type } = xdr.TransactionResult.fromXdr(text(result), "base64").result;
-    if (type === "txInsufficientBalance" || type === "txNoAccount") return fail("funds");
+    if (type === "txInsufficientBalance" || type === "txNoAccount") return fail(empty);
     if (type === "txBadAuth" || type === "txBadAuthExtra") return fail("signature");
   } catch {}
   return fail("other");
@@ -175,6 +177,57 @@ function signerOf(entry: xdr.SorobanAuthorizationEntry): string | null {
         ? c.addressV2
         : null;
   return held && Address.fromScAddress(held.address).toString();
+}
+
+/**
+ * What one company's half of a pickup is: who signed it, for which waybill, and the last ledger it is good for. Null
+ * unless the whole entry is that and nothing more, on this contract. It does not check the signature: the ledger does.
+ */
+export function readHalf(
+  entry: string,
+  contract: string = WAYBILL_PIN.contract,
+): { address: string; id: string; until: number } | null {
+  try {
+    const read = xdr.SorobanAuthorizationEntry.fromXdr(entry, "base64");
+    const { function: called, subInvocations } = read.rootInvocation;
+    if (
+      read.toXdr("base64") !== entry ||
+      read.credentials.type !== "sorobanCredentialsAddressV2" ||
+      called.type !== "sorobanAuthorizedFunctionTypeContractFn" ||
+      subInvocations.length
+    )
+      return null;
+    const { contractAddress, functionName, args } = called.contractFn;
+    const [id, ...more] = args;
+    const { signature, signatureExpirationLedger: until } = read.credentials.addressV2;
+    const address = signerOf(read);
+    if (
+      Address.fromScAddress(contractAddress).toString() !== contract ||
+      String(functionName) !== "pickup" ||
+      id?.type !== "scvBytes" ||
+      id.bytes.value.length !== 32 ||
+      more.length ||
+      signature.type === "scvVoid" ||
+      !address
+    )
+      return null;
+    return { address, id: hex(id.bytes.value), until };
+  } catch {
+    return null;
+  }
+}
+/** The company whose half came from another device. It can only give that half back, and signs nothing else. */
+export function heldHalf(entry: string, contract?: string): Signer {
+  const half = readHalf(entry, contract);
+  if (!half) throw Error("This is not half of a pickup.");
+  const never = () => Promise.reject(Error("This company signs on another device."));
+  return {
+    address: half.address,
+    message: never,
+    authorize: never,
+    transaction: never,
+    entry: async () => entry,
+  };
 }
 
 const STATES: WaybillState[] = ["Open", "Moving", "Delivered", "Cold", "Warm", "Refunded"];
@@ -345,7 +398,7 @@ export function waybillChain(
     return { ledger: whole(health.latestLedger), at: whole(health.latestLedgerCloseTime), health };
   }
   /** The payer's sequence number. checked: the same request reads the contract's own entry, which must be the pinned one. */
-  async function sequenceOf(address: string, checked = false) {
+  async function sequenceOf(address: string, checked = false, empty: Empty = "funds") {
     const key = xdr.LedgerKey.account(
       new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(address).xdrAccountId() }),
     ).toXdr("base64");
@@ -358,7 +411,7 @@ export function waybillChain(
     if (checked && !pinned(read(instance))) throw stop("other");
     const data = read(key);
     // Stellar holds no such account, so it cannot pay for anything.
-    if (!data) throw stop("funds");
+    if (!data) throw stop(empty);
     if (data.type !== "account") throw Error("Malformed RPC answer");
     return String(data.account.seqNum);
   }
@@ -453,11 +506,29 @@ export function waybillChain(
       ledger: whole(result.latestLedger),
     };
   }
+  /** A company's own signer gave the whole entry back. It is still the one that was asked for, or it is not used. */
+  function handedBack(given: string, address: string, asked: string, until: number) {
+    const entry = xdr.SorobanAuthorizationEntry.fromXdr(given, "base64");
+    const c = entry.credentials;
+    // The number that keeps an entry from being used twice may be another one: a half from another device has its own.
+    if (
+      c.type !== "sorobanCredentialsAddressV2" ||
+      signerOf(entry) !== address ||
+      entry.rootInvocation.toXdr("base64") !== asked ||
+      c.addressV2.signature.type === "scvVoid" ||
+      c.addressV2.signatureExpirationLedger <= until - EXPIRY ||
+      c.addressV2.signatureExpirationLedger > until
+    )
+      throw stop("signature");
+    return entry;
+  }
   /**
    * Each company named by the call signs its own permission. The payer's is covered by the transaction it signs.
    * The entries come from the node, so all of them are compared with the call this file built before any key is
    * asked: the same call with the same parts inside, one entry an address, and no address but the signers'.
    * asked: what the contract asks for, as permitted() gives it. until: the last ledger a signature is good for.
+   * source: the account that signs the transaction. Where it is not the payer itself it is no company of the call,
+   * so a permission that its signature would cover is refused.
    */
   async function permit(
     entries: xdr.SorobanAuthorizationEntry[],
@@ -465,12 +536,13 @@ export function waybillChain(
     payer: Signer,
     signers: Signer[],
     until: number,
+    source: string,
   ) {
     const all = [payer, ...signers];
     let names: (string | null)[];
     try {
       names = entries.map((entry) =>
-        entry.credentials.type === "sorobanCredentialsSourceAccount" ? payer.address : signerOf(entry),
+        entry.credentials.type === "sorobanCredentialsSourceAccount" ? source : signerOf(entry),
       );
     } catch {
       throw stop("signature");
@@ -489,14 +561,21 @@ export function waybillChain(
       else
         try {
           signed.push(
-            await authorizeEntry(
-              entry,
-              async (preimage) => {
-                return unbase64(await walletSaid(signer.authorize(preimage.toXdr("base64"))));
-              },
-              until,
-              PASSPHRASE,
-            ),
+            signer.entry
+              ? handedBack(
+                  await walletSaid(signer.entry(entry.toXdr("base64"), until)),
+                  signer.address,
+                  asked,
+                  until,
+                )
+              : await authorizeEntry(
+                  entry,
+                  async (preimage) => {
+                    return unbase64(await walletSaid(signer.authorize(preimage.toXdr("base64"))));
+                  },
+                  until,
+                  PASSPHRASE,
+                ),
           );
         } catch (error) {
           // A signature that is missing, malformed or from another key.
@@ -529,12 +608,12 @@ export function waybillChain(
     }
     if (resources < 0n || resources + INCLUSION > cap) throw stop("other");
   }
-  /** The payer's wallet signs. What comes back must be this transaction, signed by this payer. */
+  /** The payer's wallet signs. What comes back must be this transaction, signed by the account it is from. */
   async function signedBy(payer: Signer, tx: Transaction) {
     const said = await walletSaid(payer.transaction(tx.toXDR()));
     try {
       const signed = TransactionBuilder.fromXDR(said, PASSPHRASE);
-      const key = Keypair.fromPublicKey(payer.address);
+      const key = Keypair.fromPublicKey(tx.source);
       if (
         signed instanceof Transaction &&
         hex(signed.hash()) === hex(tx.hash()) &&
@@ -550,7 +629,7 @@ export function waybillChain(
    * no room for it. It is never built or signed twice. record: the call is a lie that is meant to fail, and
    * only the contract's own 307 is its success.
    */
-  async function land(tx: Transaction, record = false): Promise<Answer<Landed>> {
+  async function land(tx: Transaction, record = false, empty: Empty = "funds"): Promise<Answer<Landed>> {
     const id = hex(tx.hash());
     const lost = (why: Quiet["why"]): Quiet => ({ kind: "silent", why, hash: id });
     const offerBy = now() + MINUTE;
@@ -561,7 +640,7 @@ export function waybillChain(
           { transaction: tx.toXDR() },
           offerBy,
         );
-        if (status === "ERROR") return turnedAway(errorResultXdr);
+        if (status === "ERROR") return turnedAway(errorResultXdr, empty);
         if (status === "PENDING" || status === "DUPLICATE") break;
         if (status !== "TRY_AGAIN_LATER") return lost("down");
         if (tries >= 10 || now() >= offerBy) return lost("busy");
@@ -592,30 +671,40 @@ export function waybillChain(
     }
   }
   /** limits: resources taken from an earlier ask. Without them the call is asked first, and nothing refused is sent. */
-  function submit(
+  async function submit(
     act: Act,
     by: { payer: Signer; signers: Signer[]; limits?: string },
     record = false,
   ): Promise<Answer<Landed>> {
-    const payer = by.payer.address;
+    const empty = by.payer.feePayer ? "fee" : "funds";
+    let source = by.payer.address;
+    if (by.payer.feePayer)
+      try {
+        source = await by.payer.feePayer();
+      } catch {
+        return fail("fee");
+      }
     let target: xdr.InvokeContractArgs;
     let asked: string;
     try {
-      if (!StrKey.isValidEd25519PublicKey(payer)) throw Error("Invalid payer");
+      if (!StrKey.isValidEd25519PublicKey(source)) throw Error("Invalid payer");
+      // An account that only pays fees must not be able to permit anything in the call.
+      if (by.payer.feePayer && [by.payer, ...by.signers].some((each) => each.address === source))
+        throw Error("A company in the call pays its fees as another");
       target = callOf(act);
       asked = permitted(act, target);
     } catch {
-      return Promise.resolve(fail("other"));
+      return fail("other");
     }
-    return inLane(payer, async () => {
+    return inLane(source, async () => {
       let tx: Transaction;
       try {
         const [sequence, { at, ledger }] = await Promise.all([
-          sequenceOf(payer, act.kind === "open"),
+          sequenceOf(source, act.kind === "open", empty),
           clock(),
         ]);
         const draft = (auth: xdr.SorobanAuthorizationEntry[], limits?: string) =>
-          envelope(payer, sequence, at + VALID, [invoke(target, auth)], INCLUSION, limits);
+          envelope(source, sequence, at + VALID, [invoke(target, auth)], INCLUSION, limits);
         let auth: xdr.SorobanAuthorizationEntry[] = [];
         let limits = by.limits;
         if (limits === undefined) {
@@ -623,7 +712,7 @@ export function waybillChain(
           // The expiry is counted from the clock read above, not from this answer. A node whose two answers
           // are that far apart is not believed.
           if (recorded.ledger > ledger + EXPIRY) throw stop("signature");
-          auth = await permit(recorded.auth, asked, by.payer, by.signers, ledger + EXPIRY);
+          auth = await permit(recorded.auth, asked, by.payer, by.signers, ledger + EXPIRY, source);
           // Checking a signature costs resources the first answer did not count.
           limits = auth.some(signerOf) ? (await simulate(draft(auth), true)).limits : recorded.limits;
         }
@@ -632,7 +721,7 @@ export function waybillChain(
       } catch (error) {
         return unsent(error);
       }
-      return land(tx, record);
+      return land(tx, record, empty);
     });
   }
 
@@ -685,6 +774,34 @@ export function waybillChain(
     },
     // Only a proof is sent on limits taken earlier: nobody has to sign for it. Every other call is asked again.
     send: (act, by) => submit(act, { ...by, limits: act.kind === "prove" ? by.limits : undefined }),
+    async half(act, signer) {
+      if (act.kind !== "pickup") return fail("other");
+      let target: xdr.InvokeContractArgs;
+      try {
+        target = callOf(act);
+      } catch {
+        return fail("other");
+      }
+      return answer(async () => {
+        const { ledger } = await clock();
+        const until = ledger + EXPIRY;
+        const recorded = await simulate(envelope(NOBODY, "0", 0, [invoke(target)], INCLUSION));
+        if (recorded.ledger > until) throw stop("signature");
+        const own = recorded.auth.filter((entry) => {
+          try {
+            return signerOf(entry) === signer.address;
+          } catch {
+            return false;
+          }
+        });
+        const asked = permitted(act, target);
+        const [signed] = own.length === 1 ? await permit(own, asked, signer, [], until, NOBODY) : [];
+        const entry = signed?.toXdr("base64") ?? "";
+        // Only an entry that names its signer can be handed on. The other company's page reads it in the same way.
+        if (!readHalf(entry, contract)) throw stop("signature");
+        return { entry, until };
+      });
+    },
     // The call is sent as it is, with no permission but the payer's own transaction. Only a proof needs no more.
     // ok means the ledger holds a transaction that the contract failed with 307. A failure for another reason
     // answers with that reason. failed with "other" can also mean the contract accepted the proof: read the waybill.
@@ -693,7 +810,8 @@ export function waybillChain(
       return submit(act, { payer: by.payer, signers: [], limits: by.limits }, true);
     },
     async opened(sponsor) {
-      if (!StrKey.isValidEd25519PublicKey(sponsor)) return fail("other");
+      if (!StrKey.isValidEd25519PublicKey(sponsor) && !StrKey.isValidContract(sponsor))
+        return fail("other");
       const name = xdr.ScVal.scvSymbol("opened").toXdr("base64");
       const who = new Address(sponsor).toScVal().toXdr("base64");
       const filters = [{ type: "contract", contractIds: [contract], topics: [[name, "*", who, "*"]] }];

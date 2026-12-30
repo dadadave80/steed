@@ -201,6 +201,7 @@ function world(make = quick) {
         ? { kind: "ok", value: { hash: sent, ledger: state.ledger, at: state.time } }
         : answer;
     },
+    half: async () => ({ kind: "failed", why: "other" }),
     opened: async () => ({ kind: "failed", why: "other" }),
     createAccounts: async (payer, addresses) =>
       land("accounts", payer, () => {

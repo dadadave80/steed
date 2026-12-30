@@ -146,7 +146,7 @@ test("when the second signature fails, the count is asked for again and nothing 
   };
   expect(await w.sign(2, depot, broken, { signer: closed })).toEqual({
     step: "unsaved",
-    words: "You closed the wallet. Your count was not signed.",
+    words: "The signing prompt was closed. Your count was not signed.",
   });
   const api = w.made.api.as(me.address);
   const trip = (await api.get(w.made.id)).trips.find((t) => t.position === 2)!;
@@ -265,8 +265,8 @@ test("a wallet that did not sign says why", async () => {
     "No Stellar wallet was found in this browser. Install one, or start without a wallet. Your count was not signed.",
   );
   for (const cause of [new AccountError("CANCELLED"), Error("x")]) {
-    expect(await said(cause, "count")).toBe("You closed the wallet. Your count was not signed.");
-    expect(await said(cause, "report")).toBe("You closed the wallet. Nothing was signed.");
+    expect(await said(cause, "count")).toBe("The signing prompt was closed. Your count was not signed.");
+    expect(await said(cause, "report")).toBe("The signing prompt was closed. Nothing was signed.");
   }
 });
 

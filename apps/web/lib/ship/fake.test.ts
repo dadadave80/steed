@@ -949,7 +949,7 @@ test("only a refusal says refused", () => {
     expect(words.length).toBeGreaterThan(20);
   }
   expect(answerWords({ kind: "failed", why: "wallet" })).toBe(
-    "You closed the wallet. Nothing was signed.",
+    "The signing prompt was closed. Nothing was signed.",
   );
   expect(answerWords({ kind: "silent", why: "down" })).toBe(
     "Stellar did not answer. That is not a refusal. Nothing moved. Send it again.",

@@ -101,7 +101,7 @@ export const browserAddresses = (): Map<Seat["n"], string> =>
 export const madeHere = (seat: Seat): boolean => browserAddresses().get(seat.n) === seat.signer.address;
 
 const walletSaid: Record<string, readonly [string, string]> = {
-  CANCELLED: ["You closed the wallet.", "Nothing was signed."],
+  CANCELLED: ["The signing prompt was closed.", "Nothing was signed."],
   WALLET_UNAVAILABLE: [
     "No Stellar wallet was found in this browser.",
     "Install one, or start without a wallet.",

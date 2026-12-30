@@ -223,7 +223,8 @@ type Own = {
 };
 
 const ok = <T>(value: T) => ({ kind: "ok", value }) as const;
-const failed = (why: "wallet" | "signature" | "funds" | "other") => ({ kind: "failed", why }) as const;
+const failed = (why: Extract<Answer<never>, { kind: "failed" }>["why"]) =>
+  ({ kind: "failed", why }) as const;
 const closed = ["cold", "warm", "refunded"];
 const NO_PROOF = "No valid proof came in time.";
 const LIES: readonly Lie[] = ["changeAnswer", "swapReadings"];

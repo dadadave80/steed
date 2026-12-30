@@ -67,9 +67,11 @@ export function statusTone(trip: Trip, now: number): Tone {
 }
 
 const failed = {
-  wallet: "You closed the wallet. Nothing was signed.",
+  // One line for a wallet's window and for a passkey's prompt.
+  wallet: "The signing prompt was closed. Nothing was signed.",
   signature: "A signature is missing or does not fit. Nothing was sent.",
   funds: "This account does not hold enough XLM. Nothing moved.",
+  fee: "The small account that pays network fees is empty, and the Testnet faucet did not fill it. Your company's money did not move. Try again.",
   other: "This could not be sent. Nothing moved.",
 } as const;
 const silent = {

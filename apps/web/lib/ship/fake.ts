@@ -34,7 +34,7 @@ import {
   type WaybillState,
   type WaybillTerms,
 } from "@steed/sdk/waybill-types";
-import { Keypair, StrKey } from "@stellar/stellar-sdk";
+import { Address, Keypair, StrKey, xdr } from "@stellar/stellar-sdk";
 import type { LinkedProof, Seen } from "../../components/ship/receipt-link";
 import {
   alone,
@@ -94,8 +94,11 @@ export function fakeSigner(seed: string): Signer {
 const u32 = (n: number) => unsigned(n, 4);
 const name = (word: string) =>
   cat(u32(15), u32(word.length), text(word), new Uint8Array((4 - (word.length % 4)) % 4));
+const place = (address: string) => cat(u32(18), u32(1), StrKey.decodeContract(address));
 const account = (address: string) =>
-  cat(u32(18), u32(0), u32(0), StrKey.decodeEd25519PublicKey(address));
+  address.startsWith("C")
+    ? place(address)
+    : cat(u32(18), u32(0), u32(0), StrKey.decodeEd25519PublicKey(address));
 const digest = (value: string) => cat(u32(13), u32(32), rawDigest(value));
 const u64 = (n: bigint) => cat(u32(5), unsigned(n, 8));
 function termsBytes(t: WaybillTerms) {
@@ -126,7 +129,8 @@ function held(t: WaybillTerms, state: WaybillState) {
   return state === "Delivered" ? t.bonus : 0n;
 }
 const refused = (code: Code) => ({ kind: "refused", code }) as const;
-const failed = (why: "wallet" | "signature" | "funds" | "other") => ({ kind: "failed", why }) as const;
+const failed = (why: Extract<Answer<never>, { kind: "failed" }>["why"]) =>
+  ({ kind: "failed", why }) as const;
 const ok = <T>(value: T) => ({ kind: "ok", value }) as const;
 
 /** Everything a fake chain remembers. */
@@ -172,8 +176,8 @@ export function fakeChain(
   };
   const changed = keep.changed ?? (() => {});
   const network = rawDigest(hashParts(WAYBILL_PIN.passphrase));
-  const place = cat(u32(18), u32(1), StrKey.decodeContract(contract));
-  const waybillId = (t: WaybillTerms) => hashParts("steed/waybill/1", network, place, termsBytes(t));
+  const waybillId = (t: WaybillTerms) =>
+    hashParts("steed/waybill/1", network, place(contract), termsBytes(t));
   const balance = (address: string) => balances.get(address) ?? 0n;
   const move = (from: string, to: string, stroops: bigint) => {
     balances.set(from, balance(from) - stroops);
@@ -191,6 +195,45 @@ export function fakeChain(
   };
   const lost = (q: Quiet, hash?: string) =>
     ({ kind: "silent", why: q.why, ...(hash ? { hash } : {}) }) as const;
+
+  const ledgerNow = () => Math.floor(clock() / 5);
+  /** The permission a company signs for a call, as Stellar would ask for it. signature: null while nobody has signed. */
+  const permission = (act: Act, address: string, until: number, signature: Uint8Array | null) =>
+    new xdr.SorobanAuthorizationEntry({
+      rootInvocation: new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          new xdr.InvokeContractArgs({
+            contractAddress: new Address(contract).toScAddress(),
+            functionName: act.kind,
+            args: [xdr.ScVal.scvBytes(rawDigest(act.kind === "open" ? waybillId(act.terms) : act.id))],
+          }),
+        ),
+        subInvocations: [],
+      }),
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
+        new xdr.SorobanAddressCredentials({
+          address: new Address(address).toScAddress(),
+          nonce: BigInt(++count),
+          signatureExpirationLedger: until,
+          signature: signature ? xdr.ScVal.scvBytes(signature) : xdr.ScVal.scvVoid(),
+        }),
+      ),
+    });
+  /** Whether what a company gave back is its own permission for this call and has not run out. */
+  const permits = (given: string, act: Act, address: string) => {
+    const [is, asked] = [
+      xdr.SorobanAuthorizationEntry.fromXdr(given, "base64"),
+      permission(act, address, 0, null),
+    ];
+    const c = is.credentials;
+    return (
+      c.type === "sorobanCredentialsAddressV2" &&
+      c.addressV2.signature.type !== "scvVoid" &&
+      c.addressV2.signatureExpirationLedger > ledgerNow() &&
+      Address.fromScAddress(c.addressV2.address).toString() === address &&
+      is.rootInvocation.toXdr("base64") === asked.rootInvocation.toXdr("base64")
+    );
+  };
 
   /** The contract's answer to one call: a refusal, a failure before the contract, or the change to make. */
   function judge(act: Act, signed: (address: string) => boolean) {
@@ -300,13 +343,26 @@ export function fakeChain(
     const q = hush();
     if (q && !q.lands) return lost(q);
     const names = signers.map((s) => s.address);
-    const signed = (address: string) => names.includes(address);
+    const needed = new Set<string>();
+    const signed = (address: string) => names.includes(needed.add(address) && address);
     const stops = (verdict: ReturnType<typeof judge>) =>
       typeof verdict !== "function" && (verdict.kind === "failed" || !record) ? verdict : null;
     const early = stops(judge(act, signed));
     if (early) return q ? lost(q) : early;
     try {
-      for (const signer of signers.slice(1)) await signer.authorize("");
+      await signers[0]?.feePayer?.();
+    } catch {
+      return failed("fee");
+    }
+    try {
+      for (const signer of signers) {
+        if (signer.entry && needed.has(signer.address)) {
+          const until = ledgerNow() + 100;
+          const asked = permission(act, signer.address, until, null).toXdr("base64");
+          if (!permits(await signer.entry(asked, until), act, signer.address))
+            return failed("signature");
+        } else if (!signer.entry && signer !== signers[0]) await signer.authorize("");
+      }
       await signers[0]?.transaction("");
     } catch {
       return failed("wallet");
@@ -352,6 +408,25 @@ export function fakeChain(
     },
     send: (act, by) => land(act, [by.payer, ...by.signers], false),
     recordRefusal: (act, by) => land(act, [by.payer], true),
+    async half(act, signer) {
+      const q = hush();
+      if (q) return lost(q);
+      if (act.kind !== "pickup") return failed("other");
+      const needed = new Set<string>();
+      const verdict = judge(act, (address) => !!needed.add(address));
+      if (typeof verdict !== "function") return verdict;
+      if (!needed.has(signer.address)) return failed("signature");
+      const until = ledgerNow() + 100;
+      try {
+        const entry = signer.entry
+          ? await signer.entry(permission(act, signer.address, until, null).toXdr("base64"), until)
+          : (await signer.authorize(""),
+            permission(act, signer.address, until, new Uint8Array(64).fill(1)).toXdr("base64"));
+        return permits(entry, act, signer.address) ? ok({ entry, until }) : failed("signature");
+      } catch {
+        return failed("wallet");
+      }
+    },
     async opened(sponsor) {
       const q = hush();
       if (q) return lost(q);
