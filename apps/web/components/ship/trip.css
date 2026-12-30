@@ -91,7 +91,7 @@
       overflow: hidden;
       clip-path: inset(50%);
     }
-    & figcaption {
+    & .live-map-scene figcaption {
       text-shadow:
         0 0 3px var(--ground),
         0 0 3px var(--ground),
@@ -310,7 +310,7 @@
   & .journey .now[data-tone="orange"] {
     color: var(--bad);
   }
-  & .journey .parts {
+  & :is(.journey, .doc) .parts {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0 var(--s3);
@@ -702,18 +702,19 @@
       }
       & > div:has(> .live-map) {
         height: clamp(196px, 34svh, 340px);
-        margin-bottom: 24px;
+        margin-bottom: 40px;
       }
       & canvas {
         mask-image: linear-gradient(transparent, #000 24px calc(100% - 24px), transparent);
       }
-      & figcaption {
+      & .live-map-scene figcaption {
+        top: 100%;
         right: var(--pad);
-        bottom: -22px;
+        bottom: auto;
         left: var(--pad);
         text-align: left;
       }
-      & fieldset.live-map-keys {
+      & .live-map-scene fieldset.live-map-keys {
         bottom: 12px;
       }
       /* Two fingers zoom and one turns. */

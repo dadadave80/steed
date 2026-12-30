@@ -19,7 +19,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import { EXAMPLE_LINK } from "../../lib/ship/release";
 import { receiptHref } from "../../lib/ship/sent";
 import { type ShipApi, ShipFault } from "../../lib/ship/types";
-import { hours, statusWords, xlm } from "../../lib/ship/words";
+import { hours, NOT_INSIDE, SIMULATED, statusTone, statusWords, xlm } from "../../lib/ship/words";
+import { type Coin, Coins, wayOf } from "./coins";
 import {
   type Claim,
   Claims,
@@ -690,10 +691,8 @@ function Stop(props: { at: number; address: string; paper: Paper; last?: boolean
   const place = paper.copy?.places.get(`${at} ${address}`);
   return (
     <p className={last ? "doc-stop is-last" : "doc-stop"}>
-      <span className="doc-stop-name">
-        <b>{paper.who(address)}</b>
-        {place && <span>{place}</span>}
-      </span>
+      <b>{paper.who(address)}</b>
+      {place && <span> {place}</span>}
     </p>
   );
 }
@@ -701,43 +700,31 @@ function Ticket({ t, earlier, paper }: { t: PaperTrip; earlier: PaperTrip[]; pap
   const { waybill: w } = t;
   const { terms } = w;
   const mode = modes[t.trip.mode];
-  const at = (paid: boolean) => (paid ? "carrier" : w.closed_at ? "shipper" : "held");
-  const parts = [
-    { key: "pickup", amount: terms.pickup_fee, at: at(w.picked_at > 0), words: "at pickup" },
-    { key: "delivery", amount: terms.delivery_fee, at: at(w.delivered_at > 0), words: "at delivery" },
-    {
-      key: "bonus",
-      amount: terms.bonus,
-      at: at(w.state === "Cold"),
-      words: "if it stays sealed and cold",
-    },
-  ];
+  const coin = (key: string, amount: bigint, paid: boolean, words: string): Coin => ({
+    key,
+    amount,
+    is: paid ? "paid" : w.closed_at ? "back" : "due",
+    words: paid ? words : w.closed_at ? "back to the shipper" : "still locked",
+  });
   return (
-    <div className={`doc-ticket is-${at(paidIn(t).carriers > 0n)}`}>
-      <p>
-        <b>Trip {t.index}</b>
+    <div className="doc-ticket">
+      <h2>
+        Trip {t.index}
         {mode && ` · ${mode}`} · {paper.who(terms.carrier)}
+      </h2>
+      <p className="now" data-tone={statusTone(t.trip, paper.now)}>
+        {statusWords(t.trip, paper.now)}
       </p>
-      <ol className="doc-parts">
-        {parts.map((part) => (
-          <li key={part.key} className={`is-${part.at}`}>
-            <b>{xlm(part.amount)}</b>
-            <span>
-              {part.at === "shipper"
-                ? "back to the shipper"
-                : part.at === "held"
-                  ? "still locked"
-                  : part.words}
-            </span>
-          </li>
-        ))}
-      </ol>
+      <Coins
+        coins={[
+          coin("pickup", terms.pickup_fee, w.picked_at > 0, "at pickup"),
+          coin("delivery", terms.delivery_fee, w.delivered_at > 0, "at delivery"),
+          coin("bonus", terms.bonus, w.state === "Cold", "if it stays sealed and cold"),
+        ]}
+      />
       <p>
-        <b>{statusWords(t.trip, paper.now)}</b>{" "}
-        <span className="doc-whole">
-          Paid {xlm(paidIn(t).carriers)} of {xlm(total(w))}.
-        </span>{" "}
-        <Link prefetch={false} href={receiptHref(w.id, w.root !== null)}>
+        Paid {xlm(paidIn(t).carriers)} of {xlm(total(w))}.{" "}
+        <Link className="link" prefetch={false} href={receiptHref(w.id, w.root !== null)}>
           Receipt of trip {t.index}
         </Link>
       </p>
@@ -747,7 +734,11 @@ function Ticket({ t, earlier, paper }: { t: PaperTrip; earlier: PaperTrip[]; pap
           {moved(e)
             ? `The box was picked up on it by ${paper.who(e.waybill.terms.carrier)}.`
             : "The box never moved on it."}{" "}
-          <Link prefetch={false} href={receiptHref(e.waybill.id, e.waybill.root !== null)}>
+          <Link
+            className="link"
+            prefetch={false}
+            href={receiptHref(e.waybill.id, e.waybill.root !== null)}
+          >
             Receipt
           </Link>
         </p>
@@ -952,7 +943,7 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
               {rail.map((tries, n) => {
                 const t = tries.at(-1) as PaperTrip;
                 return (
-                  <li key={t.index}>
+                  <li key={t.index} data-way={wayOf(t.trip)}>
                     <Stop at={t.index - 1} address={t.waybill.terms.giver} paper={paper} />
                     <Ticket t={t} earlier={tries.slice(0, -1)} paper={paper} />
                     {n === rail.length - 1 && (
@@ -963,7 +954,7 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
               })}
               {Array.from({ length: blanks }, (_, n) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: equal blank tickets that never move
-                <li key={n}>
+                <li key={n} data-way="plan">
                   <p className="doc-ticket is-unread">Not read yet</p>
                 </li>
               ))}
@@ -975,6 +966,8 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
               {state === "here" && " Names and places are Steed's copy."}
             </p>
           )}
+          <p className="doc-limits">{SIMULATED}</p>
+          <p className="doc-limits">{NOT_INSIDE}</p>
           <div className="doc-body">
             <section>
               <h2>Don’t take our word for it.</h2>

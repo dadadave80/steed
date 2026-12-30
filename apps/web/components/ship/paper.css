@@ -1,454 +1,322 @@
-/* The two paper pages: the receipt of one trip and the shipment page. Dark is for what is happening, paper is for
-   what is final. Names come from tokens.css. Every rule holds inside .ship .doc only. */
+/* The two pages anybody can open: the receipt of one trip and the whole shipment. Money first, then every check with
+   its answer beside it. Every rule holds inside .ship .doc only. */
 .ship .doc {
-  --pale: var(--hush-lift);
-  --unread: var(--hush);
-  --band: var(--hush);
-  min-height: 100svh;
-  padding: clamp(10px, 2.4svh, 24px) var(--pad) 48px;
-  background: var(--ground);
-  color: var(--ink);
-  accent-color: var(--ink);
-  font-size: var(--t-body);
-  line-height: 1.45;
+  padding: clamp(8px, 4svh, 40px) var(--pad) var(--s6);
+  color: var(--soft);
+  font-size: var(--t-small);
+  line-height: 1.5;
 
-  :where(h1, h2) {
-    font-weight: 740;
-    letter-spacing: -0.036em;
-    text-wrap: balance;
+  & h1,
+  & h2,
+  & b,
+  & dt,
+  & strong {
+    color: var(--ink);
   }
-  :where(h2) {
-    font-size: var(--t-title);
-    line-height: 1.04;
+  & h2 {
+    font-size: var(--t-head);
+    line-height: 1.2;
+
+    & > span {
+      display: block;
+    }
   }
-  :where(h2 > span) {
-    display: block;
+  & :is(b, strong) {
+    font-weight: var(--w-strong);
   }
-  :where(ol, ul, dl, dd) {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  :where(b, strong) {
-    font-weight: 740;
-  }
-  :where(a) {
+  & :is(.doc-place, .doc-list) a {
+    color: inherit;
     text-decoration: underline;
+    text-decoration-color: var(--edge);
     text-decoration-thickness: 1px;
-    text-underline-offset: 0.2em;
+    text-underline-offset: 0.22em;
+
+    &:hover {
+      color: var(--ink);
+      text-decoration-color: currentColor;
+    }
   }
-  ::selection {
-    background: var(--ink);
-    color: var(--ground);
+  & .now {
+    color: var(--soft);
+    font-weight: var(--w-text);
+
+    &[data-tone="orange"] {
+      color: var(--bad);
+    }
   }
 }
 
+/* What came of it, and the one button */
 .ship .doc-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: clamp(10px, 2svh, 16px) 40px;
-  align-items: end;
+  gap: var(--s4) var(--s6);
+  align-items: start;
+
+  & > * {
+    grid-column: 1 / -1;
+  }
+  & .doc-title {
+    grid-column: 1;
+    line-height: 1.04;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+
+    & span {
+      display: block;
+    }
+  }
+  & .doc-act {
+    grid-column: 2;
+  }
+  & .doc-story {
+    max-width: 60ch;
+    font-size: var(--t-lead);
+    line-height: 1.42;
+    text-wrap: pretty;
+
+    &.is-warning {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  & .doc-notice {
+    max-width: 74ch;
+    padding: var(--s3) var(--s4);
+    border-radius: var(--r-chip);
+    background: var(--hush);
+    color: var(--ink);
+  }
 }
-.ship .doc-title {
-  font-size: clamp(2.2rem, min(4.6vw, 8.4svh), 4.4rem);
-  line-height: 1;
-  overflow-wrap: anywhere;
-}
-.ship .doc-title span {
-  display: block;
-}
-.ship .doc-place,
-.ship .doc-story,
-.ship .doc-notice {
-  grid-column: 1 / -1;
-}
-.ship .doc-place {
-  font-size: var(--t-small);
-  font-weight: 620;
-}
-.ship .doc-story {
-  max-width: 66ch;
-  font-size: var(--t-lead);
-  line-height: 1.4;
-}
-.ship .doc-story.is-warning {
-  font-weight: 640;
-}
-.ship .doc-notice {
+.ship .doc-limits {
   max-width: 74ch;
-  padding: 10px 14px;
-  background: var(--band);
-  font-size: var(--t-small);
-}
-.ship .doc-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 48px;
-  padding: 8px 18px;
-  border: 1.5px solid var(--ink);
-  border-radius: 9px;
-  font-size: var(--t-body);
-  font-weight: 660;
-  line-height: 1.2;
+  margin-top: var(--s2);
 }
 
-/* A torn edge on both sides. */
-.ship .doc-torn > li,
-.ship .doc-ticket {
-  --hole: 4px;
-  --step: 14px;
-  mask:
-    radial-gradient(var(--hole) at 0 50%, #0000 96%, #000) 0 1px / 51% var(--step) repeat-y,
-    radial-gradient(var(--hole) at 100% 50%, #0000 96%, #000) 100% 1px / 51% var(--step) repeat-y;
-}
+/* The receipt's three amounts. None is shown until the contract has been read. */
+.ship .doc-money {
+  margin-top: var(--s6);
 
-/* The receipt's three stubs. No amount and no colour until the contract has been read. */
-.ship .doc-torn {
-  display: flex;
-  gap: 6px;
-  height: clamp(136px, 19svh, 176px);
-  margin-top: clamp(20px, 3.4svh, 32px);
-  font-size: var(--t-small);
-  font-weight: 620;
-  line-height: 1.22;
-}
-.ship .doc-torn > li {
-  position: relative;
-  flex: 50 1 0;
-  min-width: 0;
-  padding: clamp(13px, 2svh, 18px) 22px;
-  background: var(--unread);
-  color: var(--soft);
-}
-.ship .doc-torn > li:first-child {
-  flex: 10 1 0;
-  min-width: 172px;
-}
-.ship .doc-torn > li:last-child {
-  flex: 20 1 0;
-  min-width: 250px;
-}
-.ship .doc-torn p + p {
-  max-width: 25ch;
-  text-wrap: balance;
-}
-.ship .doc-torn .doc-amount {
-  margin-bottom: clamp(9px, 1.4svh, 13px);
-  line-height: 0.84;
-  white-space: nowrap;
-}
-.ship .doc-amount b {
-  font-size: clamp(3.2rem, 7.7svh, 4.5rem);
-  font-weight: 800;
-  letter-spacing: -0.06em;
-}
-.ship .doc-torn .is-carrier {
-  background: var(--lime);
-  color: var(--on-lime);
-}
-.ship .doc-torn .is-shipper {
-  background: var(--orange);
-  color: var(--on-lime);
-}
-.ship .doc-torn .is-held {
-  background: var(--pale);
-  color: var(--ink);
-}
-@media (min-width: 760px) {
-  .ship .doc-torn.is-read > li:first-child {
-    transform: rotate(-0.6deg);
+  & .parts {
+    max-width: 760px;
   }
-  .ship .doc-torn.is-read > li:nth-child(2) {
-    transform: translateY(4px) rotate(0.25deg);
-  }
-  .ship .doc-torn.is-read > li:last-child:not(.is-held) {
-    margin-left: 32px;
-    transform: translateY(-5px) rotate(1deg);
+  & .doc-limits {
+    margin-top: var(--s5);
   }
 }
 
-/* The receiver's name on the widest stub. It is a drawing, not the signature itself. */
-.ship .doc-signed {
-  position: absolute;
-  inset: 18px 22px 16px auto;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  width: min(54%, 440px);
-  padding: 0 16px 9px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--lime) 55%, white);
-  color: var(--on-lime);
-  font-size: var(--t-tag);
-}
-.ship .doc-signed svg {
-  width: min(calc(100% - 40px), 32svh, 290px);
-  margin: 0 0 -9px 34px;
-  overflow: visible;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.ship .doc-signed span {
-  padding-top: 5px;
-  border-top: 2px solid currentColor;
-}
-
-/* The shipment: a stop, a trip, a stop, a trip, a stop. */
+/* The shipment: a stop, a trip, a stop, a trip, a stop, on one line */
 .ship .doc-chain {
   display: grid;
   grid-template-columns: repeat(var(--across, 3), minmax(0, 1fr));
-  gap: 20px 14px;
-  margin-top: clamp(18px, 3.4svh, 32px);
-}
-.ship .doc-chain > li {
-  display: grid;
-  grid-template: "from to" auto "trip trip" 1fr / minmax(0, 1fr) auto;
-  gap: 8px 12px;
-  min-width: 0;
-}
-.ship .doc-stop {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding-left: var(--side);
-  font-size: var(--t-small);
-  line-height: 1.25;
-}
-.ship .doc-stop::before {
-  content: "";
-  flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--ink);
-}
-.ship .doc-stop :is(b, span) {
-  display: block;
-}
-.ship .doc-stop span > span {
-  color: var(--muted);
-  font-size: var(--t-tag);
-}
-.ship .doc-stop.is-last {
-  grid-area: to;
-  flex-direction: row-reverse;
-  padding: 0 var(--side) 0 0;
-  text-align: right;
-}
-.ship .doc-ticket {
-  grid-area: trip;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  min-width: 0;
-  padding: 13px var(--side) 12px;
-  background: var(--lime);
-  color: var(--on-lime);
-  font-size: var(--t-small);
-  font-weight: 560;
-  line-height: 1.25;
-}
-.ship .doc-chain > li:nth-child(3n + 1) .doc-ticket {
-  transform: rotate(-0.5deg);
-}
-.ship .doc-chain > li:nth-child(3n + 2) .doc-ticket {
-  transform: translateY(3px) rotate(0.3deg);
-}
-.ship .doc-chain > li:nth-child(3n) .doc-ticket {
-  transform: rotate(0.6deg);
-}
-.ship .doc-ticket.is-unread {
-  min-height: 150px;
-  background: var(--unread);
-  color: var(--soft);
-}
-.ship .doc-ticket.is-held {
-  background: var(--pale);
-  color: var(--ink);
-}
-.ship .doc-ticket.is-shipper {
-  background: var(--orange);
-  color: var(--on-lime);
-}
-.ship .doc-parts {
-  flex: 1;
-  display: flex;
-  margin: 0 calc(var(--side) * -1);
-}
-.ship .doc-parts > li {
-  flex: 1 1 0;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-  padding: 4px 8px 6px 12px;
-  font-size: var(--t-tag);
-  font-weight: 620;
-  line-height: 1.22;
-}
-.ship .doc-parts > li:first-child {
-  padding-left: var(--side);
-}
-.ship .doc-parts > li + li {
-  border-left: 2px dotted color-mix(in srgb, currentColor 55%, #0000);
-}
-.ship .doc-parts b {
-  font-size: clamp(2.2rem, 5.6svh, 3.1rem);
-  font-weight: 800;
-  letter-spacing: -0.055em;
-  line-height: 1;
-}
-.ship .doc-parts > .is-shipper {
-  border-color: var(--orange);
-  background: var(--orange);
-  color: var(--on-lime);
-}
-.ship .doc-parts > .is-held {
-  background: var(--pale);
-  color: var(--ink);
-}
-.ship .doc-ticket a,
-.ship .doc-whole {
-  white-space: nowrap;
+  row-gap: var(--s6);
+  margin: 40px 0 var(--s5);
+
+  & > li {
+    position: relative;
+    display: grid;
+    grid-template: "from to" auto "trip trip" 1fr / minmax(0, 1fr) auto;
+    min-width: 0;
+  }
+  /* The way of the box, drawn as on the map */
+  & > li::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    right: 0;
+    left: 0;
+    border-top: 1.5px solid var(--ink);
+  }
+  & > li[data-way="plan"]::before {
+    border-top-style: dashed;
+  }
+  & > li:is([data-way="cold"], [data-way="warm"], [data-way="unproven"])::before {
+    top: 5px;
+    height: 8px;
+    border: 1.5px solid var(--rim);
+    background: var(--back);
+  }
+  & > li[data-way="cold"]::before {
+    background: var(--lime);
+  }
+  & > li[data-way="warm"]::before {
+    background: var(--orange);
+  }
+  & .doc-stop {
+    position: relative;
+    padding: 28px var(--s4) 0 0;
+    color: var(--quiet);
+    line-height: 1.35;
+
+    & :is(b, span) {
+      display: block;
+    }
+  }
+  & .doc-stop::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 17px;
+    height: 17px;
+    border: 1.5px solid var(--ink);
+    border-radius: 50%;
+    background: var(--ground);
+  }
+  & .is-last {
+    grid-area: to;
+    padding-right: 0;
+    text-align: right;
+  }
+  & .is-last::before {
+    right: 0;
+    left: auto;
+  }
+  & .doc-ticket {
+    grid-area: trip;
+    min-width: 0;
+    padding: var(--s5) var(--s6) 0 0;
+
+    & h2 {
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
+      font-stretch: var(--plain);
+      line-height: 1.35;
+      letter-spacing: -0.012em;
+    }
+    & .parts {
+      margin: var(--s4) 0 var(--s2);
+    }
+    & .link {
+      color: inherit;
+    }
+  }
 }
 .ship .doc-total {
-  margin-top: 14px;
-  color: var(--soft);
-  font-size: var(--t-small);
-}
-.ship .doc-total b {
-  color: var(--ink);
+  max-width: 90ch;
+  margin-bottom: var(--s4);
 }
 
+/* Every check on the left. On the right who held the box, and what the ledger does and does not have */
 .ship .doc-body {
   display: grid;
   grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
-  gap: 44px clamp(40px, 5.6vw, 88px);
+  gap: 48px clamp(40px, 5.6vw, 88px);
   align-items: start;
-  margin-top: clamp(32px, 5svh, 48px);
-}
-.ship .doc-body section + section {
-  margin-top: 44px;
-}
-.ship .doc-sub {
-  max-width: 58ch;
-  margin-top: 10px;
-  color: var(--muted);
-}
-.ship .doc-note {
-  max-width: 64ch;
-  margin-top: 12px;
-  color: var(--soft);
-  font-size: var(--t-small);
-}
+  margin-top: 40px;
+  padding-top: var(--s6);
+  border-top: 1px solid var(--line);
 
+  & section + section {
+    margin-top: 48px;
+  }
+  & .doc-sub {
+    max-width: 58ch;
+    margin-top: var(--s2);
+  }
+  & .doc-note {
+    max-width: 64ch;
+    margin-top: var(--s3);
+  }
+}
 /* One claim or question a row. The mark never stands without its words. */
 .ship .doc-claims {
-  margin-top: 18px;
-  border-top: 1.5px solid var(--ink);
-}
-.ship .doc-claims > div {
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) auto;
-  gap: 2px 12px;
-  padding: 13px 0 14px;
-  border-bottom: 1px solid var(--line);
-}
-.ship .doc-claims svg {
-  width: 22px;
-  height: 22px;
-  margin-top: 1px;
-  color: var(--quiet);
-  stroke-width: 3;
-}
-.ship .doc-claims dt {
-  font-weight: 720;
-  line-height: 1.32;
-  letter-spacing: -0.014em;
-}
-.ship .doc-verdict {
-  color: var(--quiet);
-  font-size: var(--t-small);
-  font-weight: 700;
-  line-height: 1.5;
-  text-align: right;
-  white-space: nowrap;
-}
-.ship .doc-why {
-  grid-column: 2 / -1;
-  max-width: 64ch;
-  color: var(--soft);
-  font-size: var(--t-small);
-}
-.ship .doc-claims .is-yes :is(svg, .doc-verdict) {
-  color: var(--good);
-}
-.ship .doc-claims .is-no :is(svg, .doc-verdict) {
-  color: var(--bad);
-}
+  margin-top: var(--s4);
+  border-top: 1px solid var(--line);
 
+  & > div {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    gap: 2px var(--s3);
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  & svg {
+    width: 20px;
+    height: 20px;
+    margin-top: 2px;
+    color: var(--quiet);
+    stroke-width: 2;
+  }
+  & dt {
+    font-size: var(--t-body);
+    font-weight: var(--w-strong);
+    line-height: 1.45;
+  }
+  & .doc-verdict {
+    color: var(--quiet);
+    font-weight: var(--w-strong);
+    line-height: 1.65;
+    text-align: right;
+    white-space: nowrap;
+  }
+  & .doc-why {
+    grid-column: 2 / -1;
+    max-width: 64ch;
+  }
+  & .is-yes :is(svg, .doc-verdict) {
+    color: var(--good);
+  }
+  & .is-no :is(svg, .doc-verdict) {
+    color: var(--bad);
+  }
+}
+/* Sixteen readings that nobody here can see */
 .ship .doc-covered {
   display: grid;
   grid-template-columns: repeat(16, minmax(0, 1fr));
   gap: 4px;
-  height: 116px;
-  margin-top: 20px;
-}
-.ship .doc-covered i {
-  border-radius: 2px;
-  background: var(--ink);
-}
+  height: 40px;
+  margin-top: var(--s4);
 
+  & i {
+    border-radius: 5px;
+    background: var(--ink);
+  }
+}
 .ship .doc-list {
-  margin-top: 16px;
-  border-top: 1.5px solid var(--ink);
-  font-size: var(--t-small);
-  line-height: 1.38;
-}
-.ship .doc-list > li {
-  display: grid;
-  grid-template-columns: var(--when, 58px) minmax(0, 1fr) auto;
-  gap: 2px 12px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
-}
-.ship .doc-list time {
-  color: var(--muted);
-}
-.ship .doc-list small {
-  display: block;
-  color: var(--muted);
-  font-size: var(--t-tag);
-}
-.ship .doc-list > .is-gap {
-  margin: 0 -12px;
-  padding: 10px 12px;
-  background: var(--band);
-  color: var(--muted);
-}
-.ship .doc-list > .is-gap p {
-  grid-column: 2 / -1;
-}
-.ship .doc-transactions {
-  --when: 68px;
-}
-.ship .doc-list > .is-refused {
-  --focus: var(--on-stub);
-  margin: 0 -14px;
-  padding: 12px 14px;
-  border-color: transparent;
-  background: var(--stub);
-  color: var(--on-stub);
-}
-.ship .is-refused time {
-  color: var(--on-stub-soft);
-}
-.ship .is-refused strong {
-  color: var(--on-stub-bad);
+  margin-top: var(--s4);
+  border-top: 1px solid var(--line);
+
+  & > li {
+    display: grid;
+    grid-template-columns: var(--when, 58px) minmax(0, 1fr) auto;
+    gap: 2px var(--s3);
+    padding: 11px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  &.has-days {
+    --when: 104px;
+  }
+  &.doc-transactions {
+    --when: 68px;
+  }
+  & time {
+    color: var(--quiet);
+  }
+  & small {
+    display: block;
+    color: var(--quiet);
+    font-size: var(--t-tag);
+  }
+  & > .is-gap p {
+    grid-column: 2 / -1;
+    color: var(--quiet);
+  }
+  /* A call the contract turned away stands out of the row. */
+  & > .is-refused {
+    margin: 0 calc(var(--s3) * -1);
+    padding: 11px var(--s3);
+    background: var(--hush);
+    color: var(--ink);
+
+    & time {
+      color: var(--soft);
+    }
+    & strong {
+      color: var(--bad);
+    }
+  }
 }
 .ship .doc-tags {
   display: flex;
@@ -459,203 +327,131 @@
 .ship .doc-tag {
   display: inline-block;
   padding: 1px 7px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--soft);
+  border-radius: 6px;
+  background: var(--hush);
+  color: var(--ink);
   font-size: var(--t-tag);
-  font-weight: 620;
-  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 .ship .doc-notes {
   display: grid;
-  gap: 8px;
+  gap: var(--s2);
   max-width: 64ch;
-  margin-top: 14px;
-  color: var(--soft);
-  font-size: var(--t-small);
-}
-
-.ship .doc-find {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px 10px;
-  max-width: 620px;
-  margin-top: 18px;
-}
-.ship .doc-find label,
-.ship .doc-find p {
-  grid-column: 1 / -1;
-}
-.ship .doc-find label {
-  font-weight: 720;
-}
-.ship .doc-find input {
-  min-width: 0;
-  min-height: 48px;
-  padding: 8px 12px;
-  border: 1.5px solid var(--field);
-  border-radius: 9px;
-  background: var(--paper);
+  margin-top: var(--s4);
   color: var(--ink);
 }
-.ship .doc-find p {
-  min-height: 1.45em;
-  color: var(--bad);
-  font-size: var(--t-small);
-}
+.ship .doc-find {
+  max-width: var(--column);
+  margin-top: var(--s4);
 
+  & p:empty {
+    display: none;
+  }
+}
 .ship .doc-end {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 20px 40px;
-  margin-top: 52px;
-  padding-top: 24px;
-  border-top: 1.5px solid var(--ink);
-}
-.ship .doc-end p {
-  flex: 1 1 320px;
-  max-width: 66ch;
-  color: var(--soft);
-  font-size: var(--t-small);
-}
-.ship .doc-go {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 250px;
-  min-height: 56px;
-  padding: 8px 20px;
-  border-radius: 10px;
-  background: var(--ink);
-  color: var(--ground);
-  font-size: 1.125rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  text-decoration: none;
-}
-@media (hover: hover) {
-  .ship .doc-button:hover {
-    background: var(--ink);
-    color: var(--ground);
-  }
-  .ship .doc-go:hover {
-    background: var(--ink-lift);
+  gap: var(--s4) var(--s6);
+  margin-top: 56px;
+
+  & p {
+    flex: 1 1 320px;
+    max-width: 66ch;
   }
 }
 
+/* The line of stops stands up when three trips do not fit side by side. */
 @media (max-width: 1080px) {
-  .ship .doc-signed {
-    display: none;
-  }
   .ship .doc-chain {
     grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-  }
-  .ship .doc-chain > li {
-    grid-template: "from" auto "trip" auto "to" auto / minmax(0, 1fr);
-  }
-  .ship .doc-stop.is-last {
-    flex-direction: row;
-    padding: 0 0 0 var(--side);
-    text-align: left;
-  }
-  .ship .doc-stop :is(b, span) {
-    display: inline;
-  }
-  .ship .doc-stop span > span {
-    margin-left: 6px;
-  }
-  .ship .doc-chain > li:nth-child(n) .doc-ticket {
-    transform: none;
+    row-gap: 0;
+
+    & > li {
+      grid-template: "from" auto "trip" 1fr "to" auto / minmax(0, 1fr);
+      padding-left: 34px;
+    }
+    & > li::before {
+      top: 6px;
+      right: auto;
+      bottom: -6px;
+      left: 8px;
+      border-top: 0;
+      border-left: 1.5px solid var(--ink);
+    }
+    & > li:last-child::before {
+      bottom: 12px;
+    }
+    & > li[data-way="plan"]::before {
+      border-left-style: dashed;
+    }
+    & > li:is([data-way="cold"], [data-way="warm"], [data-way="unproven"])::before {
+      top: 6px;
+      left: 5px;
+      width: 8px;
+      height: auto;
+    }
+    & .doc-stop {
+      padding: 0;
+      font-size: var(--t-small);
+
+      & b {
+        font-size: var(--t-body);
+      }
+    }
+    & .doc-stop::before,
+    & .is-last::before {
+      top: 2px;
+      right: auto;
+      left: -34px;
+    }
+    & .is-last {
+      text-align: left;
+    }
+    & .doc-ticket {
+      max-width: var(--column);
+      padding: var(--s4) 0 var(--s6);
+    }
   }
 }
 @media (max-width: 759px) {
-  .ship .doc {
-    padding-top: 10px;
-    padding-bottom: 30px;
-  }
   .ship .doc-head {
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
-  .ship .doc-title {
-    font-size: min(2.2rem, 8.6vw);
-  }
-  .ship .doc-story {
-    font-size: var(--t-body);
-  }
-  .ship .doc-torn {
-    flex-direction: column;
-    gap: 5px;
-    height: auto;
-  }
-  .ship .doc-torn > li:nth-child(n) {
-    flex: none;
-    display: grid;
-    grid-template-columns: 118px minmax(0, 1fr);
-    align-items: center;
-    min-width: 0;
-    min-height: 58px;
-    margin: 0;
-    padding: 9px 14px;
-    transform: none;
-  }
-  .ship .doc-torn .doc-amount {
-    margin: 0;
-  }
-  .ship .doc-amount b {
-    font-size: 2.1rem;
-  }
-  .ship .doc-torn:not(.is-read) p {
-    grid-column: 1 / -1;
-  }
-  .ship .doc-parts > li {
-    flex-direction: row;
-    align-items: baseline;
-    gap: 5px;
-    padding: 2px 4px 2px 8px;
-    line-height: 1.15;
-  }
-  .ship .doc-parts > li:nth-child(1) {
-    flex: 0 0 104px;
-  }
-  .ship .doc-parts > li:nth-child(2) {
-    flex: 0 0 117px;
-  }
-  .ship .doc-parts b {
-    font-size: 1.6rem;
-  }
-  .ship .doc-ticket.is-unread {
-    min-height: 100px;
+
+    & :is(.doc-title, .doc-act) {
+      grid-column: 1;
+    }
+    /* First what came of it, then the button */
+    & .doc-act {
+      order: 1;
+    }
+    & .press {
+      width: 100%;
+    }
   }
   .ship .doc-body {
     grid-template-columns: minmax(0, 1fr);
-    gap: 40px;
   }
-  .ship .doc-claims > div {
-    grid-template-columns: 22px minmax(0, 1fr);
-    gap: 1px 10px;
+  .ship .doc-claims {
+    & > div {
+      grid-template-columns: 20px minmax(0, 1fr);
+      gap: 1px var(--s3);
+    }
+    & svg {
+      grid-row: 1 / 3;
+    }
+    & :is(.doc-verdict, .doc-why) {
+      grid-column: 2;
+      text-align: left;
+    }
   }
-  .ship .doc-claims svg {
-    grid-row: 1 / 3;
-    width: 20px;
-    height: 20px;
-  }
-  .ship .doc-verdict,
-  .ship .doc-why {
-    grid-column: 2;
-    text-align: left;
-  }
-  .ship .doc-go {
+  .ship .doc-end .press {
     width: 100%;
   }
 }
 @media print {
-  .ship .doc :is(.doc-button, .doc-go) {
+  .ship .doc .press {
     display: none;
   }
   .ship .doc * {

@@ -1,7 +1,7 @@
 "use client";
 
 import type { Chain } from "@steed/sdk/waybill-types";
-import { ArrowRight, Check, Minus, X } from "lucide-react";
+import { Check, Minus, X } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { RELEASE } from "../../lib/ship/release";
@@ -67,10 +67,10 @@ export function CopyLink() {
   };
   return (
     <>
-      <button type="button" className="doc-button" onClick={copy}>
+      <button type="button" className="press" onClick={copy}>
         {label}
       </button>
-      <span className="sr-only" role="status">
+      <span className="vh" role="status">
         {label === "Copy link" ? "" : label}
       </span>
     </>
@@ -78,7 +78,7 @@ export function CopyLink() {
 }
 export function TryAgain({ onPress }: { onPress(): void }) {
   return (
-    <button type="button" className="doc-button" onClick={onPress}>
+    <button type="button" className="press main" onClick={onPress}>
       Try again
     </button>
   );
@@ -92,9 +92,8 @@ export function PaperEnd() {
         Test money. Simulated trips, seals and loggers. The contract is not audited. Its proving key came
         from a test setup with one contributor.
       </p>
-      <Link href="/" className="doc-go">
+      <Link href="/" className="press">
         {RELEASE === "trip" ? "Move a box" : "Ship your own order"}
-        <ArrowRight aria-hidden="true" />
       </Link>
     </footer>
   );

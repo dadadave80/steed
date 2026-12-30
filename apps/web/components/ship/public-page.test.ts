@@ -776,8 +776,8 @@ test("a company at two stops has the place of each of them", async () => {
   const html = page(await view([alone], { sent: copy({ stops, trips, reports: [] }) }));
   const [from, to] = stops as [(typeof stops)[0], (typeof stops)[0]];
   expect(from.place).not.toBe(to.place);
-  expect(html.split(`\n${one!.name}${from.place}\n`)).toHaveLength(2);
-  expect(html.split(`\n${one!.name}${to.place}\n`)).toHaveLength(2);
+  expect(html.split(`\n${one!.name} ${from.place}\n`)).toHaveLength(2);
+  expect(html.split(`\n${one!.name} ${to.place}\n`)).toHaveLength(2);
 });
 
 test("the link's receipts carry no key", async () => {

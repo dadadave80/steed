@@ -10,6 +10,7 @@ import { boxAt, boxLeft } from "../../lib/ship/board";
 import type { SlipProps } from "../../lib/ship/types";
 import { statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { amountsFor } from "./apart";
+import { Coins, wayOf } from "./coins";
 import { useSpoken } from "./desk";
 import { LiveMap } from "./live-map";
 import { mapFacts } from "./map-facts";
@@ -81,16 +82,6 @@ const expired = (trip: Trip, now: number) =>
   (trip.status === "open" && now >= trip.terms.pickupBy) ||
   (trip.status === "moving" && now >= trip.terms.deliverBy) ||
   (trip.status === "delivered" && now >= (trip.deliveredAt ?? 0) + trip.terms.proveSecs);
-/** The piece of the map's line that stands beside a trip's state. */
-const wayOf = ({ status, deliveredAt }: Trip) =>
-  status === "cold" || status === "warm"
-    ? status
-    : status === "refunded" && deliveredAt !== null
-      ? "unproven"
-      : status === "moving" || status === "delivered"
-        ? ""
-        : "plan";
-
 const captions = {
   due: ["at pickup", "at delivery", "if proven sealed and cold"],
   paid: ["paid at pickup", "paid at delivery", "paid for the proof"],
@@ -137,25 +128,26 @@ export function Pay({ trip, now, of }: { trip: Trip; now: number; of?: number })
           {statusWords(trip, now)}
         </span>
       </p>
-      <ol className="parts">
-        {stubs.map((stub, n) => {
+      <Coins
+        coins={stubs.map((stub, n) => {
           const is = stub.is === "due" && late ? "late" : stub.is;
-          return (
-            <li key={captions.due[n]} data-is={is}>
-              <i aria-hidden="true">{is === "paid" && <Check />}</i>
-              <b data-long={xlm(stub.amount).length > 5 || undefined}>{xlm(stub.amount)}</b>
-              <span>
+          return {
+            key: captions.due[n] ?? "",
+            amount: stub.amount,
+            is,
+            words: (
+              <>
                 {caption(trip, stub, n, late)}
                 {is === "due" && stub.clock !== undefined && stub.clock < LEAST_SECS && (
                   <small>
                     {stub.clock} of {LEAST_SECS} s
                   </small>
                 )}
-              </span>
-            </li>
-          );
+              </>
+            ),
+          };
         })}
-      </ol>
+      />
     </section>
   );
 }
