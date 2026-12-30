@@ -5,7 +5,7 @@ import { deploymentFor, passkeyMark } from "@steed/accounts/owner";
 import { AccountError, type AccountErrorCode, type PasskeyOwner } from "@steed/accounts/protocol";
 import { rpc, StrKey } from "@stellar/stellar-sdk";
 import { passkeyRecovery } from "../access";
-import { keepActing, keepKnown, keepRead, keepWallet } from "./acting";
+import { keepKnown, keepRead, keepWallet } from "./acting";
 import { fakeSigner } from "./fake";
 import { invitation } from "./invitation";
 import { makeSignIn, type SignInGround, seatNine } from "./sign-in";

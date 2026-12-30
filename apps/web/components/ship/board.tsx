@@ -41,7 +41,7 @@ import { SHIPMENT, START } from "../../lib/ship/sample";
 import { stored, watchStore } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Seat } from "../../lib/ship/types";
-import { clock, hours, num, xlm } from "../../lib/ship/words";
+import { clock, hours, xlm } from "../../lib/ship/words";
 import { useSetUp } from "./companies";
 import { sharedPath, useStep } from "./company";
 import { useFits } from "./live-map";

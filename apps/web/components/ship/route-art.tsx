@@ -1,6 +1,6 @@
 "use client";
 
-import type { Mode, Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Mode, Shipment } from "@steed/sdk/shipment-wire";
 import type { CSSProperties } from "react";
 import { boxAt, boxLeft, liveTrips, MODES, tripTotal } from "../../lib/ship/board";
 import { xlm } from "../../lib/ship/words";

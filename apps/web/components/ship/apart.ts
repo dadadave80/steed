@@ -1,7 +1,7 @@
 // What the screens say of signatures before anybody is asked for one, in the same words everywhere.
 import type { Trip } from "@steed/sdk/shipment-wire";
 import type { Asking } from "../../lib/ship/asking";
-import { carrierName, lockedNow, tripTotal } from "../../lib/ship/board";
+import { carrierName, lockedNow } from "../../lib/ship/board";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 

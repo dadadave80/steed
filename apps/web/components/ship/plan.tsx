@@ -4,7 +4,7 @@ import { LADDER, moneyOf, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Company, Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { Check } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
 import { ELSEWHERE, ONLY_HERE, seedToHand, signedBefore } from "../../lib/ship/agreed";
 import { asking } from "../../lib/ship/asking";
