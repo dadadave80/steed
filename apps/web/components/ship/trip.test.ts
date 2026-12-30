@@ -655,7 +655,7 @@ test("a pickup on two devices: one signs and sends a link, the other finishes wi
   const made = { link, until: (now + 470) * 1000 };
   expect(slip(factory, { made })).toMatchObject({
     who: "You signed your half. Send the link to Brine Line Marine.",
-    action: "Copy the link",
+    action: "Copy the pickup link for Brine Line Marine",
     small: "It works for 7 minutes more.",
     does: { copy: link },
     link: null,

@@ -60,9 +60,22 @@
   & .journey .say .logger-on {
     color: var(--soft);
   }
-  & .journey .logger-link .press {
-    width: auto;
-    margin-top: var(--s3);
+  & .journey .logger-link {
+    & > summary {
+      width: fit-content;
+      font-size: inherit;
+      list-style: none;
+    }
+    & > summary::-webkit-details-marker {
+      display: none;
+    }
+    & > summary + p {
+      margin-top: var(--s2);
+    }
+    & .press {
+      width: auto;
+      margin-top: var(--s3);
+    }
   }
 
   /* The way of the box */

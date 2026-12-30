@@ -1246,6 +1246,12 @@ export async function storedWorld(
  */
 export function withCompanies(world: World): World {
   let made: { of: string; seats: Seat[] } | undefined;
+  // Read twice, a seat is the same one, as in a real build.
+  let called: Seat | undefined;
+  const call = (seat: Seat, name: string) => {
+    if (called?.signer !== seat.signer || called.name !== name) called = { ...seat, name, short: name };
+    return called;
+  };
   return {
     ...world,
     get seats() {
@@ -1258,7 +1264,7 @@ export function withCompanies(world: World): World {
       return world.seats.map((seat) => {
         // A company that was signed in to has the name it was given there.
         const name = wallet?.address === seat.signer.address && wallet.name;
-        return own.find((mine) => mine.n === seat.n) ?? (name ? { ...seat, name, short: name } : seat);
+        return own.find((mine) => mine.n === seat.n) ?? (name ? call(seat, name) : seat);
       });
     },
   };

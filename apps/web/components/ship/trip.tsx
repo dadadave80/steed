@@ -401,7 +401,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       return {
         ...none,
         who: `You signed your half. Send the link to ${other}.`,
-        action: "Copy the link",
+        action: `Copy the pickup link for ${other}`,
         small: `It works for ${minutes(made.until)}.`,
         does: { copy: made.link },
         link: apart.share ? { label: "or share it", does: { share: made.link } } : null,
@@ -959,6 +959,16 @@ export function TripView({
   const others = ready ? shipment.trips.filter((t) => t !== trip) : [];
   const count = shipment.tripCount;
   const lead = words.cheat?.lede ?? words.lead;
+  // An invitation carries the key of the first lock's logger. A new lock has a new logger, and its carrier no key yet.
+  const again = !!trip?.attempt && trip.status === "open" && !(slip.does && "copy" in slip.does);
+  const key = hand && (
+    <>
+      <p>{handWords(nameOf(hand))} Without the key it cannot earn the bonus.</p>
+      <button type="button" className="press" onClick={() => go({ call: hand.address })}>
+        Copy the logger link for {nameOf(hand)}
+      </button>
+    </>
+  );
   return (
     <div className="journey" data-lies={!!words.cheat || undefined}>
       <section className="say" aria-label="The trip">
@@ -972,14 +982,15 @@ export function TripView({
         )}
         {words.running && <p className="logger-on">{words.running}</p>}
         {words.stop && <p className="no-stop">{words.stop}</p>}
-        {hand && (
-          <div className="logger-link">
-            <p>{handWords(nameOf(hand))}</p>
-            <button type="button" className="press" onClick={() => go({ call: hand.address })}>
-              Copy the link for {nameOf(hand)}
-            </button>
-          </div>
-        )}
+        {hand &&
+          (again ? (
+            <div className="logger-link">{key}</div>
+          ) : (
+            <details className="logger-link">
+              <summary className="link">The carrier changed its device?</summary>
+              {key}
+            </details>
+          ))}
       </section>
       {words.cheat ? (
         <section className="lies" aria-label="The cheat">

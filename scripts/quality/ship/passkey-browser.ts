@@ -1430,7 +1430,7 @@ async function company(someone: Maker, origin: string) {
 async function loggerLinkOf(a: Person, screen: string, carrier: string) {
   await a.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await a.page.goto(screen);
-  await on(a, `Copy the link for ${carrier}`).click();
+  await on(a, `Copy the logger link for ${carrier}`).click();
   return a.page.evaluate(() => navigator.clipboard.readText());
 }
 

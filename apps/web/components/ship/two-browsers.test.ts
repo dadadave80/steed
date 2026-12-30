@@ -282,9 +282,33 @@ test("a logger link is made only where the order is, for a locked trip whose car
   expect(tripWords(desk.get(), 1).slip).toMatchObject({
     quiet: { label: "Copy the link for Brine Line Marine", does: { call: d.seat(2).signer.address } },
   });
-  expect(page(desk.get(), 2)).toContain("Copy the link for Kestrel Freight");
+  expect(page(desk.get(), 2)).toContain("Copy the logger link for Kestrel Freight");
   expect(page((await d.device([1])).get(), 2)).not.toContain("Kestrel Freight The link carries");
   expect((await d.device([1])).get().logger.hand(2)).toBeNull();
+  // Where that page hands the box over too, a pickup half waits for the carrier. Only its button stands on the page, and
+  // the logger's key is behind a line of its own, which says when a carrier needs it.
+  const both = await d.device([1, 5], d.world.kept);
+  const made = { link: `${ORIGIN}/shipments/a/trips/1#h1.x`, until: (d.time() + 400) * 1000 };
+  const waits = (apart: Parameters<typeof tripWords>[3]) =>
+    renderToStaticMarkup(createElement(TripView, { play: both.get(), position: 1, apart, go() {} }));
+  expect(tripWords(both.get(), 1, false, { made }).slip.action).toBe(
+    "Copy the pickup link for Brine Line Marine",
+  );
+  for (const apart of [{}, { made }]) {
+    const open = waits(apart).replace(/<details.*?<\/details>/gs, "");
+    expect(open.match(/Copy the [^<]*link/g) ?? []).toEqual(
+      "made" in apart ? ["Copy the pickup link"] : [],
+    );
+    expect(waits(apart)).toMatch(
+      /<details class="logger-link"><summary[^>]*>The carrier changed its device\?<.*Copy the logger link for Brine Line Marine/s,
+    );
+  }
+  // A carrier that changes its device after the pickup loses the bonus without the key. The slip offers it then, once.
+  const first = await d.device([2]);
+  expect(first.get().logger.keep(1, seedOf(await d.link(1)))).toBe("kept");
+  expect(code(await d.pickup(1, both, first))).toBe("ok");
+  await both.refresh();
+  expect(waits({}).match(/Copy the [^<]*link[^<]*/g)).toEqual(["Copy the link for Brine Line Marine"]);
   // A link that is not whole is no key.
   expect([loggerIn("#l1.ab"), loggerIn(`#h1.${"a".repeat(64)}`), loggerIn("")]).toEqual([
     null,
