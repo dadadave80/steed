@@ -11,6 +11,9 @@ The application serves WOFF2 subsets locally through Fontsource. Each linked fil
 | DM Sans       | `@fontsource-variable/dm-sans` 5.3.1    | [The DM Sans Project Authors, 2014](LICENSES/DM-Sans.txt)       |
 | Newsreader    | `@fontsource-variable/newsreader` 5.3.1 | [The Newsreader Project Authors, 2020](LICENSES/Newsreader.txt) |
 | IBM Plex Mono | `@fontsource/ibm-plex-mono` 5.3.2       | [IBM Corp., 2017](LICENSES/IBM-Plex-Mono.txt)                   |
+| Mona Sans     | `@fontsource-variable/mona-sans` 6.0.1  | [The Mona Sans Project Authors, 2022](LICENSES/Mona-Sans.txt)   |
+
+Mona Sans is not installed as a package. Two of its files, `mona-sans-latin-standard-normal.woff2` and `mona-sans-latin-ext-standard-normal.woff2`, are in `apps/web/components/ship` as `mona-sans.woff2` and `mona-sans-ext.woff2`, unchanged.
 
 The drone, port, parcel, printer and output assemblies in `apps/web/public/exhibits` were built with Steed’s Blender scripts in `art/exhibits`. The two GLB files contain their geometry and materials. The WebP images are rendered views of those assemblies. The mission aircraft is drawn separately by `packages/bay-scene/src/vehicle.ts`. No external 3D model pack or AI model weights are included.
 

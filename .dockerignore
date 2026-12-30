@@ -7,6 +7,7 @@
 !LICENSES/Apache-2.0.txt
 !LICENSES/GPL-3.0-only.txt
 !LICENSES/DM-Sans.txt
+!LICENSES/Mona-Sans.txt
 !LICENSES/Newsreader.txt
 !LICENSES/IBM-Plex-Mono.txt
 !LICENSES/Dependencies.txt
@@ -26,6 +27,7 @@
 !apps/web/components/**/*.tsx
 !apps/web/components/**/*.ts
 !apps/web/components/**/*.css
+!apps/web/components/ship/*.woff2
 !apps/web/lib/**/*.ts
 !apps/web/lib/samples/deployment.json
 !apps/web/lib/samples/clean.json
