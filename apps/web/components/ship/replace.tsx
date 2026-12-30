@@ -24,14 +24,17 @@ import { TakeBackWindow } from "./windows";
 /** A lock that was sent can still land for a while. Until then its terms stay as they are. */
 const LANDS_WITHIN = 120;
 
-/** The terms a new try starts from: the same prices, and what is left of the old deadlines, counted from the lock. */
+/**
+ * The terms a new try starts from: the same prices, and what is left of the old deadlines, counted from the lock. now is
+ * 0 while the ledger's time is not known, and then nothing is taken as left.
+ */
 export function termsAgain({ terms }: Pick<Trip, "terms">, now: number): TripTerms {
   if (!isClock(terms.pickupBy)) return terms;
   // A trip with a day or more on the road gets a day to be picked up again, and whole hours.
   const [unit, least] =
     terms.deliverBy - terms.pickupBy >= UNITS.days ? [UNITS.hours, UNITS.days] : [UNITS.minutes, 600];
   const whole = (secs: number) => Math.ceil(secs / unit) * unit;
-  const pickupBy = Math.max(least, whole(terms.pickupBy - now));
+  const pickupBy = Math.max(least, now ? whole(terms.pickupBy - now) : 0);
   return {
     ...terms,
     pickupBy,

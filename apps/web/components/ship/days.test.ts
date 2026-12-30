@@ -157,10 +157,11 @@ test("a trip of days that is planned again gets a day for its pickup, and a shor
       START - 90,
     ),
   ).toMatchObject({ pickupBy: 2 * DAY + 3600, deliverBy: 4 * DAY + 3600 });
-  expect(termsAgain({ terms: { ...terms, deliverBy: START + 600 } }, START + DAY)).toMatchObject({
-    pickupBy: 600,
-    deliverBy: 1200,
-  });
+  const short = { ...terms, deliverBy: START + 600 };
+  expect(termsAgain({ terms: short }, START + DAY)).toMatchObject({ pickupBy: 600, deliverBy: 1200 });
+  // Before the ledger's time is known nothing is counted from it. The form keeps the times it opens with.
+  expect(termsAgain({ terms: short }, 0)).toMatchObject({ pickupBy: 600, deliverBy: 1200 });
+  expect(termsAgain({ terms }, 0)).toMatchObject({ pickupBy: DAY, deliverBy: 3 * DAY });
 });
 
 /** Every screen of the shipment, as each company that has one reads it. */
