@@ -7,12 +7,15 @@ import { fakePlay, fakeWorld, storedWorld } from "../../lib/ship/fake";
 import { ORDER_FILE, SHIPMENT, START } from "../../lib/ship/sample";
 import { StoreFault } from "../../lib/ship/store";
 import { type Seat, ShipFault } from "../../lib/ship/types";
+import { SorryLine } from "./office-parts";
 import {
   NOT_KEPT_ORDER,
   OrderView,
+  ofGoods,
   orderPresses,
   readTyped,
   saveOrder,
+  settled,
   staysWritten,
   type TypedOrder,
 } from "./order";
@@ -105,6 +108,32 @@ test("each wrong field says what it needs", () => {
   expect(faults({ note: "é".repeat(2000) })).toEqual({
     note: "This order is too long. Shorten the note.",
   });
+});
+
+test("a field that is changed is not called wrong any more, and the others still are", () => {
+  const goods = [
+    { name: "", quantity: "", unit: "" },
+    { name: "", quantity: "1", unit: "box" },
+  ];
+  const wrong = faults({ number: "", goods });
+  expect(Object.keys(wrong)).toEqual(["number", "name0", "quantity0", "unit0", "name1"]);
+  expect(Object.keys(settled(wrong, (field) => field === "name0"))).toEqual([
+    ...["number", "quantity0", "unit0", "name1"],
+  ]);
+  // A line that is removed moves the next one up, so nothing is said of a line until the next press.
+  expect(Object.keys(settled(wrong, ofGoods))).toEqual(["number"]);
+});
+
+test("an order that cannot be saved because the sign-in is over has the sign-in beside the words", () => {
+  const at = (fault: unknown) => {
+    const sorry = createElement(SorryLine, { fault, who: "Kestrel", online: true });
+    return renderToStaticMarkup(createElement(OrderView, { saving: false, onSave() {}, sorry }));
+  };
+  for (const code of ["NO_SESSION", "NOT_AUTHORIZED"])
+    expect(at(new ShipFault(401, code, ""))).toMatch(
+      /role="alert">.*<button type="button" class="link" aria-haspopup="dialog">Sign in<\/button><\/p>/,
+    );
+  expect(at(new ShipFault(503, "BUSY", ""))).toMatch(/role="alert">Busy. Try again in a minute.<\/p>/);
 });
 
 test("a half-written order stays for the company that writes it, and nobody else sees it", () => {

@@ -46,7 +46,7 @@ import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
 import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { promptsFor, SIGN_APART } from "./apart";
 import { Desk, useWait } from "./desk";
-import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
+import { Loading, SignedOut, SorryLine, SorryPage, Stale, useHeader } from "./office-parts";
 import { orderLines } from "./order-text";
 import { Replace } from "./replace";
 import { Field, TripForm } from "./trip-form";
@@ -261,7 +261,7 @@ export type PlanProps = PlanActions & {
   /** Invitation links made on this page, by place. The server keeps no copy of a link. */
   links: Record<string, string>;
   /** What the last change that did not work said. */
-  sorry?: string;
+  sorry?: ReactNode;
   stale?: string;
   /** What a pickup between two devices takes (signTogether). */
   together?: string | null;
@@ -710,7 +710,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [wrong, setWrong] = useState(false);
-  const [sorry, setSorry] = useState<string>();
+  const [sorry, setSorry] = useState<ReactNode>();
   const [links, setLinks] = useState<Record<string, string>>({});
   /** The trip whose money is on its way back, and what each trip's last press said. */
   const [returning, setReturning] = useState<number | null>(null);
@@ -757,8 +757,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
     try {
       await work(office);
     } catch (error) {
-      const { head, line } = sorryWords(error, who, online);
-      setSorry(`${head} ${line}`.trim());
+      setSorry(<SorryLine fault={error} who={who} online={online} />);
       fine = false;
     }
     await reload();

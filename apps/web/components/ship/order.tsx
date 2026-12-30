@@ -3,11 +3,12 @@
 import { LADDER, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Draft } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { sameTurn } from "../../lib/ship/acting";
-import { type Office, sorryWords, useOffice, useOnline } from "../../lib/ship/office";
+import { type Office, useOffice, useOnline } from "../../lib/ship/office";
 import { StoreFault, stored } from "../../lib/ship/store";
-import { Loading, SignedOut, useHeader } from "./office-parts";
+import { useOfTurn, useTurn } from "../../lib/ship/turn";
+import { Loading, SignedOut, SorryLine, useHeader } from "./office-parts";
 import { writeOrder } from "./order-text";
 import { Field } from "./trip-form";
 
@@ -83,17 +84,34 @@ export function readTyped(
 
 const blank = (id: number): Line => ({ id, name: "", quantity: "", unit: "" });
 
-export function OrderView(props: { saving: boolean; sorry?: string; onSave(draft: Draft): void }) {
+type Faults = Record<string, string>;
+/** What is wrong with the fields, without what has just been changed. */
+export const settled = (faults: Faults, changed: (field: string) => boolean): Faults =>
+  Object.fromEntries(Object.entries(faults).filter(([field]) => !changed(field)));
+/** What is said of each line of goods counts by its place, so it goes when a line does. */
+export const ofGoods = (field: string) => /\d$/.test(field);
+
+export function OrderView(props: { saving: boolean; sorry?: ReactNode; onSave(draft: Draft): void }) {
   const { saving, sorry, onSave } = props;
   const [typed, setTyped] = useState({ number: "", to: "", town: "", needBy: "", note: "" });
   const [goods, setGoods] = useState<Line[]>([blank(0)]);
-  const [faults, setFaults] = useState<Record<string, string>>({});
+  const [faults, setFaults] = useState<Faults>({});
   const next = useRef(1);
   const note = useId();
-  const set = (key: keyof typeof typed) => (value: string) =>
+  // A field that is being changed is not wrong any more. The next press reads it again.
+  const set = (key: keyof typeof typed) => (value: string) => {
     setTyped((last) => ({ ...last, [key]: value }));
-  const line = (id: number, key: keyof Omit<Line, "id">) => (value: string) =>
+    setFaults((last) => settled(last, (field) => field === key));
+  };
+  const line = (id: number, key: keyof Omit<Line, "id">) => (value: string) => {
     setGoods((last) => last.map((g) => (g.id === id ? { ...g, [key]: value } : g)));
+    const n = goods.findIndex((g) => g.id === id);
+    setFaults((last) => settled(last, (field) => field === `${key}${n}`));
+  };
+  function remove(id: number) {
+    setGoods((last) => last.filter((g) => g.id !== id));
+    setFaults((last) => settled(last, ofGoods));
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
@@ -149,7 +167,7 @@ export function OrderView(props: { saving: boolean; sorry?: string; onSave(draft
                   type="button"
                   className="link"
                   aria-label={`Remove line ${n + 1}`}
-                  onClick={() => setGoods((last) => last.filter((x) => x.id !== g.id))}
+                  onClick={() => remove(g.id)}
                 >
                   Remove
                 </button>
@@ -264,7 +282,8 @@ function Writing({ office }: { office: Office | null | undefined }) {
   const online = useOnline();
   const router = useRouter();
   const [saving, setSaving] = useState(false);
-  const [sorry, setSorry] = useState<string>();
+  // What was said before a sign-in is answered by it.
+  const [sorry, setSorry] = useOfTurn<ReactNode>(useTurn());
   const [press] = useState(() => orderPresses());
   async function save(draft: Draft) {
     if (!office) return;
@@ -277,9 +296,14 @@ function Writing({ office }: { office: Office | null | undefined }) {
       if (same()) return router.push(`/shipments/${id}/plan`);
       setSaving(false);
     } catch (fault) {
-      const { head, line } = sorryWords(fault, office.me.name, navigator.onLine);
       // The server has the order by now. The next press sends the same key, so it stays one shipment.
-      setSorry(fault instanceof StoreFault ? NOT_KEPT_ORDER : `${head} ${line}`.trim());
+      setSorry(
+        fault instanceof StoreFault ? (
+          NOT_KEPT_ORDER
+        ) : (
+          <SorryLine fault={fault} who={office.me.name} online={navigator.onLine} />
+        ),
+      );
       setSaving(false);
     }
   }

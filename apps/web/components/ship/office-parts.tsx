@@ -5,6 +5,7 @@ import type { Shipment } from "@steed/sdk/shipment-wire";
 import { type ReactNode, useEffect, useState } from "react";
 import { screenOf } from "../../lib/ship/acting";
 import { noOffice, type Office, type Sorry, sorryWords } from "../../lib/ship/office";
+import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import { ShipFault } from "../../lib/ship/types";
 import { useShipHeader } from "./frame";
 import { WayOut } from "./sign-in";
@@ -73,6 +74,24 @@ export function SorryPage({ fault, who, online, onRetry }: SorryProps) {
   );
 }
 type SorryProps = { fault: unknown; who: string; online: boolean; onRetry(): void };
+
+/** What went wrong with a press, in one line of the page. Where only a sign-in helps, its button stands beside. */
+export function SorryLine({ fault, who, online }: Omit<SorryProps, "onRetry">) {
+  const { head, line, go } = sorryWords(fault, who, online);
+  return (
+    <>
+      {`${head} ${line}`.trim()}
+      {go?.[1] === SIGN_IN && (
+        <>
+          {" "}
+          <WayOut className="link" to={SIGN_IN}>
+            {go[0]}
+          </WayOut>
+        </>
+      )}
+    </>
+  );
+}
 
 /** Nobody acts on this page: nobody is signed in, a sign-in ran out, or Steed did not say who is. */
 export const SignedOut = () => (
