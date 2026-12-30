@@ -64,7 +64,7 @@ const ENDS: { readonly [way in Way]?: string } = {
   warm: STATE_WORDS.warm,
   unproven: STATE_WORDS.noProof,
 };
-function wayOf(trip: Trip, now: number): Way {
+export function wayOf(trip: Trip, now: number): Way {
   const { status } = trip;
   if (status === "planned" || status === "waiting") return "plan";
   if (status === "cold" || status === "warm") return status;

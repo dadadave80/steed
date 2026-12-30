@@ -415,7 +415,8 @@
       background: var(--ink-lift);
     }
     /* It works, or it cannot be pressed yet. The words on it say which. */
-    &[aria-disabled="true"] {
+    &[aria-disabled="true"],
+    &.main[aria-disabled="true"]:hover {
       opacity: 1;
       background: var(--hush);
       color: var(--quiet);

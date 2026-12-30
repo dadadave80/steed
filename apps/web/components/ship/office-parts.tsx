@@ -8,6 +8,7 @@ import { noOffice, type Office, type Sorry, sorryWords } from "../../lib/ship/of
 import { ShipFault } from "../../lib/ship/types";
 import { useShipHeader } from "./frame";
 import { WayOut } from "./sign-in";
+import "./calm.css";
 import "./shipper.css";
 
 /** Puts the company in the seat, and the shipment on screen, in the header. */
@@ -39,15 +40,17 @@ export function Loading() {
     return () => clearTimeout(timer);
   }, []);
   return (
-    <div className="office" aria-busy="true">
-      <p className="bone head" />
-      <p className="bone" />
-      <p className="bone row" />
-      <p className="bone row" />
-      <p className="bone row" />
-      <p role="status" className="quiet">
-        {late && "Still loading."}
-      </p>
+    <div className="calm" aria-busy="true">
+      <div className="words">
+        <p className="bone head" />
+        <p className="bone" />
+        <p className="bone press-bone" />
+        <p className="bone row" />
+        <p className="bone row" />
+        <p role="status" className="fine">
+          {late && "Still loading."}
+        </p>
+      </div>
     </div>
   );
 }
@@ -56,18 +59,22 @@ export function SorryPage({ fault, who, online, onRetry }: SorryProps) {
   const { head, line, go }: Sorry = sorryWords(fault, who, online);
   const other = fault instanceof ShipFault && fault.code === "OTHER_COMPANY";
   return (
-    <div className="office sorry">
-      <h1>{head}</h1>
-      {line && <p className="you">{line}</p>}
-      {go ? (
-        <WayOut className="btn main" to={go[1]}>
-          {go[0]}
-        </WayOut>
-      ) : (
-        <button type="button" className="btn main" onClick={onRetry}>
-          {other ? `Load it again as ${who}` : "Try again"}
-        </button>
-      )}
+    <div className="calm">
+      <div className="words alone">
+        <h1>{head}</h1>
+        {line && <p className="lead">{line}</p>}
+        <div className="act">
+          {go ? (
+            <WayOut className="press main" to={go[1]}>
+              {go[0]}
+            </WayOut>
+          ) : (
+            <button type="button" className="press main" onClick={onRetry}>
+              {other ? `Load it again as ${who}` : "Try again"}
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -1,0 +1,1197 @@
+/*
+ * The shipper's own screens: a company's page, a new order, its companies, the lock, and an invitation.
+ * One narrow column of words, and one drawing beside it. Under 900 px the drawing comes after the words.
+ */
+.ship .calm {
+  display: grid;
+  grid-template-columns: var(--column) minmax(0, 1fr);
+  gap: 0 var(--apart);
+  align-items: start;
+  margin-left: var(--pad);
+  padding-bottom: 72px;
+
+  & > .words {
+    position: relative;
+    z-index: 1;
+    grid-column: 1;
+    min-width: 0;
+    padding-top: clamp(8px, 4svh, 40px);
+  }
+  /* A headline may reach into the gap beside the drawing. */
+  & > .words:not(.alone) > h1 {
+    margin-right: calc(-1 * var(--apart));
+  }
+  & > .words.alone {
+    grid-column: 1 / -1;
+    max-width: 560px;
+    padding-right: var(--pad);
+  }
+  & h1 {
+    font-size: var(--t-title);
+    line-height: 1.04;
+    letter-spacing: -0.042em;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+
+    &:focus {
+      outline: none;
+    }
+  }
+  & h2 {
+    font-size: var(--t-body);
+    font-weight: var(--w-strong);
+    line-height: 1.3;
+  }
+  & .role {
+    margin-bottom: 20px;
+    color: var(--soft);
+    font-size: 0.9375rem;
+
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  & .lead {
+    margin-top: var(--s3);
+    color: var(--soft);
+    font-size: var(--t-lead);
+    line-height: 1.4;
+
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  & .fine {
+    color: var(--quiet);
+    font-size: var(--t-small);
+    line-height: 1.45;
+
+    & a:not(.link),
+    & button:not(.link) {
+      color: var(--ink);
+      text-decoration: underline;
+      text-decoration-color: var(--edge);
+      text-underline-offset: 0.22em;
+    }
+  }
+  /* What is out of the ordinary: an old answer, a refusal, a browser that cannot do it. */
+  & :is(.note, .stale) {
+    margin-top: var(--s4);
+    padding-left: 14px;
+    border-left: 2px solid var(--ink);
+    font-size: 0.9375rem;
+    line-height: 1.45;
+  }
+  & .stale {
+    margin: 0 0 20px;
+  }
+  & .said:empty {
+    display: none;
+  }
+  & .link {
+    font-size: 0.9375rem;
+  }
+  & .address {
+    color: var(--quiet);
+    font-size: var(--t-tag);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+
+  /* The next thing to do, what the last press did, and the small print under it. */
+  & .act {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s3) 20px;
+    margin-top: var(--s6);
+
+    & > .said,
+    & > .fine,
+    & > .done {
+      flex: 1 0 100%;
+    }
+    & > .fine {
+      max-width: 40ch;
+    }
+    & .done {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      color: var(--ink);
+      font-size: var(--t-body);
+    }
+    & .done:not(:empty) {
+      display: flex;
+      gap: 10px;
+      font-weight: var(--w-strong);
+      line-height: 1.4;
+
+      & svg {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        margin-top: 1px;
+      }
+    }
+  }
+  & .act > .press.main {
+    width: fit-content;
+    min-width: min(var(--press-wide), 100%);
+  }
+  /* The quieter second way, beside the main button. */
+  & > .alone > .act > .press:not(.main) {
+    width: auto;
+  }
+  & .press.short {
+    width: auto;
+    min-height: 44px;
+    padding: 6px 16px;
+    border-radius: var(--r-chip);
+    font-size: 0.9375rem;
+  }
+
+  /* The drawing stays in sight beside a long form. */
+  & > .art {
+    grid-column: 2;
+    position: sticky;
+    top: 0;
+    height: calc(100svh - var(--bar));
+    min-height: 480px;
+    min-width: 0;
+  }
+  & > .art:has(.live-map) {
+    margin-left: calc(-1 * var(--apart));
+    mask-image: linear-gradient(to right, transparent, #000 88px);
+  }
+  & .live-map[data-full] figcaption {
+    max-width: 52ch;
+    margin-left: auto;
+    padding-right: var(--pad);
+    text-align: right;
+    text-wrap: balance;
+  }
+}
+
+/* The shape of the page before its words are there */
+.ship .calm .bone {
+  height: 20px;
+  margin-top: var(--s3);
+  border-radius: 6px;
+  background: var(--hush);
+
+  &.head {
+    height: 44px;
+    margin-top: 40px;
+  }
+  &.press-bone {
+    width: 256px;
+    max-width: 100%;
+    height: var(--press);
+    margin: var(--s6) 0 48px;
+    border-radius: var(--r-press);
+  }
+  &.row {
+    height: 56px;
+  }
+}
+
+/* Where the map cannot run, the written route stands in its place and speaks for itself. */
+.ship .route-map {
+  &:not([data-state="off"]) .route-art {
+    visibility: hidden;
+  }
+  &[data-state="off"] .live-map-scene > figcaption {
+    display: none;
+  }
+}
+/* The route as it was written. A drawing, and it says that it is no map. */
+.ship .route-art {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+
+  & > div {
+    position: absolute;
+    inset: 0 var(--pad) 40px 0;
+  }
+  & .lines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    fill: none;
+    stroke: var(--map-pen);
+    stroke-linecap: round;
+
+    & path {
+      vector-effect: non-scaling-stroke;
+      stroke-width: 7px;
+    }
+    & path.fill {
+      stroke: var(--map-body);
+      stroke-width: 4px;
+    }
+    & [data-way="plan"] path {
+      stroke-width: 1.5px;
+      stroke-dasharray: 4 5;
+    }
+    & :is([data-way="cold"], [data-way="warm"]) path {
+      stroke: var(--map-case);
+    }
+    & [data-way="cold"] path.fill {
+      stroke: var(--lime);
+    }
+    & [data-way="warm"] path.fill {
+      stroke: var(--orange);
+    }
+    & :is([data-way="unproven"], [data-way="ended"]) path.fill {
+      stroke: var(--map-none);
+    }
+  }
+  & .spot {
+    position: absolute;
+    width: 0;
+    height: 0;
+
+    & i {
+      position: absolute;
+      width: calc(var(--r) * 2);
+      height: calc(var(--r) * 1.16);
+      translate: -50% -50%;
+      border: 1px solid var(--map-contour);
+      border-radius: 50%;
+      --r: 34px;
+    }
+    & i:nth-child(2) {
+      --r: 56px;
+      opacity: 0.75;
+    }
+    & i:nth-child(3) {
+      --r: 84px;
+      opacity: 0.45;
+    }
+    & .disc {
+      position: absolute;
+      width: 38px;
+      translate: -50% -50%;
+    }
+  }
+  & .cube {
+    position: absolute;
+    width: 40px;
+    translate: -50% -78%;
+    fill: var(--lime);
+    stroke: var(--map-case);
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+
+    & .strap {
+      fill: var(--map-case);
+    }
+  }
+  /* A name on a thin post */
+  & .tag {
+    position: absolute;
+    translate: -14px calc(-100% - 46px);
+    width: max-content;
+    max-width: 200px;
+    margin: 0;
+    color: var(--soft);
+    font-size: var(--t-tag);
+    line-height: 1.35;
+
+    & :is(b, span) {
+      display: block;
+      width: fit-content;
+      background: var(--ground);
+      overflow-wrap: anywhere;
+    }
+    & b {
+      color: var(--ink);
+      font-size: var(--t-small);
+      font-weight: var(--w-strong);
+    }
+    &::after {
+      content: "";
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 14px;
+      width: 1px;
+      height: 32px;
+      background: var(--map-pen);
+    }
+    &[data-under] {
+      translate: -14px 42px;
+    }
+    &[data-under]::after {
+      top: -32px;
+      height: 28px;
+    }
+    &[data-end] {
+      translate: calc(-100% + 40px) calc(-100% - 46px);
+    }
+    &[data-end]::after {
+      right: 40px;
+      left: auto;
+    }
+  }
+  & .tag.leg {
+    translate: -40px calc(-100% - 28px);
+
+    &::after {
+      left: 40px;
+      height: 20px;
+    }
+    &[data-under] {
+      translate: -14px 28px;
+    }
+    &[data-under]::after {
+      top: -20px;
+      left: 14px;
+      height: 16px;
+    }
+  }
+  & figcaption {
+    position: absolute;
+    right: var(--pad);
+    bottom: 12px;
+    color: var(--quiet);
+    font-size: var(--t-tag);
+  }
+}
+.ship .disc {
+  flex: none;
+  width: 22px;
+  fill: var(--map-body);
+  stroke: var(--map-pen);
+  stroke-width: 1.4;
+  overflow: visible;
+}
+
+/* A company's page */
+.ship .calm {
+  & .money {
+    margin-top: 48px;
+
+    & > p:first-child {
+      display: flex;
+      justify-content: space-between;
+      gap: var(--s4);
+      font-weight: var(--w-strong);
+    }
+    & .fine {
+      margin-top: var(--s3);
+    }
+  }
+  & .track {
+    display: flex;
+    height: 14px;
+    margin: 14px 0 12px;
+    overflow: hidden;
+    border: 1.5px solid var(--ink);
+    border-radius: 5px;
+    background: var(--paper);
+
+    & i {
+      flex: var(--part) 0 0;
+    }
+    & i + i {
+      border-left: 1.5px solid var(--ink);
+    }
+    & .paid {
+      background: var(--ink);
+    }
+    & .back {
+      background: var(--back);
+    }
+  }
+  & .money dl {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--s4);
+
+    & div {
+      display: flex;
+      flex-direction: column-reverse;
+      justify-content: flex-end;
+    }
+    & dt {
+      color: var(--quiet);
+      font-size: var(--t-small);
+    }
+    & dd {
+      font-size: var(--t-head);
+      line-height: 1.25;
+      letter-spacing: -0.025em;
+    }
+  }
+  & .part {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s4);
+    margin-top: 40px;
+  }
+  & .list {
+    border-bottom: 1px solid var(--line);
+
+    & > li {
+      padding: 14px 0;
+      border-top: 1px solid var(--line);
+    }
+    & .fine b,
+    & .hot {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  & .needs > li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px var(--s4);
+    align-items: center;
+
+    & .what {
+      font-weight: var(--w-strong);
+      line-height: 1.35;
+    }
+    & .said {
+      grid-column: 1 / -1;
+      font-size: 0.9375rem;
+    }
+  }
+  & .rows > li {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px var(--s4);
+
+    & a {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+      text-decoration: none;
+
+      /* The whole row opens the shipment. */
+      &::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+      }
+    }
+    &:hover a {
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.22em;
+    }
+    & .pieces {
+      display: flex;
+      gap: 3px;
+      align-self: center;
+      justify-self: end;
+    }
+    & .fine:last-child {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+/* A new order, and every other form of these screens */
+.ship .calm {
+  & form,
+  & .steps {
+    display: grid;
+    gap: 20px;
+  }
+  & form > .act,
+  & .steps > .act {
+    margin-top: var(--s3);
+  }
+  & .steps {
+    margin-top: var(--s6);
+  }
+  & fieldset:not(.choose, .live-map-keys) {
+    display: grid;
+    gap: var(--s3);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  & legend {
+    padding: 0;
+    font-size: var(--t-small);
+    font-weight: var(--w-strong);
+  }
+  & .duo,
+  & .trio,
+  & .thirds {
+    display: grid;
+    gap: var(--s3);
+    align-items: start;
+  }
+  & .duo {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+
+    /* A date with its time needs the room of a long name. */
+    &.dated {
+      grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+    }
+    & > legend {
+      grid-column: 1 / -1;
+      margin-bottom: var(--s2);
+    }
+  }
+  & .trio {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 0.9fr);
+  }
+  & .thirds {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  & .steps .link.start,
+  & .goods > .link {
+    justify-self: start;
+  }
+  & .duo > .link,
+  & .trio > .link {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin-top: calc(-1 * var(--s2));
+  }
+  /* An amount with its unit, in one frame */
+  & .entry .with {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border: 1px solid var(--edge);
+    border-radius: var(--r-press);
+    background: var(--paper);
+    font-size: var(--t-small);
+    color: var(--quiet);
+
+    &:focus-within {
+      border-color: var(--ink);
+      outline: 1px solid var(--ink);
+    }
+    &:has([aria-invalid="true"]) {
+      border-color: var(--ink);
+    }
+    & > span {
+      padding-right: 14px;
+    }
+    & > span:has(select) {
+      padding: 0;
+      border-left: 1px solid var(--line);
+    }
+    & :is(input, select) {
+      min-width: 0;
+      min-height: 50px;
+      border: 0;
+      background: transparent;
+
+      &:focus {
+        outline: none;
+      }
+    }
+    & input {
+      padding: 8px 4px 8px 14px;
+    }
+    & select {
+      width: auto;
+      padding: 8px 6px;
+      font-size: var(--t-small);
+    }
+  }
+  /* A date keeps its own width in some browsers, and then lies over the next field. */
+  & .entry {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+  & .entry input {
+    min-width: 0;
+  }
+  & .entry .fault {
+    font-size: var(--t-tag);
+    font-weight: var(--w-strong);
+    line-height: 1.35;
+  }
+  & .entry [aria-invalid="true"] {
+    border-color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--ink);
+  }
+  & .entry .with [aria-invalid="true"] {
+    box-shadow: none;
+  }
+  & textarea {
+    padding-block: 14px;
+    line-height: 1.4;
+  }
+  & .pick label {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    min-height: 44px;
+    padding: 10px 0;
+    font-size: 0.9375rem;
+    line-height: 1.4;
+
+    & input {
+      flex: none;
+      width: 20px;
+      height: 20px;
+      margin: 1px 0 0;
+      accent-color: var(--ink);
+    }
+  }
+
+  /* The route: each stop, and the trip that leaves it, on one dashed line */
+  & .route {
+    position: relative;
+    margin-top: var(--s6);
+
+    & > li {
+      position: relative;
+      display: grid;
+      gap: var(--s2);
+      padding: 0 0 28px 38px;
+
+      &::before {
+        content: "";
+        position: absolute;
+        top: 12px;
+        bottom: -12px;
+        left: 11px;
+        border-left: 1.5px dashed var(--edge);
+      }
+      &:last-child::before {
+        display: none;
+      }
+      & > .disc {
+        position: absolute;
+        top: 5px;
+        left: 0;
+      }
+    }
+    /* A stop's Remove stands at the right end of its first line. */
+    & .corner {
+      position: absolute;
+      top: -14px;
+      right: 0;
+    }
+    & .name {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0 10px;
+
+      & h2 {
+        overflow-wrap: anywhere;
+      }
+      & p {
+        color: var(--soft);
+        font-size: var(--t-small);
+      }
+      & .link {
+        margin-left: auto;
+      }
+    }
+    & .holds {
+      display: grid;
+      gap: 6px;
+      justify-items: start;
+      min-width: 0;
+      font-size: 0.9375rem;
+
+      & > * {
+        max-width: 100%;
+      }
+      & > :is(form, .again, .empty, .logger-link) {
+        width: 100%;
+      }
+    }
+    & .holder {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0 10px;
+      min-height: 32px;
+
+      & b {
+        font-weight: var(--w-strong);
+        overflow-wrap: anywhere;
+      }
+      & .no {
+        color: var(--quiet);
+      }
+      & .yes {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        color: var(--soft);
+      }
+      & .yes svg {
+        width: 16px;
+        height: 16px;
+      }
+      & .address {
+        flex: 1 0 100%;
+      }
+    }
+    & .price {
+      color: var(--soft);
+
+      & :is(b, strong) {
+        color: var(--ink);
+        font-weight: var(--w-strong);
+      }
+    }
+    & .dues {
+      color: var(--quiet);
+      font-size: var(--t-small);
+      line-height: 1.45;
+    }
+  }
+  & .asks {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s2);
+    align-items: end;
+
+    & .fine {
+      grid-column: 1 / -1;
+    }
+  }
+  & .copy {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s2);
+
+    & input {
+      min-width: 0;
+      min-height: 44px;
+      padding: 0 12px;
+      border: 1px solid var(--edge);
+      border-radius: var(--r-chip);
+      background: var(--paper);
+      color: var(--soft);
+      font-size: var(--t-tag);
+    }
+  }
+  & .again {
+    display: grid;
+    gap: var(--s4);
+    justify-items: start;
+    margin-top: var(--s2);
+
+    & form {
+      width: 100%;
+    }
+    & h3 {
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
+    }
+  }
+
+  /* Check and lock: every carrier, its whole address, its three amounts and its times */
+  & .terms {
+    width: 100%;
+    margin-top: var(--s5);
+    border-collapse: collapse;
+
+    & th {
+      padding: 0;
+      font-weight: var(--w-text);
+      text-align: left;
+      vertical-align: top;
+    }
+    & thead th {
+      padding-bottom: 10px;
+      color: var(--quiet);
+      font-size: var(--t-tag);
+      line-height: 1.3;
+      vertical-align: bottom;
+    }
+    & thead th:last-child {
+      width: 68px;
+    }
+    & :is(td, thead th:not(:first-child)) {
+      width: 58px;
+      padding-left: 10px;
+      text-align: right;
+      vertical-align: top;
+    }
+    & :is(tbody, tfoot) :is(th, td) {
+      padding-block: 12px;
+      border-top: 1px solid var(--line);
+      line-height: 1.35;
+    }
+    & tbody b {
+      font-weight: var(--w-strong);
+      overflow-wrap: anywhere;
+    }
+    & tbody tr:has(+ .to) > :is(th, td) {
+      padding-bottom: 2px;
+    }
+    & tbody .to > td {
+      width: auto;
+      padding: 0 0 12px;
+      border: 0;
+      text-align: left;
+    }
+    & small {
+      display: block;
+      color: var(--quiet);
+      font-size: var(--t-tag);
+    }
+    & tfoot :is(th, td) {
+      border-top: 1.5px solid var(--ink);
+    }
+    & tfoot b {
+      font-weight: var(--w-strong);
+    }
+  }
+  & .signs {
+    display: grid;
+    gap: var(--s2);
+    margin-top: 28px;
+
+    & > p:not(.fine) {
+      color: var(--soft);
+      font-size: 0.9375rem;
+      line-height: 1.5;
+    }
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  & details {
+    margin-top: var(--s2);
+
+    & > summary {
+      width: fit-content;
+      cursor: pointer;
+      list-style: none;
+    }
+    & > summary::-webkit-details-marker {
+      display: none;
+    }
+  }
+  & .ends {
+    display: grid;
+    gap: 0;
+    justify-items: start;
+    margin-top: 40px;
+    padding-top: var(--s4);
+    border-top: 1px solid var(--line);
+
+    & .sure {
+      display: grid;
+      gap: var(--s3);
+      padding: var(--s2) 0 var(--s4);
+    }
+    & .act {
+      margin-top: 0;
+    }
+  }
+}
+
+/* An invitation */
+.ship .calm {
+  & .prices {
+    margin: 28px 0 var(--s4);
+    border-bottom: 1px solid var(--line);
+
+    & li {
+      display: grid;
+      grid-template-columns: 92px minmax(0, 1fr);
+      gap: var(--s3);
+      padding: 12px 0;
+      border-top: 1px solid var(--line);
+      line-height: 1.4;
+    }
+    & b {
+      font-weight: var(--w-strong);
+    }
+    & span {
+      color: var(--soft);
+      text-wrap: balance;
+    }
+  }
+  & .pair {
+    margin-top: var(--s4);
+  }
+  & .pair + .fine {
+    margin-top: var(--s2);
+  }
+  & .asker {
+    display: grid;
+    gap: 2px;
+    margin-top: 28px;
+    padding-top: var(--s4);
+    border-top: 1px solid var(--line);
+  }
+  & .act > .whole {
+    flex: 1 0 100%;
+  }
+}
+
+/* Each thing a signature covers, one under the other. In a window, and on the page. */
+.ship .lines {
+  margin-top: var(--s4);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+
+  & > div {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: 0 var(--s4);
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+  }
+  & > div:first-child {
+    border-top: 0;
+  }
+  & dt {
+    color: var(--quiet);
+  }
+  & dd :is(b, strong) {
+    font-weight: var(--w-strong);
+  }
+  & dd p {
+    overflow-wrap: anywhere;
+  }
+}
+/* An address in groups of four, so that two people can read it to each other. */
+.ship .whole {
+  display: block;
+  color: var(--soft);
+  font-size: var(--t-tag);
+  line-height: 1.5;
+  text-wrap: balance;
+
+  & span {
+    display: inline-block;
+    margin-right: 0.45em;
+  }
+}
+
+.ship .window.wide {
+  width: min(500px, calc(100vw - 32px));
+  padding: 0;
+
+  & h2 {
+    font-size: 1.75rem;
+    line-height: 1.1;
+  }
+  & .lines + .fine {
+    margin-top: var(--s4);
+  }
+
+  &[open] {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  & > .read {
+    min-height: 0;
+    padding: 36px 36px 8px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  & .lead {
+    margin-top: var(--s3);
+    color: var(--soft);
+    font-size: 1.0625rem;
+    line-height: 1.4;
+  }
+  & .lead b {
+    color: var(--ink);
+    font-weight: var(--w-strong);
+  }
+  & > .foot {
+    position: relative;
+    display: grid;
+    gap: var(--s3);
+    padding: var(--s4) 36px 28px;
+    background: var(--paper);
+    text-align: center;
+  }
+  & .fine {
+    color: var(--quiet);
+    font-size: var(--t-small);
+    line-height: 1.4;
+  }
+  & .link {
+    justify-self: center;
+  }
+  /* Shown while something to read is still under the edge */
+  & .more {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    padding: 28px 0 4px;
+    background: linear-gradient(to top, var(--paper) 55%, transparent);
+    color: var(--ink);
+    font-size: var(--t-tag);
+    pointer-events: none;
+  }
+}
+
+@media (max-width: 1160px) and (min-width: 900px) {
+  .ship .calm {
+    --column: 400px;
+  }
+}
+@media (max-width: 899px) {
+  .ship .calm {
+    grid-template-columns: minmax(0, 560px);
+    margin-right: var(--pad);
+
+    & > .words:not(.alone) > h1 {
+      margin-right: 0;
+    }
+    & > .words.alone {
+      padding-right: 0;
+    }
+    /* It stands among the words here, before the list. */
+    & .art,
+    & .art:has(.live-map) {
+      grid-column: 1;
+      position: relative;
+      height: 400px;
+      min-height: 0;
+      margin: 40px calc(-1 * var(--pad)) 0;
+      mask-image: none;
+    }
+    /* The words about the drawing and its buttons stand side by side at its foot, clear of the names in it. */
+    & .live-map[data-full] figcaption {
+      right: 232px;
+      bottom: 0;
+      left: var(--pad);
+      margin: 0;
+      padding: 0;
+      text-align: left;
+      text-wrap: wrap;
+    }
+    & .live-map[data-full] fieldset.live-map-keys {
+      bottom: 0;
+    }
+  }
+  .ship .route-art {
+    & > div {
+      inset: 0 var(--pad) 24px;
+    }
+    & figcaption {
+      right: auto;
+      left: var(--pad);
+      bottom: 0;
+    }
+  }
+}
+@media (max-width: 759px) {
+  .ship .calm {
+    padding-bottom: 48px;
+
+    & .live-map[data-full] figcaption {
+      right: 140px;
+    }
+    & .role {
+      margin-bottom: 12px;
+    }
+    & .money {
+      margin-top: 40px;
+    }
+    & .entry :is(input, select, textarea) {
+      padding-inline: 14px;
+    }
+    /* A number and its unit do not fit in a third of a phone: one deadline to a line. */
+    & .times {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--s2);
+
+      & .entry {
+        grid-template-columns: minmax(0, 1fr) 168px;
+        align-items: center;
+      }
+      & .fault {
+        grid-column: 1 / -1;
+        text-align: right;
+      }
+    }
+    & .thirds:not(.times) {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.22fr);
+      gap: var(--s2);
+    }
+    /* The next thing to do stays in reach of the thumb. What a person has to read stands above it in the page. */
+    & .act.bar {
+      position: sticky;
+      z-index: 2;
+      bottom: 0;
+      gap: var(--s2) var(--s4);
+      margin: var(--s5) calc(-1 * var(--pad)) 0;
+      padding: 12px var(--pad) calc(10px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line);
+      background: var(--ground);
+
+      justify-content: center;
+
+      & > .press {
+        flex: 1 1 100%;
+        width: auto;
+      }
+      & > .fine {
+        max-width: none;
+        text-align: center;
+      }
+    }
+  }
+  .ship .route-art {
+    & .tag {
+      max-width: 136px;
+    }
+    /* There is no room here for the trips as well as the stops. The words beside the drawing name them. */
+    &:has(.leg ~ .leg) .leg {
+      display: none;
+    }
+    & .spot i:nth-child(3) {
+      --r: 68px;
+    }
+  }
+  .ship .window.wide {
+    width: 100%;
+
+    & > .read {
+      padding: 32px 20px 8px;
+    }
+    & > .foot {
+      padding: 12px 20px calc(16px + env(safe-area-inset-bottom));
+    }
+  }
+  .ship .lines > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+@media (max-width: 359px) {
+  .ship .calm :is(.duo, .trio, .thirds, .asks, .copy) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* A short window: the bar would leave no room to read what it is about. */
+@media (max-height: 479px) {
+  .ship .calm .act.bar {
+    position: static;
+  }
+}
+@media print {
+  .ship .calm .art {
+    display: none;
+  }
+}
