@@ -295,13 +295,6 @@ class Visitor {
     this.presses++;
     this.firstPress ||= Date.now();
   }
-  /** Loads the page again. Safari gives up on it when the page goes on to its next screen at that very moment. */
-  async reload() {
-    await this.page.reload().catch((error) => {
-      if (engine !== webkit || !/interrupted/.test(String(error))) throw error;
-      return this.page.reload();
-    });
-  }
   /**
    * What the shipper's own screens say of the money: one bar for what is on the ledger, and by itself what is planned.
    * Null on a screen that has neither.
@@ -557,13 +550,13 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
     }
     if (step.button.startsWith("or let the page")) {
       // The page goes on playing the trip after a reload in the middle of it.
-      if (v.way.reload) await v.reload();
+      if (v.way.reload) await v.page.reload();
       await v.pass(40);
     }
     const lie = LIES.indexOf(step.button) + 1;
     if (lie) await lieInView(v, step.button);
     if (v.way.reload) {
-      await v.reload();
+      await v.page.reload();
       if (v.fake && step.button !== "Open the receipt") await agrees(v, `after ${step.button}`);
     }
     if (step.button === "Open the box")
@@ -710,6 +703,17 @@ async function profile(site: Site, name: string, way: Way, { steed, others, fake
     return route.abort();
   });
   const page = await context.newPage();
+  if (engine === webkit) {
+    // Safari gives up on an address when the page goes on to its next screen at that very moment.
+    const again = <T>(load: () => Promise<T>) =>
+      load().catch((error) => {
+        if (/interrupted/.test(String(error))) return load();
+        throw error;
+      });
+    const [goto, reload] = [page.goto.bind(page), page.reload.bind(page)];
+    page.goto = (...to) => again(() => goto(...to));
+    page.reload = (...how) => again(() => reload(...how));
+  }
   // Leaving a page cancels what it still loads for the next one, and Safari calls that an error of the page.
   const dropped = new Set<string>();
   page.on("requestfailed", (request) => {
@@ -914,14 +918,14 @@ async function tabClosed(v: Visitor) {
   await v.must("the tab closes after one lock", async () => {
     await v.press(v.button("Lock 235 XLM"));
     await v.until("Not one lock", () => v.holds(money(80, 0, 0, 155)));
-    await v.reload();
+    await v.page.reload();
     await v.until("The first lock is lost", () => v.holds(money(80, 0, 0, 155)));
   });
   await agrees(v, "after one lock");
   await v.must("the next press sends the two locks that are missing", async () => {
     await v.press(v.slip().getByRole("button", { name: /^Lock / }));
     await v.until("The money line is wrong", () => v.holds(money(235, 0)));
-    await v.reload();
+    await v.page.reload();
   });
   await agrees(v, "after three locks");
   await lockedOnce(v, 3);
@@ -1424,7 +1428,7 @@ async function themes(v: Visitor) {
     async () => {
       await choose("Dark");
       await v.until("It stays light", async () => (await grounds()).at(-1) === dark);
-      await v.reload();
+      await v.page.reload();
       await v.page.locator(".chip[data-ready]").waitFor();
       assert.deepEqual(await grounds(), [dark]);
       assert.equal(await bar(), GROUND.dark);
@@ -1433,7 +1437,7 @@ async function themes(v: Visitor) {
   await v.check("System gives the page back to the device", async () => {
     await choose("System");
     await v.until("It stays dark", async () => (await grounds()).at(-1) === light);
-    await v.reload();
+    await v.page.reload();
     await v.page.locator(".chip[data-ready]").waitFor();
     assert.deepEqual(await grounds(), [light]);
   });
