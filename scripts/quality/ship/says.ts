@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 /**
  * What is wrong with these sentences on the screen, in light and in dark: one that is not shown whole in one element, or
@@ -78,4 +78,15 @@ export async function covered(page: Page): Promise<string | null> {
     if (!found || n === 20) return found;
     await page.waitForTimeout(50);
   }
+}
+
+/** What a button copies. A script stands in for the clipboard, because not every browser gives it the real one. */
+export async function copied(button: Locator): Promise<string> {
+  const page = button.page();
+  await page.evaluate(() => {
+    const writeText = async (text: string) => void Object.assign(window, { copied: text });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  });
+  await button.click();
+  return page.evaluate(() => (window as unknown as { copied: string }).copied);
 }

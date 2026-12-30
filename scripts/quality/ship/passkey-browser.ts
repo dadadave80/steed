@@ -9,7 +9,7 @@ import { type BrowserContext, type CDPSession, chromium, type Locator, webkit } 
 import { hash, Keypair, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { balanceOf } from "../../../apps/web/lib/ship/testnet";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
-import { covered, unsaid } from "./says";
+import { copied, covered, unsaid } from "./says";
 import { throwawaySponsor, withSite } from "./serve";
 
 const usage =
@@ -718,16 +718,19 @@ async function orders(a: Person, origin: string, trips = 1) {
   say("an order written by the person's own company");
   return { plan: a.page.url(), shipper };
 }
-/** Makes the invitation link of a place on the plan: a stop, its trip, and so on to the last stop, counted from 0. */
-async function invites(a: Person, n: number) {
-  const place = a.page.locator("ol.route > li").nth(n);
-  await place.getByLabel("Company", { exact: true }).fill(n % 2 ? "Night Boats" : `Stop ${n / 2 + 1}`);
-  await place.getByRole("button", { name: "Make an invitation link" }).click();
-  return place.getByLabel("Invitation link").inputValue();
+/** The places on the plan: a stop, its trip, and so on to the last stop, counted from 0. */
+const places = (a: Person) =>
+  a.page.getByRole("list", { name: "Stops and trips, in order" }).locator(":scope > li");
+/** Makes the invitation link of a place on the plan. A stop already has its name, and a carrier gets this one. */
+async function invites(a: Person, n: number, carrier = "Night Boats") {
+  const place = places(a).nth(n);
+  if (n % 2) await place.getByLabel("Carrier's name", { exact: true }).fill(carrier);
+  await place.getByRole("button", { name: /^Make link/ }).click();
+  return copied(place.getByRole("button", { name: "Copy link" }));
 }
 /** The shipper says of every stop that it is them. */
 async function takes(a: Person, trips = 1) {
-  const ours = a.page.locator("ol.route").getByRole("button", { name: /^This is us/ });
+  const ours = places(a).getByRole("button", { name: /^This is us/ });
   await ours.first().waitFor();
   await shot(a, "40-this-is-us");
   for (let left = trips; left >= 0; left--) {
@@ -810,11 +813,11 @@ async function invited(a: Person, b: Person, origin: string) {
  */
 async function agree(a: Person, b: Person, origin: string, pictures: string, trips = 1) {
   const { plan, shipper } = await orders(a, origin, trips);
-  const places = Array.from({ length: 2 * trips + 1 }, (_, n) => n);
+  const all = Array.from({ length: 2 * trips + 1 }, (_, n) => n);
   const links: string[] = [];
-  for (const n of places) links.push(await invites(a, n));
+  for (const n of all) links.push(await invites(a, n));
   // Both in one tab: only what stands after the # changes, and the second one is an invitation of its own.
-  for (const n of places.filter((n) => n % 2 === 0)) {
+  for (const n of all.filter((n) => n % 2 === 0)) {
     await a.page.goto(links[n] as string);
     await on(a, /^Accept as/).click();
     await a.page.getByRole("link", { name: "Go to your arrivals" }).waitFor();
@@ -839,7 +842,7 @@ async function agree(a: Person, b: Person, origin: string, pictures: string, tri
   await shot(b, `${pictures}-invitation-signed-in`);
   await accept.click();
   await accepted.waitFor();
-  for (const n of places.filter((n) => n % 2 && n > 1)) {
+  for (const n of all.filter((n) => n % 2 && n > 1)) {
     await b.page.goto(links[n] as string);
     await accept.click();
     await accepted.waitFor();
@@ -1175,10 +1178,10 @@ async function company(someone: Maker, origin: string) {
   const { plan, shipper } = await orders(a, origin, 3);
   const base = plan.replace(/\/plan$/, "");
   const screen = (n: number) => `${base}/trips/${n}`;
-  const place = (n: number) => a.page.locator("ol.route > li").nth(n);
   const ride = (n: number) => a.page.locator(`#trip-${n}`);
 
   // Every trip gets its own times, in minutes from the lock.
+  await on(a, "Change the stops, the prices or the deadlines").click();
   for (const [n, pickup, deliver] of [
     [1, 4, 5],
     [2, 5, 6],
@@ -1199,7 +1202,8 @@ async function company(someone: Maker, origin: string) {
       .click();
     await change.waitFor();
   }
-  await place(0)
+  await places(a)
+    .first()
     .getByRole("button", { name: /^This is us/ })
     .click();
 
@@ -1211,12 +1215,7 @@ async function company(someone: Maker, origin: string) {
     ["Harbour Clinic", [6], {}],
   ] as const;
   const links = new Map<number, string>();
-  for (const [name, places] of seats)
-    for (const n of places) {
-      await place(n).getByLabel("Company", { exact: true }).fill(name);
-      await place(n).getByRole("button", { name: "Make an invitation link" }).click();
-      links.set(n, await place(n).getByLabel("Invitation link").inputValue());
-    }
+  for (const [name, theirs] of seats) for (const n of theirs) links.set(n, await invites(a, n, name));
   await shot(a, "70-every-company-has-a-link");
   const people = new Map<string, Person>();
   const addresses = new Map<string, string>();
@@ -1374,7 +1373,7 @@ async function company(someone: Maker, origin: string) {
   await ride(3).getByLabel("Company", { exact: true }).fill("Kestrel Freight");
   await shot(a, "77-another-carrier");
   await ride(3).getByRole("button", { name: "Save trip 3" }).click();
-  const invitation = await ride(3).getByLabel("Invitation link").inputValue();
+  const invitation = await copied(ride(3).getByRole("button", { name: "Copy link" }));
   await kestrel.page.goto(invitation);
   await on(kestrel, "Accept as Kestrel Freight").click();
   await kestrel.page.getByRole("link", { name: "Go to your work" }).waitFor();

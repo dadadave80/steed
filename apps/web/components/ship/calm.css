@@ -139,9 +139,15 @@
       }
     }
   }
-  & .act > .press.main {
+  & .act > :is(.press.main, .press.wide) {
     width: fit-content;
     min-width: min(var(--press-wide), 100%);
+  }
+  & .act > .before {
+    flex: 1 0 100%;
+    color: var(--soft);
+    font-size: var(--t-small);
+    line-height: 1.45;
   }
   /* The quieter second way, beside the main button. */
   & > .alone > .act > .press:not(.main) {
@@ -713,21 +719,108 @@
       & > * {
         max-width: 100%;
       }
-      & > :is(form, .again, .empty, .logger-link) {
-        width: 100%;
+    }
+    & .price {
+      color: var(--soft);
+
+      & :is(b, strong) {
+        color: var(--ink);
+        font-weight: var(--w-strong);
+      }
+    }
+    & .dues {
+      color: var(--quiet);
+      font-size: var(--t-small);
+      line-height: 1.45;
+    }
+  }
+  /* The plan's places, in the order of the route. A row has a name, what it does, its state and one button. */
+  & .crew {
+    margin-top: var(--s5);
+    border-bottom: 1px solid var(--line);
+
+    & > li {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0 var(--s3);
+      align-items: center;
+      padding: 10px 0 10px 38px;
+      border-top: 1px solid var(--line);
+
+      & > .disc,
+      & > i {
+        position: absolute;
+        top: 26px;
+        left: 0;
+        translate: 0 -50%;
+      }
+      & > form {
+        grid-column: 1 / -1;
+        margin-top: var(--s3);
+      }
+    }
+    & .name {
+      min-width: 0;
+      align-self: end;
+
+      & h2 {
+        overflow-wrap: anywhere;
+      }
+      & p {
+        color: var(--soft);
+        font-size: var(--t-small);
+        line-height: 1.4;
+      }
+    }
+    /* What a row holds stands in the row's own two columns: the state at the right, everything else under the name. */
+    & .holds {
+      display: contents;
+      font-size: 0.9375rem;
+
+      & > * {
+        grid-column: 1 / -1;
+        min-width: 0;
+        max-width: 100%;
+      }
+      & > .link {
+        justify-self: start;
+      }
+      & > .state {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+      }
+      & > .name + .state,
+      & > .holder {
+        grid-column: 1;
+        align-self: start;
+      }
+      & > .price {
+        margin-top: var(--s3);
+      }
+      & > :is(.asks, .again, .logger-link) {
+        margin-top: var(--s2);
       }
     }
     & .holder {
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
-      gap: 0 10px;
-      min-height: 32px;
+      gap: 0 var(--s2);
+      align-items: baseline;
 
       & b {
         font-weight: var(--w-strong);
         overflow-wrap: anywhere;
       }
+    }
+    & .state {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 var(--s3);
+      align-items: center;
+      justify-content: flex-end;
+      font-size: var(--t-small);
+
       & .no {
         color: var(--quiet);
       }
@@ -741,8 +834,8 @@
         width: 16px;
         height: 16px;
       }
-      & .address {
-        flex: 1 0 100%;
+      & .link {
+        font-size: var(--t-small);
       }
     }
     & .price {
@@ -784,6 +877,13 @@
       color: var(--soft);
       font-size: var(--t-tag);
     }
+    /* Only the button: the link itself is long, and nobody reads it. */
+    &.bare {
+      grid-template-columns: auto;
+    }
+    & small {
+      grid-column: 1 / -1;
+    }
   }
   & .again {
     display: grid;
@@ -820,7 +920,7 @@
       vertical-align: bottom;
     }
     & thead th:last-child {
-      width: 68px;
+      width: 72px;
     }
     & :is(td, thead th:not(:first-child)) {
       width: 58px;
@@ -873,11 +973,33 @@
       font-weight: var(--w-strong);
     }
   }
+  & details.lock-times {
+    margin-top: 0;
+
+    & > .fine:not(summary) {
+      margin-top: var(--s2);
+    }
+    & .link {
+      font-size: inherit;
+    }
+  }
+  & .know {
+    margin-top: var(--s2);
+
+    & > .fine {
+      margin-top: var(--s2);
+    }
+  }
+  & .crew ~ :is(.link, .fine),
+  & .lead + .fine {
+    margin-top: var(--s2);
+  }
   & details {
     margin-top: var(--s2);
 
     & > summary {
       width: fit-content;
+      font-weight: var(--w-text);
       cursor: pointer;
       list-style: none;
     }
@@ -1052,6 +1174,29 @@
     --column: 400px;
   }
 }
+/* A plan is longer than the window. Its button stays in it, with what nobody can undo right above. */
+@media (min-width: 760px) and (min-height: 600px) {
+  .ship .plan .act.bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin-top: var(--s4);
+    padding: var(--s2) 0 var(--s4);
+    background: var(--ground);
+    /* It covers the ring of a field that lies under it too, and the last line of the window. */
+    box-shadow: 0 0 0 4px var(--ground);
+
+    /* What it lies over fades, so nobody takes it for the end. */
+    &::before {
+      content: "";
+      position: absolute;
+      inset: auto 0 100%;
+      height: 28px;
+      background: linear-gradient(transparent, var(--ground));
+      pointer-events: none;
+    }
+  }
+}
 @media (max-width: 899px) {
   .ship .calm {
     grid-template-columns: minmax(0, 560px);
@@ -1131,6 +1276,10 @@
     & .thirds:not(.times) {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.22fr);
       gap: var(--s2);
+    }
+    /* Its state stands over its button, so the name keeps its room. */
+    & .crew .state {
+      max-width: 136px;
     }
     /* The next thing to do stays in reach of the thumb. What a person has to read stands above it in the page. */
     & .act.bar {

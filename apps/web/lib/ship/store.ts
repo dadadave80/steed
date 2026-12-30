@@ -28,6 +28,11 @@ export type Store = Stored & {
    * them, and whether this browser has asked them for a backup. It stays through a sign-out, so nobody is asked twice.
    */
   passkeys: { [address: string]: { known?: string[]; asked?: true } };
+  /**
+   * The invitation links that this browser made, by shipment and place, so that one can be copied again. The server
+   * keeps no copy. A link opens one place, for 72 hours, and it is forgotten when the place is taken or emptied.
+   */
+  links: { [id: string]: { [slot: string]: string } };
 };
 /** Which passkey signs for a company: its id, its public key and the account's rule for it. No secret is in it. */
 export type Passkey = { credentialId: string; publicKey: string; ruleId: number };
@@ -95,6 +100,7 @@ function parse(text: string | null): Store {
     wallet: walletOf(kept.wallet),
     feeKey: /^[0-9a-f]{64}$/.test(String(kept.feeKey)) ? String(kept.feeKey) : null,
     passkeys: record(kept.passkeys) as Store["passkeys"],
+    links: record(kept.links) as Store["links"],
   };
 }
 // Reaching for localStorage throws where the browser blocks it, and there is none on the server.
@@ -154,6 +160,22 @@ export function askedForBackup(address: string, asked = false): boolean {
       });
     } catch {}
   return asked || stored().passkeys[address]?.asked === true;
+}
+/** The invitation links of a shipment that this browser still has. */
+export const linksOf = (id: string): { [slot: string]: string } =>
+  record(stored().links[id]) as { [slot: string]: string };
+/** Remembers the links just made, and forgets the ones of these places. A browser that keeps nothing has the page's own. */
+export function keepLinks(id: string, made: { [slot: string]: string }, gone: readonly string[] = []) {
+  const last = linksOf(id);
+  if (!Object.keys(made).length && !gone.some((slot) => slot in last)) return;
+  try {
+    change((store) => {
+      const links = Object.entries({ ...record(store.links[id]), ...made });
+      const left = links.filter(([slot]) => slot in made || !gone.includes(slot));
+      if (left.length) store.links[id] = Object.fromEntries(left) as { [slot: string]: string };
+      else delete store.links[id];
+    });
+  } catch {}
 }
 let runs = () => stored().runs;
 /** The fake build keeps its notes about waybills in the tab, and says here where. */

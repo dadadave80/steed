@@ -9,7 +9,7 @@ import { EXAMPLE_RECEIPT, RELEASE } from "../../../apps/web/lib/ship/release";
 import { PLAY, SEATS, TRIPS } from "../../../apps/web/lib/ship/sample";
 import { STATE_WORDS, sealWords, xlm } from "../../../apps/web/lib/ship/words";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
-import { covered, unsaid } from "./says";
+import { copied, covered, unsaid } from "./says";
 import { filesWith, readBuild, type Site, withSite } from "./serve";
 
 type Money = { toLock: string; locked: string; carriers: string; back: string };
@@ -512,8 +512,8 @@ const lockedOnce = (v: Visitor, trips: number) =>
   });
 
 /**
- * The question about the seal, the count and what the signature pays stand whole above the button that pays, on a
- * laptop and on a small phone, before anybody has scrolled.
+ * The question about the seal and the count stand whole in the window before anybody has scrolled, on a laptop and on a
+ * small phone, and so does the button with what it pays. A box that is not intact asks for a note between them.
  */
 async function readBeforeSigning(v: Visitor) {
   const own = v.page.viewportSize();
@@ -527,7 +527,9 @@ async function readBeforeSigning(v: Visitor) {
       const act = document.querySelector("[aria-label='What you can do']");
       const parts = [
         ...document.querySelectorAll("main h1, .choose legend, .choose .hint, .choose label, .count"),
-        ...(act?.querySelectorAll(".before, button.main") ?? []),
+        ...(document.querySelector("#note")
+          ? []
+          : (act?.querySelectorAll(".before, button.main") ?? [])),
       ].filter((part) => part.textContent?.trim() || part.querySelector("input"));
       return parts
         .filter((part) => {
@@ -1518,21 +1520,27 @@ async function wrongCompany(v: Visitor) {
     await says(v, "Is one of them wrong? Remove it now and invite again. After the lock you cannot.");
     await pressed(v, "button", "Remove Kestrel Freight from trip 2");
     await says(v, "Kestrel Freight is off this plan. Invite a company for trip 2.");
-    await says(v, "Trip 2's carrier has not accepted yet.");
+    await says(v, "6 of 7 have accepted.");
   });
   await v.must("another company is invited, and that invitation is cancelled", async () => {
     const place = v.page.locator("#trip-2");
-    await place.getByLabel("Company").fill("Marlow Haulage");
-    await v.press(place.getByRole("button", { name: "Make an invitation link" }));
-    await v.until("No invitation link", () => place.getByLabel("Invitation link").isVisible());
+    await place.getByLabel("Carrier's name").fill("Marlow Haulage");
+    await v.press(place.getByRole("button", { name: /^Make link/ }));
+    const copy = place.getByRole("button", { name: "Copy link" });
+    await v.until("No link to copy", () => copy.isVisible());
     await v.check("the layout of a plan with an invitation", () => v.layout());
     await v.picture("plan-invited");
+    // The link can be copied again later, also after the page was closed.
+    const link = await copied(copy);
+    assert.match(link, /\/invite#[\w-]+\.[0-9a-f]{64}$/);
+    await v.page.reload();
+    await v
+      .press(v.page.locator("summary", { hasText: "Change a company or the route" }))
+      .catch(() => {});
+    assert.equal(await copied(copy), link);
     await pressed(v, "button", "Cancel the invitation for Marlow Haulage");
     await says(v, "The invitation for Marlow Haulage is cancelled. Its link opens nothing now.");
-    await v.until(
-      "The old link is still offered",
-      async () => !(await v.page.getByLabel("Invitation link").count()),
-    );
+    await v.until("The old link is still offered", async () => !(await copy.count()));
   });
   await v.must("the order is copied into a new one", async () => {
     await pressed(v, "link", "Copy into a new order");
@@ -1549,7 +1557,7 @@ async function wrongCompany(v: Visitor) {
     await v.check("the layout of a copied route", () => v.layout());
     await v.picture("order-copied-route");
     await pressed(v, "button", "Next: the companies");
-    await says(v, "Order 205. Three trips, three prices.");
+    await says(v, "Order 205. You are Alder Vale Medical, the shipper.");
     assert.notEqual(v.path(), plan);
     await v.check("the layout of a copied plan", () => v.layout());
     await v.picture("plan-copied");
@@ -1651,18 +1659,14 @@ async function ownCompany(v: Visitor) {
   const plan = v.path();
   const links: string[] = [];
   await v.must("every company gets a link of its own", async () => {
+    await v.press(page.locator("summary", { hasText: "What to know before the lock" }));
     await seen("inviting the companies", "own-order-3");
-    const places = page.locator("ol.route > li");
-    for (const [n, name] of [
-      "Sorrel Biologics",
-      "Kestrel Freight",
-      "Bayline Depot",
-      "Swift Wing Air",
-      "Harbor Street Clinic",
-    ].entries()) {
-      await places.nth(n).getByLabel("Company").fill(name);
-      await v.press(places.nth(n).getByRole("button", { name: "Make an invitation link" }));
-      links.push(await places.nth(n).getByLabel("Invitation link").inputValue());
+    const places = page.getByRole("list", { name: "Stops and trips, in order" }).locator(":scope > li");
+    for (const [n, carrier] of [null, "Kestrel Freight", null, "Swift Wing Air", null].entries()) {
+      // A stop already has its name on the route.
+      if (carrier) await places.nth(n).getByLabel("Carrier's name").fill(carrier);
+      await v.press(places.nth(n).getByRole("button", { name: /^Make link/ }));
+      links.push(await copied(places.nth(n).getByRole("button", { name: "Copy link" })));
     }
     assert.equal(new Set(links).size, 5);
     await v.check("the layout with every link", () => v.layout());

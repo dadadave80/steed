@@ -415,10 +415,8 @@
     margin-top: var(--s4);
     padding: var(--s3) 0 var(--s4);
     background: var(--ground);
-    /* It covers the ring of a field that lies under it too. */
-    box-shadow:
-      -4px 0 var(--ground),
-      4px 0 var(--ground);
+    /* It covers the ring of a field that lies under it too, and the last line of the window. */
+    box-shadow: 0 0 0 4px var(--ground);
 
     /* What it lies over fades, so nobody takes it for the end. */
     &::before {

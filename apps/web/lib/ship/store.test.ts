@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { invitation } from "./invitation";
-import { canStore, change, forget, StoreFault, stored, watchStore } from "./store";
+import { canStore, change, forget, keepLinks, linksOf, StoreFault, stored, watchStore } from "./store";
 import { STORE_KEY } from "./types";
 
 /** Storage that holds at most room characters, as a browser with little space left does. */
@@ -64,6 +64,7 @@ test("everything sits under one key and comes back after a reload", () => {
     wallet: null,
     feeKey: null,
     passkeys: {},
+    links: {},
   });
 });
 
@@ -121,8 +122,42 @@ test("text that is not a store is read as empty", () => {
       wallet: null,
       feeKey: null,
       passkeys: {},
+      links: {},
     });
   }
+});
+
+test("an invitation link can be copied again after a reload, until its place is taken or emptied", () => {
+  keepLinks("id-1", {
+    "carrier:1": "https://steed.test/invite#a",
+    "stop:0": "https://steed.test/invite#b",
+  });
+  keepLinks("id-2", { "stop:0": "https://steed.test/invite#c" });
+  const again = memory();
+  again.held.set(STORE_KEY, storage.held.get(STORE_KEY) as string);
+  put(again);
+  expect(linksOf("id-1")).toEqual({
+    "carrier:1": "https://steed.test/invite#a",
+    "stop:0": "https://steed.test/invite#b",
+  });
+  // A new link for the place takes the old one's place, also when the place was just emptied.
+  keepLinks("id-1", { "carrier:1": "https://steed.test/invite#d" }, ["carrier:1", "stop:0"]);
+  expect(linksOf("id-1")).toEqual({ "carrier:1": "https://steed.test/invite#d" });
+  keepLinks("id-1", {}, ["carrier:1"]);
+  expect(Object.keys(stored().links)).toEqual(["id-2"]);
+  // Nothing to forget writes nothing, so a page that asks on every read wakes nobody.
+  let heard = 0;
+  const stop = watchStore(() => heard++);
+  keepLinks("id-1", {}, ["carrier:1", "stop:0"]);
+  stop();
+  expect(heard).toBe(0);
+  // A browser that keeps nothing still shows the page.
+  put(memory(0));
+  expect(() => keepLinks("id-3", { "stop:0": "x" })).not.toThrow();
+  expect(linksOf("id-3")).toEqual({});
+  storage.held.set(STORE_KEY, '{"links":{"id-1":7}}');
+  put(storage);
+  expect(linksOf("id-1")).toEqual({});
 });
 
 test("a watcher hears a change and a forget, and an unchanged store is the same object", () => {

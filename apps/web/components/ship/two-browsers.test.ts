@@ -335,7 +335,7 @@ test("no invitation leaves a browser without the order, and that browser can sti
         }),
       ),
     );
-  const presses = /Make an invitation link|Change this stop|Change the price|Add a trip/;
+  const presses = /Make link|Change the stops|Change the price|Add a trip/;
   expect(plan(false)).toMatch(presses);
   expect(plan(true)).not.toMatch(presses);
   expect(plan(true)).toContain(ELSEWHERE);

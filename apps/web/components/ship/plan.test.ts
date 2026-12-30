@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { moneyOf } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import type { Answer } from "@steed/sdk/waybill-types";
+import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { notesOf, sealedOf, signedBefore } from "../../lib/ship/agreed";
@@ -56,6 +57,17 @@ const page = (shipment: Shipment, more: Partial<PlanProps> = {}) =>
       }),
     ),
   );
+/** The page once somebody has asked for the prices, the deadlines and what changes them. */
+function whole(shipment: Shipment, more: Partial<PlanProps> = {}) {
+  const real = React.useState;
+  const stub = spyOn(React, "useState").mockImplementation(((first: unknown) =>
+    real(first === false ? true : first)) as typeof React.useState);
+  try {
+    return page(shipment, more);
+  } finally {
+    stub.mockRestore();
+  }
+}
 const plain = (shipment: Shipment) =>
   renderToStaticMarkup(
     createElement(PlanView, {
@@ -102,15 +114,15 @@ const opens = (w: World) => w.chain.sent.filter((act) => act.kind === "open").le
 test("235 is on screen before any signature", async () => {
   const { w, read } = await world();
   const shipment = await read();
-  expect(page(shipment)).toContain("Order 204. Three trips, three prices.");
+  expect(page(shipment)).toContain("Order 204. You are Alder Vale Medical, the shipper.");
   expect(page(shipment)).toContain("You lock 235 XLM 30 145 60");
   // Before the button stands the whole address of every carrier, not a part of it.
   const shown = plain(shipment).replace(/<[^>]+>/g, "");
   for (const trip of shipment.trips) expect(shown).toContain(trip.carrier?.address as string);
-  expect(page(shipment)).toContain(
+  expect(whole(shipment)).toContain(
     "15 at pickup + 70 at delivery + 30 if it stays sealed and cold = 115 XLM",
   );
-  expect(page(shipment)).toContain(
+  expect(whole(shipment)).toContain(
     "Pick up within 25 minutes of the lock. Deliver within 35 minutes. 5 minutes to prove.",
   );
   expect(page(shipment)).toContain("400 doses of vaccine, single-dose vials. Keep between 2 and 8 °C.");
@@ -118,11 +130,19 @@ test("235 is on screen before any signature", async () => {
   expect(planSlip(shipment, me, START, still)).toMatchObject({
     who: "You are Alder Vale Medical, the shipper.",
     action: "Lock 235 XLM",
-    small:
-      "You are about to lock money for these three carriers. Check the names and addresses above. You sign three times, once a trip.",
+    // Over the button stands what nobody can undo, and under it what the browser is about to ask.
+    before: "Check the names and addresses above. Nobody can stop a trip after its pickup.",
+    small: "The keys are in this browser, so nothing will ask you.",
     does: "lock",
     busy: false,
   });
+  // A company with a key of its own is asked, and nobody tells it that it is not.
+  for (const own of [{ name: me.name }, { n: 9 as const, name: me.name }, { n: 1 as const, name: "A" }])
+    expect(planSlip(shipment, own, START, still).small).toBe("You sign three times, once a trip.");
+  // The deadlines of three trips are one line, and each of them is a press away.
+  expect(page(shipment)).toContain(
+    "If you lock now, the box is there by 15 January, 08:50 UTC at the latest. Every deadline Trip 1. If you lock now, pick up by 15 January, 08:10, and deliver by 15 January, 08:20 UTC.",
+  );
   expect(w.chain.sent).toEqual([]);
 });
 
@@ -192,7 +212,8 @@ test("a silent third lock reads 2 of 3 locked, and only the third is sent next",
   expect(signedBefore(shipment, w, [])).toBe(false);
   expect(planSlip(shipment, me, START, still)).toMatchObject({
     action: "Lock trip 3, 40 XLM",
-    small: "Check the carrier's name and address above. You sign once.",
+    before: "Check the carrier's name and address above. Nobody can stop a trip after its pickup.",
+    small: "The keys are in this browser, so nothing will ask you.",
     does: "lock",
   });
   // A server that adds a stop and a trip 4 whose deadlines are times already names terms that were never sent.
@@ -213,7 +234,8 @@ test("a silent third lock reads 2 of 3 locked, and only the third is sent next",
   expect(signed(extra)).toBe(false);
   expect(planSlip(extra, me, START, still, signed(extra))).toMatchObject({
     action: "Lock trip 4, 80 XLM",
-    small: "Check the carrier's name and address above. You sign once.",
+    before: "Check the carrier's name and address above. Nobody can stop a trip after its pickup.",
+    small: "The keys are in this browser, so nothing will ask you.",
     does: "lock",
   });
   // A trip whose deadlines are not times yet gets new ones at the press. Those are other terms, and the slip says
@@ -228,7 +250,8 @@ test("a silent third lock reads 2 of 3 locked, and only the third is sent next",
   };
   expect(planSlip(undated, me, START, still)).toMatchObject({
     action: "Lock trip 3, 40 XLM",
-    small: "Check the carrier's name and address above. You sign once.",
+    before: "Check the carrier's name and address above. Nobody can stop a trip after its pickup.",
+    small: "The keys are in this browser, so nothing will ask you.",
     does: "lock",
   });
   // The board asks for the same trip once the lock is old enough to have failed.
@@ -244,12 +267,10 @@ test("the plan names the order by the number in its own text", async () => {
   const { read } = await world();
   const shipment = await read();
   // Only the text is hashed into the shipment's id. A number that a server gives beside it is not shown.
-  expect(orderName({ ...shipment, number: "999" })).toBe("Order 204. Three trips, three prices.");
+  expect(orderName({ ...shipment, number: "999" })).toBe("Order 204.");
   expect(page({ ...shipment, number: "999" })).not.toContain("999");
   // A carrier or a stop gets no text, and reads the number the server lists.
-  expect(orderName({ ...shipment, orderFile: undefined, number: "999" })).toBe(
-    "Order 999. Three trips, three prices.",
-  );
+  expect(orderName({ ...shipment, orderFile: undefined, number: "999" })).toBe("Order 999.");
 });
 
 test("the plan says who hands the box over when it is not the stop before the trip", async () => {
@@ -323,19 +344,60 @@ test("a carrier who is also a stop is refused before signing", () => {
   });
 });
 
-test("an empty place keeps the lock grey and names who is missing", () => {
+test("an empty place offers no lock, and says how many have accepted", () => {
   const shipment: Shipment = {
     ...SHIPMENT,
     trips: SHIPMENT.trips.map((t) => (t.position === 2 ? { ...t, carrier: null } : t)),
     invites: [{ slot: "carrier:2", label: "Kestrel Freight", expiresAt: START + 100, acceptedBy: null }],
   };
-  expect(planSlip(shipment, me, START, still)).toMatchObject({
-    busy: true,
+  const slip = planSlip(shipment, me, START, still);
+  expect(slip).toMatchObject({
+    action: "Done for now",
+    does: "later",
+    busy: false,
     small:
-      "Kestrel Freight has not accepted yet. The first and last stop must accept before anything is locked.",
+      "6 of 7 have accepted. An invitation link works once, for 72 hours. Whoever opens it first gets the place.",
   });
-  expect(page(shipment)).toContain("Kestrel Freight Invited, not accepted yet");
-  expect(page(shipment, { now: START + 100 })).toContain("Kestrel Freight The invitation ran out");
+  // Nothing on the page asks for money before everybody is there.
+  expect(slip.before).toBeUndefined();
+  expect(page(shipment)).toContain(
+    "Send each company its own link. Every company must accept before you can lock.",
+  );
+  expect(page(shipment)).toContain("Kestrel Freight Carries trip 2 by truck, 115 XLM");
+  expect(page(shipment)).toContain("Waiting");
+  expect(page(shipment, { now: START + 100 })).toContain("The link ran out Make a new link");
+  // With a trip locked, the page says who is missing for the next one.
+  const some: Shipment = {
+    ...shipment,
+    trips: shipment.trips.map((t) => (t.position === 1 ? { ...t, status: "open" as const } : t)),
+  };
+  expect(planSlip(some, me, START, still)).toMatchObject({
+    action: "Done for now",
+    small:
+      "Kestrel Freight has not accepted yet. Every company on a trip must accept before that trip is locked.",
+  });
+});
+
+test("a link that was made is copied again, and one that this browser lost is not made up", () => {
+  const invite = {
+    slot: "stop:1",
+    label: "Pier 9 Cold Store",
+    expiresAt: START + 100,
+    acceptedBy: null,
+  };
+  const shipment: Shipment = {
+    ...SHIPMENT,
+    stops: SHIPMENT.stops.map((s) => (s.position === 1 ? { ...s, company: null } : s)),
+    invites: [invite],
+  };
+  const links = { "stop:1": "https://steed.test/invite#ab" };
+  expect(page(shipment, { links })).toContain("Waiting Copy link");
+  // The same link after its time is over is good for nothing, and the page makes another.
+  expect(page(shipment, { links, now: START + 100 })).not.toContain("Copy link");
+  const lost = page(shipment);
+  expect(lost).not.toContain("Copy link");
+  expect(lost).toContain("Waiting Make a new link");
+  expect(lost).toContain("The link is not in this browser any more. A new one ends the old one.");
 });
 
 test("nothing is sent without a connection", () => {
@@ -411,9 +473,12 @@ test("a trip is added before the destination, and three is the most one browser 
     stops: SHIPMENT.stops.map((s) => ({ ...s, company: null })),
     trips: SHIPMENT.trips.map((t) => ({ ...t, carrier: null })),
   };
-  expect(page(fresh)).toContain("This browser can play eight companies, enough for three trips.");
-  expect(page(fresh)).not.toContain("Add a trip");
-  expect(page(fresh, { me: { n: 9, name: "A" } })).toContain("Add a trip");
+  expect(whole(fresh)).toContain("This browser can play eight companies, enough for three trips.");
+  expect(whole(fresh)).not.toContain("Add a trip");
+  expect(whole(fresh, { me: { n: 9, name: "A" } })).toContain("Add a trip");
+  // Whoever only invites reads who does what, and one press shows the rest.
+  expect(page(fresh)).toContain("Change the stops, the prices or the deadlines");
+  expect(page(fresh)).not.toContain("Change the price or the deadlines");
 });
 
 test("typed terms become stroops and seconds, and each wrong field says why", () => {
@@ -619,7 +684,7 @@ test("a shipper that is a stop itself takes the stop with one press, and never a
   const { id } = await office.api.create(DRAFT, "a plan with nobody in it");
   const before = await office.api.get(id);
   const buttons = (shipment: Shipment, more: Partial<PlanProps> = {}) =>
-    page(shipment, more).match(/This is us : [^:]+?(?= Change)/g);
+    page(shipment, more).match(/This is us : [^:]+?(?= Make link)/g);
   expect(buttons(before)).toHaveLength(4);
   await takeStop(office, id, 3);
   const after = await office.api.get(id);
