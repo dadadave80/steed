@@ -251,3 +251,29 @@ test("a shipment of this browser's own shipper with no key here agrees with no w
   expect(session.own(shipment.id, mine, trip)).toEqual({ nonce: "" });
   expect(session.own(shipment.id, shipment, trip)).toEqual({});
 });
+
+test("a company keeps its name in this browser when Steed does not say it, as when a page is left", async () => {
+  const signedIn = (address: string) =>
+    kept.set(
+      "steed.ship.1",
+      JSON.stringify({ acting: 9, wallet: { address, name: "North Pier Foods" } }),
+    );
+  const silent = (async () => {
+    throw new ShipFault(0, "NO_ANSWER", "");
+  }) as () => Promise<never>;
+  const over = {
+    ninth: async () => wallet,
+    api: () => ({ company: silent }) as unknown as ReturnType<Ground["api"]>,
+  };
+  signedIn(wallet);
+  expect((await open(over)).me?.name).toBe("North Pier Foods");
+  expect(stored().wallet?.name).toBe("North Pier Foods");
+  // Another company never gets it.
+  signedIn(fakeSigner("e2".repeat(32)).address);
+  expect((await open(over)).me?.name).not.toBe("North Pier Foods");
+  expect(stored().wallet).toMatchObject({ address: wallet, name: null });
+  // What Steed says counts, also that the company has no name.
+  signedIn(wallet);
+  await open({ ninth: async () => wallet });
+  expect(stored().wallet?.name).toBeNull();
+});

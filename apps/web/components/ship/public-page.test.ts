@@ -516,7 +516,11 @@ test("the page says what it does not check, and whose names these are", async ()
     "For each proven trip the contract accepted a proof. This page does not check a proof again. A trip's receipt does, when its link carries one.";
   const html = page(await view(all));
   expect(html).toContain(proofs);
-  expect(html).toContain("No company is signed in on this page. Names and places are Steed's copy.");
+  // The header can name the reader's own company, so the page does not say that nobody is signed in.
+  expect(html).not.toContain("signed in");
+  expect(html).toContain(
+    "Everybody with this link sees the same page. Names and places are Steed's copy.",
+  );
   const down = page(await view(all, { sent: "down" }));
   expect(down).toContain(proofs);
   expect(down).not.toContain("Names and places are Steed's copy.");
