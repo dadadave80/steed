@@ -278,6 +278,7 @@
     }
     & .me + .choose,
     & ul + h2,
+    & .choose + h2,
     & ul + .choose,
     & .note + .choose {
       margin-top: 18px;

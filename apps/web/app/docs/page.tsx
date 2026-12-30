@@ -147,7 +147,7 @@ export default function Guide() {
             </p>
             <ol>
               <li>
-                Press <strong>Ship Order 204</strong>, then <strong>Lock 235 XLM</strong>, then{" "}
+                Press <strong>Try the demo</strong>, then <strong>Lock 235 XLM</strong>, then{" "}
                 <strong>Go to the next step</strong>.
               </li>
               <li>

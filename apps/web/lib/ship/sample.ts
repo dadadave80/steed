@@ -485,7 +485,7 @@ export const PLAY = {
       seat: 0,
       screen: "/",
       who: "You are a stranger",
-      button: "Ship Order 204",
+      button: "Try the demo",
       after: "This browser sets up eight Testnet companies, about 10 seconds",
       states: ["planned", "planned", "planned"],
       money: {
@@ -813,7 +813,7 @@ export const PLAY = {
       seat: 0,
       screen: "/",
       who: "You are a stranger",
-      button: "Ship Order 204",
+      button: "Try the demo",
       after: "This browser sets up eight Testnet companies, about 10 seconds",
       states: ["planned", "planned", "planned"],
       money: {
@@ -1140,7 +1140,7 @@ export const PLAY = {
       seat: 0,
       screen: "/",
       who: "You are a stranger",
-      button: "Ship Order 204",
+      button: "Try the demo",
       after: "This browser sets up eight Testnet companies, about 10 seconds",
       states: ["planned", "planned", "planned"],
       money: {

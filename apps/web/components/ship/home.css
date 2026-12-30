@@ -161,7 +161,7 @@ html[data-theme="dark"] {
 }
 /* So it does behind the list of companies that are being set up. */
 .home-hero[data-working] .home-map :is(figcaption, .live-map-tags, .live-map-keys) {
-  visibility: hidden;
+  opacity: 0;
 }
 .home-hero[data-working] .home-map :is(canvas, .home-still) {
   opacity: 0.25;

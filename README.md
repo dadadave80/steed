@@ -34,11 +34,11 @@ For a seal alone, a signed "yes" would do. The private temperatures, and the mom
 
 ## Try to cheat it
 
-Open [Steed](https://usesteed.vercel.app). You need no wallet, account or money. You play all eight companies, and their keys stay in your browser. The transactions are real, on Stellar Testnet.
+Open [Steed](https://usesteed.vercel.app). You need no wallet, account or money for the demo. You play all eight companies, and their keys stay in your browser. The transactions are real, on Stellar Testnet.
 
 | Press                          | What happens                                                                                                                                                                                |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Ship Order 204**             | Eight companies get Testnet accounts. The order is 400 vaccine doses, in three trips                                                                                                        |
+| **Try the demo**               | Eight companies get Testnet accounts. The order is 400 vaccine doses, in three trips                                                                                                        |
 | **Lock 235 XLM**               | The shipper locks the money, one waybill for each trip. Then press **Go to the next step**                                                                                                  |
 | **Sign the pickup**            | The factory and the carrier sign. The carrier gets 10                                                                                                                                       |
 | **Open the box**               | You have about 15 seconds after the pickup. The seal breaks and warm air gets in. The carrier's screen says **Seal opened**                                                                 |
@@ -51,7 +51,7 @@ If this browser has an order under way, the first button reads **Carry on with O
 
 If you pick **Opened** on the stop's screen, the button reads **Take the box and report a problem**. The trip goes on the same way.
 
-**How long it takes.** In our last scripted walk of this table on Testnet, on 29 December 2026, each button was pressed as soon as it was offered. The first **REFUSED** stamp came 56 seconds after **Ship Order 204**. The refused transaction was on the ledger within a few seconds. A person needs longer.
+**How long it takes.** In our last scripted walk of this table on Testnet, on 29 December 2026, each button was pressed as soon as it was offered. The first **REFUSED** stamp came 56 seconds after the first press. The refused transaction was on the ledger within a few seconds. A person needs longer.
 
 **If you miss the 15 seconds,** the box stays shut and cannot be opened on that trip. The cheat is then the shipper's, who says that the box was opened. The contract refuses that too, and the real proof pays the carrier all 80. Either way, the real proof has to come within five minutes of the delivery.
 
