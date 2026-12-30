@@ -116,7 +116,8 @@ const shapes = {
   }),
   report: z.strictObject({
     text: z.string().max(1_000),
-    signature: z.string().regex(/^[A-Za-z0-9+/]{86}==$/),
+    // A key's 64 bytes, or what a passkey's device answered.
+    signature: z.string().regex(/^([A-Za-z0-9+/]{86}==|p1\.[A-Za-z0-9_-]{400,3000})$/),
     note: z.string().refine((s) => bytes(s) <= SIZES.noteBytes),
   }),
 };
@@ -174,7 +175,7 @@ export function shipmentRoutes(ctx: Context, read: LedgerReader) {
   /** Who is asking. It comes from the session and from nowhere else. */
   function company(c: HonoContext<ActorEnv>): string {
     const actor: Actor = c.get("actor");
-    if (!actor.principalId || !/^G[A-Z2-7]{55}$/.test(actor.principalId))
+    if (!actor.principalId || !/^[CG][A-Z2-7]{55}$/.test(actor.principalId))
       throw new ServiceError("NOT_AUTHORIZED");
     return actor.principalId;
   }
@@ -646,7 +647,7 @@ export function shipmentRoutes(ctx: Context, read: LedgerReader) {
     const me = company(c);
     const report = await body(c, shapes.report);
     const before = await mine(c, seen.by);
-    const { waybill } = signedReport(report, me);
+    const { waybill } = await signedReport(report, me);
     const { ledger } = await follow([before]);
     const waiting = before.trips.some((t) => t.waybillId === waybill && !t.state);
     let filed: Report | undefined;

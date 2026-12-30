@@ -80,6 +80,21 @@ export async function askPasskey(
   return result;
 }
 
+/** Asks the device to sign 32 bytes that no money hangs on, as for a report. The signature comes back as 64 bytes. */
+export async function signChallenge(
+  challenge: Uint8Array,
+  owner: Pick<PasskeyOwner, "credentialId">,
+  at: { origin: string; passkeys?: BrowserPasskeys },
+) {
+  const { authenticatorData, clientDataJSON, signature } = (await askPasskey(challenge, owner, at))
+    .response;
+  return {
+    authenticatorData,
+    clientDataJSON,
+    signature: compact(Uint8Array.from(Buffer.from(signature, "base64"))),
+  };
+}
+
 /**
  * Signs one authorization as a passkey's company, with one prompt, and gives it back good until that ledger. Both are
  * base64 XDR. It needs only the public binding: no session, no connection and no network. The caller has compared the

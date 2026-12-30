@@ -132,6 +132,10 @@ export class SteedAccounts {
   get account() {
     return this.current ? structuredClone(this.current) : null;
   }
+  /** The public facts of the passkey that signed in. Throws when none did. */
+  get owner() {
+    return { ...this.passkeys.active.owner };
+  }
   get pendingOperationId() {
     return this.pending?.id ?? null;
   }

@@ -3,7 +3,7 @@ import type { Query } from "@steed/db/connection";
 import { digest } from "@steed/db/private";
 import { parseReport } from "@steed/sdk/shipment";
 import type { Report } from "@steed/sdk/shipment-wire";
-import { Keypair } from "@stellar/stellar-sdk";
+import { reportSigner } from "@steed/sdk/statement";
 import { sql } from "drizzle-orm";
 import { SIZES } from "./limits.ts";
 import type { Context, ShipmentRow } from "./types.ts";
@@ -12,15 +12,13 @@ type Signed = Pick<Report, "text" | "signature" | "note">;
 type Filed = Omit<Report, "signer"> & { signer: string };
 const CLOCK_SECS = 600;
 
-/** What can be checked without the shipment: the text rebuilds to the same bytes, and the sender signed it. */
-export function signedReport(report: Signed, me: string) {
+/**
+ * What can be checked without the shipment: the text rebuilds to the same bytes, and the sender signed it. For a company
+ * with a passkey that is a passkey's own signature. Whether that passkey owns the company, a reader asks the ledger.
+ */
+export async function signedReport(report: Signed, me: string) {
   const fields = parseReport(report.text);
-  const signature = Buffer.from(report.signature, "base64");
-  if (
-    !fields ||
-    signature.length !== 64 ||
-    !Keypair.fromPublicKey(fields.stop).verifyMessage(report.text, signature)
-  )
+  if (!fields || !(await reportSigner(report.text, report.signature)))
     throw new ServiceError("INVALID_PROOF");
   if (fields.stop !== me) throw new ServiceError("NOT_AUTHORIZED");
   if (fields.note !== (report.note ? digest(report.note) : "0".repeat(64)))
@@ -36,7 +34,7 @@ export async function fileReport(
   me: string,
   report: Signed,
 ): Promise<{ filed: Filed; position: number; again: boolean }> {
-  const fields = signedReport(report, me);
+  const fields = await signedReport(report, me);
   // row holds only the trips this company is on. state says the ledger has the waybill.
   const trip = row.trips.find((t) => t.waybillId === fields.waybill && t.state);
   if (!trip) throw new ServiceError("SOURCE_MISMATCH");

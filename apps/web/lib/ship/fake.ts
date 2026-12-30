@@ -22,6 +22,7 @@ import type {
   Terms,
   Trip,
 } from "@steed/sdk/shipment-wire";
+import { reportSigner } from "@steed/sdk/statement";
 import { heldHalf, readHalf } from "@steed/sdk/waybill";
 import {
   type Act,
@@ -958,15 +959,8 @@ export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}): FakeApi {
         const invalid = (why: string) => fault(422, "INVALID_PROOF", why);
         const fields = parseReport(report.text);
         if (!fields) throw invalid("This is not a stop report.");
-        const fits = (() => {
-          try {
-            const signature = Uint8Array.from(atob(report.signature), (c) => c.charCodeAt(0));
-            return Keypair.fromPublicKey(fields.stop).verifyMessage(report.text, signature);
-          } catch {
-            return false;
-          }
-        })();
-        if (!fits) throw invalid("The signature does not fit the report.");
+        if (!(await reportSigner(report.text, report.signature)))
+          throw invalid("The signature does not fit the report.");
         if (fields.stop !== me)
           throw fault(403, "NOT_AUTHORIZED", "Only the stop that signed a report may send it.");
         const t = row?.tries.find((x) => x.waybillId === fields.waybill);

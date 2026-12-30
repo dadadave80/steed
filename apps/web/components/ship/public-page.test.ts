@@ -1,5 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import type { PasskeyOwner } from "@steed/accounts";
+import { deploymentFor } from "@steed/accounts/owner";
+import type { BrowserPasskeys } from "@steed/accounts/sign";
 import {
   encodeLink,
   orderHash,
@@ -15,6 +18,7 @@ import { WAYBILL_PIN, type Waybill, type WaybillState } from "@steed/sdk/waybill
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fakeSeats } from "../../lib/ship/fake";
+import { passkeySigner } from "../../lib/ship/passkey";
 import { EXAMPLE_LINK } from "../../lib/ship/release";
 import { EXAMPLE, ORDER_FILE, SEATS, SHIPMENT, START, TRIPS } from "../../lib/ship/sample";
 import type { Reader } from "./paper";
@@ -23,9 +27,11 @@ import {
   fetchShared,
   openLink,
   type PublicView,
+  readCopy,
   readShipment,
   ShipmentPaper,
   shipmentPaper,
+  vouch,
 } from "./public-page";
 import { encodeReceiptLink } from "./receipt-link";
 
@@ -395,9 +401,9 @@ test("the three sample reports check, and an edited copy does not", async () => 
     expect(checkReport(sample, tries)).toMatchObject({ index: n + 1, note: sample.note });
     const edited = sample.text.replace(`Counted ${sample.counted}`, "Counted 399");
     expect(edited).not.toBe(sample.text);
-    expect(checkReport({ ...sample, text: edited }, tries)).toBeNull();
-    expect(checkReport({ ...sample, note: `${sample.note} Nothing is wrong.` }, tries)).toBeNull();
-    expect(checkReport({ ...sample, signature: "x" }, tries)).toBeNull();
+    expect(checkReport({ ...sample, text: edited }, tries)).toBe("refused");
+    expect(checkReport({ ...sample, note: `${sample.note} Nothing is wrong.` }, tries)).toBe("refused");
+    expect(checkReport({ ...sample, signature: "x" }, tries)).toBe("refused");
   }
   // A good signature about a trip that this page has not read.
   const depot = EXAMPLE.reports[1]!;
@@ -411,7 +417,7 @@ test("the three sample reports check, and an edited copy does not", async () => 
   const outside = tries.map((t) =>
     t.index === 2 ? { ...t, waybill: { ...t.waybill, terms: all[0]!.terms } } : t,
   );
-  expect(checkReport(depot, outside)).toBeNull();
+  expect(checkReport(depot, outside)).toBe("refused");
   const forged = { ...reports[1]!, text: reports[1]!.text.replace("Counted 380", "Counted 400") };
   const html = page(await view(all, { sent: copy({ reports: [reports[0]!, forged] }) }));
   expect(claim(html, "Did the stops sign these reports?")).toEqual([
@@ -605,6 +611,146 @@ test("reports that disagree are both shown, and the page does not choose", async
   expect(sealed).toContain(
     "The proof and Bayline Depot do not agree about trip 2. One of the two is wrong.",
   );
+});
+
+// Loaded when the test runs: the hosted build checks this file's types without that folder.
+type Device = BrowserPasskeys & { chosen: string; keys: Map<string, { x: Uint8Array; y: Uint8Array }> };
+const { SyntheticAuthenticator } = (await import(
+  `${import.meta.dir}/../../../../packages/auth-service/test/authenticator`
+)) as { SyntheticAuthenticator: new () => Device };
+/** A company with a passkey: the key pair is real, and no account was made on Stellar. */
+async function passkeyCompany(at?: string) {
+  const device = new SyntheticAuthenticator();
+  await device.register({ challenge: "AAAA" } as Parameters<Device["register"]>[0]);
+  const { x, y } = device.keys.get(device.chosen)!;
+  const publicKey = Buffer.concat([Buffer.of(4), x, y]).toString("base64url");
+  const passkey = { credentialId: device.chosen, publicKey, ruleId: 0 };
+  const company = at ?? deploymentFor(passkey).address;
+  const signer = passkeySigner(company, passkey, {
+    origin: () => "http://localhost:4310",
+    passkeys: device,
+    balanceOf: async () => null,
+    askFaucet: async () => {},
+    wait: async () => {},
+  });
+  return { address: company, passkey, signer };
+}
+
+test("a report signed with a passkey is shown only when Stellar says whose passkey it is", async () => {
+  const depot = await passkeyCompany();
+  const [one, two] = [
+    trip(2, { swap: { receiver: depot.address } }),
+    trip(3, { swap: { giver: depot.address } }),
+  ];
+  const rows = [trip(1), one, two];
+  const written = async (
+    counted: number,
+    by = depot.signer,
+    role: "receiver" | "giver" = "receiver",
+  ) => {
+    const text = reportText({
+      waybill: role === "receiver" ? one.id : two.id,
+      stop: depot.address,
+      role,
+      expected: 400,
+      counted,
+      condition: "opened",
+      note: "0".repeat(64),
+      time: START + 1500,
+    });
+    return { ...reports[0]!, text, signature: await by.message(text), note: "" } as Report;
+  };
+  const sent = (...mine: Report[]) =>
+    copy({
+      reports: mine,
+      stops: SHIPMENT.stops.map((s) =>
+        s.company?.address === address("depot")
+          ? { ...s, company: { address: depot.address, name: "Bayline Depot" } }
+          : s,
+      ),
+    });
+  const good = await written(380);
+  const asked: PasskeyOwner[] = [];
+  const says = (answer: "yes" | "no" | "silent") => async (owner: PasskeyOwner) => {
+    asked.push(owner);
+    return answer;
+  };
+  const shown = async (what: SharedShipment, vouched?: PublicView["vouched"]) =>
+    page({ ...(await view(rows, { sent: what })), vouched });
+  const about = (html: string) => claim(html, "Did the stops sign these reports?");
+  const theirs = "Signed by Bayline Depot with a passkey";
+
+  const early = await shown(sent(good));
+  expect(about(early)?.join(" ")).toContain("Waiting for Stellar.");
+  expect(early).not.toMatch(/counted 380|report does not check/);
+
+  const yes = await vouch(sent(good), undefined, says("yes"));
+  const html = await shown(sent(good), yes);
+  expect(asked).toEqual([{ ...depot.passkey, address: depot.address }]);
+  expect(about(html)?.[0]).toBe("Holds");
+  expect(html).toContain("counted 380 of 400");
+  expect(html).toContain(theirs);
+  expect(html.split("A passkey signed this. It owns the company's account today.")).toHaveLength(2);
+  // A page with ordinary companies says nothing of passkeys.
+  expect(page(await view(all))).not.toMatch(/passkey/i);
+
+  const no = await shown(sent(good), await vouch(sent(good), undefined, says("no")));
+  expect(about(no)).toEqual([
+    "Does not hold",
+    "One report was signed with a passkey that does not own this company now. It is not shown.",
+  ]);
+  expect(no).not.toContain(theirs);
+
+  const silence = await vouch(sent(good), undefined, says("silent"));
+  const quiet = await shown(sent(good), silence);
+  expect(about(quiet)).toEqual([
+    "Cannot check now",
+    "Stellar did not answer, so this report could not be checked yet.",
+  ]);
+  expect(quiet).not.toContain(theirs);
+
+  // Silence is asked about again. An answer is kept, and one passkey is asked about once for all its reports.
+  asked.length = 0;
+  const later = await vouch(sent(good), silence, says("yes"));
+  expect(asked).toHaveLength(1);
+  await vouch(sent(good), later, says("no"));
+  expect(asked).toHaveLength(1);
+  const both = sent(good, await written(379, depot.signer, "giver"));
+  await vouch(both, undefined, says("yes"));
+  expect(asked).toHaveLength(2);
+  const failing = await vouch(sent(good), undefined, () => Promise.reject(Error("no code")));
+  expect([...failing.values()]).toEqual(["silent"]);
+
+  // One figure changed, and the same words signed by another passkey than the one that answers.
+  asked.length = 0;
+  const edited = { ...good, text: good.text.replace("Counted 380", "Counted 400") };
+  const forged = await shown(sent(edited), await vouch(sent(edited), undefined, says("yes")));
+  expect(about(forged)).toEqual(["Does not hold", "One report does not check. It is not shown."]);
+  expect(asked).toEqual([]);
+  const stranger = await passkeyCompany(depot.address);
+  await vouch(sent(await written(380, stranger.signer)), undefined, says("no"));
+  expect(asked).toEqual([{ ...stranger.passkey, address: depot.address }]);
+
+  // Good words about a trip this company had no part in.
+  const outside = { ...link(rows), waybillIds: [] };
+  const tries = [{ index: 2, attempt: 0, waybill: { ...one, terms: all[0]!.terms } }];
+  expect(readCopy(sent(good), outside, tries, yes)).toMatchObject({ refused: 1, reports: [] });
+  expect(readCopy(sent(good), outside, [], yes)).toMatchObject({ unplaced: 1, reports: [] });
+});
+
+test("a company with a smart account is called by its name in every fault", async () => {
+  const depot = await passkeyCompany();
+  const other = await passkeyCompany();
+  const rows = [
+    trip(1),
+    trip(2, { swap: { receiver: depot.address } }),
+    trip(3, { swap: { giver: other.address } }),
+  ];
+  const html = page(await view(rows));
+  expect(html).toContain(
+    `The box was with Company ${depot.address.slice(0, 4)}…${depot.address.slice(-4)}. Trip 3 was handed over by another company.`,
+  );
+  expect(html).not.toMatch(/\bC[A-Z2-7]{55}\b/);
 });
 
 test("one address in two places is a note, not a fault", async () => {

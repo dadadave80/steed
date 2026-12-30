@@ -2,6 +2,7 @@
 // so a small ordinary account of this browser pays them. That account is never a company in a call and never pays
 // anybody anything else.
 import type { BrowserPasskeys } from "@steed/accounts/sign";
+import { parseReport } from "@steed/sdk/shipment";
 import type { Signer } from "@steed/sdk/waybill-types";
 import { change, type Passkey, StoreFault, stored } from "./store";
 import { askFaucet, balanceOf } from "./testnet";
@@ -75,7 +76,19 @@ export function passkeySigner(
 ): Signer {
   return {
     address,
-    message: never,
+    async message(text) {
+      // A report by this company, and nothing else: the words decide what the device's answer is good for.
+      if (parseReport(text)?.stop !== address) return never();
+      const [{ signChallenge }, { packStatement, readStatement, statementChallenge }] =
+        await Promise.all([import("@steed/accounts/sign"), import("@steed/sdk/statement")]);
+      const said = await signChallenge(await statementChallenge(text), passkey, {
+        origin: ground.origin(),
+        passkeys: ground.passkeys,
+      });
+      const signature = packStatement({ ...passkey, ...said });
+      if (!(await readStatement(text, signature))) throw Error("The passkey's answer does not check.");
+      return signature;
+    },
     authorize: never,
     async entry(entry, until) {
       const { signEntry } = await import("@steed/accounts/sign");

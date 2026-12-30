@@ -70,7 +70,14 @@ async function shared(shipmentId: string, token: string) {
 
 /** One trip as Stellar has it. mode is Steed's word and only a word. */
 export type PaperTrip = { index: number; attempt: number; waybill: Waybill; trip: Trip };
-export type PaperReport = { fields: ReportFields; note: string; index: number };
+export type PaperReport = { fields: ReportFields; note: string; index: number; passkey: boolean };
+type SentReport = { text: string; signature: string; note: string };
+/**
+ * What the signatures of companies with a passkey are worth, by the words and the signature. bad: no passkey signed
+ * these words. yes and no: whether the passkey that did owns the company now. silent: Stellar did not say.
+ */
+export type Vouched = ReadonlyMap<string, "bad" | "yes" | "no" | "silent">;
+const signedAs = ({ text, signature }: SentReport) => `${signature}\n${text}`;
 /** Steed's copy after the browser has checked what can be checked in it. */
 export type Copy = {
   names: Map<string, { name: string; place: string }>;
@@ -83,11 +90,20 @@ export type Copy = {
   refused: number;
   /** Signed reports about a waybill this page has not read. That is no fault of the report. */
   unplaced: number;
+  /** Signed well, with a passkey that does not own the company now. */
+  disowned: number;
+  /** Signed well with a passkey, and nobody has said yet whose it is. asked: Stellar was asked and did not answer. */
+  open: { asked: number; waiting: number };
 };
 export type Found = { check: ShipmentCheck; now: number };
 
 /** Looks at everything Steed sent. A name is only a claim. The order and each report either check or are dropped. */
-export function readCopy(sent: SharedShipment, link: ShipmentLink, tries: ShipmentCheck["tries"]): Copy {
+export function readCopy(
+  sent: SharedShipment,
+  link: ShipmentLink,
+  tries: ShipmentCheck["tries"],
+  vouched?: Vouched,
+): Copy {
   const names: Copy["names"] = new Map();
   const put = (company: { address: string; name: string | null } | null, place = "", name = "") => {
     const known = company?.name || name;
@@ -114,14 +130,13 @@ export function readCopy(sent: SharedShipment, link: ShipmentLink, tries: Shipme
   }
 
   const reports: PaperReport[] = [];
-  let refused = 0;
-  let unplaced = 0;
+  const dropped = { refused: 0, unplaced: 0, disowned: 0, asked: 0, waiting: 0 };
   for (const report of sent.reports) {
-    const checked = checkReport(report, tries);
-    if (checked === "unplaced") unplaced++;
-    else if (checked) reports.push(checked);
-    else refused++;
+    const checked = checkReport(report, tries, vouched);
+    if (typeof checked === "string") dropped[checked]++;
+    else reports.push(checked);
   }
+  const { refused, unplaced, disowned, ...open } = dropped;
   reports.sort((a, b) => a.index - b.index || a.fields.time - b.fields.time);
   return {
     names,
@@ -131,30 +146,71 @@ export function readCopy(sent: SharedShipment, link: ShipmentLink, tries: Shipme
     reports,
     refused,
     unplaced,
+    disowned,
+    open,
   };
 }
 /**
- * Null unless the stop it names signed exactly these words, in the role it had on that trip. "unplaced" when the
- * signature is good and the trip is not among the ones this page has read.
+ * "refused" unless the stop it names signed exactly these words, in the role it had on that trip. "unplaced" when the
+ * signature is good and the trip is not among the ones this page has read. The rest is about a passkey: "waiting" until
+ * its signature has been looked at, "disowned" and "asked" as Stellar answered.
  */
 export function checkReport(
-  report: { text: string; signature: string; note: string },
+  report: SentReport,
   tries: ShipmentCheck["tries"],
-): PaperReport | "unplaced" | null {
+  vouched?: Vouched,
+): PaperReport | "refused" | "unplaced" | "disowned" | "asked" | "waiting" {
   const fields = parseReport(report.text);
-  if (!fields) return null;
+  if (!fields) return "refused";
   const note = report.note ? orderHash(new TextEncoder().encode(report.note)) : "0".repeat(64);
-  if (note !== fields.note) return null;
-  try {
-    const signature = Uint8Array.from(atob(report.signature), (c) => c.charCodeAt(0));
-    if (!Keypair.fromPublicKey(fields.stop).verifyMessage(report.text, signature)) return null;
-  } catch {
-    return null;
-  }
+  if (note !== fields.note) return "refused";
+  const passkey = fields.stop.startsWith("C");
+  const said = vouched?.get(signedAs(report));
+  if (passkey && !said) return "waiting";
+  if (passkey ? said === "bad" : !signedByKey(fields.stop, report)) return "refused";
   const about = tries.find((t) => t.waybill.id === fields.waybill);
   if (!about) return "unplaced";
-  if (about.waybill.terms[fields.role] !== fields.stop) return null;
-  return { fields, note: report.note, index: about.index };
+  if (about.waybill.terms[fields.role] !== fields.stop) return "refused";
+  if (passkey && said !== "yes") return said === "no" ? "disowned" : "asked";
+  return { fields, note: report.note, index: about.index, passkey };
+}
+function signedByKey(stop: string, { text, signature }: SentReport): boolean {
+  try {
+    const bytes = Uint8Array.from(atob(signature), (c) => c.charCodeAt(0));
+    return Keypair.fromPublicKey(stop).verifyMessage(text, bytes);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Looks at every report that a company with a passkey signed: the signature here, and then its owner on Stellar. What
+ * known already says is not asked again, except where Stellar was silent.
+ */
+export async function vouch(
+  { reports }: Pick<SharedShipment, "reports">,
+  known: Vouched = new Map(),
+  owns: typeof import("@steed/accounts/owned").ownsNow = async (owner) =>
+    (await import("@steed/accounts/owned")).ownsNow(owner),
+): Promise<Vouched> {
+  const byPasskey = reports.filter((r) => parseReport(r.text)?.stop.startsWith("C"));
+  if (!byPasskey.length) return known;
+  const { readStatement } = await import("@steed/sdk/statement");
+  const asked = new Map<string, ReturnType<typeof owns>>();
+  const answers = byPasskey.map(async (report) => {
+    const key = signedAs(report);
+    const before = known.get(key);
+    if (before && before !== "silent") return [key, before] as const;
+    const proof = await readStatement(report.text, report.signature);
+    if (!proof) return [key, "bad"] as const;
+    const owner = { ...proof, address: parseReport(report.text)?.stop ?? "" };
+    // One company files several reports with one passkey. Stellar is asked once.
+    const who = JSON.stringify(owner);
+    const answer = asked.get(who) ?? owns(owner);
+    asked.set(who, answer);
+    return [key, await answer.catch(() => "silent" as const)] as const;
+  });
+  return new Map(await Promise.all(answers));
 }
 
 /** checking: Stellar has not answered yet. kept: the last answer, still shown while Stellar is silent. */
@@ -165,6 +221,8 @@ export type PublicView = {
   stale?: boolean;
   /** Steed's copy as sent, or why there is none. */
   sent: SharedShipment | "waiting" | "down" | "none";
+  /** What is known of the reports in sent that a passkey signed. */
+  vouched?: Vouched;
 };
 
 const short = (address: string) => `Company ${address.slice(0, 4)}…${address.slice(-4)}`;
@@ -218,7 +276,7 @@ export function shipmentPaper(view: PublicView) {
   let state: "waiting" | "down" | "none" | "here" = typeof sent === "string" ? sent : "here";
   if (open && typeof sent !== "string")
     try {
-      copy = readCopy(sent, open, check?.tries ?? []);
+      copy = readCopy(sent, open, check?.tries ?? [], view.vouched);
     } catch {
       // What came back is not a shipment. That is the same as no answer.
       state = "down";
@@ -363,7 +421,7 @@ function moneyWords({ trips }: Paper) {
 /** One sentence of the check in this page's words: companies for addresses, clock times for seconds. */
 function plain(words: string, { who, trips }: Paper): string {
   const gap =
-    /^Gap before Trip (\d+), try \d+: the box was with (G\w{55}), but (G\w{55}) handed it over$/.exec(
+    /^Gap before Trip (\d+), try \d+: the box was with ([CG]\w{55}), but ([CG]\w{55}) handed it over$/.exec(
       words,
     );
   if (gap) {
@@ -380,7 +438,7 @@ function plain(words: string, { who, trips }: Paper): string {
     return `Trip ${index} was opened twice. The box ${picked ? "moved on one of them" : "has not moved on either"}.`;
   }
   return `${words
-    .replace(/G[A-Z2-7]{55}/g, (address) => who(address))
+    .replace(/\b[CG][A-Z2-7]{55}\b/g, (address) => who(address))
     .replace(/, try (\d+)/g, (_, nth) => `, ${attempt(Number(nth) - 1)},`)
     .replace(/\b\d{10}\b/g, (time) => clock(Number(time)))
     .replace(/,?$/, "")}.`;
@@ -497,25 +555,36 @@ export function shipmentClaims(paper: Paper): Claim[] {
   if (unread) rows.push({ claim: reports, verdict: waiting ? "" : ends.later, why: wait });
   else if (!copy) rows.push(steed(reports, absent));
   else {
-    const { reports: shown, refused, unplaced } = copy;
+    const { reports: shown, refused, unplaced, disowned, open: undecided } = copy;
     const good = shown.length
       ? `${shown.length === 1 ? "1 report. It" : `${shown.length} reports. Each`} was signed by the stop it names, about the trip it names. A report is one company's statement.`
       : "";
     const far = unplaced
       ? `${unplaced === 1 ? "One report is about a trip" : `${upper(count(unplaced))} reports are about trips`} this page has not read. ${unplaced === 1 ? "It is" : "They are"} not shown.`
       : "";
-    rows.push(
+    const not = (n: number) => `${n === 1 ? "It is" : "They are"} not shown.`;
+    const bad = [
       refused
-        ? {
-            claim: reports,
-            verdict: ends.no,
-            why: `${refused === 1 ? "One report does" : `${refused} reports do`} not check. ${refused === 1 ? "It is" : "They are"} not shown.${far && ` ${far}`}`,
-          }
-        : good || far
+        ? `${refused === 1 ? "One report does" : `${refused} reports do`} not check. ${not(refused)}`
+        : "",
+      disowned
+        ? `${disowned === 1 ? "One report was" : `${disowned} reports were`} signed with a passkey that does not own this company now. ${not(disowned)}`
+        : "",
+    ].filter(Boolean);
+    const { asked, waiting: early } = undecided;
+    const silent = asked
+      ? `Stellar did not answer, so ${asked === 1 ? "this report" : `${asked} reports`} could not be checked yet.`
+      : early
+        ? "Waiting for Stellar."
+        : "";
+    rows.push(
+      bad.length
+        ? { claim: reports, verdict: ends.no, why: [...bad, far, silent].filter(Boolean).join(" ") }
+        : good || far || silent
           ? {
               claim: reports,
-              verdict: far ? ends.later : ends.yes,
-              why: [good, far].filter(Boolean).join(" "),
+              verdict: far || asked ? ends.later : early ? "" : ends.yes,
+              why: [good, far, silent].filter(Boolean).join(" "),
             }
           : { claim: reports, verdict: ends.later, why: "Steed has no report from a stop yet." },
     );
@@ -797,7 +866,7 @@ function Goods({ paper }: { paper: Paper }) {
       )}
       {copy && copy.reports.length > 0 && (
         <ol className="doc-list">
-          {copy.reports.map(({ fields: f, note, index }) => (
+          {copy.reports.map(({ fields: f, note, index, passkey }) => (
             <li key={`${f.waybill}.${f.stop}.${f.role}.${f.time}.${f.counted}.${f.condition}.${f.note}`}>
               <time>{clock(f.time)}</time>
               <p>
@@ -807,13 +876,19 @@ function Goods({ paper }: { paper: Paper }) {
                   {f.role === "receiver" ? "After" : "Before"} trip {index}. The time is the stop's own.
                 </small>
                 <span className="doc-tags">
-                  <span className="doc-tag">Signed by {who(f.stop)}</span>
+                  <span className="doc-tag">
+                    Signed by {who(f.stop)}
+                    {passkey && " with a passkey"}
+                  </span>
                   <span className="doc-tag">Steed's copy</span>
                 </span>
               </p>
             </li>
           ))}
         </ol>
+      )}
+      {copy?.reports.some((r) => r.passkey) && (
+        <p className="doc-note">A passkey signed this. It owns the company's account today.</p>
       )}
     </section>
   );
@@ -1013,6 +1088,7 @@ export function PublicPage({ shipmentId }: { shipmentId: string }) {
     window.addEventListener("hashchange", changed);
     if (!("fault" in link)) {
       const token = readToken(link.key);
+      let vouched: Vouched = new Map();
       const askSteed = async (kept: SharedShipment | null) => {
         const sent = await within<SharedShipment | "none">(
           shared(shipmentId, token).catch((fault) => {
@@ -1022,7 +1098,17 @@ export function PublicPage({ shipmentId }: { shipmentId: string }) {
           10,
         );
         put({ sent: sent ?? kept ?? "down" });
-        return sent && sent !== "none" ? sent : kept;
+        const copy = sent && sent !== "none" ? sent : kept;
+        if (copy)
+          void vouch(copy, vouched).then(
+            (now) => {
+              vouched = now;
+              put({ vouched });
+            },
+            // What came back is not a shipment. The page says that by itself.
+            () => {},
+          );
+        return copy;
       };
       const chain = ledger().then(sparing);
       const read = async (kept: Found | null, copy: Promise<SharedShipment | null>) => {

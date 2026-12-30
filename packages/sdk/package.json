@@ -15,7 +15,8 @@
     "./waybill-types": "./src/waybill-types.ts",
     "./shipment": "./src/shipment.ts",
     "./shipment-wire": "./src/shipment-wire.ts",
-    "./shipment-check": "./src/shipment-check.ts"
+    "./shipment-check": "./src/shipment-check.ts",
+    "./statement": "./src/statement.ts"
   },
   "dependencies": {
     "@steed/chain": "workspace:*",

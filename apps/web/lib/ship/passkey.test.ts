@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { deploymentFor, verifyOwnerAuthorization } from "@steed/accounts/owner";
 import type { BrowserPasskeys } from "@steed/accounts/sign";
+import { reportText } from "@steed/sdk/shipment";
+import { readStatement } from "@steed/sdk/statement";
 import { readHalf } from "@steed/sdk/waybill";
 import type { Act, Answer, Signer } from "@steed/sdk/waybill-types";
 import { Keypair, xdr } from "@stellar/stellar-sdk";
@@ -129,6 +131,45 @@ test("a silent faucet stops the call only when the fee account cannot pay for it
   expect([quiet.asked.faucet, asked.faucet]).toEqual([[], []]);
 });
 
+test("a passkey signs a report of its own company and no other words, with one prompt", async () => {
+  const { signer, address, passkey, prompts, device } = await company();
+  const words = (stop: string) =>
+    reportText({
+      waybill: "ab".repeat(32),
+      stop,
+      role: "receiver",
+      expected: 400,
+      counted: 380,
+      condition: "opened",
+      note: "0".repeat(64),
+      time: START,
+    });
+  const text = words(address);
+  const signature = await signer.message(text);
+  expect(prompts()).toBe(1);
+  expect(signature).toMatch(/^p1\.[\w-]{400,3000}$/);
+  expect(await readStatement(text, signature)).toEqual(passkey);
+  const other = await company();
+  for (const wrong of [
+    "hello",
+    "",
+    words(other.address),
+    words(Keypair.random().publicKey()),
+    `${text}\n`,
+  ])
+    await expect(signer.message(wrong)).rejects.toThrow("does not sign this");
+  expect(prompts()).toBe(1);
+  // The person closes the prompt, and a device that answers for somebody else.
+  device.cancel = true;
+  await expect(signer.message(text)).rejects.toMatchObject({ code: "CANCELLED" });
+  device.cancel = false;
+  const { assert } = device;
+  device.assert = async (options) => ({ ...(await assert(options)), id: "x", rawId: "x" });
+  await expect(signer.message(text)).rejects.toMatchObject({ code: "SIGN_IN" });
+  device.assert = (options) => assert({ ...options, challenge: "AAAA" });
+  await expect(signer.message(text)).rejects.toThrow("does not check");
+});
+
 test("a passkey signs whole permissions and nothing else, and the fee account signs the transaction", async () => {
   const { signer } = await company();
   await expect(signer.authorize("AAAA")).rejects.toThrow("does not sign this");
@@ -213,7 +254,9 @@ async function shipment(own: Partial<Record<Seat["n"], Signer>>) {
       seed: world.kept.seed,
       run: (id) => runs[id],
       runs: () => runs,
-      saveRun: (id, run) => void (runs[id] = run),
+      saveRun: (id, run) => {
+        runs[id] = run;
+      },
     };
     return makePlay(
       {
@@ -228,7 +271,10 @@ async function shipment(own: Partial<Record<Seat["n"], Signer>>) {
       world.id,
     );
   };
-  return { world, seats, device, pass: (seconds: number) => void (now += seconds) };
+  const pass = (seconds: number) => {
+    now += seconds;
+  };
+  return { world, seats, device, pass };
 }
 const nine = (signer: Signer): Seat => ({
   ...walletSeat(signer.address, null, { credentialId: "a", publicKey: "", ruleId: 0 }),

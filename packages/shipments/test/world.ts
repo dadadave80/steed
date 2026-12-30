@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApi } from "@steed/api";
-import { createAuthRouter } from "@steed/auth-service";
+import { type AuthOptions, createAuthRouter } from "@steed/auth-service";
 import { openStore } from "@steed/db";
 import { pgConnection, sqliteConnection } from "@steed/db/connection";
 import { orderHash, shipmentId } from "@steed/sdk/shipment";
@@ -13,6 +13,8 @@ import { SQL } from "bun";
 import { type SQL as Statement, sql } from "drizzle-orm";
 import { browser, origin } from "../../../apps/api/test/browser.ts";
 import { DRAFT, SEATS, START, STOPS, TRIPS } from "../../../apps/web/lib/ship/sample.ts";
+import { createSteedAccounts } from "../../accounts/src/index.ts";
+import { SyntheticAuthenticator } from "../../auth-service/test/authenticator.ts";
 import { testDatabase } from "../../db/test/database.ts";
 import vectors from "../../sdk/test/fixtures/shipment-vectors.json";
 import { openShipments, type ShipmentOptions } from "../src/index.ts";
@@ -27,9 +29,14 @@ export const address = (who: Who) => vectors.parties[who].address;
 
 /** v1's API with shipments mounted, one browser, and the nine sample companies signed in to seats 1 to 9. */
 export async function world(
-  options: Partial<ShipmentOptions> & { signIn?: boolean; open?: typeof openShipments } = {},
+  options: Partial<ShipmentOptions> & {
+    signIn?: boolean;
+    open?: typeof openShipments;
+    /** Pays for the accounts of companies with a passkey. */
+    sponsor?: AuthOptions["sponsor"];
+  } = {},
 ) {
-  const { signIn = true, open = openShipments, ...given } = options;
+  const { signIn = true, open = openShipments, sponsor, ...given } = options;
   let time = START;
   const now = () => time;
   const folder = mkdtempSync(join(tmpdir(), "steed-shipments-"));
@@ -51,7 +58,7 @@ export async function world(
   const app = createApi({
     store,
     origins: [origin],
-    auth: createAuthRouter({ origin, db: accounts, epoch, now }),
+    auth: createAuthRouter({ origin, db: accounts, epoch, now, sponsor }),
     mount: ships.mount,
     shared: ships.shared,
   });
@@ -65,6 +72,25 @@ export async function world(
     await b.guest(seat(who));
     const r = await b.signIn(pair(who), seat(who));
     if (r.status !== 200) throw Error(r.text);
+  }
+  /** A person at this seat who makes a company with a passkey, or comes back to it, by the same requests as the page. */
+  async function enterPasskey(who: Who, device = new SyntheticAuthenticator()) {
+    const at = seat(who);
+    const accounts = createSteedAccounts({
+      origin,
+      passkeys: device,
+      onSession: (session) => session && b.tokens.set(at, session.csrfToken),
+      fetch: async (url, init) => {
+        const csrf = new Headers(init.headers).get("x-csrf-token") ?? "";
+        const path = url.slice(`${origin}/api/v1`.length);
+        const data = init.body ? JSON.parse(String(init.body)) : undefined;
+        const r = await b.send(init.method as "GET", path, data, at, { "x-csrf-token": csrf });
+        return new Response(r.text || null, { status: r.status });
+      },
+    });
+    if (device.keys.size) await accounts.signIn();
+    else await accounts.createPasskey();
+    return { device, ...accounts.owner };
   }
   await b.guest();
   if (signIn) for (const { key } of SEATS) await enter(key as Who);
@@ -80,6 +106,7 @@ export async function world(
     browser: b,
     now,
     signIn: enter,
+    enterPasskey,
     wait: (seconds: number) => {
       time += seconds;
       chain.at.time += seconds;

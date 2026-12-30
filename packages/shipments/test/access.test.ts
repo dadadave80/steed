@@ -153,27 +153,26 @@ test("6 · a removed company loses access at once, and an invited one has none b
     ]);
 });
 
-test("7 · a guest and a passkey account get 403, and nobody gets 401", async () => {
+test("7 · a guest gets 403, nobody gets 401, and a passkey's account is a company", async () => {
   await using w = await world({ signIn: false });
   const guest = w.browser;
-  const passkey = await w.store.upgradeSession(
-    (await w.store.createSession()).actor,
-    `C${"B".repeat(55)}`,
-  );
+  for (const path of ["/company", "/shipments", `/shipments/${nobody}`])
+    expect(code(await guest.send("GET", path))).toEqual([403, "NOT_AUTHORIZED"]);
+  for (const [path, body] of [
+    ["/company", { name: "Nobody" }],
+    ["/shipments", DRAFT],
+    [`/shipments/${nobody}/delete`, {}],
+    ["/invites/accept", { token: key }],
+  ] as const)
+    expect(code(await guest.send("POST", path, body))).toEqual([403, "NOT_AUTHORIZED"]);
+  // An account that somebody made with a passkey in the earlier demos. It is the same person here.
+  const address = `C${"B".repeat(55)}`;
+  const passkey = await w.store.upgradeSession((await w.store.createSession()).actor, address);
   const account = browser(w.app);
   account.jar.set("steed_testnet", passkey.token);
   account.tokens.set(0, passkey.view.csrfToken);
-  for (const b of [guest, account]) {
-    for (const path of ["/company", "/shipments", `/shipments/${nobody}`])
-      expect(code(await b.send("GET", path))).toEqual([403, "NOT_AUTHORIZED"]);
-    for (const [path, body] of [
-      ["/company", { name: "Nobody" }],
-      ["/shipments", DRAFT],
-      [`/shipments/${nobody}/delete`, {}],
-      ["/invites/accept", { token: key }],
-    ] as const)
-      expect(code(await b.send("POST", path, body))).toEqual([403, "NOT_AUTHORIZED"]);
-  }
+  expect((await account.send("GET", "/company")).data).toEqual({ address, name: null });
+  expect(code(await account.send("GET", `/shipments/${nobody}`))).toEqual([404, "NOT_FOUND"]);
   expect(code(await browser(w.app).send("GET", "/shipments"))).toEqual([401, "NO_SESSION"]);
   expect((await guest.send("GET", "/runs")).status).toBe(200);
 });
