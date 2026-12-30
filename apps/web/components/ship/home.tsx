@@ -388,15 +388,7 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
   const finished = example(solo);
   // Beside the words on a large window, and a block of its own under the first screen on any other.
   const beside = useFits(MAP_BESIDE);
-  const map =
-    solo || beside === null ? null : (
-      <LiveMap
-        className={beside ? "home-map" : "home-map-under"}
-        facts={exampleMap}
-        note="Example. Order 204."
-        credit
-      />
-    );
+  const shown = { facts: exampleMap, note: "Example. Order 204.", credit: true };
   return (
     <div className="home">
       <div className="home-hero" data-map={solo ? undefined : ""}>
@@ -423,7 +415,7 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
             </>
           )}
         </div>
-        {beside && map}
+        {!solo && beside && <LiveMap className="home-map" {...shown} />}
         {solo ? <OneTrip /> : <Example />}
         <Slip solo={solo} setup={setup} />
       </div>
@@ -434,7 +426,12 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
             ? `Every company is set up. Opening the ${solo ? "trip" : "plan"}.`
             : ""}
       </p>
-      {!beside && map}
+      {/* In the page from the first paint, with a still picture in it. The style sheet hides it on a large window. */}
+      {!solo && !beside && (
+        <LiveMap className="home-map-under" {...shown} place>
+          <img src="/ship/bay-wide.webp" alt="" loading="lazy" />
+        </LiveMap>
+      )}
       <div className="home-more">
         {solo ? <BelowOne /> : <Below />}
         <p className="home-links">

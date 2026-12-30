@@ -701,7 +701,8 @@ async function start(stage: Stage): Promise<Handle> {
     if (busy) wake();
   }
   function wake() {
-    if (!asked && seen && onScreen && !gone) asked = requestAnimationFrame(draw);
+    // The first frame is drawn while the map is only near the screen, so it is ready, and not given up as too slow.
+    if (!asked && seen && (onScreen || first) && !gone) asked = requestAnimationFrame(draw);
   }
   function size() {
     const wide = canvas.clientWidth;
@@ -889,6 +890,7 @@ export function LiveMap({
   facts,
   note,
   credit = false,
+  place = false,
   className = "",
   children,
 }: {
@@ -897,6 +899,8 @@ export function LiveMap({
   note?: string;
   /** Print the map's source under it. A screen that already prints it leaves this out. */
   credit?: boolean;
+  /** Keep the map's whole place from the first paint, with children in it, so nothing under it ever moves. */
+  place?: boolean;
   className?: string;
   children?: ReactNode;
 }) {
@@ -1014,11 +1018,12 @@ export function LiveMap({
     if (latest.current) map.current?.set(latest.current);
   }, [said]);
 
+  const running = state === "trying" || state === "on";
   const act = (does: (map: Handle) => void) => () => map.current && does(map.current);
   return (
-    <div className={`live-map ${className}`} data-state={state}>
-      {state !== "on" && children}
-      {(state === "trying" || state === "on") && facts && (
+    <div className={`live-map ${className}`} data-state={state} data-place={place || undefined}>
+      {state !== "on" && !place && children}
+      {(running || place) && facts && (
         <figure
           className="live-map-scene"
           onKeyDown={(event) => {
@@ -1029,12 +1034,15 @@ export function LiveMap({
           }}
         >
           <div className="live-map-view">
-            <div aria-hidden="true">
-              <canvas ref={canvas} />
-              <div className="live-map-tags" ref={tags} />
-            </div>
+            {state !== "on" && place && children}
+            {running && (
+              <div aria-hidden="true">
+                <canvas ref={canvas} />
+                <div className="live-map-tags" ref={tags} />
+              </div>
+            )}
           </div>
-          <fieldset className="live-map-keys">
+          <fieldset className="live-map-keys" disabled={place && state !== "on"}>
             <legend className="live-map-said">
               Turn and zoom the map. The arrow keys, plus and minus work here too.
             </legend>

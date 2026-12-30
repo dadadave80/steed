@@ -511,16 +511,17 @@
   .home-hero > .home-map .live-map-scene {
     width: min(100%, (100cqh - 4.5rem) * 1.7);
   }
+  .home-map-under[data-place] {
+    display: none;
+  }
 }
 /* Where the first screen has no room beside the words, the map is a block of its own under the first screen.
-   It is outside the hero, so the tickets and the button stay where they are when it arrives. */
-.home-map-under:is([data-state="trying"], [data-state="on"]) {
+   It is outside the hero, so the tickets and the button stay where they are when it arrives. Its place is kept from the
+   first paint, and also where the map cannot run, so what is under it stays where it is too. */
+.home-map-under {
   --map-shape: 1.9 / 1;
   width: min(100% - (var(--gut) + var(--edge)) * 2, 920px);
-  margin: 0 calc(var(--gut) + var(--edge));
-}
-.home-map-under[data-state="on"] {
-  margin-block: 22px 30px;
+  margin: 22px calc(var(--gut) + var(--edge)) 30px;
 }
 @media (max-width: 1080px) and (min-width: 760px) {
   .home-hero {

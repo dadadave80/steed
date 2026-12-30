@@ -55,6 +55,29 @@ test("home says the signed words before any script runs", () => {
   expect(page).toContain("Trips, seals and loggers are simulated.");
 });
 
+test("the map under the first screen has its place in the page before any script runs", () => {
+  const page = (solo: boolean) =>
+    renderToStaticMarkup(
+      createElement(AppRouterContext.Provider, { value: router }, createElement(Home, { solo })),
+    );
+  // The same box, buttons and caption that the drawn map has, so the links under it never move.
+  const [, after = ""] = page(false).split('class="live-map home-map-under"');
+  const [place = "", foot] = after.split('class="home-more"');
+  expect(foot).toBeDefined();
+  expect(place).toContain('data-state="still"');
+  for (const part of [
+    "live-map-scene",
+    "live-map-view",
+    "live-map-back",
+    "<figcaption>",
+    "bay-wide.webp",
+  ])
+    expect(place).toContain(part);
+  expect(place).toMatch(/<fieldset[^>]* disabled=""/);
+  expect(place).not.toContain("<canvas");
+  expect(page(true)).not.toContain("live-map");
+});
+
 test("each release links to its own sample, with the whole link", () => {
   const links = (solo: boolean) =>
     [

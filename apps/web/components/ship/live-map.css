@@ -19,6 +19,25 @@
     visibility: hidden;
     pointer-events: none;
   }
+  /* A map that keeps its place is as tall before the first frame, and where it cannot run, as it is when it is on. */
+  & .live-map[data-place]:is([data-state="still"], [data-state="off"]) {
+    display: block;
+  }
+  & .live-map[data-place][data-state="trying"] .live-map-scene {
+    position: static;
+    visibility: visible;
+    pointer-events: auto;
+  }
+  & .live-map[data-place]:not([data-state="on"]) :is(canvas, .live-map-tags, .live-map-keys) {
+    visibility: hidden;
+  }
+  & .live-map-view > img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
   & .live-map-view {
     grid-area: view;
     position: relative;
