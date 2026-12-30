@@ -761,6 +761,21 @@ test("one address in two places is a note, not a fault", async () => {
   expect(html).toContain(EXAMPLE.headline);
 });
 
+test("a company at two stops has the place of each of them", async () => {
+  const one = SHIPMENT.stops[0]!.company;
+  const swap = { giver: one!.address, receiver: one!.address };
+  const alone = trip(1, { swap });
+  const stops = SHIPMENT.stops.slice(0, 2).map((stop) => ({ ...stop, company: one }));
+  const trips = copy()
+    .trips.slice(0, 1)
+    .map((t) => ({ ...t, waybillId: alone.id }));
+  const html = page(await view([alone], { sent: copy({ stops, trips, reports: [] }) }));
+  const [from, to] = stops as [(typeof stops)[0], (typeof stops)[0]];
+  expect(from.place).not.toBe(to.place);
+  expect(html.split(`\n${one!.name}${from.place}\n`)).toHaveLength(2);
+  expect(html.split(`\n${one!.name}${to.place}\n`)).toHaveLength(2);
+});
+
 test("the link's receipts carry no key", async () => {
   const html = renderToStaticMarkup(createElement(ShipmentPaper, { view: await view(all) }));
   for (const w of all) expect(html).toContain(`href="/waybill/${w.id}"`);

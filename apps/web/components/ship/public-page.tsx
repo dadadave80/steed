@@ -80,7 +80,9 @@ export type Vouched = ReadonlyMap<string, "bad" | "yes" | "no" | "silent">;
 const signedAs = ({ text, signature }: SentReport) => `${signature}\n${text}`;
 /** Steed's copy after the browser has checked what can be checked in it. */
 export type Copy = {
-  names: Map<string, { name: string; place: string }>;
+  names: Map<string, string>;
+  /** By a stop's position and its company, since one company may stand at two stops. */
+  places: Map<string, string>;
   modes: Map<string, Mode>;
   trips: number;
   /** null: the text is not the order these waybills were opened for, so nothing of it is kept. */
@@ -105,12 +107,12 @@ export function readCopy(
   vouched?: Vouched,
 ): Copy {
   const names: Copy["names"] = new Map();
-  const put = (company: { address: string; name: string | null } | null, place = "", name = "") => {
+  const put = (company: { address: string; name: string | null } | null, name = "") => {
     const known = company?.name || name;
     if (company && typeof known === "string" && known && !names.has(company.address))
-      names.set(company.address, { name: known, place });
+      names.set(company.address, known);
   };
-  for (const stop of sent.stops) put(stop.company, stop.place, stop.name);
+  for (const stop of sent.stops) put(stop.company, stop.name);
   for (const trip of sent.trips) for (const c of [trip.carrier, trip.giver, trip.receiver]) put(c);
   put(sent.shipper);
 
@@ -140,6 +142,7 @@ export function readCopy(
   reports.sort((a, b) => a.index - b.index || a.fields.time - b.fields.time);
   return {
     names,
+    places: new Map(sent.stops.map((s) => [`${s.position} ${s.company?.address}`, s.place])),
     modes: new Map(sent.trips.flatMap((t) => (t.waybillId ? [[t.waybillId, t.mode] as const] : []))),
     trips: Math.max(0, ...sent.trips.map((t) => t.position)),
     order,
@@ -281,7 +284,7 @@ export function shipmentPaper(view: PublicView) {
       // What came back is not a shipment. That is the same as no answer.
       state = "down";
     }
-  const who = (address: string) => copy?.names.get(address)?.name ?? short(address);
+  const who = (address: string) => copy?.names.get(address) ?? short(address);
   const trips: PaperTrip[] = (check?.tries ?? []).map((t) => ({
     ...t,
     trip: asTrip(t, now, who, copy?.modes.get(t.waybill.id)),
@@ -682,8 +685,9 @@ function notesOf(paper: Paper): string[] {
 }
 
 const modes: Record<Mode, string> = { boat: "Boat", truck: "Truck", drone: "Drone", other: "" };
-function Stop({ address, paper, last }: { address: string; paper: Paper; last?: boolean }) {
-  const place = paper.copy?.names.get(address)?.place;
+function Stop(props: { at: number; address: string; paper: Paper; last?: boolean }) {
+  const { at, address, paper, last } = props;
+  const place = paper.copy?.places.get(`${at} ${address}`);
   return (
     <p className={last ? "doc-stop is-last" : "doc-stop"}>
       <span className="doc-stop-name">
@@ -949,10 +953,10 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
                 const t = tries.at(-1) as PaperTrip;
                 return (
                   <li key={t.index}>
-                    <Stop address={t.waybill.terms.giver} paper={paper} />
+                    <Stop at={t.index - 1} address={t.waybill.terms.giver} paper={paper} />
                     <Ticket t={t} earlier={tries.slice(0, -1)} paper={paper} />
                     {n === rail.length - 1 && (
-                      <Stop address={t.waybill.terms.receiver} paper={paper} last />
+                      <Stop at={t.index} address={t.waybill.terms.receiver} paper={paper} last />
                     )}
                   </li>
                 );
