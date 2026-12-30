@@ -62,10 +62,9 @@ function fakeAuthorization(func: xdr.HostFunction) {
 }
 
 /** Simulated contract reads and confirmations. No RPC, browser, or real wallet writes. */
-export function simulatedRpc() {
+export function simulatedRpc(source = Keypair.random()) {
   const rules = new Map<number, xdr.ScVal>();
   const txs = new Map<string, rpc.Api.GetTransactionResponse>();
-  const source = Keypair.random();
   const state = {
     ledger: 4500000,
     next: 1,
