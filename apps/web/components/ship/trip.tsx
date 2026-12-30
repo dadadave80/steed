@@ -3,17 +3,21 @@
 import { type Money, moneyOf } from "@steed/sdk/shipment";
 import type { Company, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
-import { type CSSProperties, Fragment, useEffect, useRef } from "react";
+import { type CSSProperties, Fragment, useEffect, useRef, useState } from "react";
 import { isOffset } from "../../lib/ship/agreed";
 import { type LivePlay, usePlay } from "../../lib/ship/play";
+import { SEATS } from "../../lib/ship/sample";
 import { proven, receiptHref } from "../../lib/ship/sent";
+import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import type { Press } from "../../lib/ship/types";
-import { clock, sealWords, statusWords, xlm } from "../../lib/ship/words";
+import { answerWords, clock, sealWords, statusWords, xlm } from "../../lib/ship/words";
+import { promptsFor, SIGN_APART } from "./apart";
 import { Cheat, type CheatWords, cheatWords } from "./cheat";
 import { Desk, Slip as SlipView, useWait } from "./desk";
 import { useSay, useShipHeader } from "./frame";
 import { LiveMap } from "./live-map";
 import { mapFacts } from "./map-facts";
+import { useOwn, useSignIn } from "./sign-in";
 import { LEAST_SECS, nameOf, shortOf } from "./ticket";
 import "./trip.css";
 
@@ -27,10 +31,28 @@ export type Does =
   | { itself: number }
   /** The carrier files no proof, and the page goes on. */
   | { nothing: number }
+  /** This company's half of a pickup that two devices sign. */
+  | { half: number }
+  /** The other company's half came with the link, and this company signs the rest. */
+  | { finish: number }
+  | { copy: string }
+  | { share: string }
   /** Another trip of this shipment. */
   | { show: number }
   /** Another screen. */
   | { go: string };
+/** What this page knows of a pickup that two devices sign, and of who is signed in. */
+export type Apart = {
+  /** What the half in the address is worth here. undefined: the address has none. */
+  got?: ReturnType<LivePlay["half"]["read"]>;
+  /** The link this page made for the other company, and when it ends (ms). */
+  made?: { link: string; until: number };
+  busy?: "half" | "finish" | null;
+  /** Whether this device can hand a link to another app. */
+  share?: boolean;
+  /** Whether the person's own company is signed in. */
+  own?: boolean;
+};
 type Way = { label: string; does: Does };
 type Slip = {
   who: string;
@@ -142,8 +164,14 @@ function boxWords(box: LivePlay["boxes"][number] | undefined): NonNullable<TripW
   };
 }
 
+/** What the play says when signing in would not help. */
+const BROKEN = /^(Steed is not answering|Something broke on this page)/;
+/** The page plays a trip only with the demo's own eight companies. It never signs as a person's own. */
+const pagePlayable = ({ giver, carrier, receiver }: Trip) =>
+  [giver, carrier, receiver].every((c) => SEATS.some((s) => s.n !== 9 && s.name === c?.name));
+
 /** Everything the trip screen says for one trip of a play, as the company whose turn it is. */
-export function tripWords(play: LivePlay, position: number, solo = false): TripWords {
+export function tripWords(play: LivePlay, position: number, solo = false, apart: Apart = {}): TripWords {
   const { shipment, next, me, now } = play;
   const trips = shipment.trips.filter((t) => t.live);
   const trip = trips.find((t) => t.position === position);
@@ -170,7 +198,16 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
         : play.quiet
           ? "The money sits in the contract, not on this page. It stays there while we wait."
           : "This page shows what Stellar holds, not what the page remembers.",
-      slip: { ...none, who: "One moment." },
+      slip:
+        !solo && play.fault && !apart.own && !BROKEN.test(play.fault)
+          ? {
+              ...none,
+              who: "Are you a company on this trip?",
+              action: "Sign in",
+              small: "You stay on this page.",
+              does: { go: SIGN_IN },
+            }
+          : { ...none, who: "One moment." },
     };
   if (!trip)
     return {
@@ -258,13 +295,59 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
   });
   // The companies the next press needs whose keys are not in this browser. They are named, and no button is offered.
   const away = mine ? (next?.away ?? []) : [];
-  const waitsFor = (they: string, one = false): Slip => ({
+  const waitsFor = (they: string): Slip => ({
     ...none,
     who: `Waiting for ${list(away.map((company) => nameOf(company)))}.`,
-    small: one
-      ? "In this version both companies sign on one device."
-      : `They ${they}. You do not need to do anything.`,
+    small: `They ${they}. You do not need to do anything.`,
   });
+  /** A pickup whose other company is on another device: sign one half and send it, or finish the half that came. */
+  const halfway = (other: string): Slip => {
+    const { got, made, busy } = apart;
+    const you = `You are ${me.name}, the ${is(trip.giver) ? "company that hands the box over" : "carrier"}.`;
+    // Rounded down, so that the page never promises time that is not there.
+    const left = (until: number) => until / 1000 - now;
+    const minutes = (until: number) => {
+      const n = Math.floor(left(until) / 60);
+      return n < 1 ? "less than a minute" : `${n} ${n === 1 ? "minute" : "minutes"} more`;
+    };
+    if (got && typeof got === "object" && left(got.until) > 0)
+      return {
+        ...none,
+        who: you,
+        action: busy === "finish" ? "Signing the pickup" : "Finish the pickup",
+        small: `${other} signed its half. It works for ${minutes(got.until)}. ${short} gets ${amount(pickup)} at once.`,
+        does: { finish: position },
+      };
+    if (made && left(made.until) > 0)
+      return {
+        ...none,
+        who: `You signed your half. Send the link to ${other}.`,
+        action: "Copy the link",
+        small: `It works for ${minutes(made.until)}.`,
+        does: { copy: made.link },
+        link: apart.share ? { label: "or share it", does: { share: made.link } } : null,
+        quiet: { label: "or sign again", does: { half: position } },
+      };
+    const link =
+      got === null
+        ? "The link you opened is not complete. Ask for it again, and copy all of it. "
+        : got === "other"
+          ? "The link you opened is not for this pickup. "
+          : got
+            ? `The link from ${other} ran out. Ask for a new one, or sign your own half. `
+            : made
+              ? "Your link ran out. "
+              : "";
+    return {
+      ...none,
+      who: you,
+      action: busy === "half" ? "Signing your half" : "Sign my half",
+      small: `${link}${
+        is(trip.giver) ? "Sign only when you hand the box over." : "Sign only when you take the box."
+      } ${other} can finish the pickup for about 8 minutes.`,
+      does: { half: position },
+    };
+  };
 
   const stops = [shipment.stops[position - 1], shipment.stops[position]];
   const leg = { from: stops[0]?.place ?? "", to: stops[1]?.place ?? "" };
@@ -344,7 +427,8 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
               action: busy === "lock" ? `Locking ${toLock} XLM` : `Lock ${toLock} XLM`,
               small: solo
                 ? "You sign for all four companies. Their keys stay in this browser."
-                : "One waybill for each trip. Each trip has its own money.",
+                : (promptsFor(me, trips.filter((t) => t.status === "planned").length) ??
+                  "One waybill for each trip. Each trip has its own money."),
               does: press("lock"),
             }
           : onward(`Nothing for ${carrier} yet.`),
@@ -367,9 +451,13 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
       );
     return screen(
       `The box is at ${giver}.`,
-      "Look at the seal and read the logger first. If the new seal is open or the box is out of range, it counts against the carrier.",
+      `Look at the seal and read the logger first. If the new seal is open or the box is out of range, it counts against the carrier.${
+        away.length === 1 && next?.press === "pickup" ? ` ${SIGN_APART}` : ""
+      }`,
       mine && next?.press === "pickup" && away.length
-        ? waitsFor("sign the pickup", away.length === 1)
+        ? away.length === 1
+          ? halfway(nameOf(away[0] ?? null))
+          : waitsFor("sign the pickup")
         : mine && next?.press === "pickup"
           ? {
               ...none,
@@ -378,12 +466,15 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
               small: `Two signatures. ${short} gets ${amount(pickup)} at once.`,
               does: press("pickup"),
               link:
-                !solo && position !== 2 && !busy
+                !solo && position !== 2 && !busy && pagePlayable(trip)
                   ? { label: "or let the page play this trip", does: { itself: position } }
                   : null,
             }
           : onward(`Nothing for ${carrier} yet.`),
-      { box: mine && !away.length ? boxWords(undefined) : null },
+      {
+        box:
+          mine && (!away.length || (away.length === 1 && is(trip.carrier))) ? boxWords(undefined) : null,
+      },
     );
   }
 
@@ -632,16 +723,23 @@ export function TripView({
   play,
   position,
   solo = false,
+  apart = {},
+  said = null,
   go,
 }: {
   play: LivePlay;
   position: number;
   solo?: boolean;
+  apart?: Apart;
+  /** What the last press on a half of a pickup did, and whether it did not work. */
+  said?: { words: string; wrong: boolean } | null;
   go(does: Does): void;
 }) {
-  const words = tripWords(play, position, solo);
+  const words = tripWords(play, position, solo, apart);
   const { slip, box, bay } = words;
-  const busy = play.busy !== null;
+  const busy = play.busy !== null || !!apart.busy;
+  const done = said?.words ?? play.done;
+  const wrong = said ? said.wrong : play.wrong;
   const wait = useWait(busy && slip.small !== ASKED && slip.small !== MAKES);
   const ways = [slip.link, slip.quiet].filter((way) => way !== null);
   const at = bay
@@ -661,6 +759,15 @@ export function TripView({
           <div className="say">
             <h1>{words.title}</h1>
             {words.lead && <p className="lead">{words.lead}</p>}
+            {slip.does && "copy" in slip.does && (
+              <input
+                className="half"
+                readOnly
+                value={slip.does.copy}
+                aria-label="The link with your half of the pickup"
+                onFocus={(event) => event.target.select()}
+              />
+            )}
           </div>
           {box && (
             <div className="temp">
@@ -752,8 +859,8 @@ export function TripView({
             who: slip.who,
             action: slip.action,
             small: wait ?? slip.small,
-            done: play.done,
-            wrong: play.wrong,
+            done,
+            wrong,
             busy,
             hot: slip.hot,
             onPress: () => slip.does && go(slip.does),
@@ -775,12 +882,12 @@ export function TripView({
           <div className="deskrow">
             <SlipView
               who={slip.who}
-              action=""
+              action={slip.action}
               small={slip.small}
-              done={play.done}
-              wrong={play.wrong}
+              done={done}
+              wrong={wrong}
               busy={busy}
-              onPress={() => {}}
+              onPress={() => slip.does && go(slip.does)}
             />
           </div>
         </section>
@@ -802,10 +909,33 @@ export function TripScreen(props: TripScreenProps) {
     shipment: solo || !play.ready ? null : play.shipment,
     silent: play.quiet,
   });
-  const words = tripWords(play, position, solo);
+  const signIn = useSignIn();
+  const own = useOwn();
+  // A half that came with a link stands after the # and never reaches the server. Opening it signs nothing.
+  const [hash, setHash] = useState("");
+  const [made, setMade] = useState<NonNullable<Apart["made"]> & { position: number }>();
+  const [halfBusy, setHalfBusy] = useState<Apart["busy"]>(null);
+  const [said, setSaid] = useState<{ words: string; wrong: boolean } | null>(null);
+  const halving = useRef(false);
+  const [share, setShare] = useState(false);
+  useEffect(() => {
+    const read = () => setHash(/^#h\d/.test(location.hash) ? location.hash.slice(1) : "");
+    read();
+    setShare(typeof navigator.share === "function");
+    addEventListener("hashchange", read);
+    return () => removeEventListener("hashchange", read);
+  }, []);
+  const apart: Apart = {
+    got: hash && play.ready ? play.half.read(position, hash) : undefined,
+    made: made?.position === position ? made : undefined,
+    busy: halfBusy,
+    share,
+    own: own !== null,
+  };
+  const words = tripWords(play, position, solo, apart);
   const { does } = words.slip;
   // In a shipment the receiver's own screen is the sign screen. The seat moves there by itself.
-  const sign = does && "go" in does && play.next?.press === "deliver" ? does.go : null;
+  const sign = play.ready && does && "go" in does && play.next?.press === "deliver" ? does.go : null;
   useEffect(() => {
     if (sign) router.replace(sign);
   }, [sign, router]);
@@ -843,8 +973,57 @@ export function TripScreen(props: TripScreenProps) {
     was.current = opened;
   }, [opened, play.ready, say]);
 
+  /** One press on a half at a time. The other device may be waiting, so every answer is said in full. */
+  async function halve(which: "half" | "finish") {
+    if (halving.current) return;
+    halving.current = true;
+    setHalfBusy(which);
+    setSaid(null);
+    try {
+      if (which === "half") {
+        const answer = await play.half.sign(position);
+        if (answer.kind !== "ok") return setSaid({ words: answerWords(answer), wrong: true });
+        const { origin, pathname } = location;
+        setMade({
+          position,
+          link: `${origin}${pathname}#${answer.value.hash}`,
+          until: answer.value.until,
+        });
+      } else {
+        const answer = await play.half.finish(position, hash);
+        if (answer.kind !== "ok") return setSaid({ words: answerWords(answer), wrong: true });
+        // A half is good for one pickup, so it goes out of the address too.
+        history.replaceState(history.state, "", location.pathname + location.search);
+        setHash("");
+        play.told(`Done as ${play.me.name}: pickup signed.`);
+      }
+    } catch {
+      const sent = which === "half" ? "Nothing was sent." : "Look at the trip before you try again.";
+      setSaid({ words: `Something broke on this page. ${sent}`, wrong: true });
+    } finally {
+      halving.current = false;
+      setHalfBusy(null);
+    }
+  }
+  const handOver = (work: Promise<void> | undefined, done: string) =>
+    (work ?? Promise.reject()).then(
+      () => setSaid({ words: done, wrong: false }),
+      (error?: Error) => {
+        // Closing the share sheet is no fault.
+        if (error?.name !== "AbortError")
+          setSaid({ words: "The link was not copied. Copy it from the page.", wrong: true });
+      },
+    );
+
   function go(what: Does) {
-    if ("press" in what) void play.press(what.press, what.position);
+    if ("half" in what) void halve("half");
+    else if ("finish" in what) void halve("finish");
+    else if ("copy" in what)
+      void handOver(navigator.clipboard?.writeText(what.copy), "The link is copied.");
+    else if ("share" in what)
+      void handOver(navigator.share?.({ url: what.share }), "The link is shared.");
+    else if ("go" in what && what.go === SIGN_IN) void signIn();
+    else if ("press" in what) void play.press(what.press, what.position);
     else if ("close" in what) play.closeBox(what.close);
     else if ("cheat" in what) play.cheatOn(what.cheat);
     else if ("itself" in what) void play.playItself(what.itself);
@@ -856,5 +1035,18 @@ export function TripScreen(props: TripScreenProps) {
     } else if ("show" in what) router.push(`/shipments/${play.shipment.id}/trips/${what.show}`);
     else router.push(what.go);
   }
-  return <TripView play={play} position={position} solo={solo} go={go} />;
+  // Another trip, or a pickup that is over, has nothing to do with what was said of a half.
+  const pending = play.shipment.trips.some(
+    (t) => t.live && t.position === position && t.status === "open",
+  );
+  return (
+    <TripView
+      play={play}
+      position={position}
+      solo={solo}
+      apart={apart}
+      said={pending ? said : null}
+      go={go}
+    />
+  );
 }

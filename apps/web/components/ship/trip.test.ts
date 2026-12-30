@@ -8,7 +8,7 @@ import { fakeWorld, playWorld, silence } from "../../lib/ship/fake";
 import { type LivePlay, makePlay, type PlayWorld } from "../../lib/ship/play";
 import { START } from "../../lib/ship/sample";
 import { spoken } from "./desk";
-import { TripView, tripWords } from "./trip";
+import { type Apart, TripView, tripWords } from "./trip";
 
 /** The money line as it stands on the page: each label with its amount, then the sum. */
 const tally = (play: LivePlay, position: number) =>
@@ -575,12 +575,16 @@ test("a browser that holds one company is not told that it is the others", async
   expect(carrier.get().next).toMatchObject({ press: "pickup", position: 1, seat: 2 });
   expect(carrier.get().me.name).toBe("Brine Line Marine");
   expect(tripWords(carrier.get(), 1).slip).toMatchObject({
-    who: "Waiting for Sorrel Biologics.",
-    action: "",
-    small: "In this version both companies sign on one device.",
-    does: null,
+    who: "You are Brine Line Marine, the carrier.",
+    action: "Sign my half",
+    small:
+      "Sign only when you take the box. Sorrel Biologics can finish the pickup for about 8 minutes.",
+    does: { half: 1 },
     link: null,
   });
+  expect(tripWords(carrier.get(), 1).lead).toContain(
+    "Both companies sign the pickup. On two devices, one signs and sends the other a link.",
+  );
   expect(page(carrier.get())).not.toMatch(/You are Sorrel Biologics|Sign the pickup/);
   // The hub's browser holds neither of the two.
   const hub = await only(6);
@@ -604,6 +608,71 @@ test("a browser that holds one company is not told that it is the others", async
   const sent = b.chain.sent.length;
   expect(code(await carrier.get().press("deliver", 1))).toBe("failed");
   expect(b.chain.sent.length).toBe(sent);
+});
+
+test("a pickup on two devices: one signs and sends a link, the other finishes with it", async () => {
+  const b = await browser();
+  await b.play.get().press("lock", 1);
+  await b.pass(5);
+  const one = async (n: number) => {
+    const made = makePlay({ ...playWorld(b.world), seats: [b.world.seats[n - 1]!] }, b.world.id);
+    await made.ready;
+    return made.get();
+  };
+  const factory = await one(5);
+  const carrier = await one(2);
+  const now = START + 5;
+  const slip = (play: LivePlay, apart: Apart) => tripWords(play, 1, false, apart).slip;
+  // Nothing is signed by opening the page, and the button says what the signature is good for.
+  expect(slip(factory, {})).toMatchObject({
+    action: "Sign my half",
+    small:
+      "Sign only when you hand the box over. Brine Line Marine can finish the pickup for about 8 minutes.",
+    does: { half: 1 },
+  });
+  expect(slip(factory, { busy: "half" }).action).toBe("Signing your half");
+  const link = "https://steed.test/shipments/a/trips/1#h1.x";
+  const made = { link, until: (now + 470) * 1000 };
+  expect(slip(factory, { made })).toMatchObject({
+    who: "You signed your half. Send the link to Brine Line Marine.",
+    action: "Copy the link",
+    small: "It works for 7 minutes more.",
+    does: { copy: link },
+    link: null,
+  });
+  expect(slip(factory, { made, share: true }).link).toEqual({
+    label: "or share it",
+    does: { share: link },
+  });
+  expect(slip(factory, { made: { link, until: (now + 59) * 1000 } }).small).toBe(
+    "It works for less than a minute.",
+  );
+  // A link that ran out is never offered again.
+  const over = { ...made, until: now * 1000 };
+  expect(slip(factory, { made: over })).toMatchObject({ action: "Sign my half", does: { half: 1 } });
+  expect(slip(factory, { made: over }).small).toStartWith("Your link ran out.");
+
+  const from = { address: b.world.seats[4]!.signer.address, name: "Sorrel Biologics" };
+  const got = { from, until: (now + 60) * 1000 };
+  expect(slip(carrier, { got })).toMatchObject({
+    who: "You are Brine Line Marine, the carrier.",
+    action: "Finish the pickup",
+    small: "Sorrel Biologics signed its half. It works for 1 minute more. Brine Line gets 10 at once.",
+    does: { finish: 1 },
+  });
+  for (const [bad, words] of [
+    [null, "The link you opened is not complete."],
+    ["other", "The link you opened is not for this pickup."],
+    ["late", "The link from Sorrel Biologics ran out."],
+    [{ ...got, until: now * 1000 }, "The link from Sorrel Biologics ran out."],
+  ] as const) {
+    expect(slip(carrier, { got: bad }).small).toStartWith(words);
+    expect(slip(carrier, { got: bad }).does).toEqual({ half: 1 });
+  }
+  const html = renderToStaticMarkup(
+    createElement(TripView, { play: factory, position: 1, apart: { made }, go() {} }),
+  );
+  expect(html).toContain('aria-label="The link with your half of the pickup"');
 });
 
 test("the button says Making the proof while this browser makes it", async () => {

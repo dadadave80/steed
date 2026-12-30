@@ -25,6 +25,20 @@
       line-height: 1.36;
       text-wrap: pretty;
     }
+    /* The link with one half of a pickup, for a browser that does not let the button copy it. */
+    & .half {
+      width: 100%;
+      max-width: 430px;
+      min-height: 44px;
+      margin-top: 14px;
+      padding: 6px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--night);
+      color: var(--soft);
+      font-size: var(--t-small);
+      text-overflow: ellipsis;
+    }
   }
 
   /* The seal and the temperature. Only the carrier's screen has them. */
