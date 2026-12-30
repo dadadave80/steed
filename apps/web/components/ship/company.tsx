@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { isDemo, SIGN_IN_ENDED, screenOf as screenFor, wayBack } from "../../lib/ship/acting";
+import { isDemo, SIGN_IN_ENDED, screenOf as screenFor, signInTo, wayBack } from "../../lib/ship/acting";
 import { about } from "../../lib/ship/asked";
 import { span } from "../../lib/ship/board";
 import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
@@ -369,9 +369,7 @@ function faultWords(fault: unknown, name: string): [string, string, [string, str
   const status = fault instanceof ShipFault ? fault.status : 0;
   if (status === 401)
     return [
-      fault instanceof ShipFault && fault.code === SIGN_IN_ENDED
-        ? fault.message
-        : "Sign in to see this.",
+      fault instanceof ShipFault && fault.code === SIGN_IN_ENDED ? fault.message : signInTo(),
       "",
       ["Sign in", SIGN_IN],
     ];
@@ -545,7 +543,17 @@ export function useOnline() {
 export const called = (company: Company | null, nobody: string) => (company ? nameOf(company) : nobody);
 
 /** The slip's two lines for who is acting, and the carrier's short name where this browser knows it. */
-export const whoYouAre = (seat: Seat) => `You are ${seat.name}, the ${seat.what.toLowerCase()}.`;
+export function whoYouAre(seat: Seat, trip: Pick<Trip, "receiver" | "giver">) {
+  const is = (company: Company | null) => company?.address === seat.signer.address;
+  // The demo's companies have a trade that says it. A person's own company is told its part in this trip.
+  const part =
+    isDemo(seat) || !(is(trip.receiver) || is(trip.giver))
+      ? seat.what.toLowerCase()
+      : is(trip.receiver)
+        ? "receiver"
+        : "stop that hands the box on";
+  return `You are ${seat.name}, the ${part}.`;
+}
 export const shortName = (session: Session, carrier: Company | null) =>
   session.seats.find((seat) => seat.signer.address === carrier?.address)?.short ??
   called(carrier, "the carrier");

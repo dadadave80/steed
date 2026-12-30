@@ -257,7 +257,7 @@ export function Slip({
           Write an order
         </Link>
         <Link className="press" href="/board?seat=9">
-          Open the board
+          Open Shipping
         </Link>
         <p className="home-fine">
           Or{" "}

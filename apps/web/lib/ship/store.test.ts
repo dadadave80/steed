@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { invitation } from "./invitation";
 import { canStore, change, forget, StoreFault, stored, watchStore } from "./store";
 import { STORE_KEY } from "./types";
 
@@ -130,7 +131,10 @@ test("a watcher hears a change and a forget, and an unchanged store is the same 
   change((s) => s.companies.push({ seat: 1, secret }));
   expect(heard).toBe(1);
   expect(stored()).toBe(stored());
+  invitation.keep(`#${"ab".repeat(32)}`, null);
   forget();
+  // What this tab had open goes with the keys, also when a sign-out never answered.
+  expect(invitation.link()).toBeNull();
   expect(heard).toBe(2);
   expect(storage.held.size).toBe(0);
   expect(stored().companies).toEqual([]);
@@ -174,4 +178,17 @@ test("a passkey is kept only beside its own C address, and only whole", () => {
     { ...passkey, ruleId: "0" },
   ])
     expect(read({ address, name: null, passkey: broken })).toStrictEqual({ address, name: null });
+});
+
+test("what has still to be read about a company is kept, and an unclear note counts as not checked", () => {
+  const address = `C${"A".repeat(55)}`;
+  const read = (unread: unknown) => {
+    localStorage.setItem(STORE_KEY, JSON.stringify({ wallet: { address, name: null, unread } }));
+    return stored().wallet?.unread;
+  };
+  expect(read({ shared: true, more: 1 })).toStrictEqual({ shared: true });
+  expect(read({ shared: false, late: true })).toStrictEqual({ shared: false, late: true });
+  for (const odd of [{}, { shared: "no" }, "yes", 7, true, { shared: null, late: 1 }])
+    expect([odd, read(odd)]).toStrictEqual([odd, { shared: null }]);
+  for (const none of [undefined, null, false]) expect(read(none)).toBeUndefined();
 });

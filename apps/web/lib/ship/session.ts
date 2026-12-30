@@ -122,7 +122,10 @@ export async function seatsOf(
     const address = await ground.ninth();
     if (address && address !== spare?.signer.address) {
       const passkey = passkeyFor(address);
-      const name = await nameOf(walletSeat(address, null, passkey)).catch(() => null);
+      // Steed did not say its name, or the page is on its way out. The name this browser has is still the name.
+      const kept = stored().wallet;
+      const known = kept?.address === address ? kept.name : null;
+      const name = await nameOf(walletSeat(address, null, passkey)).catch(() => known);
       keepWallet({ address, name: name || null });
       return { seats: [...eight, walletSeat(address, name, passkey)] };
     }

@@ -5,7 +5,7 @@ import { renderToStaticMarkup as render } from "react-dom/server";
 import { RELEASE } from "../../lib/ship/release";
 import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
-import { actingHere, current, destinations, ShipFrame } from "./frame";
+import { actingHere, Chip, current, destinations, ShipFrame } from "./frame";
 import { partOf, SeatChip, SeatMenu, seatKeys, seatsToggled } from "./seat";
 
 let asked = 0;
@@ -219,9 +219,10 @@ test("the menu follows the company and marks where the reader is", () => {
   expect(current("/shipments/x", "shipper")).toBe("/board");
   expect(current("/orders/new", "shipper")).toBe("/board");
   expect(current("/shipment/ab", undefined)).toBe("/");
+  expect(["/docs", "/verify"].map((path) => current(path, undefined))).toEqual(["/docs", "/verify"]);
 });
 
-test("a page that names no company shows the one that acts, and never on a shared page", () => {
+test("a page that names no company shows the one that acts, and a page for anyone only the person's own", () => {
   const companies = seats.map((s) => ({ seat: s.n, secret: "" }));
   const wallet = { address: `G${"B".repeat(51)}WXYZ`, name: null };
   const full = RELEASE === "shipments";
@@ -242,9 +243,43 @@ test("a page that names no company shows the one that acts, and never on a share
     );
     expect(actingHere(path, { companies: [], wallet: null, acting: 9 })).toBeNull();
   }
-  // These pages say that no company is signed in on them.
-  for (const path of ["/shipment/ab", "/waybill/ab", "/waybill"])
-    expect(actingHere(path, { companies, wallet, acting: 9 })).toBeNull();
+  // Everybody reads the same on these pages. The person who is signed in still sees that, and no demo company is named.
+  for (const path of ["/shipment/ab", "/waybill/ab", "/waybill"]) {
+    for (const acting of [9, 1, null] as const)
+      expect(actingHere(path, { companies, wallet, acting })?.name).toBe(full ? "GBBB…WXYZ" : undefined);
+    expect(actingHere(path, { companies, wallet: null, acting: 2 })).toBeNull();
+  }
+});
+
+test("the header keeps the way in as long as the person's own company is not signed in", () => {
+  const chip = (over: Partial<Parameters<typeof Chip>[0]>) =>
+    render(
+      createElement(Chip, { header: { seat: null }, own: null, signedIn: false, onOpen() {}, ...over }),
+    );
+  const offers = (html: string) =>
+    (html.match(/aria-haspopup="dialog"[^>]*><b>Sign in<\/b>/g) ?? []).length;
+  const one = RELEASE === "shipments" ? 1 : 0;
+  const demo = { n: 1, name: "Alder Vale Medical" };
+  const own = { n: 9, name: "North Pier Foods" };
+  // Nobody, a demo company on a page that names none, and one that a screen names.
+  expect(offers(chip({}))).toBe(one);
+  for (const shown of [{ own: demo }, { header: { seat, seats } }]) {
+    expect(offers(chip(shown))).toBe(one);
+    expect(offers(chip({ ...shown, signedIn: true }))).toBe(0);
+  }
+  expect(chip({ own: demo })).toContain("Alder Vale Medical");
+  const mine = chip({ own, signedIn: true });
+  expect(mine).toContain('aria-label="Signed in, North Pier Foods. Your company."');
+  expect(offers(mine)).toBe(0);
+  // The menu of a phone has it too.
+  const frame = render(createElement(ShipFrame, null, "words"));
+  expect(offers(frame.slice(frame.indexOf('id="ship-menu"')))).toBe(one);
+});
+
+test("a page with a look of its own gets the header and the sign-in around it", () => {
+  const html = render(createElement(ShipFrame, { apart: "own" }, "words"));
+  expect(html).toContain('</div><main id="main">words</main><div class="ship over own">');
+  expect(html).toContain("Sign in");
 });
 
 test("the frame has one live region and one main part", () => {

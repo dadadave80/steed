@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from "bun:test";
 import { walletMessage } from "@steed/accounts/protocol";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { Keypair } from "@stellar/stellar-sdk";
 import { faultWords, shipApi, shipClient } from "./client";
 import { fakeSeats } from "./fake";
@@ -170,6 +171,25 @@ test("an answer about another shipment is refused", async () => {
     expect([name, fault("OTHER_SHIPMENT")(error)]).toEqual([name, true]);
     expect(faultWords(error)[0]).toBe("This answer was about another shipment. Nothing is shown.");
   }
+});
+
+test("a trip that has not changed is still read at the ledger's own time, so what counts from it goes on", async () => {
+  const api = client().shipApi(shipper);
+  const [one, two] = SHIPMENT.trips as [Trip, Trip];
+  const trips = [
+    { ...one, seenAt: 100 },
+    { ...two, seenAt: null },
+  ];
+  const seen = async (ledger: Partial<Shipment["ledger"]>) => {
+    const answer = { ...SHIPMENT, trips, id: "a", me: shipper.signer.address };
+    site.answer = () => ({ ...answer, ledger: { ...SHIPMENT.ledger, ...ledger } });
+    return (await api.get("a")).trips.map((t) => t.seenAt);
+  };
+  expect(await seen({ at: 115, stale: false })).toEqual([115, null]);
+  // An old copy of the ledger, or none, says nothing new.
+  expect(await seen({ at: 115, stale: true })).toEqual([100, null]);
+  expect(await seen({ at: null, stale: false })).toEqual([100, null]);
+  expect(await seen({ at: 90, stale: false })).toEqual([100, null]);
 });
 
 test("every_request_names_its_seat", async () => {

@@ -3,7 +3,7 @@
 import { type Session, walletMessage } from "@steed/accounts/protocol";
 import type { AuthRequest, Ceremony, ChallengeResponse } from "@steed/accounts/wire";
 import type { Company, Report, ShipError, Shipment } from "@steed/sdk/shipment-wire";
-import { about } from "./asked";
+import { about, asOf } from "./asked";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 
 type Net = {
@@ -214,7 +214,7 @@ export function shipClient(net: Net) {
       mine(seat, call<Shipment>(seat, path, body, key), (s) => s?.me);
     /** Every answer about one shipment is about the one that was asked for. */
     const one = async (id: string, path = "", body?: unknown) =>
-      about(id, await shipment(`${at(id)}${path}`, body));
+      asOf(about(id, await shipment(`${at(id)}${path}`, body)));
     const company = (body?: unknown) =>
       mine(seat, call<Company>(seat, "/company", body), (c) => c?.address);
     const at = (id: string) => `/shipments/${part(id)}`;

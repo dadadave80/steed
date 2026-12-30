@@ -6,6 +6,7 @@ import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { isDemo } from "../../lib/ship/acting";
 import {
   arrived,
   CONDITIONS,
@@ -40,7 +41,7 @@ import { saidNothing } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Seat, SlipProps } from "../../lib/ship/types";
 import { clock, hours, STATE_WORDS, xlm } from "../../lib/ship/words";
-import { MoneyLine } from "./desk";
+import { MoneyLine, useWait } from "./desk";
 import { Act, Chart, Copy, TripRow } from "./journey";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { goodsOf, orderLines } from "./order-text";
@@ -140,6 +141,8 @@ export type ShipmentSlip = Omit<SlipProps, "onPress"> & {
   href?: string;
   /** The quiet way to a proof that its carrier chose not to file, while the ledger still takes it. */
   late?: { label: string; href: string };
+  /** The person's customer can have the shipment link now, so a button that copies it stands beside. */
+  copies?: boolean;
 };
 /** The one thing this company can do from the shipment page, or who acts next. */
 export function shipmentSlip(
@@ -195,13 +198,16 @@ export function shipmentSlip(
       `${home}/plan`,
     );
   const over = (t: Trip) => t.status === "cold" || t.status === "warm" || t.status === "refunded";
-  if (shipper && arrived(shipment) && live.every(over))
-    return slip(
-      `Order ${numberOf(shipment)} has arrived.`,
-      "Open the shipment page",
-      "Or ship it again and open a different box.",
-      "share",
-    );
+  if (shipper && arrived(shipment) && live.every(over)) {
+    const who = `Order ${numberOf(shipment)} has arrived.`;
+    if (isDemo(me))
+      return slip(who, "Open the shipment page", "Or ship it again and open a different box.", "share");
+    const small = "The shipment link shows your customer every trip, every price and the order.";
+    return {
+      ...slip(who, "Write the next order", small, "next", null, "/orders/new"),
+      copies: true,
+    };
+  }
   // A box that never came through a trip cannot leave on the next one.
   const broken = live.find((t) => t.status === "refunded" && t.deliveredAt === null);
   if (shipper && broken)
@@ -509,6 +515,17 @@ const Share = ({ link }: { link: string | null }) => (
   </section>
 );
 
+/** Puts the shipment link on the clipboard. Where the browser refuses it, the field under Share has it. */
+function useCopied() {
+  const [label, setLabel] = useState("Copy the link for your customer");
+  const copy = (link: string) =>
+    void (navigator.clipboard?.writeText(link) ?? Promise.reject()).then(
+      () => setLabel("Copied"),
+      () => setLabel("Copy it from the field under Share"),
+    );
+  return [label, copy] as const;
+}
+
 /** One shipment, as far as this company may see it. */
 export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: string }) {
   const office = useOffice();
@@ -523,6 +540,8 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
   const [returning, setReturning] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [sorry, setSorry] = useState<string>();
+  const wait = useWait(returning, office?.me ?? null, data?.trips ?? []);
+  const [copied, copy] = useCopied();
   useHeader(office, data ?? null, data?.ledger.stale);
   if (office === null) return <SignedOut />;
   if (!office || (!data && fault === undefined)) return <Loading />;
@@ -531,7 +550,7 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
   const { ledger } = shipment;
   const now = ledger.at ?? 0;
   const link = shareLink(shipment, location.origin);
-  const { does, trip, href, late, ...slip } = shipmentSlip(shipment, office.me, now, {
+  const { does, trip, href, late, copies, ...slip } = shipmentSlip(shipment, office.me, now, {
     returning,
     online,
     done,
@@ -569,10 +588,17 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
     >
       <Act
         {...slip}
+        small={wait ?? slip.small}
         busy={returning}
         off={!returning && slip.busy}
         onPress={press}
-        ways={late ? [{ label: late.label, onPress: () => router.push(late.href) }] : []}
+        ways={
+          late
+            ? [{ label: late.label, onPress: () => router.push(late.href) }]
+            : copies && link
+              ? [{ id: "copy", label: copied, onPress: () => copy(link) }]
+              : []
+        }
       />
     </ShipmentView>
   );

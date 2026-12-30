@@ -19,6 +19,7 @@ import {
   single,
   tripFor,
   tripsNow,
+  whoYouAre,
 } from "./company";
 
 async function session(seat: number): Promise<Session> {
@@ -196,4 +197,21 @@ test("a long list is read less often", () => {
   expect(pace(undefined)).toBe(10_000);
   expect(pace(Array(3))).toBe(10_000);
   expect(pace(Array(50))).toBe(50_000);
+});
+
+test("a person's own company is told its part in the trip, and a company of the demo its trade", async () => {
+  const seat = (await session(hub)).me!;
+  const own = { ...seat, n: 9 as const, name: "North Pier Foods", what: "Company with a passkey" };
+  const me = { address: seat.signer.address, name: own.name };
+  expect(whoYouAre(own, { receiver: me, giver: null })).toBe("You are North Pier Foods, the receiver.");
+  expect(whoYouAre(own, { receiver: null, giver: me })).toBe(
+    "You are North Pier Foods, the stop that hands the box on.",
+  );
+  // It was on the trip once and is on it no longer.
+  expect(whoYouAre(own, { receiver: null, giver: null })).toBe(
+    "You are North Pier Foods, the company with a passkey.",
+  );
+  expect(whoYouAre(seat, { receiver: me, giver: null })).toBe(
+    `You are ${seat.name}, the ${seat.what.toLowerCase()}.`,
+  );
 });

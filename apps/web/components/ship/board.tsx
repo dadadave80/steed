@@ -353,7 +353,7 @@ export function BoardView(props: BoardProps) {
         <div className="part">
           <h2 id="all">{plural(shipments.length, "shipment")}</h2>
           <Link className="link" href="/orders/new">
-            New order
+            Write an order
           </Link>
         </div>
         <ol className="list rows" aria-labelledby="all">

@@ -16,7 +16,7 @@ import {
   UNITS,
   unlocked,
 } from "../../lib/ship/board";
-import { type Again, EACH, type Spare } from "../../lib/ship/office";
+import { type Again, EACH, type Spare, takenWords } from "../../lib/ship/office";
 import { clock, xlm } from "../../lib/ship/words";
 import { Field, TripForm, type TripTerms } from "./trip-form";
 import { TakeBackWindow } from "./windows";
@@ -76,8 +76,10 @@ export type ReplaceProps = {
 
 /** Take a trip's money back, then plan the trip again. In that order, and the page says why. */
 export function Replace(props: ReplaceProps) {
-  const { shipment, trip, now, spare, busy, returning, said, elsewhere, passkey = false } = props;
+  const { shipment, trip, now, busy, returning, said, elsewhere, passkey = false } = props;
   const { onTakeBack, onAgain, onSpare } = props;
+  const taken = props.spare?.taken;
+  const spare = taken ? null : props.spare;
   // The carrier that still has the box after a delivery that nobody signed for.
   const holder = holderOf(shipment.trips, trip);
   const keeper = holder ? (holder.name ?? shortAddress(holder.address)) : "";
@@ -249,6 +251,9 @@ export function Replace(props: ReplaceProps) {
             ))}
             {spare && choices.some(([key]) => key === "spare") && (
               <small className="fine">{spareCost(spare)}</small>
+            )}
+            {taken && props.spare && (
+              <small className="fine">{takenWords(taken, props.spare.name)}</small>
             )}
           </fieldset>
         )}

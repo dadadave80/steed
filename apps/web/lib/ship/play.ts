@@ -24,7 +24,7 @@ import type {
   WaybillTerms,
 } from "@steed/sdk/waybill-types";
 import { useEffect, useState } from "react";
-import { isDemo, signInTurn } from "./acting";
+import { isDemo, signInTo, signInTurn } from "./acting";
 import {
   agreed,
   isOffset,
@@ -254,6 +254,7 @@ const failed = (why: Extract<Answer<never>, { kind: "failed" }>["why"]) =>
 const closed = ["cold", "warm", "refunded"];
 const NO_PROOF = "No valid proof came in time.";
 const LATE_HALF = "The other company's half has run out. Ask it for a new link. Nothing was sent.";
+const NOT_CARRIED = "Only the carrier's browser holds this trip's readings. Nothing was sent.";
 const NOT_THIS_HALF = "This link does not fit this pickup. Nothing was sent.";
 /** One company's half of a pickup, as the part of a link after "#". What follows "#" never reaches the server. */
 const HALF_LINK = /^#?h1\.[\w-]{100,8000}$/;
@@ -361,7 +362,8 @@ export function nextPress(
     if (status === "delivered") {
       if (own.proving?.has(position) || own.unsaid?.has(position)) continue;
       const cheat = own.cheat?.position === position ? own.cheat : null;
-      if (!cheat) return anyone("prove", position, position + 1, trip.carrier);
+      // Only the carrier's browser has the logger's readings, so nobody else is asked for the proof.
+      if (!cheat) return by("prove", position, position + 1, trip.carrier);
       const lied = (press: Press) => cheat.lies.some((lie) => lie.press === press);
       return anyone(
         !lied("changeAnswer") ? "changeAnswer" : !lied("swapReadings") ? "swapReadings" : "prove",
@@ -503,6 +505,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
 
   const seatOf = (company: Company | null | undefined) =>
     world.seats.find((s) => s.signer.address === company?.address);
+  /** The company of this browser that carries this waybill's box, as the ledger names it. Only its browser reads the box. */
+  const carrierHere = (w: Waybill) => world.seats.find((s) => s.signer.address === w.terms.carrier);
   const shipperSeat = () => seatOf(base.shipper) ?? world.seats.find((s) => s.n === 1);
   const fresh = (): Run => ({ readings: [], salt: random(), refusals: [] });
   const liveTrips = () =>
@@ -675,7 +679,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   function sampleAll(opening?: number) {
     for (const trip of liveTrips()) {
       const w = trip.waybillId ? waybills.get(trip.waybillId) : undefined;
-      if (!w) continue;
+      // The logger travels with the carrier. Another company's browser would only make readings up.
+      if (!w || !carrierHere(w)) continue;
       const run = kept.run(w.id);
       // A browser that read nothing while the box was out, and that did not turn the logger on, makes up no record.
       if (w.state === "Moving" || (w.state === "Delivered" && (run?.on || run?.readings.length)))
@@ -684,7 +689,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   }
   function boxOf(trip: Trip): Box | undefined {
     const w = trip.waybillId ? waybills.get(trip.waybillId) : undefined;
-    const run = w ? kept.run(w.id) : undefined;
+    const run = w && carrierHere(w) ? kept.run(w.id) : undefined;
     if (!w?.picked_at || !run?.readings.length) return undefined;
     const signed = w.delivered_at > 0;
     const readings = signed ? run.readings.filter((r) => r.at <= w.delivered_at * 1000) : run.readings;
@@ -724,7 +729,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
    */
   async function fromServer(): Promise<Shipment> {
     const acting = world.seats.find((s) => s.n === stored().acting);
-    let fault: unknown = new ShipFault(401, "NO_SESSION", "Sign in to see this.");
+    let fault: unknown = new ShipFault(401, "NO_SESSION", signInTo());
     for (const seat of new Set([reader, shipperSeat(), acting, ...world.seats])) {
       if (!seat || !world.seats.includes(seat)) continue;
       try {
@@ -1256,7 +1261,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     };
 
     if (p === "openBox") {
-      if (w.state !== "Moving") return { answer: failed("other") };
+      if (w.state !== "Moving" || !carrierHere(w)) return { answer: failed("other") };
       sampleAll();
       lids.add(position);
       sampleAll(position);
@@ -1338,11 +1343,12 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       };
     }
 
-    // The proof and the two lies. All three need the logger's record, which only this browser holds.
+    // The proof and the two lies. All three need the logger's record, which only the carrier's browser holds.
     if (w.state !== "Delivered")
       return {
         answer: p === "prove" && (w.state === "Cold" || w.state === "Warm") ? ok(null) : failed("other"),
       };
+    if (!carrierHere(w)) return { answer: failed("other"), said: NOT_CARRIED };
     // Past the proof window the contract takes no proof at all. Nothing is asked and nothing is sent, and its
     // answer Late is never shown as if the visitor had done something wrong.
     const over: Step = { answer: failed("other"), said: NO_PROOF };

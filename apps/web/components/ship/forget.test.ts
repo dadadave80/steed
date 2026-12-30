@@ -8,6 +8,7 @@ import { createAuthRouter } from "../../../../packages/auth-service/src/index";
 import { openStore } from "../../../../packages/db/src/index";
 import { shipClient } from "../../lib/ship/client";
 import { fakeSeats } from "../../lib/ship/fake";
+import { invitation } from "../../lib/ship/invitation";
 import { stored } from "../../lib/ship/store";
 import { type Seat, STORE_KEY } from "../../lib/ship/types";
 import { afresh, ForgetView, leave } from "./company";
@@ -71,8 +72,10 @@ test("one sign-out that fails keeps the keys and names its company, and trying a
     if (n === 4 && down) throw Error("down");
   };
   const name = seats[3]!.name;
+  invitation.keep(`#${"ab".repeat(32)}`, null);
   expect(await leave({ seats, close, signOut })).toEqual([name]);
   expect(stored().companies).toHaveLength(1);
+  expect(invitation.link()).not.toBeNull();
   const html = render(
     createElement(ForgetView, { left: [name], onRetry() {}, onDelete() {}, onKeep() {} }),
   );
@@ -81,6 +84,7 @@ test("one sign-out that fails keeps the keys and names its company, and trying a
   down = false;
   expect(await leave({ seats, close, signOut })).toEqual([]);
   expect(kept.has(STORE_KEY)).toBe(false);
+  expect(invitation.link()).toBeNull();
 });
 
 test("a link on the Forget page loads its page anew", () => {

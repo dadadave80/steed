@@ -962,7 +962,7 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
           )}
           {money && (
             <p className="doc-total">
-              <b>{money.line}</b> No company is signed in on this page.
+              <b>{money.line}</b> Everybody with this link sees the same page.
               {state === "here" && " Names and places are Steed's copy."}
             </p>
           )}

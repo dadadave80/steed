@@ -13,31 +13,27 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { SIGN_IN, type SignedIn, type SignInStep, type Ways } from "../../lib/ship/sign-in-types";
+import { type Others, SIGN_IN, type SignInStep, type Ways } from "../../lib/ship/sign-in-types";
 import { isSolo, type Store, stored, watchStore } from "../../lib/ship/store";
 import { TEST_MONEY, xlm } from "../../lib/ship/words";
 import { useOnline, useSetUp } from "./companies";
-import {
-  type Deed,
-  type Flow,
-  lastOf,
-  type Opening,
-  ofOwn,
-  type Sorry,
-  type View,
-} from "./sign-in-flow";
+import { HEADLINE, holdFocus, WHO } from "./focus";
+import { type Deed, type Flow, type Opening, ofOwn, type Sorry, type View } from "./sign-in-flow";
 import { ThemeChoice } from "./theme-choice";
 import { nameOf } from "./ticket";
 import "./sign-in.css";
 
-const Context = createContext<Pick<Flow, "open" | "balance">>({
+const Context = createContext<Pick<Flow, "open" | "balance" | "justClosed">>({
   open: async () => false,
   balance: async () => null,
+  justClosed: () => false,
 });
 export const SignInContext = Context.Provider;
 /** Opens the sign-in over the page. Answers true when it closes with somebody signed in. */
 export const useSignIn = (): ((at?: Opening) => Promise<boolean>) => useContext(Context).open;
 export const useBalance = () => useContext(Context).balance;
+/** Whether the dialog closed a moment ago, so that a press can still have been meant for it. */
+export const useJustClosed = () => useContext(Context).justClosed;
 
 /** One way out of a screen: a link, or the button that opens the sign-in over the page. */
 export function WayOut({
@@ -317,6 +313,8 @@ export function waitWords(deed: Deed, step: SignInStep): [string, string] {
     return deed === "create"
       ? ["Use your passkey once more.", "It signs you in. This is 3 of 3."]
       : ["Use your passkey.", "Your device asks now. It signs you in and moves no money."];
+  if (deed === "varial" && step === "money")
+    return ["Your wallet is new on Testnet.", "It gets test XLM. Then Varial asks you to sign in."];
   if (step === "wallet")
     return ["Look at Varial.", "It shows one message to sign. The message moves no money."];
   if (step === "money") return ["Getting test XLM.", "The Testnet faucet takes a few seconds."];
@@ -344,6 +342,27 @@ export function WaitView({ deed, step }: { deed: Deed; step: SignInStep }) {
   );
 }
 
+/** A whole address, and a way to copy it. */
+function Address({ of }: { of: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <>
+      <span className="address">{of}</span>{" "}
+      <button
+        type="button"
+        onClick={() =>
+          navigator.clipboard?.writeText(of).then(
+            () => setCopied(true),
+            () => setCopied(false),
+          )
+        }
+      >
+        {copied ? "Copied" : "Copy the address"}
+      </button>
+    </>
+  );
+}
+
 /** What went wrong, the one button that goes on, and the way back. */
 export function FaultView({
   sorry,
@@ -356,7 +375,7 @@ export function FaultView({
   onPress(deed: Deed): void;
   onBack(): void;
 }) {
-  const { line, next, deed, outside } = sorry;
+  const { line, next, deed, create, install, address } = sorry;
   const goes: Partial<Record<NonNullable<Sorry["next"]>, [string, Deed]>> = {
     again: ["Try again", deed],
     enter: ["Sign in with the passkey", "passkey"],
@@ -370,16 +389,16 @@ export function FaultView({
   return (
     <>
       {line && <p className="lead">{line}</p>}
+      {address && (
+        <p className="lead">
+          <Address of={address} />
+        </p>
+      )}
       <div className="does">
-        {next === "fund" && outside ? (
-          <a
-            className="press main"
-            href="https://lab.stellar.org/account/fund"
-            target="_blank"
-            rel="noreferrer"
-          >
+        {install ? (
+          <a className="press main" href="https://varialwallet.com/" target="_blank" rel="noreferrer">
             <span>
-              Get Testnet XLM<span className="vh"> (opens a new tab)</span>
+              Get Varial<span className="vh"> (opens a new tab)</span>
             </span>
           </a>
         ) : (
@@ -393,6 +412,16 @@ export function FaultView({
               {to[0]}
             </button>
           )
+        )}
+        {create && (
+          <button
+            type="button"
+            className="press"
+            aria-disabled={!online || undefined}
+            onClick={() => online && onPress("create")}
+          >
+            Create a passkey
+          </button>
         )}
         <button type="button" className="press" onClick={onBack}>
           {own ? "Back to your company" : "Other ways to sign in"}
@@ -527,14 +556,45 @@ export function BackedView({ name, onDone }: { name: string; onDone(): void }) {
   );
 }
 
+/**
+ * What the company's own view says of other passkeys. now: Stellar's answer to this view, null while there is none. A
+ * warning that was not read yet stays whatever Stellar says later.
+ */
+export function sharedNow(
+  { passkey, unread }: NonNullable<Store["wallet"]>,
+  now: Pick<Others, "shared"> | null,
+) {
+  const warns = !!passkey && (now?.shared === true || unread?.shared === true);
+  return { warns, unsure: !!passkey && !warns && (now ?? unread)?.shared === null };
+}
+/** The warning. Only passkeys that Stellar has just listed can be called one's own, and only by how many they are. */
+export function OtherPasskeys({ now, onKnow }: { now: Others | null; onKnow(shown: Others): void }) {
+  const news = now?.passkeys ? (now.news ?? 0) : 0;
+  const several = news > 1;
+  return (
+    <>
+      <b>{several ? `${news} other passkeys` : "Another passkey"} can open this company too.</b> Did you
+      add {several ? "all of them" : "it"}? If not, do not send this company any money.{" "}
+      {now?.passkeys ? (
+        <button type="button" onClick={() => onKnow(now)}>
+          Yes, I added {several ? "all of them" : "it"}
+        </button>
+      ) : now ? (
+        "Steed could not read which one it is."
+      ) : (
+        "Reading which one it is from Stellar."
+      )}
+    </>
+  );
+}
 /** The faucet fills an account up to this and no further. */
 const FULL = 100_000_000_000n;
 export function MineView({
   own,
-  last,
   landed,
   online,
   balance,
+  others,
   onPress,
   onName,
   onKnow,
@@ -542,21 +602,34 @@ export function MineView({
   onDone,
 }: {
   own: NonNullable<Store["wallet"]>;
-  last: SignedIn | null;
   landed: boolean;
   online: boolean;
   balance(): Promise<bigint | null>;
+  /** Whether another passkey opens the company now: one can have been added since the sign-in. */
+  others(): Promise<Others | null>;
   onPress(deed: Deed): void;
   onName(): void;
-  /** The other passkey is the person's own. */
-  onKnow(): void;
+  /** The other passkeys that the page shows are the person's own. */
+  onKnow(others: Others): void;
   onBackup(): void;
   onDone(): void;
 }) {
   const [stroops, setStroops] = useState<bigint | null>();
-  const [copied, setCopied] = useState(false);
+  const [now, setNow] = useState<Others | null>(null);
+  const { address } = own;
+  useEffect(() => {
+    let gone = false;
+    others()
+      .catch(() => ({ address, shared: null }))
+      // Another tab can have signed in as another company by now, and what is said of that one is not said here.
+      .then((found) => gone || setNow(found?.address === address ? found : null));
+    return () => {
+      gone = true;
+    };
+  }, [others, address]);
   const off = !online || undefined;
-  const late = last?.money === "late";
+  const late = own.unread?.late === true;
+  const { warns, unsure } = sharedNow(own, now);
   return (
     <>
       <p className="lead">Signed in with {own.passkey ? "a passkey" : "Varial"}.</p>
@@ -566,20 +639,18 @@ export function MineView({
           can write an order now.
         </p>
       )}
-      {last?.shared === true && (
+      {warns && (
         <p className="note">
-          <b>Another passkey can open this company too.</b> Did you add it? If not, do not send this
-          company any money.{" "}
-          {last.passkeys ? (
-            <button type="button" onClick={onKnow}>
-              Yes, I added it
-            </button>
-          ) : (
-            "Steed could not read which one it is."
-          )}
+          <OtherPasskeys
+            now={now}
+            onKnow={(shown) => {
+              onKnow(shown);
+              setNow({ ...shown, shared: false });
+            }}
+          />
         </p>
       )}
-      {own.passkey && last?.shared === null && (
+      {unsure && (
         <p className="note">
           Stellar did not answer, so Steed could not check whether another passkey opens this company.
         </p>
@@ -596,18 +667,7 @@ export function MineView({
         <div>
           <dt>Address</dt>
           <dd>
-            <span className="address">{own.address}</span>{" "}
-            <button
-              type="button"
-              onClick={() =>
-                navigator.clipboard?.writeText(own.address).then(
-                  () => setCopied(true),
-                  () => setCopied(false),
-                )
-              }
-            >
-              {copied ? "Copied" : "Copy the address"}
-            </button>
+            <Address of={own.address} />
           </dd>
         </div>
       </dl>
@@ -679,6 +739,8 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
   const box = useRef<HTMLDialogElement>(null);
   const head = useRef<HTMLHeadingElement>(null);
   const outside = useRef(false);
+  /** Who was signed in when the dialog opened, and whether a button of the page, and not of the header, opened it. */
+  const came = useRef<{ who?: string; page: boolean }>({ page: false });
   /** The dialog was closed from here, and not by Escape. */
   const ours = useRef(false);
   const working = setup.state !== "idle";
@@ -688,13 +750,21 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
   useEffect(() => {
     const dialog = box.current;
     if (!dialog || dialog.open === open) return;
-    if (open) dialog.showModal();
-    else {
+    if (open) {
+      came.current = {
+        who: stored().wallet?.address,
+        page: !!document.activeElement?.closest("main"),
+      };
+      dialog.showModal();
+    } else {
       ours.current = true;
       dialog.close();
     }
   }, [open]);
-  /** The browser gives the focus back to what opened the dialog. That can be gone: a company took its place. */
+  /**
+   * The browser gives the focus back to what opened the dialog. That can be gone: a company took its place, or the page
+   * starts anew. After a sign-in from the page the headline has it, and never the button that now does something else.
+   */
   function closed() {
     // The browser tells of a close a moment later. By then the dialog can be open again, and must stay so.
     if (ours.current) ours.current = false;
@@ -704,12 +774,10 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
       if (!box.current?.open) box.current?.showModal();
       return;
     }
-    requestAnimationFrame(() => {
-      const now = document.activeElement;
-      // Safari still names what had the focus inside the closed dialog.
-      if (now && now !== document.body && !box.current?.contains(now)) return;
-      document.querySelector<HTMLElement>(".ship .chip .seat")?.focus({ preventScroll: true });
-    });
+    const { who, page } = came.current;
+    const now = stored().wallet?.address;
+    const landed = page && !!now && now !== who;
+    requestAnimationFrame(() => holdFocus(landed ? HEADLINE : WHO, landed));
   }
   // The focused button goes with the view it was in, so the focus goes to the new headline, or into the name's field.
   const at = `${shown.at}${shown.at === "fault" ? shown.sorry.head : ""}${working}`;
@@ -764,8 +832,12 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
         ) : (
           shown.at === "wait" && <WaitView deed={shown.deed} step={shown.step} />
         )}
-        {!online && <p className="note">{OFFLINE}</p>}
-        {/* The page's own live region lies under the dialog, where nothing is read aloud. */}
+        {!online && (
+          <p className="note" aria-hidden="true">
+            {OFFLINE}
+          </p>
+        )}
+        {/* The page's own live region lies under the dialog, where nothing is read aloud. This one is only read aloud. */}
         <p className="vh" role="status">
           {!online
             ? OFFLINE
@@ -819,11 +891,12 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
         )}
         {!working && shown.at === "mine" && own && (
           <MineView
+            key={own.address}
             own={own}
-            last={lastOf(last, own)}
             landed={shown.landed}
             online={online}
             balance={flow.balance}
+            others={flow.others}
             onPress={flow.press}
             onName={flow.rename}
             onKnow={flow.known}

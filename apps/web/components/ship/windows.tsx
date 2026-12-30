@@ -227,6 +227,7 @@ export function ApprovalWindow({
   shipper,
   how,
   going,
+  asks,
   onAnswer,
 }: {
   approval: Approval;
@@ -235,6 +236,8 @@ export function ApprovalWindow({
   shipper: Shipment["shipper"];
   how: With;
   going: boolean;
+  /** What the lock waits for after the yes: the ledger, or the person. */
+  asks?: string | null;
   onAnswer(yes: boolean): void;
 }) {
   const amount = `${xlm(tripTotal(trip))} XLM`;
@@ -260,7 +263,7 @@ export function ApprovalWindow({
           </button>
           <p className="fine" role="status">
             {going
-              ? "Steed reads the plan and the ledger once more. Then you are asked."
+              ? (asks ?? "Steed reads the plan and the ledger once more. Then you are asked.")
               : locked.length
                 ? `${done} locked. Closing this leaves ${locked.length === 1 ? "it" : "them"} locked and signs nothing more.`
                 : "Until the pickup you can take it back."}

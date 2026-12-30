@@ -5,8 +5,9 @@ import { deploymentFor, passkeyMark } from "@steed/accounts/owner";
 import { AccountError, type AccountErrorCode, type PasskeyOwner } from "@steed/accounts/protocol";
 import { rpc, StrKey } from "@stellar/stellar-sdk";
 import { passkeyRecovery } from "../access";
-import { keepActing } from "./acting";
+import { keepActing, keepKnown, keepRead, keepWallet } from "./acting";
 import { fakeSigner } from "./fake";
+import { invitation } from "./invitation";
 import { makeSignIn, type SignInGround, seatNine } from "./sign-in";
 import {
   type SignedIn,
@@ -143,6 +144,7 @@ function person(
     },
     owned: { ownsNow, passkeysOf },
     wait: async () => {},
+    callPasskey() {},
     ...over,
   };
   const signIn = makeSignIn(ground);
@@ -179,6 +181,20 @@ async function caught(run: Promise<unknown>): Promise<SignInFault> {
 }
 const refuse = (code: AccountErrorCode, status = 409) => Response.json({ code }, { status });
 const prompts = ({ device }: Person) => [...device.keys.values()].reduce((sum, k) => sum + k.counter, 0);
+
+test("an open invitation stays through a sign-in, and goes with a sign-out that worked", async () => {
+  const link = `#${"ab".repeat(32)}`;
+  invitation.keep(link, null);
+  const p = person();
+  await p.signIn.createPasskey();
+  expect(invitation.link()).toBe(link);
+  p.world.early = (path) => (path.endsWith("logout") ? new Response(null, { status: 503 }) : undefined);
+  await caught(p.signIn.signOut());
+  expect(invitation.link()).toBe(link);
+  p.world.early = () => undefined;
+  await p.signIn.signOut();
+  expect(invitation.link()).toBeNull();
+});
 
 test("a new company is made, funded, named and kept, and the same passkey comes back to it", async () => {
   const p = person();
@@ -472,7 +488,8 @@ test("a company that another passkey opens too says so, and silence says that no
   await accounts.addBackup({ acceptFullOwnership: true });
   // The backup's address does not come from its own bytes, so Stellar says whose it is.
   const asked: string[] = [];
-  const owned = (answer: "yes" | "no" | "silent", listed: boolean) =>
+  /** many: how many passkeys Stellar lists, the one that signs in among them. null: it does not answer. */
+  const owned = (answer: "yes" | "no" | "silent", many: number | null) =>
     makeSignIn({
       ...p.ground,
       owned: {
@@ -480,23 +497,47 @@ test("a company that another passkey opens too says so, and silence says that no
           asked.push(owner.credentialId);
           return answer === "yes" ? ownsNow(owner) : answer;
         },
-        passkeysOf: async (address) => (listed ? passkeysOf(address) : null),
+        passkeysOf: async (address) => {
+          const all = many === null ? null : await passkeysOf(address);
+          return many === 1 ? { count: 1, marks: [passkeyMark(passkeyFor(address)!)] } : all;
+        },
       },
     });
-  const seen = async (answer: "yes" | "no" | "silent", listed: boolean) =>
-    (await owned(answer, listed).continueWithPasskey()).shared;
+  const seen = async (answer: "yes" | "no" | "silent", rules: number | null) => {
+    const { shared } = await owned(answer, rules).continueWithPasskey();
+    // It is kept beside the company, so a reload or another tab says it too.
+    expect(stored().wallet?.unread).toEqual({ shared });
+    return shared;
+  };
   // It was made outside this dialog, so the passkey from before is the one that is news here.
   forgetPasskeys();
-  expect(await seen("yes", true)).toBe(true);
-  expect(await seen("yes", false)).toBeNull();
+  expect(await seen("yes", null)).toBeNull();
+  expect(await seen("yes", 2)).toBe(true);
+  // A name, or what a page says of the company, marks nothing as read. Only Continue does.
+  await p.signIn.nameCompany("Alder Vale");
+  keepWallet({ address: stored().wallet!.address, name: "Alder Vale" });
+  expect(stored().wallet?.unread).toEqual({ shared: true });
+  keepRead();
+  expect(stored().wallet).not.toHaveProperty("unread");
+  // Stellar can be asked again at any time, and by then somebody may have added a passkey.
+  const now = async (many: number | null) => (await owned("yes", many).others())?.shared;
+  expect(await Promise.all([2, 1, null].map(now))).toEqual([true, false, null]);
+  expect(stored().wallet).not.toHaveProperty("unread");
   expect(asked).toEqual([p.device.chosen, p.device.chosen]);
   expect(passkeyFor(stored().wallet!.address)?.ruleId).toBe(1);
-  expect(await caught(owned("no", true).continueWithPasskey())).toMatchObject({ code: "WRONG_COMPANY" });
-  expect(await caught(owned("silent", true).continueWithPasskey())).toMatchObject({
+  expect(await caught(owned("no", 2).continueWithPasskey())).toMatchObject({ code: "WRONG_COMPANY" });
+  expect(await caught(owned("silent", 2).continueWithPasskey())).toMatchObject({
     code: "UNAVAILABLE",
   });
 });
 
+/** What a sign-in kept to be read, and what Stellar lists for the person to call theirs. */
+const listedTo = async (signIn: ReturnType<typeof makeSignIn>) => {
+  const { shared } = await signIn.continueWithPasskey();
+  const now = await signIn.others();
+  expect(now?.shared).toBe(shared);
+  return [shared, now?.passkeys];
+};
 const marksOf = async (address: string) => (await passkeysOf(address))?.marks ?? [];
 const listed = (marks: string[], ...more: string[]) => ({
   count: marks.length + more.length,
@@ -543,11 +584,13 @@ test("the backup alone signs in on another device, which asks once whether the o
   other.device.keys.set(added, p.device.keys.get(added)!);
   const there = await other.signIn.continueWithPasskey();
   expect(there.shared).toBe(true);
-  expect(there.passkeys).toEqual(await marksOf(address));
+  const now = await other.signIn.others();
+  expect(now).toEqual({ address, shared: true, passkeys: await marksOf(address), news: 1 });
   expect(there.seat.signer.address).toBe(address);
   expect(passkeyFor(address)).toMatchObject({ credentialId: added, ruleId: 1 });
   // What the person is told of is what "Yes, I added it" is about, and nothing that comes later.
-  knowPasskeys(address, there.passkeys as string[]);
+  keepKnown(address, now?.passkeys as string[]);
+  expect(stored().wallet).not.toHaveProperty("unread");
   expect((await other.signIn.continueWithPasskey()).shared).toBe(false);
   const more = makeSignIn({
     ...other.ground,
@@ -573,9 +616,8 @@ test("a stranger's passkey in the place of a removed one warns, though the numbe
   stellar.rules.clear();
   stellar.rules.set(1, backup);
   stellar.rules.set(2, theirs);
-  const seen = await p.signIn.continueWithPasskey();
-  expect(seen.passkeys?.length).toBe(2);
-  expect(seen.shared).toBe(true);
+  expect((await p.signIn.continueWithPasskey()).shared).toBe(true);
+  expect(await p.signIn.others()).toMatchObject({ shared: true, news: 1 });
   // And with nobody in the way it is quiet again.
   stellar.rules.clear();
   stellar.rules.set(0, first);
@@ -594,6 +636,8 @@ test("a stranger's passkey that is there while a backup is added is told of, and
   });
   const backed = await signIn.addBackup();
   expect(backed.shared).toBe(true);
+  // It stays to be read, also after a reload.
+  expect(stored().wallet?.unread).toEqual({ shared: true });
   expect(knownPasskeys(address)).toEqual(await marksOf(address));
   // Stellar does not say: not known, and never quiet.
   const silent = person({ owned: { ownsNow, passkeysOf: async () => null } });
@@ -606,8 +650,7 @@ test("a list without the passkey that has just signed in is not believed", async
   await p.signIn.createPasskey();
   const after = async (list: ReturnType<typeof listed>) => {
     const signIn = makeSignIn({ ...p.ground, owned: { ownsNow, passkeysOf: async () => list } });
-    const { shared, passkeys } = await signIn.continueWithPasskey();
-    return [shared, passkeys];
+    return listedTo(signIn);
   };
   expect(await after(listed([]))).toEqual([null, undefined]);
   // Somebody is in it all the same, so that is a warning, and nothing to call one's own.
@@ -623,8 +666,7 @@ test("a passkey that is counted and cannot be shown gives the whole warning, and
       ...p.ground,
       owned: { ownsNow, passkeysOf: async () => ({ count, marks }) },
     });
-    const { shared, passkeys } = await signIn.continueWithPasskey();
-    return [shared, passkeys];
+    return listedTo(signIn);
   };
   const [own] = (await marksOf(address)) as [string];
   expect(await after(1, [own])).toEqual([false, [own]]);
@@ -738,6 +780,24 @@ test("what a person was asked about passkeys stays through a sign-out, and only 
     });
     expect([knownPasskeys(address), askedForBackup(address)]).toEqual([[], false]);
   }
+});
+
+test("a page that goes away before Stellar has said whose the company is loses no warning", async () => {
+  const p = person();
+  const seen: unknown[] = [];
+  const signIn = makeSignIn({
+    ...p.ground,
+    owned: {
+      ownsNow,
+      async passkeysOf(address) {
+        seen.push(stored().wallet?.unread);
+        return passkeysOf(address);
+      },
+    },
+  });
+  await signIn.createPasskey();
+  expect(seen).toEqual([{ shared: null }]);
+  expect(stored().wallet).not.toHaveProperty("unread");
 });
 
 test("a passkey that Steed never saw, one that was removed, and one from the wrong place", async () => {
@@ -869,6 +929,10 @@ test("a wallet that is signed in leaves before a new company is made", async () 
   const { seat } = await p.signIn.createPasskey();
   expect(seat.signer.address).not.toBe(first);
   expect(stellar.txs.size).toBe(2);
+  // The first company has left, and the new one is not made. No page may go on as the company that left.
+  p.device.cancel = true;
+  expect(await caught(p.signIn.createPasskey())).toMatchObject({ code: "CANCELLED" });
+  expect([stored().acting, stored().wallet]).toEqual([null, null]);
 });
 
 test("money: a silent faucet is said, and a company with money is not sent to it", async () => {
@@ -877,6 +941,10 @@ test("money: a silent faucet is said, and a company with money is not sent to it
   expect(made.money).toBe("late");
   expect(await caught(p.signIn.testMoney())).toMatchObject({ code: "FAUCET", next: "fund" });
   expect(await p.signIn.balance()).toBe(0n);
+  expect(stored().wallet?.unread).toEqual({ shared: false, late: true });
+  // Once the money is there, nothing is left to read.
+  await makeSignIn({ ...p.ground, askFaucet: async () => {} }).testMoney();
+  expect(stored().wallet).not.toHaveProperty("unread");
   // Stellar is silent about the balance. That is not an empty company.
   const quiet = person({ balanceOf: () => Promise.reject(Error("down")) });
   expect((await quiet.signIn.createPasskey()).money).toBe("there");
@@ -915,9 +983,9 @@ test("Varial signs in as before, and says what stopped it", async () => {
     head: "This Varial account cannot sign in here.",
     next: "ways",
   });
-  expect(await caught(by({ onTestnet: async () => false }).connectVarial())).toMatchObject({
-    code: "NOT_ON_TESTNET",
-    next: "fund",
+  expect(await caught(by({ connect: no("WALLET_UNAVAILABLE") }).connectVarial())).toMatchObject({
+    code: "NO_WALLET",
+    next: null,
   });
   // A closed prompt and a silent server refuse nothing, so the wallet that acted stays.
   expect((await caught(by({ signIn: no("CANCELLED") }).connectVarial())).code).toBe("VARIAL");
@@ -934,6 +1002,43 @@ test("Varial signs in as before, and says what stopped it", async () => {
     head: "Steed did not accept the signature.",
   });
   expect([stored().wallet, stored().acting]).toEqual([null, null]);
+});
+
+test("a wallet that is new on Testnet gets test XLM and signs in with the same press", async () => {
+  const p = person({ onTestnet: async () => false });
+  const { seat } = await p.signIn.connectVarial(p.tell);
+  expect(seat.signer.address).toBe(p.wallet.address);
+  expect(p.faucet).toEqual([p.wallet.address]);
+  expect(p.steps).toEqual(["wallet", "money", "wallet"]);
+  expect(stored().wallet?.address).toBe(p.wallet.address);
+  // The faucet is silent: the address is there to send some to, and nobody is signed in.
+  kept.clear();
+  let signed = 0;
+  const dry = person({
+    onTestnet: async () => false,
+    askFaucet: () => Promise.reject(Error("down")),
+    signIn: async () => void signed++,
+  });
+  expect(await caught(dry.signIn.connectVarial())).toMatchObject({
+    code: "NOT_ON_TESTNET",
+    next: "again",
+    address: dry.wallet.address,
+  });
+  expect([signed, stored().wallet]).toEqual([0, null]);
+  // Stellar is silent about the wallet. That does not make it a new one.
+  const quiet = person({ onTestnet: () => Promise.reject(Error("down")) });
+  await quiet.signIn.connectVarial();
+  expect(quiet.faucet).toEqual([]);
+});
+
+test("the device is told the company's name when it is given and at every sign-in after", async () => {
+  const called: string[][] = [];
+  const p = person({ callPasskey: (id, name) => void called.push([id, name]) });
+  await p.signIn.createPasskey();
+  expect(called).toEqual([]);
+  await p.signIn.nameCompany("Alder Vale");
+  await p.signIn.continueWithPasskey();
+  expect(called).toEqual(Array(2).fill([p.device.chosen, "Alder Vale"]));
 });
 
 test("a name that Steed does not take keeps the old one, and an ended sign-in asks to sign in again", async () => {
@@ -968,6 +1073,7 @@ test("the page's own sign-in loads and asks nothing of anybody by itself", async
     "continueWithPasskey",
     "createPasskey",
     "nameCompany",
+    "others",
     "signOut",
     "testMoney",
     "ways",

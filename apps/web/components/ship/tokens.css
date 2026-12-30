@@ -1,10 +1,11 @@
 /*
  * Steed, calm. Every colour, size and space of the shipment screens is named here and nowhere else.
- * The names hold on pages that have .ship in them, so no page of the earlier demos changes.
+ * The names hold on pages that have .ship in them, so no page of the earlier demos changes. Around a page with a look of
+ * its own (.over) they hold in the header and the windows only.
  * The device decides between light and dark until the person chooses. A choice is data-theme on <html>: see theme.tsx.
  * Each colour is given twice, for light and then for dark. The build writes both out for a browser with no light-dark().
  */
-html:has(.ship) {
+:is(html:has(.ship:not(.over)), .ship.over) {
   color-scheme: light dark;
 
   /* Ground and pen */
@@ -113,25 +114,27 @@ html:has(.ship) {
   color: var(--ink);
   background: var(--ground);
 }
-html[data-theme="light"]:has(.ship) {
+html[data-theme="light"]:has(.ship:not(.over)),
+html[data-theme="light"] .ship.over {
   color-scheme: light;
 }
-html[data-theme="dark"]:has(.ship) {
+html[data-theme="dark"]:has(.ship:not(.over)),
+html[data-theme="dark"] .ship.over {
   color-scheme: dark;
 }
 /* Paper is white, whatever the screen was. */
 @media print {
-  html:has(.ship) {
+  :is(html:has(.ship:not(.over)), .ship.over) {
     color-scheme: light !important;
   }
 }
 @media (max-width: 1365px) {
-  html:has(.ship) {
+  :is(html:has(.ship:not(.over)), .ship.over) {
     --slip-w: 380px;
   }
 }
 @media (max-width: 759px) {
-  html:has(.ship) {
+  :is(html:has(.ship:not(.over)), .ship.over) {
     --t-display: min(10.6vw, 2.625rem);
     --t-title: min(8.2vw, 2rem);
     --t-figure: 2rem;
@@ -145,7 +148,7 @@ html[data-theme="dark"]:has(.ship) {
   }
 }
 @media (max-width: 759px) and (max-height: 780px) {
-  html:has(.ship) {
+  :is(html:has(.ship:not(.over)), .ship.over) {
     --t-display: min(9.1vw, 2.625rem);
     --t-title: min(8vw, 1.875rem);
   }

@@ -2,6 +2,7 @@
 // A company's secret is its 32-byte ed25519 seed as 64 lower-case hex digits.
 import type { Trip } from "@steed/sdk/shipment-wire";
 import type { LinkedProof } from "../../components/ship/receipt-link";
+import { invitation } from "./invitation";
 import { type Seat, STORE_KEY, type Stored } from "./types";
 
 export type Store = Stored & {
@@ -13,9 +14,10 @@ export type Store = Stored & {
   acting: Seat["n"] | null;
   /**
    * The company that signed in to seat 9 last and what it calls itself, so a page can name it without asking the
-   * server. passkey: what a company with a C address signs with. All of it is public.
+   * server. passkey: what a company with a C address signs with. unread: what its last sign-in said and nobody has
+   * pressed Continue under yet. It is kept here so that a reload or another tab cannot lose it. All of it is public.
    */
-  wallet: { address: string; name: string | null; passkey?: Passkey } | null;
+  wallet: { address: string; name: string | null; passkey?: Passkey; unread?: Unread | null } | null;
   /**
    * The secret of the small ordinary account that pays network fees for a company with a passkey, or null until one is
    * needed. It is never a company. A sign-out leaves it here.
@@ -29,6 +31,11 @@ export type Store = Stored & {
 };
 /** Which passkey signs for a company: its id, its public key and the account's rule for it. No secret is in it. */
 export type Passkey = { credentialId: string; publicKey: string; ruleId: number };
+/**
+ * What a person has to read about its own company. shared: whether another passkey opens it too, null when Stellar did
+ * not say. late: the faucet sent no test money.
+ */
+export type Unread = { shared: boolean | null; late?: true };
 /** The single trip's entry in the store. Its key makes the waybill's nonce and its box makes the logger. */
 export const SOLO = "solo";
 /** Whether an entry is a single trip: the one going on now, or an older one kept as "solo:<n>". */
@@ -63,7 +70,15 @@ function walletOf(kept: Partial<NonNullable<Store["wallet"]>> | null | undefined
   if (typeof kept?.address !== "string") return null;
   const passkey = passkeyOf(kept.address, kept.passkey);
   const name = kept.name ? String(kept.name) : null;
-  return { address: kept.address, name, ...(passkey && { passkey }) };
+  const said = kept.unread && (record(kept.unread) as Partial<Unread>);
+  // Anything there that cannot be read counts as "nobody could check it".
+  const unread: Unread | null = said
+    ? {
+        shared: typeof said.shared === "boolean" ? said.shared : null,
+        ...(said.late === true && { late: true as const }),
+      }
+    : null;
+  return { address: kept.address, name, ...(passkey && { passkey }), ...(unread && { unread }) };
 }
 function parse(text: string | null): Store {
   let kept: Partial<Store> = {};
@@ -179,6 +194,7 @@ export function forget() {
   try {
     localStorage.removeItem(STORE_KEY);
   } catch {}
+  invitation.leave();
   tell();
 }
 /** Calls back after a change in this tab or another one. Answers the way to stop. */

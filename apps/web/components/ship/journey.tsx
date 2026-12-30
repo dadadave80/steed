@@ -5,7 +5,7 @@
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { Check } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useState } from "react";
 import { boxAt, boxLeft } from "../../lib/ship/board";
 import type { SlipProps } from "../../lib/ship/types";
 import { statusTone, statusWords, xlm } from "../../lib/ship/words";
@@ -186,8 +186,10 @@ export function TripRow({ trip, now, children }: { trip: Trip; now: number; chil
   );
 }
 
-/** A quieter way out: a press on this page, or another page. */
-export type Way = { label: string } & ({ onPress(): void } | { href: string });
+/** A quieter way out: a press on this page, or another page. id: it stays the same way when its words change. */
+export type Way = { label: string; id?: string } & ({ onPress(): void } | { href: string });
+/** A key that is held down presses once. The next step can stand on the same button. */
+const once = (event: KeyboardEvent) => event.repeat && event.preventDefault();
 /**
  * The one thing you can do now, and what the last press did. An empty action has no button. off: it cannot be pressed
  * yet, and its words say why. ways are the quieter ways out, under it. children stand over it: what has to be read first.
@@ -222,6 +224,7 @@ export function Act({
           className="press main"
           aria-disabled={still}
           aria-busy={busy || undefined}
+          onKeyDown={once}
           onClick={still ? undefined : onPress}
         >
           {busy && <span className="wait" aria-hidden="true" />}
@@ -236,7 +239,13 @@ export function Act({
                 {way.label}
               </Link>
             ) : (
-              <button type="button" className="link" key={way.label} onClick={way.onPress}>
+              <button
+                type="button"
+                className="link"
+                key={way.id ?? way.label}
+                onKeyDown={once}
+                onClick={way.onPress}
+              >
                 {way.label}
               </button>
             ),

@@ -24,7 +24,7 @@ async function made() {
 }
 
 test("the passkey that signed in owns the company, and nothing else does", async () => {
-  const { sim, accounts } = await made();
+  const { accounts } = await made();
   const { owner } = accounts;
   expect(owner.address).toBe(accounts.account?.address as string);
   expect(await ownsNow(owner)).toBe("yes");
@@ -37,9 +37,20 @@ test("the passkey that signed in owns the company, and nothing else does", async
     { ...owner, credentialId: "" },
   ])
     expect(await ownsNow(wrong)).toBe("no");
-  // Another program at that address can say anything about its owner.
-  sim.state.accountCode = "ab".repeat(32);
-  expect(await ownsNow(owner)).toBe("no");
+});
+
+test("another program at the company's address, or in place of the verifier, proves nothing", async () => {
+  const { sim, accounts } = await made();
+  const { owner } = accounts;
+  // Such a program can name the right owner and still do as it likes. Only the one change makes it a no.
+  for (const code of ["accountCode", "verifierCode"] as const) {
+    const right = sim.state[code];
+    expect([code, await ownsNow(owner)]).toEqual([code, "yes"]);
+    sim.state[code] = "ab".repeat(32);
+    expect([code, await ownsNow(owner)]).toEqual([code, "no"]);
+    sim.state[code] = right;
+  }
+  expect(await ownsNow(owner)).toBe("yes");
 });
 
 test("a rule with an end, a second signer or a policy is not a whole owner, and silence is not a no", async () => {

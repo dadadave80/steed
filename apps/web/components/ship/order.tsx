@@ -3,7 +3,7 @@
 import { LADDER, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Draft, Shipment } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { isDemo, sameTurn } from "../../lib/ship/acting";
 import { ONLY_HERE, readOrder } from "../../lib/ship/agreed";
 import {
@@ -15,11 +15,12 @@ import {
   OWN_TIMES,
   tripTotal,
 } from "../../lib/ship/board";
-import { type Office, sorryWords, useOffice, useOnline } from "../../lib/ship/office";
+import { type Office, useOffice, useOnline } from "../../lib/ship/office";
 import { StoreFault, stored } from "../../lib/ship/store";
+import { useOfTurn, useTurn } from "../../lib/ship/turn";
 import { xlm } from "../../lib/ship/words";
 import { useFits } from "./live-map";
-import { Loading, SignedOut, useHeader } from "./office-parts";
+import { Loading, SignedOut, SorryLine, useHeader } from "./office-parts";
 import { writeOrder } from "./order-text";
 import { addTrip, deadlineWords, mostTrips, mostWords, NEW_STOP } from "./plan";
 import { BESIDE, byWords, Disc, RouteArt } from "./route-art";
@@ -142,9 +143,16 @@ const ROUTE = "#route";
 export const WHO_READS =
   "Addresses, amounts and times are public on Stellar. The goods and names are not. Steed's server can read the order.";
 
+type Faults = Record<string, string>;
+/** What is wrong with the fields, without what has just been changed. */
+export const settled = (faults: Faults, changed: (field: string) => boolean): Faults =>
+  Object.fromEntries(Object.entries(faults).filter(([field]) => !changed(field)));
+/** What is said of each line of goods counts by its place, so it goes when a line does. */
+export const ofGoods = (field: string) => /\d$/.test(field);
+
 export function OrderView(props: {
   saving: boolean;
-  sorry?: string;
+  sorry?: ReactNode;
   /** Whether the demo's shipper writes it. */
   demo?: boolean;
   /** The order that this one starts as a copy of. Null when it could not be read. */
@@ -168,13 +176,13 @@ export function OrderView(props: {
   const [noted, setNoted] = useState(!!typed.note);
   /** The trip whose form is open, counted from 0. */
   const [open, setOpen] = useState<number>();
-  const [faults, setFaults] = useState<Record<string, string>>({});
+  const [faults, setFaults] = useState<Faults>({});
   const next = useRef(Math.max(1, goods.length));
   const page = useRef<HTMLDivElement>(null);
   const note = useId();
   const beside = useFits(BESIDE);
-  /** What was wrong with a field is not said of what is typed into it now. */
-  const mended = (fault: string) => setFaults(({ [fault]: _, ...rest }) => rest);
+  /** A field that is being changed is not wrong any more. The next press reads it again. */
+  const mended = (field: string) => setFaults((last) => settled(last, (at) => at === field));
   const set = (key: keyof typeof typed) => (value: string) => {
     mended(key);
     setTyped((last) => ({ ...last, [key]: value }));
@@ -203,7 +211,7 @@ export function OrderView(props: {
 
   const read = () => readTyped({ ...typed, goods }, Date.now(), demo, route);
   /** Shows what is wrong and puts the cursor in the first field of it. */
-  function wrong(found: Record<string, string>) {
+  function wrong(found: Faults) {
     setFaults(found);
     requestAnimationFrame(() => page.current?.querySelector<HTMLElement>("[aria-invalid]")?.focus());
   }
@@ -326,7 +334,7 @@ export function OrderView(props: {
                         className="link"
                         aria-label={`Remove line ${n + 1}`}
                         onClick={() => {
-                          setFaults({});
+                          setFaults((last) => settled(last, ofGoods));
                           setGoods((last) => last.filter((x) => x.id !== g.id));
                         }}
                       >
@@ -616,7 +624,8 @@ function Writing({ office, copy }: { office: Office | null | undefined; copy?: s
   const online = useOnline();
   const router = useRouter();
   const [saving, setSaving] = useState(false);
-  const [sorry, setSorry] = useState<string>();
+  // What was said before a sign-in is answered by it.
+  const [sorry, setSorry] = useOfTurn<ReactNode>(useTurn());
   const [press] = useState(() => orderPresses());
   /** Undefined while the other order is read. It is read once, and what is typed after that stays. */
   const [start, setStart] = useState<Copy | null>();
@@ -644,9 +653,14 @@ function Writing({ office, copy }: { office: Office | null | undefined; copy?: s
       if (same()) return router.push(`/shipments/${id}/plan`);
       setSaving(false);
     } catch (fault) {
-      const { head, line } = sorryWords(fault, office.me.name, navigator.onLine);
       // The server has the order by now. The next press sends the same key, so it stays one shipment.
-      setSorry(fault instanceof StoreFault ? NOT_KEPT_ORDER : `${head} ${line}`.trim());
+      setSorry(
+        fault instanceof StoreFault ? (
+          NOT_KEPT_ORDER
+        ) : (
+          <SorryLine fault={fault} who={office.me.name} online={navigator.onLine} />
+        ),
+      );
       setSaving(false);
     }
   }

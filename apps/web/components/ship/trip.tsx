@@ -4,6 +4,7 @@ import { type Money, moneyOf } from "@steed/sdk/shipment";
 import type { Company, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { isDemo } from "../../lib/ship/acting";
 import { isOffset } from "../../lib/ship/agreed";
 import { boxWith, noMoreTries, noStopWords, stranded, tripTotal } from "../../lib/ship/board";
 import { loggerIn, loggerLink } from "../../lib/ship/office";
@@ -25,6 +26,7 @@ import {
 import { amountsFor, promptsFor, SIGN_APART } from "./apart";
 import { Cheat, type CheatWords, cheatWords } from "./cheat";
 import { MoneyLine, useWait } from "./desk";
+import { holdFocus } from "./focus";
 import { useSay, useShipHeader } from "./frame";
 import { Act, Chart, Copy, isRole, Pay, Role, TripRow } from "./journey";
 import { useOwn, useSignIn } from "./sign-in";
@@ -36,6 +38,8 @@ export type TripScreenProps = { id: string; position: number; solo?: false } | {
 export type Does =
   | { press: Press; position: number }
   | { close: number }
+  /** Asks a real carrier whether it means it, or takes the question back. */
+  | { opening: boolean }
   | { cheat: number }
   | { itself: number }
   /** The carrier files no proof, and the page goes on. */
@@ -59,6 +63,8 @@ export type Apart = {
   /** The link this page made for the other company, and when it ends (ms). */
   made?: { link: string; until: number };
   busy?: "half" | "finish" | null;
+  /** The carrier asked to open its box, and has not said yes yet. */
+  opening?: boolean;
   /** Whether this device can hand a link to another app. */
   share?: boolean;
   /** Whether the person's own company is signed in. */
@@ -112,6 +118,8 @@ export type TripWords = {
   only: number | undefined;
 };
 
+/** Where the focus goes when the button that had it went away with what it did. */
+const NEXT = ".ship .act :is(button, a)";
 /** Small print that stands while the slip is busy, because nothing waits for a ledger yet. */
 const ASKED = "Its answer comes back before anything is sent to the ledger.";
 const MAKES = "This browser makes it.";
@@ -586,30 +594,60 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
             },
       );
     }
+    const left = (trip.pickedAt ?? now) + LEAST_SECS - now;
     if (!mine || away.length)
       return screen(
         `${ways[trip.mode]}.`,
         `${carrier} has the box.`,
-        away.length ? waitsFor("carry the box") : onward(`Nothing for ${carrier} yet.`),
+        away.length
+          ? {
+              ...waitsFor("carry the box"),
+              // The same company signs for it next.
+              ...(left > 0 &&
+                is(trip.receiver) && { small: `You can sign for the box in ${seconds(left)}.` }),
+            }
+          : onward(`Nothing for ${carrier} yet.`),
       );
     const open = box?.open ?? false;
     const broken = box?.opened ?? false;
-    const left = (trip.pickedAt ?? now) + LEAST_SECS - now;
+    const lost = "The bonus is already lost. Every later reading says the seal was opened.";
     const soon = left > 0 ? ` ${receiver} can sign for the box in ${seconds(left)}.` : "";
     return screen(
       `${ways[trip.mode]}. ${broken ? "Seal opened." : "Sealed and cold."}`,
       `${broken && !open ? "A broken seal stays broken." : "Only this browser can see the seal and the temperature."}${soon}`,
-      {
-        ...none,
-        who: `You are ${carrier}, the carrier.`,
-        action: open ? "Close the box" : "Open the box",
-        small: open
-          ? "The seal stays broken in the record, even if you close the box now."
-          : broken
-            ? "The bonus is already lost. Every later reading says the seal was opened."
-            : `This breaks the seal and lets warm air in.${keyless ? "" : ` Or leave it shut and earn all ${all}.`}`,
-        does: open ? { close: position } : press("openBox"),
-      },
+      isDemo(me) || open
+        ? {
+            ...none,
+            who: `You are ${carrier}, the carrier.`,
+            action: open ? "Close the box" : "Open the box",
+            small: open
+              ? "The seal stays broken in the record, even if you close the box now."
+              : broken
+                ? lost
+                : `This breaks the seal and lets warm air in.${keyless ? "" : ` Or leave it shut and earn all ${all}.`}`,
+            does: open ? { close: position } : press("openBox"),
+          }
+        : // A real carrier loses real money by it. The big button of the pickup is not followed by this one.
+          apart.opening && !broken
+          ? {
+              ...none,
+              who: "Open the box?",
+              // The big button is the safe one, because it stands where a quick second tap lands.
+              action: "Keep it shut",
+              small: `Opening it breaks the seal, and nothing mends it. The trip can no longer earn its ${amount(bonus)} XLM.`,
+              does: { opening: false },
+              quiet: { label: `or open it and lose ${amount(bonus)} XLM`, does: press("openBox") },
+            }
+          : {
+              ...none,
+              who: `You are ${carrier}, the carrier.`,
+              small: broken
+                ? lost
+                : `Keep the box shut and cold${keyless ? "" : `, and you earn all ${all}`}. You do not need to press anything.`,
+              quiet: broken
+                ? { label: "or open the box again", does: press("openBox") }
+                : { label: "or open the box", does: { opening: true } },
+            },
       { box: boxWords(box) },
     );
   }
@@ -636,6 +674,13 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
         signed,
         "The logger signed 16 readings. The ledger has not seen them.",
         onward(`Nothing for ${carrier} yet.`),
+      );
+    // The readings are in the carrier's browser alone. This one has nothing to show, to file or to be asked.
+    if (mine && away.length)
+      return screen(
+        signed,
+        "The logger signed 16 readings. The ledger has not seen them.",
+        waitsFor("file the proof"),
       );
     // The proof and both lies are about the 16 signed readings. A browser that does not hold them all says nothing
     // about the seal or the temperature, and offers neither.
@@ -858,7 +903,8 @@ export function TripView({
   const { slip, box, hand } = words;
   const { shipment, now, ready } = play;
   const busy = play.busy !== null || !!apart.busy;
-  const wait = useWait(busy && slip.small !== ASKED && slip.small !== MAKES);
+  const early = slip.small === ASKED || slip.small === MAKES ? slip.small : undefined;
+  const wait = useWait(busy, play.me, shipment.trips, early);
   const trip = ready ? shipment.trips.findLast((t) => t.live && t.position === position) : undefined;
   const others = ready ? shipment.trips.filter((t) => t !== trip) : [];
   const count = shipment.tripCount;
@@ -967,6 +1013,9 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
   const [halfBusy, setHalfBusy] = useState<Apart["busy"]>(null);
   /** half: it is about a pickup on two devices, so it is over when the pickup is. */
   const [said, setSaid] = useState<{ words: string; wrong: boolean; half: boolean } | null>(null);
+  /** The trip whose carrier was asked whether it means to open the box. */
+  const [opening, setOpening] = useState<number | null>(null);
+  const pressedAt = useRef(0);
   const halving = useRef(false);
   const [share, setShare] = useState(false);
   useEffect(() => {
@@ -994,6 +1043,7 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
     got: hash && play.ready ? play.half.read(position, hash) : undefined,
     made: made?.position === position ? made : undefined,
     busy: halfBusy,
+    opening: opening === position,
     share,
     own: own !== null,
   };
@@ -1098,6 +1148,9 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
   }
 
   function go(what: Does) {
+    // Taps that come one on another go on from the last button. They answer no question that came under the finger.
+    const tapping = performance.now() - pressedAt.current < 700;
+    pressedAt.current = performance.now();
     if (said && !said.half) setSaid(null);
     if ("call" in what) call(what.call);
     else if ("half" in what) void halve("half");
@@ -1107,9 +1160,15 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
     else if ("share" in what)
       void handOver(navigator.share?.({ url: what.share }), "The link is shared.");
     else if ("go" in what && what.go === SIGN_IN) void signIn();
-    else if ("press" in what) void play.press(what.press, what.position);
-    else if ("close" in what) play.closeBox(what.close);
-    else if ("cheat" in what) play.cheatOn(what.cheat);
+    else if ("press" in what) {
+      if (opening === position && tapping) return;
+      holdFocus(NEXT);
+      void play.press(what.press, what.position);
+    } else if ("close" in what) play.closeBox(what.close);
+    else if ("opening" in what) {
+      setOpening(what.opening ? position : null);
+      holdFocus(NEXT);
+    } else if ("cheat" in what) play.cheatOn(what.cheat);
     else if ("itself" in what) void play.playItself(what.itself);
     else if ("nothing" in what) {
       const next = play.sayNothing(what.nothing);

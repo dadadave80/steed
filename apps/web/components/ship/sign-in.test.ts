@@ -1,14 +1,16 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import {
+  type Others,
   type SignedIn,
   type SignIn,
   SignInFault,
   type SignInStep,
+  toRead,
   type Ways,
 } from "../../lib/ship/sign-in-types";
-import type { Store } from "../../lib/ship/store";
+import type { Store, Unread } from "../../lib/ship/store";
 import { TEST_MONEY } from "../../lib/ship/words";
 import {
   BackedView,
@@ -19,12 +21,14 @@ import {
   headOf,
   MineView,
   NameView,
+  OtherPasskeys,
+  sharedNow,
   WaitView,
   WayOut,
   WaysView,
   waitWords,
 } from "./sign-in";
-import { dropSeat, lastOf, signInFlow, sorryFor, worthReading } from "./sign-in-flow";
+import { dropSeat, signInFlow, sorryFor } from "./sign-in-flow";
 
 const ADDRESS = `C${"A".repeat(51)}WXYZ`;
 const own: NonNullable<Store["wallet"]> = {
@@ -54,7 +58,12 @@ function desk(over: Partial<SignIn> = {}) {
   const calls: string[] = [];
   const knows: [string, string[]][] = [];
   const signed = (change: Partial<SignedIn> = {}): SignedIn => {
-    wallet = { address: ADDRESS, name: change.name ?? null, passkey: own.passkey };
+    // The real sign-in keeps it beside the company in the same way.
+    const unread = toRead({ shared: false, money: "there", ...change });
+    wallet = {
+      ...{ address: ADDRESS, name: change.name ?? null, passkey: own.passkey },
+      ...(unread && { unread }),
+    };
     const signer = { address: ADDRESS } as SignedIn["seat"]["signer"];
     return {
       seat: { n: 9, name: "", short: "", what: "", signer },
@@ -75,14 +84,15 @@ function desk(over: Partial<SignIn> = {}) {
     checkCreation: async () => signed(),
     async addBackup() {
       calls.push("backup");
-      return signed({ name: "North Pier Foods", passkeys: ["0:a", "1:b"] });
+      return signed({ name: "North Pier Foods" });
     },
     connectVarial: async () => signed({ name: "North Pier Foods" }),
     async nameCompany(name) {
       calls.push(`name ${name}`);
-      wallet = { address: ADDRESS, name };
+      wallet = { ...wallet, address: ADDRESS, name };
     },
     async testMoney() {},
+    others: async () => ({ address: ADDRESS, shared: false }),
     balance: async () => 1n,
     async signOut() {
       calls.push("out");
@@ -90,15 +100,26 @@ function desk(over: Partial<SignIn> = {}) {
     },
     ...over,
   };
-  const flow = signInFlow({
-    load: async () => nine,
-    held: () => wallet,
-    changed: (how) => told.push(how),
-    say: (words) => told.push(words),
-    know: (...given) => knows.push(given),
-  });
+  /** Another page on the same store: a reload, or a second tab. */
+  const page = () =>
+    signInFlow({
+      load: async () => nine,
+      held: () => wallet,
+      changed: (how) => told.push(how),
+      read() {
+        if (wallet) wallet = { ...wallet, unread: null };
+      },
+      // The real one keeps them beside the company too, and leaves late test money to be read.
+      know(address, passkeys) {
+        knows.push([address, passkeys]);
+        if (wallet?.unread)
+          wallet = { ...wallet, unread: wallet.unread.late ? { shared: false, late: true } : null };
+      },
+      say: (words) => told.push(words),
+    });
   return {
-    flow,
+    flow: page(),
+    page,
     told,
     knows,
     /** Another tab signs in as another company. */
@@ -227,6 +248,7 @@ test("a fault stays with its own words, and the way back asks again what can be 
       line: "Nobody was signed in.",
       next: "again",
       deed: "passkey",
+      create: true,
     },
   });
   flow.back();
@@ -238,7 +260,17 @@ test("a fault stays with its own words, and the way back asks again what can be 
     head: "This page did not load fully.",
     next: "again",
   });
-  expect(sorryFor(new SignInFault("NOT_ON_TESTNET", "a", "b", "fund"), "varial").outside).toBe(true);
+  // Whoever has no passkey, or no wallet, has the way to a passkey beside what went wrong.
+  const closed = new SignInFault("CANCELLED", "a", "b", "again");
+  expect(sorryFor(closed, "passkey").create).toBe(true);
+  expect(sorryFor(closed, "create").create).toBeUndefined();
+  expect(sorryFor(new SignInFault("NO_WALLET", "a", "b", null), "varial")).toMatchObject({
+    install: true,
+    create: true,
+  });
+  expect(sorryFor(new SignInFault("NOT_ON_TESTNET", "a", "b", "again", ADDRESS), "varial")).toEqual({
+    ...{ head: "a", line: "b", next: "again", deed: "varial", address: ADDRESS },
+  });
 });
 
 test("no passkey is made on a day when Steed can make no company", async () => {
@@ -254,11 +286,11 @@ const message = { open: true, view: { at: "mine", landed: true } } as const;
 
 test("only an account that no other passkey opens, with its money there, has nothing to read", () => {
   const money = "there" as const;
-  expect(worthReading({ shared: false, money })).toBe(false);
-  expect(worthReading({ shared: true, money })).toBe(true);
+  expect(toRead({ shared: false, money })).toBeNull();
+  expect(toRead({ shared: true, money })).toEqual({ shared: true });
   // Stellar did not say. That is worth reading too.
-  expect(worthReading({ shared: null, money })).toBe(true);
-  expect(worthReading({ shared: false, money: "late" })).toBe(true);
+  expect(toRead({ shared: null, money })).toEqual({ shared: null });
+  expect(toRead({ shared: false, money: "late" })).toEqual({ shared: false, late: true });
 });
 
 test("what a sign-in has to say stays until Continue, and no other way out marks it as read", async () => {
@@ -286,6 +318,45 @@ test("what a sign-in has to say stays until Continue, and no other way out marks
     void flow.open("mine");
     expect(flow.now().view).toEqual({ at: "mine", landed: false });
     expect(d.told).toHaveLength(2);
+  }
+});
+
+test("a reload or another tab still shows what has to be read, until Continue", async () => {
+  for (const change of [{ shared: true }, { shared: null }, { money: "late" }] as const) {
+    const d = desk({ createPasskey: async () => d.signed({ name: "N", ...change }) });
+    void d.flow.open();
+    await d.flow.press("create");
+    // The page goes away with the warning on it. The next one knows nothing but the store.
+    for (const at of ["mine", "ways"] as const) {
+      const next = d.page();
+      void next.open(at);
+      expect(next.now()).toMatchObject(message);
+      next.close();
+    }
+    d.page().done();
+    const after = d.page();
+    void after.open("mine");
+    expect(after.now().view).toEqual({ at: "mine", landed: false });
+  }
+});
+
+test("a press that lands just after the dialog has closed can still have been meant for it", async () => {
+  const { flow } = desk();
+  jest.useFakeTimers({ now: 1_800_000_000_000 });
+  try {
+    expect(flow.justClosed()).toBe(false);
+    void flow.open();
+    await flow.press("create");
+    expect(flow.justClosed()).toBe(false);
+    // Skip, pressed twice.
+    flow.settle();
+    expect([flow.now().open, flow.justClosed()]).toEqual([false, true]);
+    jest.setSystemTime(1_800_000_000_999);
+    expect(flow.justClosed()).toBe(true);
+    jest.setSystemTime(1_800_000_001_000);
+    expect(flow.justClosed()).toBe(false);
+  } finally {
+    jest.useRealTimers();
   }
 });
 
@@ -565,7 +636,17 @@ test("a fault has one button that goes on, and a way back", () => {
     "Other ways to sign in",
   ]);
   expect(at({ next: "fund", deed: "money" })).toEqual(["Try the faucet again", "Back to your company"]);
-  expect(at({ next: "fund", outside: true })[0]).toBe("Get Testnet XLM (opens a new tab)");
+  expect(at({ create: true })).toEqual(["Try again", "Create a passkey", "Other ways to sign in"]);
+  expect(at({ next: null, deed: "varial", create: true, install: true })).toEqual([
+    "Get Varial (opens a new tab)",
+    "Create a passkey",
+    "Other ways to sign in",
+  ]);
+  expect(at({ deed: "varial", address: ADDRESS })).toEqual([
+    "Copy the address",
+    "Try again",
+    "Other ways to sign in",
+  ]);
 });
 
 test("the name's field has a label, and says what is wrong with it", () => {
@@ -584,12 +665,11 @@ test("the name's field has a label, and says what is wrong with it", () => {
 });
 
 test("the company's own view shows its whole address, and warns of another passkey", () => {
-  const view = (last: Partial<SignedIn> | null, over: object = {}, landed = false) =>
+  const view = (unread: Unread | null, over: object = {}, landed = false) =>
     createElement(MineView, {
-      own: { ...own, ...over },
-      last: last && ({ name: null, money: "there", shared: false, ...last } as SignedIn),
+      own: { ...own, unread, ...over },
       landed,
-      ...{ online: true, balance: async () => 1n, onKnow: nothing },
+      ...{ online: true, balance: async () => 1n, others: async () => null, onKnow: nothing },
       ...{ onPress: nothing, onName: nothing, onDone: nothing, onBackup: nothing },
     });
   expect(text(view(null))).toContain(ADDRESS);
@@ -604,7 +684,7 @@ test("the company's own view shows its whole address, and warns of another passk
   expect(controls(view(null, { name: null }))).toContain("Name your company");
   expect(text(view({ shared: true }))).toContain("Another passkey can open this company too.");
   expect(text(view({ shared: null }))).toContain("could not check whether another passkey");
-  expect(controls(view({ money: "late" }, {}, true))).toEqual([
+  expect(controls(view({ shared: false, late: true }, {}, true))).toEqual([
     "Copy the address",
     "Continue",
     "Get test XLM",
@@ -613,7 +693,7 @@ test("the company's own view shows its whole address, and warns of another passk
   // Varial shows its own balance, and its account has no other passkey.
   const varial = text(view({ shared: null }, { passkey: undefined }));
   expect(varial).toContain("Signed in with Varial.");
-  expect(varial).not.toMatch(/Balance|another passkey/);
+  expect(varial).not.toMatch(/Balance|another passkey|another device/);
 });
 
 test("a backup says before the first prompt how many there are, on which device, and what it can do", () => {
@@ -633,33 +713,23 @@ test("a backup says before the first prompt how many there are, on which device,
   expect(backed).toContain("This browser goes on with the passkey it had.");
 });
 
-test("the company's own view offers a backup to a passkey, and asks whose another passkey is", () => {
-  const view = (last: Partial<SignedIn> | null, over: object = {}, landed = false) =>
-    createElement(MineView, {
-      own: { ...own, ...over },
-      last: last && ({ name: null, money: "there", shared: false, ...last } as SignedIn),
-      landed,
-      ...{ online: true, balance: async () => 1n, onKnow: nothing },
-      ...{ onPress: nothing, onName: nothing, onDone: nothing, onBackup: nothing },
-    });
-  expect(controls(view(null))).toContain("Add a passkey on another device");
-  expect(controls(view(null, { passkey: undefined }))).not.toContain("Add a passkey on another device");
-  // Right after a sign-in there is only what has to be read.
-  expect(controls(view({ shared: true, passkeys: ["0:a", "1:b"] }, {}, true))).toEqual([
-    "Yes, I added it",
-    "Copy the address",
-    "Continue",
-    "Sign out",
-  ]);
-  expect(text(view({ shared: true, passkeys: ["0:a", "1:b"] }))).toContain(
-    "Did you add it? If not, do not send this company any money.",
-  );
-  expect(controls(view({ shared: null }))).not.toContain("Yes, I added it");
+test("only the passkeys that Stellar has just listed can be called one's own, and by how many they are", () => {
+  const says = (now: Omit<Others, "address"> | null) =>
+    createElement(OtherPasskeys, { now: now && { address: ADDRESS, ...now }, onKnow: nothing });
+  const one = says({ shared: true, passkeys: ["0:a", "1:b"], news: 1 });
+  expect(text(one)).toContain("Another passkey can open this company too.");
+  expect(text(one)).toContain("Did you add it? If not, do not send this company any money.");
+  expect(controls(one)).toEqual(["Yes, I added it"]);
+  // Whoever added one does not take a second one that is not theirs for it.
+  const two = says({ shared: true, passkeys: ["0:a", "1:b", "7:c"], news: 2 });
+  expect(text(two)).toContain("2 other passkeys can open this company too. Did you add all of them?");
+  expect(controls(two)).toEqual(["Yes, I added all of them"]);
   // One that is counted and cannot be shown is warned of, and nobody can call it theirs.
-  const unshown = view({ shared: true });
-  expect(text(unshown)).toContain("Another passkey can open this company too.");
-  expect(text(unshown)).toContain("Steed could not read which one it is.");
-  expect(controls(unshown)).not.toContain("Yes, I added it");
+  for (const now of [null, { shared: true }, { shared: null }]) {
+    expect(text(says(now))).toContain("Another passkey can open this company too.");
+    expect(controls(says(now))).toEqual([]);
+  }
+  expect(text(says({ shared: true }))).toContain("Steed could not read which one it is.");
 });
 
 test("a backup keeps the page as it is, and says at the end that it works", async () => {
@@ -700,46 +770,51 @@ test("a backup that did not work leads back to the company, and one that ended t
   expect(await stops("ADDED", true)).toEqual(["ways", ["out"]]);
 });
 
+const listed: Others = { address: ADDRESS, shared: true, passkeys: ["0:a", "1:b"], news: 1 };
+
 test("a passkey that the person calls theirs is not asked about again, and lets the page go on", async () => {
-  const shared = async () =>
-    signed({ name: "North Pier Foods", shared: true, passkeys: ["0:a", "1:b"] });
+  const shared = async () => signed({ name: "North Pier Foods", shared: true });
   const { flow, signed, told, knows } = desk({ continueWithPasskey: () => shared() });
   const closed = flow.open();
   await flow.press("passkey");
   expect(flow.now().view).toEqual({ at: "mine", landed: true });
-  flow.known();
+  // A list that Stellar did not give is nobody's.
+  flow.known({ address: ADDRESS, shared: true });
+  expect(knows).toEqual([]);
+  flow.known(listed);
   // Exactly the ones that were on the screen, for the company they are of.
   expect(knows).toEqual([[ADDRESS, ["0:a", "1:b"]]]);
-  expect(flow.now()).toMatchObject({ open: false, last: { shared: false } });
+  expect(flow.now().open).toBe(false);
   expect(await closed).toBe(true);
   expect(told).toEqual(["in", "Signed in as North Pier Foods."]);
 });
 
-test("what one company's sign-in said of its passkeys is never shown or kept for another company", async () => {
-  const shared = async () =>
-    signed({ name: "North Pier Foods", shared: true, passkeys: ["0:a", "1:b"] });
+test("a yes to one company's passkeys leaves its late test money to be read", async () => {
+  const late = async () => signed({ name: "North Pier Foods", shared: true, money: "late" });
+  const { flow, signed, knows } = desk({ continueWithPasskey: () => late() });
+  void flow.open();
+  await flow.press("passkey");
+  flow.known(listed);
+  expect(knows).toHaveLength(1);
+  expect(flow.now()).toMatchObject({ open: true, view: { at: "mine", landed: true } });
+});
+
+test("a yes to one company's passkeys never counts for another company", async () => {
+  const shared = async () => signed({ name: "North Pier Foods", shared: true });
   const { flow, signed, knows, turn } = desk({ continueWithPasskey: () => shared() });
   void flow.open();
   await flow.press("passkey");
-  const other = `C${"B".repeat(55)}`;
-  turn(other);
-  const { last } = flow.now();
-  expect(lastOf(last, { address: ADDRESS })?.shared).toBe(true);
-  expect(lastOf(last, { address: other })).toBeNull();
-  expect(lastOf(last, null)).toBeNull();
-  flow.known();
+  // Another tab signs in as another company while this one shows the first one's passkeys.
+  turn(`C${"B".repeat(55)}`);
+  flow.known(listed);
   expect(knows).toEqual([]);
-  expect(flow.now().last?.shared).toBe(true);
+  expect(flow.now().open).toBe(true);
 });
 
 test("a warning that comes with a backup is read before the dialog closes", async () => {
-  for (const [shared, passkeys] of [
-    [true, ["0:a", "1:b", "7:c"]],
-    [null, undefined],
-  ] as const) {
+  for (const shared of [true, null]) {
     const { flow, signed, told } = desk({
-      addBackup: async () =>
-        signed({ name: "North Pier Foods", shared, ...(passkeys && { passkeys: [...passkeys] }) }),
+      addBackup: async () => signed({ name: "North Pier Foods", shared }),
     });
     await flow.press("passkey");
     told.length = 0;
@@ -754,6 +829,25 @@ test("a warning that comes with a backup is read before the dialog closes", asyn
     expect(await closed).toBe(false);
     expect(told).toEqual([]);
   }
+});
+
+test("the company's own view asks Stellar again, and a warning nobody has read stays", () => {
+  /** now: what Stellar says at this moment. Undefined while it is asked. */
+  const says = (now: boolean | null | undefined, unread: Unread | null, over: object = {}) => {
+    const { warns, unsure } = sharedNow(
+      { ...own, unread, ...over },
+      now === undefined ? null : { shared: now },
+    );
+    return warns ? "warns" : unsure ? "unsure" : "quiet";
+  };
+  // A passkey that was added after the sign-in, or after Continue.
+  expect(says(true, null)).toBe("warns");
+  expect([says(false, null), says(undefined, null)]).toEqual(["quiet", "quiet"]);
+  // Stellar gave no answer. That is not a yes.
+  expect(says(null, null)).toBe("unsure");
+  expect([says(null, { shared: true }), says(false, { shared: true })]).toEqual(["warns", "warns"]);
+  expect([says(null, { shared: null }), says(false, { shared: null })]).toEqual(["unsure", "quiet"]);
+  expect(says(true, { shared: true }, { passkey: undefined })).toBe("quiet");
 });
 
 test("a balance that Stellar did not say is never shown as zero", () => {

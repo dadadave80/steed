@@ -46,7 +46,7 @@ test("the board says who is looking, how much there is and the ledger's own time
   // No sum on the board is money that the ledger does not hold.
   expect(text).toContain("Money Nothing locked yet Paid to carriers 0 Back to you 0 Locked 0");
   expect(text).toContain("235 XLM is planned and not locked.");
-  expect(text).toContain("1 shipment New order");
+  expect(text).toContain("1 shipment Write an order");
   expect(text).toContain("Order 204 400 doses of Vaccine, single-dose vials to Harbor Street Clinic");
   expect(text).toContain("read from Stellar at 08:00.");
 });
@@ -77,6 +77,8 @@ test("an empty board says what to do first, how others are invited, and where a 
   expect(show([], { books: { shipments: [], ledger, carries: 2, next: null } })).toContain(
     "You carry 2 trips. Go to your work.",
   );
+  // The press has the name that Home and the form give it, also beside a list.
+  expect(show([SHIPMENT])).toContain("Write an order");
 });
 
 test("the board of a demo carrier or stop says what is next, and gives no order advice", () => {

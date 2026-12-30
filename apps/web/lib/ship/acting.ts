@@ -1,7 +1,7 @@
 // Which company acts now. One browser can hold the demo's companies and a wallet's own company, and every screen,
 // link, reload and tab must show the same one. This is the one place that decides it.
 import { SEATS } from "./sample";
-import { change, type Store, stored } from "./store";
+import { change, knowPasskeys, type Store, stored } from "./store";
 import { type Seat, ShipFault, STORE_KEY } from "./types";
 
 type Named = { n: number; name: string };
@@ -40,17 +40,24 @@ export function whyNobody(fault?: unknown, asked = 0): unknown {
   return undefined;
 }
 
-/** Whoever tells the company's name does not know its passkey, so the one this browser has for the same company stays. */
-const withPasskey = (now: Store["wallet"], given: Store["wallet"]): Store["wallet"] =>
-  given && !given.passkey && now?.passkey && now.address === given.address
-    ? { ...given, passkey: now.passkey }
-    : given;
+/**
+ * Whoever tells the company's name does not know its passkey, nor what has still to be read about it. So what this
+ * browser has for the same company stays. unread: null takes it away.
+ */
+const withKnown = (now: Store["wallet"], given: Store["wallet"]): Store["wallet"] => {
+  if (!given) return null;
+  const known = now?.address === given.address ? now : null;
+  const { address, name, passkey = known?.passkey, unread = known?.unread } = given;
+  return { address, name, ...(passkey && { passkey }), ...(unread && { unread }) };
+};
 const sameWallet = (a: Store["wallet"], b: Store["wallet"]) =>
   a?.address === b?.address &&
   a?.name === b?.name &&
   a?.passkey?.credentialId === b?.passkey?.credentialId &&
   a?.passkey?.publicKey === b?.passkey?.publicKey &&
-  a?.passkey?.ruleId === b?.passkey?.ruleId;
+  a?.passkey?.ruleId === b?.passkey?.ruleId &&
+  a?.unread?.shared === b?.unread?.shared &&
+  a?.unread?.late === b?.unread?.late;
 /**
  * Remembers the acting seat for every screen and tab. null forgets it. A browser that keeps nothing is left alone.
  * wallet: the wallet that signed in, or null when none is. A name of null is a name not known yet, so the name this
@@ -60,7 +67,7 @@ export function keepActing(n: Seat["n"] | null, given?: Store["wallet"]) {
   const now = stored();
   const known = given && given.name === null && now.wallet?.address === given.address;
   const wallet =
-    given && withPasskey(now.wallet, known ? { ...given, name: now.wallet?.name ?? null } : given);
+    given && withKnown(now.wallet, known ? { ...given, name: now.wallet?.name ?? null } : given);
   if (now.acting === n && (wallet === undefined || sameWallet(now.wallet, wallet))) return;
   try {
     change((store) => {
@@ -72,13 +79,30 @@ export function keepActing(n: Seat["n"] | null, given?: Store["wallet"]) {
 /** Keeps what the server said of the wallet in seat 9: its address and name, or that none is signed in. */
 export function keepWallet(given: Store["wallet"]) {
   const now = stored().wallet;
-  const wallet = withPasskey(now, given);
+  const wallet = withKnown(now, given);
   if (sameWallet(now, wallet)) return;
   try {
     change((store) => {
       store.wallet = wallet;
     });
   } catch {}
+}
+
+/** Continue was pressed under what the last sign-in said of the company. Nothing else marks it as read. */
+export function keepRead() {
+  const { wallet } = stored();
+  if (wallet?.unread) keepWallet({ ...wallet, unread: null });
+}
+
+/**
+ * The person called these passkeys of the company theirs, so the warning about them is read. Test money that is late has
+ * still to be read.
+ */
+export function keepKnown(address: string, passkeys: string[]) {
+  knowPasskeys(address, passkeys);
+  const { wallet } = stored();
+  if (wallet?.address !== address || !wallet.unread) return;
+  keepWallet({ ...wallet, unread: wallet.unread.late ? { shared: false, late: true } : null });
 }
 
 /**
@@ -109,20 +133,51 @@ export function pageSignedIn() {
   for (const heard of [...hearers]) heard();
 }
 
+type Elsewhere = Pick<StorageEvent, "key" | "oldValue" | "newValue">;
+const storeOf = (text: string | null): Partial<Store> => {
+  try {
+    return JSON.parse(text ?? "null") ?? {};
+  } catch {
+    return {};
+  }
+};
+const whoIn = (text: string | null) => storeOf(text).wallet?.address ?? null;
 /** Whether another tab of this browser signed a company in or out. Its pages are no page's here, so they drop it too. */
-export function signedElsewhere({
-  key,
-  oldValue,
-  newValue,
-}: Pick<StorageEvent, "key" | "oldValue" | "newValue">) {
-  const who = (text: string | null) => {
-    try {
-      return JSON.parse(text ?? "null")?.wallet?.address ?? null;
-    } catch {
-      return null;
-    }
+export const signedElsewhere = ({ key, oldValue, newValue }: Elsewhere) =>
+  key === null || (key === STORE_KEY && whoIn(oldValue) !== whoIn(newValue));
+/**
+ * Whether the person left in another tab: signed out, came back as another company, or deleted the keys. A company whose
+ * sign-in only ran out has not left. It still is the one that acted last.
+ */
+export function leftElsewhere({ key, oldValue, newValue }: Elsewhere) {
+  if (key !== null && key !== STORE_KEY) return false;
+  if (newValue === null) return true;
+  const [before, now] = [whoIn(oldValue), whoIn(newValue)];
+  return before !== null && before !== now && (now !== null || storeOf(newValue).acting !== WALLET);
+}
+
+/**
+ * The back button can show a page just as it was left, and nothing told it of a change since. If what it stands on is
+ * another by then, it starts anew. Answers the way to stop.
+ */
+export function whenBack(
+  standsOn: () => unknown,
+  again: () => void,
+  page: Pick<EventTarget, "addEventListener" | "removeEventListener"> = window,
+) {
+  let before: unknown;
+  const left = () => {
+    before = standsOn();
   };
-  return key === null || (key === STORE_KEY && who(oldValue) !== who(newValue));
+  const back = (event: Event) => {
+    if ((event as PageTransitionEvent).persisted && standsOn() !== before) again();
+  };
+  page.addEventListener("pagehide", left);
+  page.addEventListener("pageshow", back);
+  return () => {
+    page.removeEventListener("pagehide", left);
+    page.removeEventListener("pageshow", back);
+  };
 }
 
 /** Answers, whenever it is asked later, whether nobody has signed in or out over the page since. */
@@ -239,6 +294,18 @@ export function heldSeats({ companies, wallet }: Pick<Store, "companies" | "wall
   return wallet ? [...made, { n: 9, name: wallet.name ?? (short as string) }] : made;
 }
 
+/** What a page with nobody signed in offers, by the page it is. */
+export function signInTo(path = typeof location === "undefined" ? "" : location.pathname): string {
+  const [, root] = path.split("/");
+  const what: Record<string, string> = {
+    board: "see your shipments",
+    orders: "write an order",
+    work: "see the trips you carry",
+    arrivals: "see what is on its way to you",
+    shipments: "see this shipment",
+  };
+  return `Sign in to ${what[root ?? ""] ?? "see this"}.`;
+}
 /**
  * The way back from a page that has nothing to show: the acting company's own list. With no company in this browser
  * it is the carrier's list, which says how a trip gets there.

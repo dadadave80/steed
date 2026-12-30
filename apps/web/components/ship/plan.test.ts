@@ -8,7 +8,7 @@ import { notesOf, sealedOf, signedBefore } from "../../lib/ship/agreed";
 import { liveTrips, needsYou, totalOf } from "../../lib/ship/board";
 import { fakePlay, fakeWorld, silence, type World } from "../../lib/ship/fake";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
-import { inviteLink, lockedWords, returnedWords, takeBack } from "../../lib/ship/office";
+import { inviteLink, lockedWords, returnedWords, takeBack, takeStop } from "../../lib/ship/office";
 import { DRAFT, SHIPMENT, START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
@@ -51,6 +51,7 @@ const page = (shipment: Shipment, more: Partial<PlanProps> = {}) =>
         links: {},
         onDraft: async () => true,
         onInvite: async () => {},
+        onMine: async () => {},
         ...more,
       }),
     ),
@@ -281,6 +282,7 @@ test("the plan says who hands the box over when it is not the stop before the tr
         links: {},
         onDraft: async () => true,
         onInvite: async () => {},
+        onMine: async () => {},
       }),
     ).split(`title="${carrier?.address}"`).length - 1;
   expect([titled(shipment), titled(from(carrier))]).toEqual([1, 2]);
@@ -610,4 +612,29 @@ test("the plan has read that a trip's money is back before it says so", async ()
   // Money that did not come back is not waited for.
   const unasked = () => Promise.reject(Error("asked"));
   expect(await afterBack({ words, back: false }, unasked)).toEqual({ done: null, said: words });
+});
+
+test("a shipper that is a stop itself takes the stop with one press, and never a carrier's place", async () => {
+  const { w, office } = await world();
+  const { id } = await office.api.create(DRAFT, "a plan with nobody in it");
+  const before = await office.api.get(id);
+  const buttons = (shipment: Shipment, more: Partial<PlanProps> = {}) =>
+    page(shipment, more).match(/This is us : [^:]+?(?= Change)/g);
+  expect(buttons(before)).toHaveLength(4);
+  await takeStop(office, id, 3);
+  const after = await office.api.get(id);
+  expect(after.stops[3]?.company).toEqual(before.shipper);
+  expect(after.stops.slice(0, 3).map((s) => s.company)).toEqual([null, null, null]);
+  expect(buttons(after)).toHaveLength(3);
+  // Its deliveries come to this company now, and the plan waits only for the others.
+  expect(liveTrips(after.trips).at(-1)?.receiver?.address).toBe(office.me.signer.address);
+  // Somebody is invited to the stop. Taking it would end that link, so it is not offered beside it.
+  await office.api.invite(id, [{ slot: "stop:0", label: "Pier 9" }]);
+  expect(buttons(await office.api.get(id))).toHaveLength(2);
+  // A stop that somebody has cannot be taken from them.
+  const taken = await takeStop(office, w.id, 0).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  expect(taken).not.toBeNull();
 });

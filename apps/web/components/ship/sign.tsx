@@ -209,7 +209,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
   const [once] = useState(single);
   const [message, setMessage] = useState("");
   const line = useSeen(message);
-  const wait = useWait(busy);
+  const wait = useWait(busy, data?.seat ?? null, data?.shipment.trips ?? []);
 
   useSeatHeader(session, data?.seat ?? session?.me, data?.shipment);
 
@@ -308,7 +308,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
   return (
     <div className="journey signing">
       <section className="say" aria-label="The box">
-        <Role>{whoYouAre(seat)}</Role>
+        <Role>{whoYouAre(seat, trip)}</Role>
         <h1>
           {trip.deliveredAt !== null
             ? `Order ${shipment.number} is signed for.`
@@ -353,7 +353,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
       </section>
       <MoneyLine money={moneyOf(trips)} />
       <Act
-        who={whoYouAre(seat)}
+        who={whoYouAre(seat, trip)}
         action={busy ? "Signing for the box" : online ? slip.action : "Needs a connection"}
         small={wait ?? slip.small}
         done={null}

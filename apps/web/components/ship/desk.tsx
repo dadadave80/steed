@@ -1,11 +1,15 @@
 "use client";
 
 import type { Money } from "@steed/sdk/shipment";
+import type { Trip } from "@steed/sdk/shipment-wire";
 import { ArrowRight, Check } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { DeskProps, SlipProps } from "../../lib/ship/types";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { asking } from "../../lib/ship/asking";
+import type { DeskProps, Seat, SlipProps } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
+import { waitWords } from "./apart";
 import { useSay } from "./frame";
+import { useOwn } from "./sign-in";
 import { Ticket } from "./ticket";
 
 type Said = Pick<SlipProps, "done" | "who" | "action">;
@@ -28,21 +32,37 @@ export function spoken(before: Said, now: Said): string {
 /** A new press wipes the last result, so the same words are spoken again when they are the answer again. */
 export const pressed = (last: Said): Said => ({ ...last, done: null });
 
-/** The small print while a press waits for the ledger. After ten seconds it says that the ledger is slow. */
-export function useWait(busy: boolean): string | null {
+const nobodyAsked = () => null;
+/**
+ * The small print while a press is on its way, and null when none is. The person's own company is asked first, so the
+ * ledger is not named before something was sent to it. Ten seconds after that the ledger is called slow. me: the
+ * company that signs. meanwhile: what the page says until somebody is asked.
+ */
+export function useWait(
+  busy: boolean,
+  me: Partial<Pick<Seat, "signer">> | null,
+  trips: readonly Trip[],
+  meanwhile?: string,
+): string | null {
+  const own = useOwn()?.address === (me?.signer?.address ?? "");
+  const at = useSyncExternalStore(asking.watch, asking.now, nobodyAsked);
+  const waits = busy && (own ? at?.step === "sent" : meanwhile === undefined);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
-    if (!busy) return;
+    if (!waits) return;
     const timer = setTimeout(() => setSlow(true), 10_000);
     return () => {
       clearTimeout(timer);
       setSlow(false);
     };
+  }, [waits]);
+  useEffect(() => {
+    if (!busy) return;
+    // A sign-in asks too, and no press of a page waits for that.
+    asking.over();
+    return asking.over;
   }, [busy]);
-  if (!busy) return null;
-  return slow
-    ? "This ledger is slow. You can close the tab. The shipment is saved."
-    : "Waiting for the next Stellar ledger. About 5 seconds.";
+  return busy ? waitWords({ own, at, slow, meanwhile, trips }) : null;
 }
 
 /** Speaks what a press did and what is next, once for each change. Answers how often another company came to act. */

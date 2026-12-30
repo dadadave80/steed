@@ -11,6 +11,7 @@ import {
   varial,
 } from "../../../../packages/accounts/src/wallet";
 import { sameTurn } from "./acting";
+import { asking, telling } from "./asking";
 import { passkeySigner } from "./passkey";
 import { SEATS } from "./sample";
 import { type Passkey, stored } from "./store";
@@ -83,7 +84,7 @@ export const browserSeats = (sign: (secret: string) => Signer): Seat[] =>
     .companies.map((c) => seatOf(c.seat, sign(c.secret)))
     .sort((a, b) => a.n - b.n);
 /** Asks a signer only until somebody signs in or out over the page. A press that began before it signs nothing after it. */
-function untilSignOut(signer: Signer): Signer {
+export function untilSignOut(signer: Signer): Signer {
   const same = sameTurn();
   const still =
     <A extends unknown[], R>(ask: (...given: A) => Promise<R>) =>
@@ -91,13 +92,19 @@ function untilSignOut(signer: Signer): Signer {
       if (!same()) throw new ShipFault(401, "NO_SESSION", "");
       return ask(...given);
     };
-  const { message, authorize, transaction, entry } = signer;
+  const { message, authorize, transaction, entry, feePayer } = signer;
+  // Only a passkey signs a whole entry. Then a small account pays the fees, and signing as it asks nobody.
+  const who = entry ? "device" : "wallet";
   return {
     ...signer,
-    message: still(message),
-    authorize: still(authorize),
-    transaction: still(transaction),
-    ...(entry && { entry: still(entry) }),
+    message(text) {
+      asking.about(null);
+      return telling(who, "signed", still(message))(text);
+    },
+    authorize: telling(who, "signed", still(authorize)),
+    transaction: telling(entry ? "signed" : who, "sent", still(transaction)),
+    ...(entry && { entry: telling(who, "signed", still(entry)) }),
+    ...(feePayer && { feePayer: telling("fee", "fee", feePayer) }),
   };
 }
 /** The seat of a company that signed in. The name is what the company calls itself, or its short address. */

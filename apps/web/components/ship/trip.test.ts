@@ -5,7 +5,7 @@ import type { Act, Answer, Chain } from "@steed/sdk/waybill-types";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fakeWorld, playWorld, silence } from "../../lib/ship/fake";
-import { type LivePlay, makePlay, type PlayWorld } from "../../lib/ship/play";
+import { type LivePlay, makePlay, type PlayWorld, type Run } from "../../lib/ship/play";
 import { START } from "../../lib/ship/sample";
 import { spoken } from "./desk";
 import { type Apart, TripView, tripWords } from "./trip";
@@ -987,4 +987,99 @@ test("a sealed and cold trip is not asked to say nothing", async () => {
   expect(tripWords(b.play.get(), 1).slip.quiet).toBeNull();
   b.play.get().cheatOn(2);
   expect(tripWords(b.play.get(), 1).slip).toMatchObject({ action: "File the proof", quiet: null });
+});
+
+/** Three devices on one shipment: a shipper that signs for the box too, the carrier of trip 1, and the demo's whole one. */
+async function devices() {
+  const b = await browser();
+  const { world, play, pass } = b;
+  const runs = () => {
+    const kept: Record<string, Run> = {};
+    const saveRun = (id: string, run: Run) => {
+      kept[id] = run;
+    };
+    return { run: (id: string) => kept[id], saveRun };
+  };
+  const own = async (name: string, ...n: number[]) => {
+    const seats = n.map((k) => ({ ...world.seats[k - 1]!, n: 9 as const, name }));
+    const one = makePlay(
+      { ...playWorld(world), kept: { ...world.kept, shipment: () => undefined, ...runs() }, seats },
+      world.id,
+    );
+    await one.ready;
+    return one;
+  };
+  await play.get().press("lock", 1);
+  await pass(5);
+  await play.get().press("pickup", 1);
+  const [shipper, carrier] = [await own("Quick Hands", 6), await own("Slow Fingers", 2)];
+  const both = async (seconds: number) => {
+    await pass(seconds);
+    await Promise.all([shipper.refresh(), carrier.refresh()]);
+  };
+  await both(4);
+  return { ...b, shipper, carrier, both };
+}
+
+test("a real carrier is told to wait, and opening its box is a quiet choice that asks first", async () => {
+  const { play, carrier, both } = await devices();
+  const slip = (apart: Apart = {}) => tripWords(carrier.get(), 1, false, apart).slip;
+  // The place where "Finish the pickup" was has no button. A third tap there does nothing.
+  expect(slip()).toMatchObject({
+    who: "You are Brine Line Marine, the carrier.",
+    action: "",
+    small: "Keep the box shut and cold, and you earn all 80. You do not need to press anything.",
+    does: null,
+    link: null,
+    quiet: { label: "or open the box", does: { opening: true } },
+  });
+  // The big button of the question is the safe answer, so a quick second tap opens nothing.
+  expect(slip({ opening: true })).toMatchObject({
+    who: "Open the box?",
+    action: "Keep it shut",
+    small: "Opening it breaks the seal, and nothing mends it. The trip can no longer earn its 20 XLM.",
+    does: { opening: false },
+    quiet: { label: "or open it and lose 20 XLM", does: { press: "openBox", position: 1 } },
+  });
+  expect(code(await carrier.get().press("openBox", 1))).toBe("ok");
+  expect(slip({ opening: true })).toMatchObject({ action: "Close the box", does: { close: 1 } });
+  carrier.get().closeBox(1);
+  expect(slip()).toMatchObject({
+    action: "",
+    small: "The bonus is already lost. Every later reading says the seal was opened.",
+    quiet: { label: "or open the box again", does: { press: "openBox", position: 1 } },
+  });
+  // The demo asks its visitor to try it, so there the button stays.
+  await both(1);
+  expect(tripWords(play.get(), 1).slip).toMatchObject({ action: "Open the box", quiet: null });
+});
+
+test("a company that signs for the box next is told when, and only the carrier is asked for the proof", async () => {
+  const { shipper, carrier, both } = await devices();
+  expect(tripWords(shipper.get(), 1).slip).toMatchObject({
+    who: "Waiting for Brine Line Marine.",
+    small: "You can sign for the box in 11 seconds.",
+    does: null,
+  });
+  await carrier.get().press("openBox", 1);
+  await both(16);
+  expect(code(await shipper.get().press("deliver", 1))).toBe("ok");
+  await both(1);
+  // The shipper's page shows no seal, no temperature and no proof, and calls nobody by another company's name.
+  const waits = tripWords(shipper.get(), 1);
+  expect([waits.box, waits.cheat]).toEqual([null, null]);
+  expect(waits.slip).toMatchObject({
+    who: "Waiting for Brine Line Marine.",
+    action: "",
+    small: "They file the proof. You do not need to do anything.",
+    does: null,
+    // The address of the trip, for a carrier that is not looking at it.
+    link: { label: "Copy the link for Brine Line Marine", does: { call: expect.any(String) } },
+    quiet: null,
+  });
+  expect(page(shipper.get())).not.toMatch(/You are Brine|File the proof|Seal closed|°C\. /);
+  expect(tripWords(carrier.get(), 1).slip).toMatchObject({
+    who: "You are Brine Line Marine, the carrier.",
+    action: "File the proof",
+  });
 });

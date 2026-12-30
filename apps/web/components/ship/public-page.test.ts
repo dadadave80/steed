@@ -518,7 +518,11 @@ test("the page says what it does not check, and whose names these are", async ()
   const html = page(await view(all));
   expect(html).toContain(proofs);
   for (const words of [SIMULATED, NOT_INSIDE]) expect(html).toContain(words);
-  expect(html).toContain("No company is signed in on this page. Names and places are Steed's copy.");
+  // The header can name the reader's own company, so the page does not say that nobody is signed in.
+  expect(html).not.toContain("signed in");
+  expect(html).toContain(
+    "Everybody with this link sees the same page. Names and places are Steed's copy.",
+  );
   const down = page(await view(all, { sent: "down" }));
   expect(down).toContain(proofs);
   expect(down).not.toContain("Names and places are Steed's copy.");

@@ -74,7 +74,7 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
       shipper,
       `returns ${xlm(lockedNow(trip))} XLM. ${why}`,
       s.role === "shipper" ? "/board" : home,
-      "Open the board",
+      "Return the money",
     );
 
   // Money whose deadline has passed comes first: it sits in the contract until somebody sends it back.
@@ -97,7 +97,7 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
       shipper,
       `takes back ${xlm(lockedNow(old))} XLM from the first carrier of trip ${old.position}.`,
       s.role === "shipper" ? "/board" : home,
-      "Open the board",
+      "Return the money",
       old.terms.pickupBy,
     );
 

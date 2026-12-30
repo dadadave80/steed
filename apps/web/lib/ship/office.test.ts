@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from "bun:test";
 import { keepActing } from "./acting";
-import { noOffice, officeSeat, sorryWords } from "./office";
+import { noOffice, type Office, officeSeat, seatSpare, seatTaken, sorryWords } from "./office";
 import { SEATS } from "./sample";
 import { stored } from "./store";
 import { type Seat, ShipFault } from "./types";
@@ -67,4 +67,27 @@ test("the board says why nobody is in its office", () => {
   expect(stored().acting).toBe(2);
   expect(officeSeat(demo, 9, silent)).toBeNull();
   expect(said().head).toBe("Steed is not answering.");
+});
+
+test("the ninth company is never seated over the person's own company, and nothing is asked for it", async () => {
+  const did: string[] = [];
+  const office = {
+    spare: { name: "Marlow Haulage", address: null, ready: async () => (did.push("ready"), demo[0]!) },
+    api: { invite: async () => (did.push("invite"), []) },
+  } as unknown as Office;
+  // Signed in after the page was loaded, perhaps in another tab.
+  keepActing(9, { address, name: "North Pier Foods" });
+  expect(seatTaken()).toBe("North Pier Foods");
+  const fault = await seatSpare(office, "id", 2).catch((error: unknown) => error);
+  expect(sorryWords(fault, "").head).toBe(
+    "North Pier Foods is signed in here. To let this browser play Marlow Haulage, sign out of North Pier Foods first. Nothing was sent.",
+  );
+  expect([did, stored().wallet?.name]).toEqual([[], "North Pier Foods"]);
+  // A company with no name yet is named by its address.
+  keepActing(9, { address: `G${"B".repeat(55)}`, name: null });
+  expect(seatTaken()).toBe("GBBB…BBBB");
+  keepActing(null, null);
+  expect(seatTaken()).toBeNull();
+  await seatSpare(office, "id", 2);
+  expect(did).toEqual(["ready", "invite"]);
 });

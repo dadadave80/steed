@@ -6,7 +6,9 @@ import { Check } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { isDemo } from "../../lib/ship/acting";
 import { ELSEWHERE, ONLY_HERE, seedToHand, signedBefore } from "../../lib/ship/agreed";
+import { asking } from "../../lib/ship/asking";
 import {
   capital,
   carrierName,
@@ -52,6 +54,7 @@ import {
   sorryWords,
   staleWords,
   takeOff,
+  takeStop,
   useOffice,
   useOnline,
   usePolled,
@@ -62,9 +65,10 @@ import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
 import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { promptsFor, SIGN_APART } from "./apart";
 import { MoneyBar } from "./board";
+import { useWait } from "./desk";
 import { useFits } from "./live-map";
 import { wayOf } from "./map-facts";
-import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
+import { Loading, SignedOut, SorryLine, SorryPage, Stale, useHeader } from "./office-parts";
 import { orderLines } from "./order-text";
 import { CopyOrder, Replace } from "./replace";
 import { BESIDE, Disc, piece, ShipmentArt } from "./route-art";
@@ -318,6 +322,8 @@ export type PlanActions = {
   onDelete?(): Promise<void>;
   /** Takes the company, or the open invitation, off a place of the plan. */
   onRemove?(slot: string): Promise<void>;
+  /** The shipper is this stop itself. */
+  onMine?(position: number): Promise<void>;
 };
 export type PlanProps = PlanActions & {
   shipment: Shipment;
@@ -327,7 +333,7 @@ export type PlanProps = PlanActions & {
   /** Invitation links made on this page, by place. The server keeps no copy of a link. */
   links: Record<string, string>;
   /** What the last change that did not work said. */
-  sorry?: string;
+  sorry?: ReactNode;
   stale?: string;
   /** What a pickup between two devices takes (signTogether). */
   together?: string | null;
@@ -390,8 +396,11 @@ function Place(props: {
   onInvite?: PlanActions["onInvite"];
   /** Undefined where it is too late to take the company off the plan. */
   onRemove?: PlanActions["onRemove"];
+  /** Undefined for a carrier's place: a shipper cannot carry its own trip. */
+  onMine?(): void;
 }) {
-  const { slot, company, here, what, invite, link, now, fallback, busy, onInvite, onRemove } = props;
+  const { slot, company, here, what, invite, link, now, fallback, busy } = props;
+  const { onInvite, onRemove, onMine } = props;
   const off = (label: "Remove" | "Cancel", what: string) =>
     onRemove && (
       <button
@@ -452,6 +461,16 @@ function Place(props: {
           </button>
           {invite && !over && <small className="fine">The old link stops working.</small>}
         </form>
+      )}
+      {onMine && (!invite || over) && (
+        <button
+          type="button"
+          className="link"
+          aria-disabled={busy || undefined}
+          onClick={() => !busy && onMine()}
+        >
+          This is us<span className="vh">: {here}</span>
+        </button>
       )}
     </div>
   );
@@ -701,6 +720,7 @@ export function PlanView(props: PlanProps) {
                     busy={at.busy}
                     onInvite={onInvite}
                     onRemove={remover(here)}
+                    onMine={elsewhere ? undefined : () => void props.onMine?.(stop.position)}
                   />
                   {draft && !stop.company && (
                     <button type="button" className="link" onClick={() => setEditing(here)}>
@@ -1035,6 +1055,13 @@ function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault 
   const { address } = office.me.signer;
   /** The demo's companies sign by themselves in this browser. Nobody is asked, so there is nothing to approve. */
   const asks = office.me.n === 9;
+  // So how long all their locks take is said at once.
+  const wait = useWait(
+    at.locking,
+    office.me,
+    shipment.trips,
+    isDemo(office.me) ? slip.small : undefined,
+  );
   const passkey = address.startsWith("C");
   const { asked, ask, reply, done } = useApprovals();
   const [backup, setBackup] = useState(false);
@@ -1092,7 +1119,7 @@ function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault 
           Done for now
         </Link>
       )}
-      {slip.small && <p className="fine">{slip.small}</p>}
+      {(wait ?? slip.small) && <p className="fine">{wait ?? slip.small}</p>}
       {backup && (
         <BackupWindow
           money={xlm(moneyOf(liveTrips(shipment.trips).filter(unlocked)).toLock)}
@@ -1115,7 +1142,12 @@ function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault 
           shipper={shipment.shipper}
           how={passkey ? "passkey" : "wallet"}
           going={!asked.answer}
-          onAnswer={reply}
+          asks={wait}
+          onAnswer={(yes) => {
+            // What the last trip waited for is over.
+            asking.over();
+            reply(yes);
+          }}
         />
       )}
     </section>
@@ -1138,7 +1170,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [wrong, setWrong] = useState(false);
-  const [sorry, setSorry] = useState<string>();
+  const [sorry, setSorry] = useState<ReactNode>();
   const [links, setLinks] = useState<Record<string, string>>({});
   /** The trip whose money is on its way back, and what each trip's last press said. */
   const [returning, setReturning] = useState<number | null>(null);
@@ -1155,6 +1187,8 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
     const timer = setInterval(reload, 1500);
     return () => clearInterval(timer);
   }, [locking, reload]);
+
+  const wait = useWait(returning !== null, office?.me ?? null, data?.trips ?? []);
 
   useHeader(office, data ?? null, data?.ledger.stale);
   if (office === null) return <SignedOut />;
@@ -1183,8 +1217,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
     try {
       await work(office);
     } catch (error) {
-      const { head, line } = sorryWords(error, who, online);
-      setSorry(`${head} ${line}`.trim());
+      setSorry(<SorryLine fault={error} who={who} online={online} />);
       fine = false;
     }
     await reload();
@@ -1272,6 +1305,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
             setBusy(false);
           }
         }}
+        onMine={async (position) => void (await run((at) => takeStop(at, id, position)))}
         onRemove={async (slot) => {
           let words = "";
           const gone = await run(async (at) => {
@@ -1293,7 +1327,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
               spare={office.spare}
               busy={busy || locking || !online || returning !== null}
               returning={returning === trip.position}
-              said={said[trip.position]}
+              said={(returning === trip.position && wait) || said[trip.position]}
               elsewhere={elsewhere}
               passkey={office.me.signer.address.startsWith("C")}
               onTakeBack={back}

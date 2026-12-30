@@ -6,8 +6,9 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { tripTotal } from "../../lib/ship/board";
 import { faultWords } from "../../lib/ship/client";
+import { invitation, type Opened } from "../../lib/ship/invitation";
 import { JoinFault } from "../../lib/ship/join";
-import { canStore, change, StoreFault } from "../../lib/ship/store";
+import { canStore, change, StoreFault, stored } from "../../lib/ship/store";
 import { useOfTurn, useTurn } from "../../lib/ship/turn";
 import { type Seat, ShipFault } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
@@ -22,18 +23,31 @@ import {
   useSeatHeader,
   useSession,
 } from "./company";
+import { HEADLINE, holdFocus } from "./focus";
 import { useFits } from "./live-map";
 import { BESIDE, RouteArt } from "./route-art";
-import { calledOwn, useOwn, useSignIn } from "./sign-in";
+import { calledOwn, useJustClosed, useOwn, useSignIn } from "./sign-in";
 import { Whole } from "./windows";
 
 type Place = { pathname: string; search: string; hash: string };
 
-/** Takes the invitation out of the address bar. What stands after a dot is the trip's simulated logger seed. */
-export function takeToken(place: Place, history: Pick<History, "state" | "replaceState">) {
-  const [, token, seed = null] = /^#([a-f0-9]{64})(?:\.([a-f0-9]{64}))?$/.exec(place.hash) ?? [];
-  if (place.hash) history.replaceState(history.state, "", place.pathname + place.search);
-  return token ? { token, seed } : null;
+/**
+ * Takes the invitation out of the address bar. What stands after a dot is the trip's simulated logger seed. This tab
+ * keeps it, so the page can be loaded again. broken: something of the link is missing. none: there is no invitation.
+ */
+export function takeToken(
+  place: Place,
+  history: Pick<History, "state" | "replaceState">,
+  kept: Opened = invitation,
+) {
+  // Read once: the address bar has it no more after the next step.
+  const { hash } = place;
+  const at = hash || kept.link() || "";
+  const [, token, seed = null] = /^#([a-f0-9]{64})(?:\.([a-f0-9]{64}))?$/.exec(at) ?? [];
+  if (hash) history.replaceState(history.state, "", place.pathname + place.search);
+  if (!token) return hash ? "broken" : "none";
+  if (hash) kept.keep(at, stored().wallet?.address ?? null);
+  return { token, seed };
 }
 
 /** Keeps a trip's simulated logger seed in this browser, for the record made on that trip. */
@@ -42,6 +56,10 @@ export function keepSeed(shipmentId: string, position: number, seed: string) {
     store.loggers[`${shipmentId}/${position}`] = seed;
   });
 }
+
+/** The server said that nobody can accept it any more: it ran out, was used or taken back, or never was. */
+export const isOver = (fault: unknown) =>
+  fault instanceof ShipFault && (fault.code === "EXPIRED" || fault.status === 404);
 
 export function inviteFault(fault: unknown, shipper: string): [string, string] {
   if (fault instanceof StoreFault)
@@ -69,9 +87,15 @@ type How = "own" | "key";
 
 /**
  * What one visit to the invitation has done: the company each way of accepting brought, the company an accept was sent
- * as, and the shipment once the server said yes. out: the server said that nobody is signed in any more.
+ * as, and the shipment once the server said yes. out: the server said that nobody is signed in any more. over: it said
+ * that nobody can accept this invitation any more.
  */
-export type Joined = Partial<Record<How, Seat>> & { sent?: Seat; id?: string; out?: boolean };
+export type Joined = Partial<Record<How, Seat>> & {
+  sent?: Seat;
+  id?: string;
+  out?: boolean;
+  over?: boolean;
+};
 /** The way whose accept was sent. It may have landed, so no other company is offered after it. */
 export const sentAs = ({ sent, own }: Joined): How | null =>
   !sent ? null : sent === own ? "own" : "key";
@@ -132,6 +156,7 @@ export async function acceptInvite({
       joined.id = (await session.api(company).accept(link.token)).id;
     } catch (error) {
       const status = error instanceof ShipFault ? error.status : 0;
+      if (isOver(error)) joined.over = true;
       // This company cannot take the invitation, so the next press may bring another.
       if (status === 400 || status === 403) {
         delete joined.sent;
@@ -303,6 +328,8 @@ export function InviteView({
               className="press main"
               aria-disabled={still || undefined}
               aria-haspopup={own ? undefined : "dialog"}
+              // A key held down from what came before presses nothing here.
+              onKeyDown={(event) => event.repeat && event.preventDefault()}
               onClick={still ? undefined : own ? () => onAccept("own") : onSignIn}
             >
               {own ? `Accept as ${calledOwn(own)}` : "Sign in to accept"}
@@ -324,6 +351,7 @@ export function InviteView({
               {sent ? "Try again with the key made here" : "Or accept with a key made in this browser"}
             </button>
           )}
+          {own && !sent && <p className="fine">Then {calledOwn(own)} is signed out here.</p>}
         </div>
       </div>
       {beside !== false && (
@@ -363,13 +391,47 @@ export function InviteView({
   );
 }
 
-type Opened = NonNullable<ReturnType<typeof takeToken>>;
+type Taken = Exclude<ReturnType<typeof takeToken>, string>;
+
+/** Where no invitation is open. It may have been accepted here, so the way to it stands beside. */
+export function NoInvitation({ broken }: { broken: boolean }) {
+  return (
+    <div className="calm">
+      <div className="words alone">
+        {broken ? (
+          <>
+            <h1>This link is not complete.</h1>
+            <p className="lead">Ask for it again, and copy all of it.</p>
+          </>
+        ) : (
+          <>
+            <h1>No invitation is open here.</h1>
+            <p className="lead">
+              Open the link you were sent again. It works until somebody accepts it.
+            </p>
+            <p>
+              If you accepted it, find it under{" "}
+              <Link className="link" href="/work">
+                your work
+              </Link>{" "}
+              or{" "}
+              <Link className="link" href="/arrivals">
+                your arrivals
+              </Link>
+              .
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export const Invite = forgettable(function Invite() {
   const session = useSession();
   useSeatHeader(session, session?.me);
-  const taken = useRef<Opened | null | undefined>(undefined);
-  const [link, setLink] = useState<Opened | null>();
+  const taken = useRef<ReturnType<typeof takeToken> | undefined>(undefined);
+  const [link, setLink] = useState<ReturnType<typeof takeToken>>();
   useEffect(() => {
     const take = () => {
       taken.current = takeToken(location, history);
@@ -381,24 +443,23 @@ export const Invite = forgettable(function Invite() {
     const opened = () => {
       if (location.hash && !document.getElementById(location.hash.slice(1))) take();
     };
+    const left = invitation.watch(() => {
+      taken.current = "none";
+      setLink("none");
+    });
     window.addEventListener("hashchange", opened);
-    return () => window.removeEventListener("hashchange", opened);
+    return () => {
+      left();
+      window.removeEventListener("hashchange", opened);
+    };
   }, []);
-  if (link === null)
-    return (
-      <div className="calm">
-        <div className="words alone">
-          <h1>This link is not complete.</h1>
-          <p className="lead">Ask for it again, and copy all of it.</p>
-        </div>
-      </div>
-    );
+  if (typeof link === "string") return <NoInvitation broken={link === "broken"} />;
   if (session === null) return <NoCompany session={session} />;
   return link ? <Invitation key={link.token} link={link} session={session} /> : <Loading />;
 }, true);
 
 /** The invitation stays on the page while the company of a new sign-in opens. What was done with it does not. */
-function Invitation({ link, session }: { link: Opened; session: Session | undefined }) {
+function Invitation({ link, session }: { link: Taken; session: Session | undefined }) {
   const turn = useTurn();
   const [preview, setPreview] = useState<InvitePreview>();
   const [fault, setFault] = useOfTurn<unknown>(turn);
@@ -409,6 +470,7 @@ function Invitation({ link, session }: { link: Opened; session: Session | undefi
   if (visit.current.turn !== turn) visit.current = { turn, joined: {} };
   const { joined } = visit.current;
   const signIn = useSignIn();
+  const justClosed = useJustClosed();
   const held = useOwn();
   // Asked without a company: a new carrier has none yet.
   useEffect(() => {
@@ -426,7 +488,10 @@ function Invitation({ link, session }: { link: Opened; session: Session | undefi
     })();
   }, [session, link, setFault]);
 
-  const over = fault instanceof ShipFault && (fault.code === "EXPIRED" || fault.status === 404);
+  const over = isOver(fault);
+  useEffect(() => {
+    if (over) invitation.drop();
+  }, [over]);
   if (fault && (!preview || over)) {
     const [head, line] = inviteFault(fault, preview ? nameOf(preview.shipper) : "the shipper");
     return over ? (
@@ -442,7 +507,7 @@ function Invitation({ link, session }: { link: Opened; session: Session | undefi
   }
   if (!preview) return <Loading />;
   async function accept(how: How) {
-    if (!session || !preview) return;
+    if (!session || !preview || justClosed()) return;
     setBusy(how);
     setFailed(null);
     const said = await acceptInvite({
@@ -457,6 +522,10 @@ function Invitation({ link, session }: { link: Opened; session: Session | undefi
     setFailed(said);
     setAccepted(!said);
     setBusy(null);
+    if (!said || joined.over) invitation.drop();
+    if (said) return;
+    // The button goes with the invitation.
+    holdFocus(HEADLINE);
   }
   return (
     <InviteView

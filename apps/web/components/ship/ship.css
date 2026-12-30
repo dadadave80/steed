@@ -5,13 +5,16 @@
 .ship {
   --font: var(--mona-more, "Mona Sans"), var(--mona, "Mona Sans"), "Helvetica Neue", Arial, sans-serif;
   position: relative;
-  min-height: 100svh;
   background: var(--ground);
   color: var(--ink);
   font: var(--w-text) var(--t-body) / 1.45 var(--font);
   font-stretch: var(--plain);
   letter-spacing: -0.005em;
 
+  /* Around a page with a look of its own, only the header and what lies over the page are the shipments'. */
+  &:not(.over) {
+    min-height: 100svh;
+  }
   & h1,
   & h2,
   & h3 {
@@ -40,6 +43,10 @@
   & :focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 3px;
+  }
+  /* It takes the focus when the button that had it is gone. It is no control, so nothing marks it. */
+  & h1:focus {
+    outline: none;
   }
   & .vh {
     position: absolute;
@@ -247,6 +254,13 @@
     }
     & nav a:first-child {
       margin-top: -12px;
+    }
+    & .into {
+      width: 100%;
+      min-height: 48px;
+      border-bottom: 1px solid var(--line);
+      font-weight: 500;
+      text-align: left;
     }
     & nav a[aria-current] {
       font-weight: var(--w-strong);
@@ -1315,6 +1329,9 @@
     }
     & .seat {
       padding: 0 12px;
+    }
+    & .beside {
+      display: none;
     }
     /* The words take a line of their own under the header. */
     & .top:has([data-silent]) {

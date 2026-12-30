@@ -1,6 +1,7 @@
 // What the sign-in over the page does, without the page: one press at a time, what is on screen, and who is told when
 // somebody is signed in. The dialog shows it, and a test can press it.
 import {
+  type Others,
   type SignedIn,
   type SignIn,
   SignInFault,
@@ -8,7 +9,7 @@ import {
   type SignInStep,
   type Ways,
 } from "../../lib/ship/sign-in-types";
-import { knowPasskeys, type Store } from "../../lib/ship/store";
+import type { Store } from "../../lib/ship/store";
 
 /** What a press does. backup, money and out are for a company that is signed in. */
 export type Deed = "passkey" | "create" | "check" | "varial" | "backup" | "money" | "out";
@@ -23,8 +24,12 @@ export type Sorry = {
   next: SignInNext;
   /** The press that did not work. */
   deed: Deed;
-  /** Only Stellar's own page can make this account, so its button is a link. */
-  outside?: boolean;
+  /** Whoever has no passkey yet has the way to one here too. */
+  create?: boolean;
+  /** Varial is missing, so there is the way to it. */
+  install?: boolean;
+  /** The wallet's address, to send test XLM to. */
+  address?: string;
 };
 export type View =
   /** making: opened to make a company, so that comes before signing in. */
@@ -69,8 +74,15 @@ export const ofOwn = (deed: Deed) => deed === "backup" || deed === "money" || de
 /** Anything but a SignInFault means that the code behind the button did not load. */
 export function sorryFor(error: unknown, deed: Deed): Sorry {
   if (error instanceof SignInFault) {
-    const { head, line, next, code } = error;
-    return { head, line, next, deed, ...(code === "NOT_ON_TESTNET" && { outside: true }) };
+    const { head, line, next, code, address } = error;
+    const install = code === "NO_WALLET";
+    const create = install || (code === "CANCELLED" && deed === "passkey");
+    return {
+      ...{ head, line, next, deed },
+      ...(create && { create }),
+      ...(install && { install }),
+      ...(address && { address }),
+    };
   }
   const still = ofOwn(deed) ? "Nothing was changed." : "Nobody was signed in.";
   return {
@@ -81,33 +93,25 @@ export function sorryFor(error: unknown, deed: Deed): Sorry {
   };
 }
 
-/**
- * What has to be read once before the dialog closes: that another passkey opens the company, or that nobody could check
- * it, and test money that is late. Varial says false of itself, so it is quiet.
- */
-export const worthReading = ({ shared, money }: Pick<SignedIn, "shared" | "money">) =>
-  shared !== false || money === "late";
-
-/** What the last sign-in said, when it was by the company on the screen. Another tab can have signed in as another. */
-export const lastOf = (last: SignedIn | null, own: { address: string } | null) =>
-  last && last.seat.signer.address === own?.address ? last : null;
-
 export function signInFlow({
   load,
   held,
   changed,
+  read,
   say,
-  know = knowPasskeys,
+  know,
 }: {
   load(): Promise<SignIn>;
   /** The company that is signed in, as this browser keeps it. */
   held(): Store["wallet"];
   /** Somebody signed in or out, and the dialog is closed: the pages open their company again. */
   changed(how: "in" | "out"): void;
+  /** Continue was pressed, so what held() has to be read is read. */
+  read(): void;
   /** Speaks a sentence on the page. */
   say(words: string): void;
-  /** The person called these passkeys of this company theirs. */
-  know?(address: string, passkeys: string[]): void;
+  /** The person called these passkeys of this company theirs, so a warning about them has been read. */
+  know(address: string, passkeys: string[]): void;
 }) {
   let state: FlowState = { open: false, view: { at: "ways" }, ways: null, last: null };
   const heard = new Set<() => void>();
@@ -119,10 +123,11 @@ export function signInFlow({
   let busy = false;
   /** What the dialog was opened for. A way back leads there. */
   let ways: Extract<View, { at: "ways" }> = { at: "ways" };
+  let closedAt = 0;
   /** Signed in since the dialog opened, and the page does not know it yet. */
   let fresh = false;
-  /** What the last sign-in said is worth reading, and nobody has pressed Continue under it yet. */
-  let unread = false;
+  /** What a sign-in said is worth reading, and nobody has pressed Continue under it yet, on this page or another. */
+  const unread = () => !!held()?.unread;
   /** The company that was signed in when the last press began. */
   let before: string | undefined;
   let asked: Promise<Ways | null> = Promise.resolve(null);
@@ -156,8 +161,9 @@ export function signInFlow({
     if (!state.open) return;
     left();
     // Leaving the name, or the news of a backup, does not skip what has to be read after it.
-    if (unread && (state.view.at === "name" || state.view.at === "backed")) return message();
+    if (unread() && (state.view.at === "name" || state.view.at === "backed")) return message();
     set({ open: false });
+    closedAt = Date.now();
     const signedIn = fresh;
     if (fresh) tellPage();
     const all = waiting;
@@ -166,7 +172,7 @@ export function signInFlow({
   }
   /** After the name: the dialog closes by itself, unless there is something to read first or it was open to be read. */
   function settle() {
-    if (unread) message();
+    if (unread()) message();
     else if (fresh) close();
     else show({ at: "mine", landed: false });
   }
@@ -180,13 +186,12 @@ export function signInFlow({
       const nine = await load();
       if (deed === "money") {
         await nine.testMoney();
-        if (state.last) set({ last: { ...state.last, money: "there" } });
-        show({ at: "mine", landed: fresh || unread });
+        show({ at: "mine", landed: fresh || unread() });
         return;
       }
       if (deed === "out") {
         await nine.signOut();
-        fresh = unread = false;
+        fresh = false;
         before = undefined;
         set({ last: null, view: { at: "ways" } });
         changed("out");
@@ -210,18 +215,16 @@ export function signInFlow({
       left();
       if (deed === "backup") {
         // The same company goes on with the same passkey, so no page has to open it again.
-        unread = worthReading(last);
         set({ last, open: true, view: { at: "backed" } });
         return;
       }
       fresh = true;
-      unread = worthReading(last);
       set({ last });
       if (state.open && !last.name) show({ at: "name", saving: false });
       else if (state.open) settle();
       // The dialog was closed while the prompt was open. The sign-in counts all the same, and what has to be read opens
       // the dialog again.
-      else if (unread) set({ open: true, view: { at: "mine", landed: true } });
+      else if (unread()) set({ open: true, view: { at: "mine", landed: true } });
       else {
         show({ at: "ways" });
         tellPage();
@@ -244,10 +247,10 @@ export function signInFlow({
     open(at: Opening = "ways"): Promise<boolean> {
       // A press that is still on its way is shown again as it stands.
       if (!busy) {
-        const own = held() && (unread || at === "mine");
+        const own = held() && (unread() || at === "mine");
         ways = at === "new" ? { at: "ways", making: true } : { at: "ways" };
-        if (at === "backup" && !unread && held()?.passkey) show({ at: "backup" });
-        else show(own ? { at: "mine", landed: unread } : ways);
+        if (at === "backup" && !unread() && held()?.passkey) show({ at: "backup" });
+        else show(own ? { at: "mine", landed: unread() } : ways);
         if (at === "out") void press("out");
         else if (state.view.at === "ways") void ask();
       }
@@ -255,21 +258,26 @@ export function signInFlow({
       return new Promise((done) => waiting.push(done));
     },
     close,
+    /**
+     * For a second after the dialog has closed. The second press of a double press, or a key that is still held down,
+     * was meant for the dialog. A button that agrees to something does nothing with it.
+     */
+    justClosed: () => Date.now() - closedAt < 1000,
     /** Continue: what the sign-in said has been read. */
     done() {
-      unread = false;
+      read();
       close();
     },
-    /** The person says that the other passkeys on the screen are theirs. */
-    known() {
-      const said = lastOf(state.last, held());
-      if (!said?.passkeys) return;
-      know(said.seat.signer.address, said.passkeys);
-      const last = { ...said, shared: false };
-      set({ last });
-      if (!unread || worthReading(last)) return;
-      unread = false;
-      close();
+    /**
+     * The person says that the passkeys on the screen are theirs. others: what the screen showed. It names its company,
+     * so what was said of one company never counts for another that has signed in since.
+     */
+    known({ address, passkeys }: Others) {
+      if (!passkeys || held()?.address !== address) return;
+      const before = unread();
+      know(address, passkeys);
+      // Late test money has still to be read.
+      if (before && !unread()) close();
     },
     /** What a backup is, before anything is asked. */
     backup: () => show({ at: "backup" }),
@@ -281,7 +289,7 @@ export function signInFlow({
       if (busy) return;
       const deed = state.view.at === "fault" ? state.view.sorry.deed : null;
       if (held() && (fresh || state.view.at === "backup" || (deed && ofOwn(deed))))
-        return show({ at: "mine", landed: fresh || unread });
+        return show({ at: "mine", landed: fresh || unread() });
       show(ways);
       void ask();
     },
@@ -306,6 +314,7 @@ export function signInFlow({
       }
     },
     balance: async () => (await load()).balance(),
+    others: async () => (await load()).others(),
   };
 }
 

@@ -148,6 +148,13 @@ test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () 
     action: "Open the shipment page",
     does: "share",
   });
+  // A person's own order is no demo to play again. Its next step is the next order, and the customer gets the link.
+  const own = shipmentSlip(over, { ...shipper, n: 9, name: "Kestrel Foods" }, time(), at);
+  expect(own).toMatchObject({
+    ...{ action: "Write the next order", does: "next", href: "/orders/new", copies: true, busy: false },
+  });
+  expect(own.small).not.toContain("different box");
+  expect(shipmentSlip(over, shipper, time(), at).copies).toBeUndefined();
   // The number is the one in the order's own text, whatever a server lists beside it.
   expect(shipmentSlip({ ...over, number: "999" }, shipper, time(), at).who).toBe(
     "Order 204 has arrived.",
@@ -265,6 +272,13 @@ test("a trip is withdrawn before it is planned again, and the page says why", as
     "This browser makes Marlow Haulage when you choose it, and pays it 50 XLM of your money for its fees.",
   );
   expect(spareCost({ name: "Marlow Haulage", address: "G" })).toContain("50 XLM of your money");
+  // The person's own company holds the seat that the ninth company needs, so choosing it would sign that company out.
+  const beside = await ask({ spare: { ...spare, taken: "North Pier Foods" } });
+  expect(beside).not.toContain("This browser plays it.");
+  expect(beside).not.toContain("50 XLM of your money");
+  expect(beside).toContain(
+    "North Pier Foods is signed in here. To let this browser play Marlow Haulage, sign out of North Pier Foods first.",
+  );
 });
 
 test("the shipment page lists the goods and the number of the order's own text", async () => {
