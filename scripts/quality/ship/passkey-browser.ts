@@ -845,7 +845,10 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   await a.page.getByLabel("How many did you count?").fill("12");
   await on(a, /^Sign for /).click();
   await moves(carrier, before, 60n);
-  say("the box is signed for, and the carrier has 60 XLM");
+  // The count is a second signature. A page that closes before it is asked for has none.
+  await on(a, "Go to your arrivals").waitFor();
+  assert.equal(a.prompts() - asked, 2);
+  say("the box is signed for with a count, and the carrier has 60 XLM");
   // The box is the carrier's. The shipper's browser holds the logger's key and still makes up no reading of it.
   await a.page.goto(screen);
   await a.page
@@ -863,9 +866,7 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   await on(b, "File the proof").click();
   await moves(carrier, before, 80n);
   await b.page.getByRole("button", { name: "Open the shipment page" }).first().waitFor();
-  say(
-    `the proof is on Stellar, and the carrier has 80 XLM. The receiver was asked ${a.prompts() - asked} times`,
-  );
+  say("the proof is on Stellar, and the carrier has 80 XLM");
   await shot(b, `${pictures}-proven`);
   // The shipper paid for the trip and got nothing back.
   assert.equal((await money(shipper)) - start, -80n * XLM);
