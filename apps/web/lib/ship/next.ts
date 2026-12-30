@@ -150,12 +150,12 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
     if (status === "delivered") {
       const by = (trip.deliveredAt ?? 0) + terms.proveSecs;
       if (silent(trip)) {
-        // Its screen can still file the proof, so the step stays its carrier's.
+        // The carrier has chosen, so it is not asked again. What is left is the shipper's: the money, after the deadline.
         left ??= {
-          who: carrier,
+          who: shipper,
           line: goesBack(trip, shipper.name),
-          href: screen,
-          action: `Open trip ${position}`,
+          href: home,
+          action: "Open the shipment",
           by,
         };
         continue;

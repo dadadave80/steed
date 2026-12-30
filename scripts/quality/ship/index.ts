@@ -855,6 +855,58 @@ async function sayNothing(v: Visitor) {
   });
   await v.picture("returned");
 }
+/** Trip 2 is left without a proof and trip 3 ends. Nobody is led back to the proof, and the shipper gets the bonus. */
+async function leftBehind(v: Visitor) {
+  const itself = "or let the page play this trip";
+  await firstPickup(v);
+  await v.must("the page plays trip 1", async () => {
+    await v.press(v.button(itself));
+    await v.pass(40);
+    await v.until("Trip 1 is not over", () => v.holds(money(155, 80)));
+  });
+  const trip = async (n: number) => v.page.goto(`/shipments/${await fakeId(v)}/trips/${n}`);
+  await trip(2);
+  await v.must("the carrier of trip 2 opens the box and says nothing", async () => {
+    await v.press(v.button("Sign the pickup"));
+    await v.press(v.button("Open the box"));
+    await v.page.goto(`/shipments/${await fakeId(v)}/trips/2/sign`);
+    await v.pass(16);
+    await v.press(v.button("Sign for 400 doses"));
+    await v.until("Not signed", async () => !(await v.button("Sign for 400 doses").count()));
+    await trip(2);
+    await v.press(v.button("Or say nothing."));
+    await v.until("Trip 3 did not open", async () => at("/shipments/[id]/trips/3").test(v.path()));
+  });
+  await v.must("the page plays trip 3", async () => {
+    await v.press(v.button(itself));
+    await v.pass(40);
+    await v.until("Trip 3 is not over", async () =>
+      (await v.slip().innerText()).includes("Trip 3 is closed."),
+    );
+  });
+  await v.must("trip 3 does not lead back to the proof of trip 2", async () => {
+    await v.until("No way on", () => v.button("Open the shipment page").isVisible());
+    assert.equal(await v.button("File the proof").count(), 0);
+    await v.picture("left-behind");
+    await v.press(v.button("Open the shipment page"));
+    await v.until("The shipper does not wait for its money", () =>
+      v.button("Return 30 XLM").isVisible(),
+    );
+  });
+  await v.check("the layout while the money waits", () => v.layout());
+  await v.picture("the-money-waits");
+  await v.must("the proof can still be filed from there", async () => {
+    await v.press(v.button("or open trip 2 to file its proof"));
+    await v.until("No quiet way", () => v.button("or file the proof after all").isVisible());
+    assert.equal(await v.button("File the proof").count(), 0);
+  });
+  await v.picture("trip-2-left");
+  await v.must("the shipper gets the bonus back after the deadline", async () => {
+    await v.pass(301);
+    await v.press(v.button("Return the 30 XLM"));
+    await v.until("The money line is wrong", () => v.holds(money(0, 205, 30)));
+  });
+}
 /** A ledger that takes its time to record a refused lie, as Testnet does. No press may be lost meanwhile. */
 async function slowLedger(v: Visitor) {
   await firstPickup(v);
@@ -1082,6 +1134,11 @@ async function fake(site: Site) {
     journey(open("a slow ledger", {}), slowLedger),
     journey(open("the carrier says nothing", {}), sayNothing),
     journey(open("the carrier says nothing, phone", { size: [390, 844], touch: true }), sayNothing),
+    journey(open("trip 2 is left without a proof", {}), leftBehind),
+    journey(
+      open("trip 2 is left without a proof, phone", { size: [390, 844], touch: true }),
+      leftBehind,
+    ),
     journey(open("Steed down", {}), steedDown),
     journey(open("go on as the next company", {}), goOnAs),
     // The header of that page is the earlier demos' and asks Steed for its network. This run has no server.

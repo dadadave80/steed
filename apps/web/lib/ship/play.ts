@@ -209,7 +209,7 @@ type Own = {
   seats?: readonly { n: Seat["n"]; address: string }[];
   /** Trips whose proof is on its way. The next trip does not wait for them. */
   proving?: ReadonlySet<number>;
-  /** Trips left without a proof. They come last, while a proof can still be filed. */
+  /** Trips left without a proof. Their carriers are not asked again: until the deadline nobody has to press anything. */
   unsaid?: ReadonlySet<number>;
   cheat?: { position: number; opened: boolean; lies: Run["refusals"] };
 };
@@ -300,7 +300,6 @@ export function nextPress(
   // A plan whose pickup time has passed cannot be locked. The contract takes no such terms.
   if (unlocked && (isOffset(unlocked.terms.pickupBy) || now < unlocked.terms.pickupBy))
     return by("lock", unlocked.position, 1, shipment.shipper);
-  let left: Trip | undefined;
   for (const trip of trips) {
     const { position, status } = trip;
     if (status === "open") return by("pickup", position, position + 4, trip.giver, trip.carrier);
@@ -309,11 +308,7 @@ export function nextPress(
         ? by("openBox", position, position + 1, trip.carrier)
         : by("deliver", position, position + 5, trip.receiver);
     if (status === "delivered") {
-      if (own.proving?.has(position)) continue;
-      if (own.unsaid?.has(position)) {
-        left ??= trip;
-        continue;
-      }
+      if (own.proving?.has(position) || own.unsaid?.has(position)) continue;
       const cheat = own.cheat?.position === position ? own.cheat : null;
       if (!cheat) return anyone("prove", position, position + 1, trip.carrier);
       const lied = (press: Press) => cheat.lies.some((lie) => lie.press === press);
@@ -327,7 +322,7 @@ export function nextPress(
     // A trip that was refunded before the box arrived has to be replaced before anything else can happen.
     if (status === "refunded" && trip.deliveredAt === null) break;
   }
-  return left ? anyone("prove", left.position, left.position + 1, left.carrier) : null;
+  return null;
 }
 
 const none = () => Promise.reject(Error("This build holds no keys."));

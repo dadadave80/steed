@@ -39,6 +39,7 @@ import {
   useOnline,
   usePolled,
 } from "../../lib/ship/office";
+import { saidNothing } from "../../lib/ship/store";
 import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
 import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { Desk } from "./desk";
@@ -659,7 +660,10 @@ function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault 
   async function press() {
     if (does === "next") {
       const next = inPlay(shipment.trips);
-      return router.push(`/shipments/${id}${next ? `/trips/${next.position}` : ""}`);
+      // A trip whose carrier said nothing is nobody's next step.
+      return router.push(
+        `/shipments/${id}${next && !saidNothing(next) ? `/trips/${next.position}` : ""}`,
+      );
     }
     const lock = does === "lock" ? lockTrips(office, id, shipment) : null;
     if (!lock) return;

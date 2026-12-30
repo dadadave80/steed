@@ -138,7 +138,13 @@ export function activity(shipment: Shipment, mine: readonly string[]): Line[] {
 
 export type ShipmentAt = { returning: boolean; online: boolean; done: string | null };
 type Does = "plan" | "refund" | "share" | "next" | null;
-export type ShipmentSlip = Omit<SlipProps, "onPress"> & { does: Does; trip: Trip | null; href?: string };
+export type ShipmentSlip = Omit<SlipProps, "onPress"> & {
+  does: Does;
+  trip: Trip | null;
+  href?: string;
+  /** The quiet way to a proof that its carrier chose not to file, while the ledger still takes it. */
+  late?: { label: string; href: string };
+};
 /** The one thing this company can do from the shipment page, or who acts next. */
 export function shipmentSlip(
   shipment: Shipment,
@@ -235,6 +241,21 @@ export function shipmentSlip(
         )
       : slip(you, "Nothing to do yet", `Trip ${open.position} is not locked.`, null, open);
   const at2 = `${home}/trips/${open.position}`;
+  // Only a trip whose carrier said nothing is left. Its money is the shipper's next step, once the deadline has passed.
+  if (open.status === "delivered" && silent(open))
+    return {
+      ...slip(
+        you,
+        shipper ? `Return ${xlm(lockedNow(open))} XLM` : "Nothing to do now",
+        goesBack(open, nameOf(shipment.shipper)),
+        null,
+        open,
+      ),
+      late:
+        now < (deadline(open) ?? 0)
+          ? { label: `or open trip ${open.position} to file its proof`, href: at2 }
+          : undefined,
+    };
   const step: { by: Company | null; does: string; href: string } =
     open.status === "open"
       ? {
@@ -250,11 +271,7 @@ export function shipmentSlip(
   // only, and keeps its own words.
   const said = shipper ? nextStep(shipment, now, silent) : null;
   const one = said?.who && said.href === step.href ? { line: said.line, who: said.who.name } : null;
-  const next =
-    one?.line ??
-    (open.status === "delivered" && silent(open)
-      ? goesBack(open, nameOf(shipment.shipper))
-      : `Next: ${nameOf(step.by)} ${step.does}.`);
+  const next = one?.line ?? `Next: ${nameOf(step.by)} ${step.does}.`;
   const mine = [step.by?.address, open.status === "open" ? open.carrier?.address : undefined].includes(
     shipment.me,
   );
@@ -561,7 +578,7 @@ export function ShipmentScreen({ id }: { id: string }) {
   const { ledger } = shipment;
   const now = ledger.at ?? 0;
   const link = shareLink(shipment, location.origin);
-  const { does, trip, href, ...slip } = shipmentSlip(shipment, office.me, now, {
+  const { does, trip, href, late, ...slip } = shipmentSlip(shipment, office.me, now, {
     returning,
     online,
     done,
@@ -606,7 +623,17 @@ export function ShipmentScreen({ id }: { id: string }) {
           as={shipment.role === "shipper" ? "shipper" : undefined}
         />
         <div className="deskrow">
-          <Slip {...slip} onPress={press} />
+          <Slip
+            {...slip}
+            onPress={press}
+            more={
+              late && (
+                <button type="button" className="or-link" onClick={() => router.push(late.href)}>
+                  {late.label}
+                </button>
+              )
+            }
+          />
         </div>
       </section>
     </>

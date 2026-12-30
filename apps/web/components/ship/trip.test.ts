@@ -746,20 +746,34 @@ test("a trip's screen never shows another carrier's money under its own headline
   await pass(20);
   await play.get().press("deliver", 3);
   await play.get().press("prove", 3);
-  // The step that is left is trip 2's, so its carrier acts. The screen is still trip 3's.
-  const now = play.get();
-  expect([now.me.name, now.next?.position]).toEqual(["Kestrel Freight", 2]);
+  // Trip 2's carrier chose to say nothing, so nobody is led back to it. What is left is the shipper's.
+  expect([play.get().me.name, play.get().next]).toEqual(["Alder Vale Medical", null]);
+  expect(tripWords(play.get(), 3).slip).toMatchObject({
+    action: "Open the shipment page",
+    small: "Next: after 08:05 the 30 XLM of trip 2 can go back to the shipper.",
+    does: { go: `/shipments/${world.id}` },
+  });
+  expect(tripWords(play.get(), 2).slip).toMatchObject({
+    who: "Trip 2 is left without a proof.",
+    action: "Open the shipment page",
+    does: { go: `/shipments/${world.id}` },
+    link: { label: "or file the proof after all", does: { press: "prove", position: 2 } },
+  });
+  // The same screens as trip 2's carrier reads them.
+  const now = { ...play.get(), me: world.seats[2]! };
   const words = tripWords(now, 3);
   expect(words.title).toBe("Swift Wing Air earned all 40.");
   expect(tally(now, 3)).toEqual(["Back to shipper 0", "Locked 0", "Carriers have 40"]);
   expect(page(now, 3)).toContain("40 XLM, trip 3 only");
   expect(page(now, 3)).not.toContain("your trips only");
   expect(words.money.carriers).toBe(chain.balance(world.seats[3]!.signer.address));
-  expect(words.slip.small).toBe("Next: after 08:05 the 30 XLM of trip 2 can go back to the shipper.");
   // On its own trip the same company reads its own money, as before.
   expect(tally(now, 2)).toEqual(["Back to shipper 0", "Locked 30", "You have 85"]);
   expect(page(now, 2)).toContain("115 XLM, your trips only");
   expect(tripWords(now, 2).money.carriers).toBe(chain.balance(world.seats[2]!.signer.address));
+  // The quiet way still files the proof while the ledger takes it.
+  expect(code(await play.get().press("prove", 2))).toBe("ok");
+  expect(play.get().shipment.trips[1]!.status).toBe("warm");
 });
 
 test("a carrier with a broken seal can say nothing, and the shipment goes on", async () => {
@@ -830,11 +844,16 @@ test("a trip alone that said nothing waits on its own screen, and can still be p
   const b = await browser(() => ({}), true);
   const { play } = b;
   await delivered(b, 4);
-  expect(play.get().sayNothing(1)).toMatchObject({ press: "prove", position: 1 });
+  expect(play.get().sayNothing(1)).toBeNull();
   const words = tripWords(play.get(), 1, true);
   expect(words.title).toBe("Trip 1 has no proof.");
-  expect(words.slip).toMatchObject({ action: "File the proof", link: null, quiet: null });
-  expect(words.slip.small).toStartWith("You can still file it before 08:05 UTC.");
+  expect(words.lead).toContain("After 08:05 the 20 XLM can go back to the shipper");
+  expect(words.slip).toMatchObject({
+    action: "",
+    does: null,
+    link: { label: "or file the proof after all", does: { press: "prove", position: 1 } },
+    quiet: null,
+  });
   expect(code(await play.get().press("prove", 1))).toBe("ok");
 });
 

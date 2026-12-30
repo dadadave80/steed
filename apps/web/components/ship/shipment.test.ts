@@ -425,7 +425,33 @@ test("the shipper's slip says who is next and until when, in the words of the on
     href: `/shipments/${w.id}/trips/2`,
   });
   expect(shipmentSlip(member, carrier, time(), at, silent)).toMatchObject({
+    action: "Nothing to do now",
     small: `Next: after ${hour(due)} the 20 XLM of trip 1 can go back to Alder Vale Medical.`,
-    href: `/shipments/${w.id}/trips/1`,
+    does: null,
+    late: { label: "or open trip 1 to file its proof", href: `/shipments/${w.id}/trips/1` },
+  });
+  // With every other trip over, the shipper waits for the money. Nobody is led back to the proof.
+  const whole = await read();
+  const over = {
+    ...whole,
+    trips: whole.trips.map((t) =>
+      t.position === 1
+        ? t
+        : { ...t, status: "cold" as const, pickedAt: time(), deliveredAt: time(), closedAt: time() },
+    ),
+  };
+  expect(shipmentSlip(over, shipper, time(), at, silent)).toMatchObject({
+    action: "Return 20 XLM",
+    small: `Next: after ${hour(due)} the 20 XLM of trip 1 can go back to Alder Vale Medical.`,
+    does: null,
+    busy: true,
+    late: { href: `/shipments/${w.id}/trips/1` },
+  });
+  // At the deadline the ledger takes no proof any more, and a few seconds later the money can go back.
+  expect(shipmentSlip(over, shipper, due - 1, at, silent).late).toBeDefined();
+  expect(shipmentSlip(over, shipper, due, at, silent).late).toBeUndefined();
+  expect(shipmentSlip(over, shipper, due + 60, at, silent)).toMatchObject({
+    action: "Return 20 XLM",
+    does: "refund",
   });
 });

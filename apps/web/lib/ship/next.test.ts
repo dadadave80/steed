@@ -301,14 +301,20 @@ test("a trip whose carrier said nothing holds nobody back, and then says when it
   const left = nextStep(last, T + 290, silent);
   expect(left).toMatchObject({
     line: `Next: after ${clock(T + 360)} the 20 XLM of trip 1 can go back to Alder Vale Medical.`,
-    href: `${home}/trips/1`,
-    action: "Open trip 1",
+    // The money is the shipper's to take back. Nobody is led back to the proof that its carrier chose not to file.
+    who: { address: last.shipper?.address, name: "Alder Vale Medical" },
+    href: home,
+    action: "Open the shipment",
     by: T + 360,
   });
   expect(inPlay(last.trips, silent)?.position).toBe(1);
-  // Its screen is the one that can still file the proof, and the demo steps into its carrier.
   const carrier = last.trips[0]?.carrier?.address as string;
-  expect(nextPress(left, "", [seat(2, carrier)])?.href).toBe(`${home}/trips/1?seat=2`);
+  const shipper = last.shipper?.address as string;
+  expect(nextPress(left, "", [seat(1, shipper), seat(2, carrier)])).toEqual({
+    label: "Go on as Alder Vale Medical",
+    href: `${home}?seat=1`,
+  });
+  expect(nextPress(left, carrier, [seat(2, carrier)])).toBeNull();
   // After the deadline the money itself is next.
   expect(nextStep(last, T + 370, silent).line).toStartWith("Next: Alder Vale Medical returns 20 XLM.");
   // Without that choice the carrier still files its proof.

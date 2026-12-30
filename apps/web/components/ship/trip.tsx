@@ -209,10 +209,14 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
     if (next.press === "openBox") return `${names[1]} carries the box.`;
     if (next.press === "deliver") return `${names[2]} signs for the box.`;
     if (next.press === "refund" || next.press === "withdraw") return "Anyone can return the money.";
-    const { deliveredAt, terms, position: n } = t;
-    if (play.unsaid.includes(n))
-      return `after ${clock((deliveredAt ?? 0) + terms.proveSecs)} the ${amount(terms.bonus)} XLM of trip ${n} can go back to the shipper.`;
-    return `The proof of trip ${n}.`;
+    return `The proof of trip ${t.position}.`;
+  };
+  /** What is still to come when only trips without a proof are left. This trip's own screen says it in its lead. */
+  const waits = () => {
+    const t = trips.find((x) => x.position !== position && play.unsaid.includes(x.position));
+    return t
+      ? `Next: after ${clock((t.deliveredAt ?? 0) + t.terms.proveSecs)} the ${amount(t.terms.bonus)} XLM of trip ${t.position} can go back to the shipper.`
+      : "";
   };
   const onward = (who: string, before = ""): Slip => {
     if (next)
@@ -235,7 +239,13 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
             does: { go: receiptHref(trip.waybillId, proven(status)) },
           }
         : { ...none, who }
-      : { ...none, who, action: "Open the shipment page", does: { go: `/shipments/${shipment.id}` } };
+      : {
+          ...none,
+          who,
+          action: "Open the shipment page",
+          small: waits(),
+          does: { go: `/shipments/${shipment.id}` },
+        };
   };
   const press = (p: Press): Does => ({ press: p, position });
   // Anyone may return money whose deadline has passed, from any trip's screen, whatever the next step is.
@@ -466,9 +476,9 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
       ? `It sends ${amount(bonus)} XLM back to the shipper now, not after ${clock(due)} UTC.`
       : `It pays ${amount(bonus)} XLM to the carrier.`;
     if (unsaid) {
-      // The last step that is left. Until then the next step is another trip's. While the page plays another trip
-      // a press sends nothing, and what is on its way is that trip's.
-      const here = play.pagePlays === null && (making || busy === "prove" || mine || !next);
+      // Its carrier has chosen, so the button is somebody else's next step and the proof is the quiet way. While the
+      // page plays another trip a press sends nothing, and what is on its way is that trip's.
+      const here = play.pagePlays === null && (making || busy === "prove");
       return screen(
         `Trip ${position} has no proof.`,
         `${carrier} said nothing, and nothing was signed for it. After ${clock(due)} the ${amount(bonus)} XLM can go back to the shipper, and the trip then reads No proof filed.`,
@@ -476,17 +486,9 @@ export function tripWords(play: LivePlay, position: number, solo = false): TripW
           ? {
               ...none,
               who: `You are ${carrier}, the carrier.`,
-              action: making
-                ? "Making the proof"
-                : busy === "prove"
-                  ? "Sending the proof"
-                  : "File the proof",
-              small: making ? MAKES : `You can still file it before ${clock(due)} UTC. ${settles}`,
+              action: making ? "Making the proof" : "Sending the proof",
+              small: making ? MAKES : settles,
               does: press("prove"),
-              link:
-                busy || solo
-                  ? null
-                  : { label: "or open the shipment page", does: { go: `/shipments/${shipment.id}` } },
             }
           : {
               ...onward(`Trip ${position} is left without a proof.`),
