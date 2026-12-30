@@ -70,9 +70,12 @@ export function sorryFor(error: unknown, deed: Deed): Sorry {
   };
 }
 
-/** What has to be read once before the dialog closes: another owner of the company, or test money that is late. */
+/**
+ * What has to be read once before the dialog closes: that another passkey opens the company, or that nobody could check
+ * it, and test money that is late. Varial says false of itself, so it is quiet.
+ */
 export const worthReading = ({ shared, money }: Pick<SignedIn, "shared" | "money">) =>
-  shared === true || money === "late";
+  shared !== false || money === "late";
 
 export function signInFlow({
   load,
@@ -98,6 +101,10 @@ export function signInFlow({
   let busy = false;
   /** Signed in since the dialog opened, and the page does not know it yet. */
   let fresh = false;
+  /** What the last sign-in said is worth reading, and nobody has pressed Continue under it yet. */
+  let unread = false;
+  /** The company that was signed in when the last press began. */
+  let before: string | undefined;
   let asked: Promise<Ways | null> = Promise.resolve(null);
   let waiting: ((signedIn: boolean) => void)[] = [];
 
@@ -118,8 +125,18 @@ export function signInFlow({
     changed("in");
     say(`Signed in${held()?.name ? ` as ${held()?.name}` : ""}.`);
   }
+  const message = () => show({ at: "mine", landed: true });
+  /** The company from before is signed in no longer, so no page goes on as it, also while the dialog is still at work. */
+  function left() {
+    if (!before || held()?.address === before) return;
+    before = undefined;
+    changed("out");
+  }
   function close() {
     if (!state.open) return;
+    left();
+    // Leaving the name does not skip what has to be read after it.
+    if (unread && state.view.at === "name") return message();
     set({ open: false });
     const signedIn = fresh;
     if (fresh) tellPage();
@@ -129,26 +146,28 @@ export function signInFlow({
   }
   /** After the name: the dialog closes by itself, unless there is something to read first or it was open to be read. */
   function settle() {
-    if (!fresh) show({ at: "mine", landed: false });
-    else if (state.last && worthReading(state.last)) show({ at: "mine", landed: true });
-    else close();
+    if (unread) message();
+    else if (fresh) close();
+    else show({ at: "mine", landed: false });
   }
 
   async function press(deed: Deed) {
     if (busy) return;
     busy = true;
+    before = held()?.address;
     show({ at: "wait", deed, step: first[deed] });
     try {
       const nine = await load();
       if (deed === "money") {
         await nine.testMoney();
         if (state.last) set({ last: { ...state.last, money: "there" } });
-        show({ at: "mine", landed: fresh });
+        show({ at: "mine", landed: fresh || unread });
         return;
       }
       if (deed === "out") {
         await nine.signOut();
-        fresh = false;
+        fresh = unread = false;
+        before = undefined;
         set({ last: null, view: { at: "ways" } });
         changed("out");
         close();
@@ -164,16 +183,25 @@ export function signInFlow({
           return;
         }
       }
-      const last = await nine[calls[deed]]((step) => show({ at: "wait", deed, step }));
+      const last = await nine[calls[deed]]((step) => {
+        left();
+        show({ at: "wait", deed, step });
+      });
+      left();
       fresh = true;
+      unread = worthReading(last);
       set({ last });
-      // The dialog was closed while the prompt was open. The sign-in counts all the same.
-      if (!state.open) {
+      if (state.open && !last.name) show({ at: "name", saving: false });
+      else if (state.open) settle();
+      // The dialog was closed while the prompt was open. The sign-in counts all the same, and what has to be read opens
+      // the dialog again.
+      else if (unread) set({ open: true, view: { at: "mine", landed: true } });
+      else {
         show({ at: "ways" });
         tellPage();
-      } else if (last.name) settle();
-      else show({ at: "name", saving: false });
+      }
     } catch (error) {
+      left();
       show({ at: "fault", sorry: sorryFor(error, deed) });
     } finally {
       busy = false;
@@ -190,7 +218,8 @@ export function signInFlow({
     open(at: Opening = "ways"): Promise<boolean> {
       // A press that is still on its way is shown again as it stands.
       if (!busy) {
-        show(at === "mine" && held() ? { at: "mine", landed: false } : { at: "ways" });
+        const own = held() && (unread || at === "mine");
+        show(own ? { at: "mine", landed: unread } : { at: "ways" });
         if (at === "out") void press("out");
         else if (state.view.at === "ways") void ask();
       }
@@ -198,6 +227,11 @@ export function signInFlow({
       return new Promise((done) => waiting.push(done));
     },
     close,
+    /** Continue: what the sign-in said has been read. */
+    done() {
+      unread = false;
+      close();
+    },
     press,
     ask,
     settle,
@@ -206,7 +240,7 @@ export function signInFlow({
       if (busy) return;
       const deed = state.view.at === "fault" ? state.view.sorry.deed : null;
       if (held() && (fresh || deed === "money" || deed === "out"))
-        return show({ at: "mine", landed: fresh });
+        return show({ at: "mine", landed: fresh || unread });
       show({ at: "ways" });
       void ask();
     },
@@ -220,6 +254,8 @@ export function signInFlow({
       try {
         await (await load()).nameCompany(name);
         if (state.last) set({ last: { ...state.last, name } });
+        // The page knows this company already, under its address.
+        if (!fresh) changed("in");
         if (state.open) settle();
       } catch (error) {
         const { head, line } = sorryFor(error, "money");

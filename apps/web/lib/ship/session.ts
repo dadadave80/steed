@@ -16,14 +16,7 @@ import { mySeats, onTestnet } from "./setup";
 import { change, passkeyFor, StoreFault, stored } from "./store";
 import { askFaucet } from "./testnet";
 import { type Seat, type ShipApi, ShipFault, type Stored } from "./types";
-import {
-  browserAddresses,
-  connectWallet,
-  seatOf,
-  shortAddress,
-  walletSeat,
-  walletWords,
-} from "./wallet";
+import { browserAddresses, seatOf, shortAddress, walletSeat } from "./wallet";
 
 export type Kind = "carrier" | "stop";
 /** What only this browser can know of a trip's waybill. */
@@ -56,7 +49,7 @@ export type Session = {
    * A company to accept an invitation with, signed in. own: the one that holds seat 9 now, with nothing asked of the
    * person. Throws JoinFault or StoreFault.
    */
-  join(how: "own" | "wallet" | "key"): Promise<Seat>;
+  join(how: "own" | "key"): Promise<Seat>;
   /** Ends a seat's session on the server. Throws when the server did not say that it ended. */
   signOut(n: Seat["n"]): Promise<void>;
   /** From here on nobody joins, signs in or asks for anything, until the page is loaded anew. */
@@ -69,8 +62,6 @@ export type Ground = Pick<Session, "api" | "preview" | "chain" | "waybillId" | "
   signIn(seat: Seat): Promise<void>;
   /** The address signed in to seat 9, if any, of a company that this browser can sign as. Throws when the server does not answer. */
   ninth(): Promise<string | null>;
-  /** Asks the wallet for its address. */
-  connect(): Promise<string>;
   /** Whether an address has an account on the ledger. Throws when Stellar does not answer. */
   onTestnet(address: string): Promise<boolean>;
   /** Asks the faucet for one address. Throws when it does not pay. */
@@ -158,29 +149,6 @@ export async function seatsOf(
 export async function openSession(ground: Ground, _kind: Kind, asked: number): Promise<Session> {
   const { seats, fault } = await seatsOf(ground);
   let closed = false;
-  async function wallet(): Promise<Seat> {
-    let connecting = true;
-    try {
-      const address = await ground.connect();
-      connecting = false;
-      // With no answer the accept goes on: the shipper cannot lock money for an account that is not there.
-      if (!(await ground.onTestnet(address).catch(() => true)))
-        throw new JoinFault([
-          "This address is not on Testnet yet.",
-          "An account must exist before it can be paid. Nothing was accepted.",
-        ]);
-      const seat = walletSeat(address, null);
-      await ground.signIn(seat);
-      keepActing(SPARE, { address, name: null });
-      return seat;
-    } catch (error) {
-      if (error instanceof JoinFault) throw error;
-      const said = walletWords(error, connecting) ?? (error instanceof ShipFault && faultWords(error));
-      throw new JoinFault(
-        said ? [said[0], said[1]] : ["No company was connected.", "Nothing was accepted. Try again."],
-      );
-    }
-  }
   async function own(): Promise<Seat> {
     const { seats, fault } = await seatsOf(ground);
     const seat = seats.find((s) => s.n === SPARE);
@@ -212,7 +180,7 @@ export async function openSession(ground: Ground, _kind: Kind, asked: number): P
       await ground.faucet(address).catch(() => {
         throw new JoinFault([
           "The Testnet faucet is not answering.",
-          "Nothing was accepted. Try again, or connect a wallet.",
+          "Nothing was accepted. Try again, or sign in.",
         ]);
       });
       for (let n = 0; !(await ground.onTestnet(address).catch(() => false)); n++) {
@@ -237,7 +205,7 @@ export async function openSession(ground: Ground, _kind: Kind, asked: number): P
     own: (...asked) => ownOf({ ...stored(), made: [...browserAddresses().values()] }, ...asked),
     async join(how) {
       if (closed) throw new JoinFault(["Your companies are being forgotten.", "Nothing was accepted."]);
-      return { own, wallet, key }[how]();
+      return { own, key }[how]();
     },
     signOut: ground.signOut,
     close() {
@@ -289,7 +257,6 @@ export async function browserSession(kind: Kind, asked: number): Promise<Session
       chain: noting(waybillChain(TESTNET.rpcUrl), waybillId),
       waybillId,
       ninth,
-      connect: connectWallet,
       onTestnet,
       faucet: askFaucet,
       wait: (ms) => new Promise((done) => setTimeout(done, ms)),

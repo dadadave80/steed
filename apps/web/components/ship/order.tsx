@@ -4,8 +4,9 @@ import { LADDER, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Draft } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useRef, useState } from "react";
+import { sameTurn } from "../../lib/ship/acting";
 import { type Office, sorryWords, useOffice, useOnline } from "../../lib/ship/office";
-import { StoreFault } from "../../lib/ship/store";
+import { StoreFault, stored } from "../../lib/ship/store";
 import { Loading, SignedOut, useHeader } from "./office-parts";
 import { writeOrder } from "./order-text";
 import { Field } from "./trip-form";
@@ -237,25 +238,44 @@ export function orderPresses(newKey: () => string = () => crypto.randomUUID()) {
   };
 }
 
+/**
+ * Whether the order that is being written for a company stays on the page. office: undefined while the company of a new
+ * sign-in opens. held: the company that is signed in, as this browser keeps it.
+ */
+export const staysWritten = (
+  writer: string | undefined,
+  office: Office | null | undefined,
+  held?: string,
+) => !!writer && (office ? office.me.signer.address : office === undefined ? held : null) === writer;
+
 /** Write an order. Saving it opens its plan. */
 export function OrderForm() {
   const office = useOffice();
+  useHeader(office, null);
+  /** Whose order is being written. A new sign-in as the same company loses nothing of it, and no other one sees it. */
+  const [writer, setWriter] = useState<string>();
+  const now = office?.me.signer.address;
+  if (now && now !== writer) setWriter(now);
+  if (office === null) return <SignedOut />;
+  if (!staysWritten(writer, office, stored().wallet?.address)) return <Loading />;
+  return <Writing key={writer} office={office} />;
+}
+function Writing({ office }: { office: Office | null | undefined }) {
   const online = useOnline();
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [sorry, setSorry] = useState<string>();
   const [press] = useState(() => orderPresses());
-  useHeader(office, null);
-  if (office === null) return <SignedOut />;
-  if (!office) return <Loading />;
   async function save(draft: Draft) {
     if (!office) return;
     if (!online) return setSorry("You are offline. Nothing is lost. Press again when you are back.");
+    const same = sameTurn();
     setSaving(true);
     setSorry(undefined);
     try {
       const id = await press(office, draft);
-      router.push(`/shipments/${id}/plan`);
+      if (same()) return router.push(`/shipments/${id}/plan`);
+      setSaving(false);
     } catch (fault) {
       const { head, line } = sorryWords(fault, office.me.name, navigator.onLine);
       // The server has the order by now. The next press sends the same key, so it stays one shipment.

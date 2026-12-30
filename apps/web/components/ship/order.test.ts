@@ -7,7 +7,15 @@ import { fakePlay, fakeWorld, storedWorld } from "../../lib/ship/fake";
 import { ORDER_FILE, SHIPMENT, START } from "../../lib/ship/sample";
 import { StoreFault } from "../../lib/ship/store";
 import { type Seat, ShipFault } from "../../lib/ship/types";
-import { NOT_KEPT_ORDER, OrderView, orderPresses, readTyped, saveOrder, type TypedOrder } from "./order";
+import {
+  NOT_KEPT_ORDER,
+  OrderView,
+  orderPresses,
+  readTyped,
+  saveOrder,
+  staysWritten,
+  type TypedOrder,
+} from "./order";
 import { orderLines, writeOrder } from "./order-text";
 import { draftOf } from "./plan";
 
@@ -97,6 +105,21 @@ test("each wrong field says what it needs", () => {
   expect(faults({ note: "é".repeat(2000) })).toEqual({
     note: "This order is too long. Shorten the note.",
   });
+});
+
+test("a half-written order stays for the company that writes it, and nobody else sees it", () => {
+  const office = (address: string) => ({ me: { signer: { address } } }) as never;
+  // Nobody has begun, or the company is there.
+  expect(staysWritten(undefined, undefined, "GA")).toBe(false);
+  expect(staysWritten("GA", office("GA"), "GA")).toBe(true);
+  // The same company signs in again. Its order stays while its office opens.
+  expect(staysWritten("GA", undefined, "GA")).toBe(true);
+  // Another company signed in, and its office has not opened yet or has.
+  expect(staysWritten("GA", undefined, "GB")).toBe(false);
+  expect(staysWritten("GA", office("GB"), "GB")).toBe(false);
+  // It signed out.
+  expect(staysWritten("GA", undefined, undefined)).toBe(false);
+  expect(staysWritten("GA", null, "GA")).toBe(false);
 });
 
 test("the form says who can read the order", () => {

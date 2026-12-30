@@ -533,6 +533,11 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
     // The browser tells of a close a moment later. By then the dialog can be open again, and must stay so.
     if (ours.current) ours.current = false;
     else flow.close();
+    // Escape closes the dialog by itself, also where something has still to be read in it.
+    if (flow.now().open) {
+      if (!box.current?.open) box.current?.showModal();
+      return;
+    }
     requestAnimationFrame(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
       document.querySelector<HTMLElement>(".ship .chip :is(button, a)")?.focus({ preventScroll: true });
@@ -639,7 +644,7 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
             balance={flow.balance}
             onPress={flow.press}
             onName={flow.rename}
-            onDone={flow.close}
+            onDone={flow.done}
           />
         )}
         <button type="button" className="shut" aria-label="Close" onClick={flow.close}>

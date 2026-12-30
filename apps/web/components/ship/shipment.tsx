@@ -39,6 +39,7 @@ import {
 } from "../../lib/ship/office";
 import { proven, receiptHref } from "../../lib/ship/sent";
 import { saidNothing } from "../../lib/ship/store";
+import { eachTurn } from "../../lib/ship/turn";
 import type { Seat, SlipProps } from "../../lib/ship/types";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
 import { MoneyLine, Slip } from "./desk";
@@ -557,7 +558,7 @@ function Share({ link }: { link: string | null }) {
 }
 
 /** One shipment, as far as this company may see it. */
-export function ShipmentScreen({ id }: { id: string }) {
+export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: string }) {
   const office = useOffice();
   const online = useOnline();
   const router = useRouter();
@@ -638,4 +639,4 @@ export function ShipmentScreen({ id }: { id: string }) {
       </section>
     </>
   );
-}
+});

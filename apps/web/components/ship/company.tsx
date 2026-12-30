@@ -11,21 +11,15 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
-import {
-  isDemo,
-  SIGN_IN_ENDED,
-  screenOf as screenFor,
-  signInTurn,
-  wayBack,
-} from "../../lib/ship/acting";
+import { isDemo, SIGN_IN_ENDED, screenOf as screenFor, wayBack } from "../../lib/ship/acting";
 import { about } from "../../lib/ship/asked";
 import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
 import { owes, type Step, stepOf } from "../../lib/ship/next";
 import type { Kind, Session } from "../../lib/ship/session";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import { forget } from "../../lib/ship/store";
+import { eachTurn, useOfTurn, useTurn } from "../../lib/ship/turn";
 import { type Seat, type ShipApi, ShipFault } from "../../lib/ship/types";
 import { clock } from "../../lib/ship/words";
 import { useShipHeader } from "./frame";
@@ -50,14 +44,9 @@ export function reportQuery(search: string): { roles: Role[]; refused: boolean }
   };
 }
 
-/**
- * undefined while it loads, null when the page could not load it. After a sign-in or a sign-out over the page it is
- * opened again, and the last one stays until the new one is there.
- */
+/** undefined while it loads, also after a sign-in or a sign-out over the page. null when the page could not load it. */
 export function useSession(kind: Kind = "stop") {
-  const [session, setSession] = useState<Session | null>();
-  const turn = useSyncExternalStore(signInTurn.watch, signInTurn.now, () => 0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the turn says that another company may hold the seat now
+  const [session, setSession] = useOfTurn<Session | null>(useTurn());
   useEffect(() => {
     let gone = false;
     const asked = Number(new URLSearchParams(location.search).get("seat"));
@@ -75,7 +64,7 @@ export function useSession(kind: Kind = "stop") {
     return () => {
       gone = true;
     };
-  }, [kind, turn]);
+  }, [kind, setSession]);
   return session;
 }
 
@@ -242,8 +231,12 @@ function Forgetting({ session }: { session: Session }) {
 }
 
 const Forget = createContext<(session: Session) => void>(() => {});
-/** A page whose seat menu can forget the companies. The page goes away first, so none of its reads signs one in again. */
-export function forgettable<P extends object>(Page: FunctionComponent<P>) {
+/**
+ * A page whose seat menu can forget the companies. The page goes away first, so none of its reads signs one in again.
+ * It starts anew after each sign-in and sign-out, unless it keeps by itself what is not the company's.
+ */
+export function forgettable<P extends object>(Screen: FunctionComponent<P>, keeps = false) {
+  const Page = keeps ? Screen : eachTurn(Screen);
   return function Forgettable(props: P) {
     const [session, setSession] = useState<Session>();
     return session ? (

@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { AccountError } from "@steed/accounts/protocol";
 import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
 import { fakeSigner, fakeWorld } from "./fake";
 import { JoinFault } from "./join";
@@ -54,7 +53,6 @@ async function ground(over: Partial<Ground> = {}): Promise<Ground & { asked: str
     close: () => void asked.push("close"),
     signOut: async (n) => void asked.push(`sign out ${n}`),
     ninth: async () => null,
-    connect: async () => wallet,
     onTestnet: async (address) => there.has(address),
     async faucet(address) {
       asked.push("faucet");
@@ -171,17 +169,9 @@ test("nobody joins, and no key is made, once the session is closed", async () =>
   const g = await ground();
   const session = await openSession(g, "carrier", 0);
   session.close();
-  for (const how of ["key", "wallet", "own"] as const) await expect(session.join(how)).rejects.toThrow();
+  for (const how of ["key", "own"] as const) await expect(session.join(how)).rejects.toThrow();
   expect(g.asked).toEqual(["close"]);
   expect(kept.size).toBe(0);
-});
-
-test("a wallet signs in once it is on Testnet", async () => {
-  const g = await ground();
-  const seat = await (await openSession(g, "carrier", 0)).join("wallet");
-  expect(seat.signer.address).toBe(wallet);
-  expect(g.asked).toEqual(["sign in 9"]);
-  expect(stored().companies).toEqual([]);
 });
 
 test("an invitation is accepted as the company that is signed in, and never as a made-up one", async () => {
@@ -205,34 +195,27 @@ test("an invitation is accepted as the company that is signed in, and never as a
 });
 
 test("what stops a company says so, and nobody is signed in", async () => {
-  const stopped = async (how: "wallet" | "key", over: Partial<Ground>) => {
+  const stopped = async (over: Partial<Ground>) => {
     const g = await ground(over);
-    const error = await (await openSession(g, "carrier", 0)).join(how).catch((e: unknown) => e);
+    const error = await (await openSession(g, "carrier", 0)).join("key").catch((e: unknown) => e);
     expect(g.asked.filter((a) => a.startsWith("sign in"))).toEqual([]);
     return error instanceof JoinFault ? error.words[0] : error;
   };
   const no = (error: unknown) => () => Promise.reject(error);
-  expect(await stopped("wallet", { connect: no(new AccountError("CANCELLED")) })).toBe(
-    "The signing prompt was closed.",
-  );
-  expect(await stopped("wallet", { connect: no(Error("x")) })).toBe("No company was connected.");
-  expect(await stopped("wallet", { onTestnet: async () => false })).toBe(
-    "This address is not on Testnet yet.",
-  );
-  expect(await stopped("wallet", { signIn: no(new ShipFault(0, "NO_ANSWER", "")) })).toBe(
+  expect(await stopped({ signIn: no(new ShipFault(0, "NO_ANSWER", "")) })).toBe(
     "Steed is not answering.",
   );
-  expect(await stopped("key", { faucet: no(Error("x")) })).toBe("The Testnet faucet is not answering.");
-  expect(await stopped("key", { onTestnet: no(Error("x")) })).toBe(
+  expect(await stopped({ faucet: no(Error("x")) })).toBe("The Testnet faucet is not answering.");
+  expect(await stopped({ onTestnet: no(Error("x")) })).toBe(
     "Stellar did not answer. That is not a refusal.",
   );
   // The faucet said yes, and the account is still not on the ledger.
-  expect(await stopped("key", { faucet: async () => {} })).toBe(
+  expect(await stopped({ faucet: async () => {} })).toBe(
     "Stellar did not answer. That is not a refusal.",
   );
   kept.clear();
   full = true;
-  expect(await stopped("key", {})).toBeInstanceOf(StoreFault);
+  expect(await stopped({})).toBeInstanceOf(StoreFault);
 });
 
 test("this browser's own key and logger are asked of a trip only where it holds them", () => {

@@ -84,7 +84,7 @@ test("a carrier's invitation says the three amounts, the deadlines and that noth
     "This name is what they call themselves. Check the address.",
     "Simulated logger. Alder Vale Medical made this logger’s key, so it could forge this trip’s record too.",
     preview.shipper.address,
-    "Sign in and accept",
+    "Sign in to accept",
     "With a passkey or with Varial. You stay on this page.",
     "accept with a key made in this browser",
   ])
@@ -104,7 +104,7 @@ test("an invitation says before accepting that two companies sign a pickup", asy
   const carrier = view((await open("carrier:2")).preview);
   // It stands before the buttons.
   expect(carrier.indexOf(pair)).toBeGreaterThan(0);
-  expect(carrier.indexOf(pair)).toBeLessThan(carrier.indexOf("Sign in and accept"));
+  expect(carrier.indexOf(pair)).toBeLessThan(carrier.indexOf("Sign in to accept"));
   for (const slot of ["stop:0", "stop:1"]) expect(view((await open(slot)).preview)).toContain(pair);
   // The last stop only signs for the box, and it signs alone.
   expect(view((await open("stop:3")).preview)).not.toContain(pair);
@@ -115,8 +115,8 @@ test("the one main button signs in, or accepts as the company that is signed in"
   const main = (over: Partial<Props>) =>
     [...view(preview, over).matchAll(/<button[^>]*class="go"[^>]*>([^<]*)</g)].map((m) => m[1]);
   const address = `C${"A".repeat(51)}WXYZ`;
-  expect(main({})).toEqual(["Sign in and accept"]);
-  expect(view(preview)).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>Sign in and accept/);
+  expect(main({})).toEqual(["Sign in to accept"]);
+  expect(view(preview)).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>Sign in to accept/);
   expect(main({ own: { name: "North Pier Foods", address } })).toEqual(["Accept as North Pier Foods"]);
   // The name is only a name, so the whole address stands under it.
   expect(view(preview, { own: { name: "North Pier Foods", address } })).toContain(address);
@@ -126,6 +126,14 @@ test("the one main button signs in, or accepts as the company that is signed in"
     "Try again with the key made here",
   ]);
   expect(view(preview, { sent: "own" })).not.toContain("a key made in this browser");
+});
+
+test("no button of an invitation works while a new sign-in opens its company", async () => {
+  const { preview } = await open("carrier:2");
+  const address = `C${"A".repeat(51)}WXYZ`;
+  const off = (ready: boolean) =>
+    view(preview, { own: { name: null, address }, ready }).match(/aria-disabled="true"/g)?.length ?? 0;
+  expect([off(true), off(false)]).toEqual([0, 2]);
 });
 
 test("an accept on its way says what the page is doing", async () => {
@@ -251,16 +259,17 @@ test("an accept that lands and loses its answer is retried as the same company",
   expect(w.made()).toBe(1);
 });
 
-test("an accept as the signed-in company uses the one that is signed in at that press", async () => {
+test("an accept as the signed-in company is for the company that the button names", async () => {
   const signed = (n: number) => ({
     ...{ n: 9 as const, name: "Own", short: "Own", what: "Company" },
     signer: fakeSigner(`${n}`.repeat(32)),
   });
   const w = await joining([noAnswer]);
   const joined: Joined = {};
-  const as = (n: number, fault?: ShipFault) =>
+  const as = (n: number, fault?: ShipFault, shown = n) =>
     go(w, {
       how: "own",
+      as: signed(shown).signer.address,
       joined,
       session: {
         join: async () => signed(n),
@@ -269,10 +278,16 @@ test("an accept as the signed-in company uses the one that is signed in at that 
       },
     });
   // The sign-in ran out before the accept, so the page asks for a new one.
-  expect((await as(81, new ShipFault(401, "NO_SESSION", "")))?.[0]).toBe("Your sign-in ran out.");
+  expect(await as(81, new ShipFault(401, "NO_SESSION", ""))).toEqual([
+    "Your sign-in ran out.",
+    "Sign in again, then accept.",
+  ]);
   expect(joined.out).toBe(true);
   expect(sentAs(joined)).toBeNull();
-  // Another company signed in since. It is the one that accepts, and its lost answer is asked for again.
+  // Another company signed in since, and the button still names the last one. Nobody pressed accept for the new one.
+  expect((await as(82, undefined, 81))?.[0]).toBe("Another company is signed in now.");
+  expect(joined.own?.signer.address).toBe(signed(81).signer.address);
+  // The page names it now. It is the one that accepts, and its lost answer is asked for again.
   expect((await as(82))?.[0]).toBe("Steed did not answer.");
   expect(joined).not.toHaveProperty("out");
   expect(joined.own?.signer.address).toBe(signed(82).signer.address);

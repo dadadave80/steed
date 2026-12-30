@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { faultWords } from "../../lib/ship/client";
 import { JoinFault } from "../../lib/ship/join";
 import { canStore, change, StoreFault } from "../../lib/ship/store";
+import { useOfTurn, useTurn } from "../../lib/ship/turn";
 import { type Seat, ShipFault } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { SIGN_APART } from "./apart";
@@ -77,6 +78,7 @@ export const sentAs = ({ sent, own }: Joined): How | null =>
  */
 export async function acceptInvite({
   how,
+  as,
   joined,
   session,
   link,
@@ -84,6 +86,8 @@ export async function acceptInvite({
   shipper,
 }: {
   how: How;
+  /** The address under the button that was pressed. Only that company accepts with its own sign-in. */
+  as?: string;
   joined: Joined;
   session: Pick<Session, "join" | "api">;
   link: { token: string; seed: string | null };
@@ -98,8 +102,14 @@ export async function acceptInvite({
     try {
       if (sentAs(joined) === "key") company = joined.sent as Seat;
       else if (how === "own") {
-        // Whoever is signed in at this press. It can be another company than at the last one.
+        // Whoever is signed in at this press. Another tab may have signed in as another company, and nobody pressed
+        // accept for that one.
         const now = await session.join("own");
+        if (now.signer.address !== as)
+          return [
+            "Another company is signed in now.",
+            "Nothing was accepted. Check the name and the address, then press accept.",
+          ];
         if (joined.own?.signer.address !== now.signer.address) {
           joined.own = now;
           delete joined.sent;
@@ -125,7 +135,10 @@ export async function acceptInvite({
       }
       // The server said no to the only accept there was.
       else if (!sentBefore && status >= 400 && status < 500) delete joined.sent;
-      if (status === 401) joined.out = true;
+      if (status === 401 && company === joined.own) {
+        joined.out = true;
+        return ["Your sign-in ran out.", "Sign in again, then accept."];
+      }
       return inviteFault(error, shipper);
     }
   }
@@ -167,6 +180,7 @@ export function InviteView({
   preview,
   own,
   sent = null,
+  ready = true,
   busy,
   fault,
   accepted,
@@ -174,10 +188,12 @@ export function InviteView({
   onSignIn,
 }: {
   preview: InvitePreview;
-  /** The company that is signed in. null: the main button signs in first. */
+  /** The company that is signed in. null: the main button signs in, and accepts nothing. */
   own: { name: string | null; address: string } | null;
   /** The way whose accept was sent, and has to be tried again (sentAs). */
   sent?: How | null;
+  /** false while the page opens the company of a new sign-in. A press does nothing until then. */
+  ready?: boolean;
   /** The way of accepting that is on its way. */
   busy: How | null;
   fault: [string, string] | null;
@@ -188,6 +204,7 @@ export function InviteView({
   const shipper = nameOf(preview.shipper);
   const { from, to, terms } = preview;
   const pair = together(preview);
+  const still = !ready || !!busy;
   if (accepted) {
     const carrier = preview.role === "carrier";
     return (
@@ -244,11 +261,11 @@ export function InviteView({
           <button
             type="button"
             className="go"
-            aria-disabled={!!busy}
+            aria-disabled={still}
             aria-haspopup={own ? undefined : "dialog"}
-            onClick={busy ? undefined : own ? () => onAccept("own") : onSignIn}
+            onClick={still ? undefined : own ? () => onAccept("own") : onSignIn}
           >
-            {own ? `Accept as ${calledOwn(own)}` : "Sign in and accept"}
+            {own ? `Accept as ${calledOwn(own)}` : "Sign in to accept"}
           </button>
         )}
         {sent !== "key" && (
@@ -262,8 +279,8 @@ export function InviteView({
             <button
               type="button"
               className={sent ? "go" : "link"}
-              aria-disabled={!!busy}
-              onClick={busy ? undefined : () => onAccept("key")}
+              aria-disabled={still}
+              onClick={still ? undefined : () => onAccept("key")}
             >
               {sent ? "Try again with the key made here" : "accept with a key made in this browser"}
             </button>
@@ -288,27 +305,54 @@ export function InviteView({
   );
 }
 
+type Opened = NonNullable<ReturnType<typeof takeToken>>;
+
 export const Invite = forgettable(function Invite() {
   const session = useSession();
   useSeatHeader(session, session?.me);
-  const taken = useRef<ReturnType<typeof takeToken> | undefined>(undefined);
-  const [link, setLink] = useState<ReturnType<typeof takeToken>>();
+  const taken = useRef<Opened | null | undefined>(undefined);
+  const [link, setLink] = useState<Opened | null>();
+  useEffect(() => {
+    const take = () => {
+      taken.current = takeToken(location, history);
+      setLink(taken.current);
+    };
+    if (taken.current === undefined) take();
+    else setLink(taken.current);
+    // Another invitation that is opened in this tab loads no page. A place on this page is not an invitation.
+    const opened = () => {
+      if (location.hash && !document.getElementById(location.hash.slice(1))) take();
+    };
+    window.addEventListener("hashchange", opened);
+    return () => window.removeEventListener("hashchange", opened);
+  }, []);
+  if (link === null)
+    return (
+      <div className="stops invite">
+        <h1>This link is not complete.</h1>
+        <p className="lead">Ask for it again, and copy all of it.</p>
+      </div>
+    );
+  if (session === null) return <NoCompany session={session} />;
+  return link ? <Invitation key={link.token} link={link} session={session} /> : <Loading />;
+}, true);
+
+/** The invitation stays on the page while the company of a new sign-in opens. What was done with it does not. */
+function Invitation({ link, session }: { link: Opened; session: Session | undefined }) {
+  const turn = useTurn();
   const [preview, setPreview] = useState<InvitePreview>();
-  const [fault, setFault] = useState<unknown>();
-  const [failed, setFailed] = useState<[string, string] | null>(null);
-  const joined = useRef<Joined>({});
-  const [accepted, setAccepted] = useState(false);
-  const [busy, setBusy] = useState<How | null>(null);
+  const [fault, setFault] = useOfTurn<unknown>(turn);
+  const [failed, setFailed] = useOfTurn<[string, string] | null>(turn);
+  const [accepted, setAccepted] = useOfTurn<boolean>(turn);
+  const [busy, setBusy] = useOfTurn<How | null>(turn);
+  const visit = useRef<{ turn: number; joined: Joined }>({ turn, joined: {} });
+  if (visit.current.turn !== turn) visit.current = { turn, joined: {} };
+  const { joined } = visit.current;
   const signIn = useSignIn();
   const held = useOwn();
-  useEffect(() => {
-    if (taken.current === undefined) taken.current = takeToken(location, history);
-    setLink(taken.current);
-  }, []);
   // Asked without a company: a new carrier has none yet.
   useEffect(() => {
-    if (!session || !link) return;
-    delete joined.current.out;
+    if (!session) return;
     (async () => {
       try {
         const found = await session.preview(link.token);
@@ -320,20 +364,12 @@ export const Invite = forgettable(function Invite() {
         setFault(error);
       }
     })();
-  }, [session, link]);
+  }, [session, link, setFault]);
 
-  if (link === null)
-    return (
-      <div className="stops invite">
-        <h1>This link is not complete.</h1>
-        <p className="lead">Ask for it again, and copy all of it.</p>
-      </div>
-    );
-  if (session === null) return <NoCompany session={session} />;
-  const ran = fault instanceof ShipFault && fault.code === "EXPIRED";
-  if (fault && (!preview || ran)) {
+  const over = fault instanceof ShipFault && (fault.code === "EXPIRED" || fault.status === 404);
+  if (fault && (!preview || over)) {
     const [head, line] = inviteFault(fault, preview ? nameOf(preview.shipper) : "the shipper");
-    return ran || (fault instanceof ShipFault && fault.status === 404) ? (
+    return over ? (
       <div className="stops invite">
         <h1>{head}</h1>
         <p className="lead">{line}</p>
@@ -342,14 +378,15 @@ export const Invite = forgettable(function Invite() {
       <Fault fault={fault} name="you" />
     );
   }
-  if (!session || !link || !preview) return <Loading />;
+  if (!preview) return <Loading />;
   async function accept(how: How) {
-    if (!session || !link || !preview) return;
+    if (!session || !preview) return;
     setBusy(how);
     setFailed(null);
     const said = await acceptInvite({
       how,
-      joined: joined.current,
+      as: held?.address,
+      joined,
       session,
       link,
       position: preview.position,
@@ -362,16 +399,15 @@ export const Invite = forgettable(function Invite() {
   return (
     <InviteView
       preview={preview}
-      own={joined.current.out ? null : held}
-      sent={sentAs(joined.current)}
-      busy={busy}
-      fault={failed}
-      accepted={accepted}
+      own={joined.out ? null : held}
+      sent={sentAs(joined)}
+      ready={!!session}
+      busy={busy ?? null}
+      fault={failed ?? null}
+      accepted={!!accepted}
       onAccept={accept}
-      // The person asked to accept, so a sign-in that works goes on to it.
-      onSignIn={async () => {
-        if (await signIn()) await accept("own");
-      }}
+      // Signing in accepts nothing. The person sees the company's name and address here, and then presses accept.
+      onSignIn={() => void signIn()}
     />
   );
-});
+}

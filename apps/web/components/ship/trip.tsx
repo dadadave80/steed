@@ -9,6 +9,7 @@ import { type LivePlay, usePlay } from "../../lib/ship/play";
 import { SEATS } from "../../lib/ship/sample";
 import { proven, receiptHref } from "../../lib/ship/sent";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
+import { eachTurn } from "../../lib/ship/turn";
 import type { Press } from "../../lib/ship/types";
 import { answerWords, clock, sealWords, statusWords, xlm } from "../../lib/ship/words";
 import { promptsFor, SIGN_APART } from "./apart";
@@ -897,7 +898,7 @@ export function TripView({
 }
 
 /** The trip screen of a shipment, or of one trip alone. */
-export function TripScreen(props: TripScreenProps) {
+export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
   const solo = props.solo === true;
   const position = props.solo ? 1 : props.position;
   const play = usePlay(props.solo ? "" : props.id, solo);
@@ -1049,4 +1050,4 @@ export function TripScreen(props: TripScreenProps) {
       go={go}
     />
   );
-}
+});

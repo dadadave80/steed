@@ -6,6 +6,7 @@ import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { sameTurn } from "../../lib/ship/acting";
 import {
   clockFault,
   countFiled,
@@ -251,6 +252,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
     if (slip.kind === "report") return router.push(reportHref(id, position, "receiver"));
     if (slip.kind === "done") return router.push(guided ? tripScreen : `/arrivals?seat=${seat.n}`);
     let over = false;
+    const same = sameTurn();
     setBusy(true);
     setMessage("");
     const device = Math.floor(Date.now() / 1000);
@@ -298,9 +300,12 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
       if (over && guided) {
         // The trip screen shares this play. It has to know of the delivery, or it would send the visitor back here.
         await play.refresh();
-        play.told(`Done as ${seat.name}: box signed for. ${short} has ${xlm(pickup + delivery)}.`);
-        say(`Signed. ${name} has its ${xlm(delivery)}.`);
-        router.push(tripScreen);
+        // Whoever signed in or out since is not the one who signed, and stays where it is.
+        if (same()) {
+          play.told(`Done as ${seat.name}: box signed for. ${short} has ${xlm(pickup + delivery)}.`);
+          say(`Signed. ${name} has its ${xlm(delivery)}.`);
+          router.push(tripScreen);
+        }
       } else {
         await reload();
         setBusy(false);

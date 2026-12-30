@@ -23,7 +23,7 @@ import type {
   Waybill,
   WaybillTerms,
 } from "@steed/sdk/waybill-types";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { signInTurn } from "./acting";
 import {
   agreed,
@@ -50,6 +50,7 @@ import { ORDER_FILE, SEATS, SHIPMENT } from "./sample";
 import { noting } from "./sent";
 import { SOLO } from "./setup";
 import { change, stored } from "./store";
+import { useOfTurn, useTurn } from "./turn";
 import {
   type Play,
   type Press,
@@ -1588,7 +1589,7 @@ async function browserWorld(): Promise<PlayWorld> {
     // store's list changes. Seat 9 is one session: the company that is signed in to it holds it.
     get seats() {
       const { companies, wallet } = stored();
-      const of = JSON.stringify([companies, wallet]);
+      const of = JSON.stringify([companies, wallet, signInTurn.now()]);
       if (made?.of !== of) made = { of, seats: signingSeats(keySigner) };
       return made.seats;
     },
@@ -1626,10 +1627,9 @@ function browser() {
  * so a company's screen can change without the logger losing a reading.
  */
 export function usePlay(id: string, solo = false): LivePlay {
-  const [play, setPlay] = useState(() => still(solo));
-  // Another company signed in, or nobody is any more. The play opens again, and the old one stays on the screen until
-  // the new one has read the shipment.
-  const turn = useSyncExternalStore(signInTurn.watch, signInTurn.now, () => 0);
+  const turn = useTurn();
+  const [play, setPlay] = useOfTurn<LivePlay>(turn);
+  const [none] = useState(() => still(solo));
   useEffect(() => {
     let stop = () => {};
     let gone = false;
@@ -1645,8 +1645,7 @@ export function usePlay(id: string, solo = false): LivePlay {
       engine.catch(() => engines.delete(name));
     }
     engine
-      .then(async (found) => {
-        if (turn) await found.ready;
+      .then((found) => {
         if (!gone) stop = found.watch(setPlay);
       })
       .catch(() => {});
@@ -1654,6 +1653,6 @@ export function usePlay(id: string, solo = false): LivePlay {
       gone = true;
       stop();
     };
-  }, [id, solo, turn]);
-  return play;
+  }, [id, solo, turn, setPlay]);
+  return play ?? none;
 }

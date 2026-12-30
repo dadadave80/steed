@@ -21,7 +21,7 @@ import {
   WaysView,
   waitWords,
 } from "./sign-in";
-import { dropSeat, signInFlow, sorryFor } from "./sign-in-flow";
+import { dropSeat, signInFlow, sorryFor, worthReading } from "./sign-in-flow";
 
 const ADDRESS = `C${"A".repeat(51)}WXYZ`;
 const own: NonNullable<Store["wallet"]> = {
@@ -88,7 +88,15 @@ function desk(over: Partial<SignIn> = {}) {
     changed: (how) => told.push(how),
     say: (words) => told.push(words),
   });
-  return { flow, told, calls, signed };
+  return {
+    flow,
+    told,
+    calls,
+    signed,
+    leave: async () => {
+      wallet = null;
+    },
+  };
 }
 
 test("a sign-in closes the dialog, tells the page once and answers whoever opened it", async () => {
@@ -228,15 +236,136 @@ test("no passkey is made on a day when Steed can make no company", async () => {
   expect(flow.now().view).toMatchObject({ at: "fault", sorry: { head: why[0], next: "ways" } });
 });
 
-test("a shared company or late test money is read before the dialog closes", async () => {
-  for (const change of [{ shared: true }, { money: "late" }] as const) {
+const message = { open: true, view: { at: "mine", landed: true } } as const;
+
+test("only an account that no other passkey opens, with its money there, has nothing to read", () => {
+  const money = "there" as const;
+  expect(worthReading({ shared: false, money })).toBe(false);
+  expect(worthReading({ shared: true, money })).toBe(true);
+  // Stellar did not say. That is worth reading too.
+  expect(worthReading({ shared: null, money })).toBe(true);
+  expect(worthReading({ shared: false, money: "late" })).toBe(true);
+});
+
+test("what a sign-in has to say stays until Continue, and no other way out marks it as read", async () => {
+  for (const change of [{ shared: true }, { shared: null }, { money: "late" }] as const) {
     const d = desk({ continueWithPasskey: async () => d.signed({ name: "N", ...change }) });
-    const answer = d.flow.open();
-    await d.flow.press("passkey");
-    expect(d.flow.now()).toMatchObject({ open: true, view: { at: "mine", landed: true } });
-    d.flow.close();
+    const { flow } = d;
+    let answer = flow.open();
+    await flow.press("passkey");
+    expect(flow.now()).toMatchObject(message);
+    expect(d.told).toEqual([]);
+    // Escape, Close and a press outside close the dialog. It says the same when it is opened again.
+    flow.close();
     expect(await answer).toBe(true);
+    expect(d.told).toEqual(["in", "Signed in as N."]);
+    for (const at of ["mine", "ways"] as const) {
+      answer = flow.open(at);
+      expect(flow.now()).toMatchObject(message);
+      flow.close();
+      await answer;
+    }
+    answer = flow.open("mine");
+    flow.done();
+    await answer;
+    expect(flow.now().open).toBe(false);
+    void flow.open("mine");
+    expect(flow.now().view).toEqual({ at: "mine", landed: false });
+    expect(d.told).toHaveLength(2);
   }
+});
+
+test("closing the dialog at the name shows what has to be read, and does not skip it", async () => {
+  const d = desk({ createPasskey: async () => d.signed({ shared: null }) });
+  const { flow } = d;
+  const answer = flow.open();
+  await flow.press("create");
+  expect(flow.now().view.at).toBe("name");
+  flow.close();
+  expect(flow.now()).toMatchObject(message);
+  expect(d.told).toEqual([]);
+  flow.done();
+  expect(await answer).toBe(true);
+  expect(d.told).toEqual(["in", "Signed in."]);
+});
+
+test("a sign-in that lands after the dialog was closed opens it again on what has to be read", async () => {
+  let land = () => {};
+  const d = desk({
+    async createPasskey() {
+      await new Promise<void>((done) => {
+        land = done;
+      });
+      return d.signed({ shared: true });
+    },
+  });
+  const { flow } = d;
+  void flow.open();
+  const press = flow.press("create");
+  await Bun.sleep(0);
+  flow.close();
+  expect(flow.now().open).toBe(false);
+  land();
+  await press;
+  expect(flow.now()).toMatchObject(message);
+  flow.done();
+  expect(flow.now().open).toBe(false);
+  expect(d.told).toEqual(["in", "Signed in."]);
+});
+
+test("a company that left on the way to another sign-in is on no page any more", async () => {
+  // A new company was asked for, so the one that was signed in left. Then the prompt was closed.
+  const nine = desk({
+    async createPasskey() {
+      await nine.leave();
+      throw new SignInFault("CANCELLED", "The passkey was not made.", "", "create");
+    },
+  });
+  await nine.flow.press("varial");
+  nine.told.length = 0;
+  void nine.flow.open();
+  await nine.flow.press("create");
+  expect(nine.told).toEqual(["out"]);
+  // With nobody signed in before, a closed prompt changes nothing.
+  await nine.flow.press("create");
+  expect(nine.told).toEqual(["out"]);
+});
+
+test("a company that leaves for another one is gone from the pages at once, also behind the open dialog", async () => {
+  let ask = () => {};
+  const nine = desk({
+    async createPasskey(tell) {
+      await nine.leave();
+      tell?.("make");
+      await new Promise<void>((done) => {
+        ask = done;
+      });
+      return nine.signed({ name: "Second" });
+    },
+  });
+  await nine.flow.press("varial");
+  nine.told.length = 0;
+  void nine.flow.open();
+  const press = nine.flow.press("create");
+  await Bun.sleep(0);
+  // The prompt of the new passkey is open, and the dialog can be closed now.
+  expect(nine.told).toEqual(["out"]);
+  ask();
+  await press;
+  expect(nine.told).toEqual(["out", "in", "Signed in as Second."]);
+});
+
+test("a name that is given later is on the page at once", async () => {
+  const d = desk({ connectVarial: async () => d.signed() });
+  void d.flow.open();
+  await d.flow.press("varial");
+  d.flow.settle();
+  d.told.length = 0;
+  void d.flow.open("mine");
+  d.flow.rename();
+  await d.flow.name("North Pier Foods");
+  expect(d.told).toEqual(["in"]);
+  expect(d.flow.now()).toMatchObject({ open: true, view: { at: "mine", landed: false } });
 });
 
 test("signing out tells the page, and one that Steed did not confirm says so", async () => {

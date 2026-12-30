@@ -24,6 +24,7 @@ import {
   screenOf,
   seatInAddress,
   seatShown,
+  signedElsewhere,
   whoActs,
 } from "../../lib/ship/acting";
 import { RELEASE } from "../../lib/ship/release";
@@ -133,6 +134,11 @@ export function ShipFrame({ children }: { children: ReactNode }) {
     };
   });
   useEffect(() => setReady(true), []);
+  useEffect(() => {
+    const elsewhere = (event: StorageEvent) => void (signedElsewhere(event) && pageSignedIn());
+    window.addEventListener("storage", elsewhere);
+    return () => window.removeEventListener("storage", elsewhere);
+  }, []);
   // The dialog is one for every screen, so a sign-in goes on while the page under it changes. Its code comes with the
   // page, and what signs comes with the first opening.
   const [flow] = useState(() =>

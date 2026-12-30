@@ -10,10 +10,11 @@ import {
   type TransactionExtension,
   varial,
 } from "../../../../packages/accounts/src/wallet";
+import { sameTurn } from "./acting";
 import { passkeySigner } from "./passkey";
 import { SEATS } from "./sample";
 import { type Passkey, stored } from "./store";
-import type { Seat } from "./types";
+import { type Seat, ShipFault } from "./types";
 
 type Wallet = StellarWallet & TransactionExtension;
 const bytes = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -81,6 +82,24 @@ export const browserSeats = (sign: (secret: string) => Signer): Seat[] =>
   stored()
     .companies.map((c) => seatOf(c.seat, sign(c.secret)))
     .sort((a, b) => a.n - b.n);
+/** Asks a signer only until somebody signs in or out over the page. A press that began before it signs nothing after it. */
+function untilSignOut(signer: Signer): Signer {
+  const same = sameTurn();
+  const still =
+    <A extends unknown[], R>(ask: (...given: A) => Promise<R>) =>
+    async (...given: A) => {
+      if (!same()) throw new ShipFault(401, "NO_SESSION", "");
+      return ask(...given);
+    };
+  const { message, authorize, transaction, entry } = signer;
+  return {
+    ...signer,
+    message: still(message),
+    authorize: still(authorize),
+    transaction: still(transaction),
+    ...(entry && { entry: still(entry) }),
+  };
+}
 /** The seat of a company that signed in. The name is what the company calls itself, or its short address. */
 export function walletSeat(address: string, name: string | null, passkey?: Passkey): Seat {
   const short = shortAddress(address);
@@ -89,7 +108,7 @@ export function walletSeat(address: string, name: string | null, passkey?: Passk
     name: name ?? short,
     short: name ?? short,
     what: passkey ? "Company with a passkey" : "Connected wallet",
-    signer: passkey ? passkeySigner(address, passkey) : walletSigner(address),
+    signer: untilSignOut(passkey ? passkeySigner(address, passkey) : walletSigner(address)),
   };
 }
 /**

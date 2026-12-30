@@ -6,8 +6,8 @@ import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
 import type { Ledger, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Answer, Chain, Landed, Waybill } from "@steed/sdk/waybill-types";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { actingNow, askedSeat, SIGN_IN_ENDED, seatedNow, signInTurn, wayBack } from "./acting";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { actingNow, askedSeat, SIGN_IN_ENDED, seatedNow, wayBack } from "./acting";
 import {
   agreed,
   type Held,
@@ -29,6 +29,7 @@ import { SEATS } from "./sample";
 import { noting } from "./sent";
 import { SIGN_IN } from "./sign-in-types";
 import { change, StoreFault, stored } from "./store";
+import { useOfTurn, useTurn } from "./turn";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { madeHere } from "./wallet";
 import { answerWords, clock, STATE_WORDS, xlm } from "./words";
@@ -181,12 +182,9 @@ async function browserOffice(): Promise<Office | null> {
   };
 }
 
-/** undefined while it loads, null when no company is signed in. */
+/** undefined while it loads, also after a sign-in or a sign-out over the page. null when no company is signed in. */
 export function useOffice(): Office | null | undefined {
-  const [office, setOffice] = useState<Office | null>();
-  // The old office stays on the screen until the new one is there, so a half-written order is not lost.
-  const turn = useSyncExternalStore(signInTurn.watch, signInTurn.now, () => 0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a sign-in or a sign-out opens the office again.
+  const [office, setOffice] = useOfTurn<Office | null>(useTurn());
   useEffect(() => {
     let gone = false;
     const show = (found: Office | null) => {
@@ -201,7 +199,7 @@ export function useOffice(): Office | null | undefined {
     return () => {
       gone = true;
     };
-  }, [turn]);
+  }, [setOffice]);
   return office;
 }
 

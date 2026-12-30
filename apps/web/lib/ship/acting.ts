@@ -2,7 +2,7 @@
 // link, reload and tab must show the same one. This is the one place that decides it.
 import { SEATS } from "./sample";
 import { change, type Store, stored } from "./store";
-import { type Seat, ShipFault } from "./types";
+import { type Seat, ShipFault, STORE_KEY } from "./types";
 
 type Named = { n: number; name: string };
 /** A company of the demo: this browser made it, and it has its name from the sample. Any other is a person's own. */
@@ -92,7 +92,10 @@ export function afterSignIn(error: unknown) {
 
 const hearers = new Set<() => void>();
 let turn = 0;
-/** Goes up when the dialog closes signed in, and after a sign-out. The pages that show a company open it again. */
+/**
+ * Goes up when the dialog closes signed in, and after a sign-out. The pages that show a company drop it at once and open
+ * the one that is signed in now (turn.ts).
+ */
 export const signInTurn = {
   now: () => turn,
   /** Answers the way to stop. */
@@ -104,6 +107,28 @@ export const signInTurn = {
 export function pageSignedIn() {
   turn++;
   for (const heard of [...hearers]) heard();
+}
+
+/** Whether another tab of this browser signed a company in or out. Its pages are no page's here, so they drop it too. */
+export function signedElsewhere({
+  key,
+  oldValue,
+  newValue,
+}: Pick<StorageEvent, "key" | "oldValue" | "newValue">) {
+  const who = (text: string | null) => {
+    try {
+      return JSON.parse(text ?? "null")?.wallet?.address ?? null;
+    } catch {
+      return null;
+    }
+  };
+  return key === null || (key === STORE_KEY && who(oldValue) !== who(newValue));
+}
+
+/** Answers, whenever it is asked later, whether nobody has signed in or out over the page since. */
+export function sameTurn() {
+  const at = turn;
+  return () => at === turn;
 }
 
 /** The seat the address asks for, or 0. */

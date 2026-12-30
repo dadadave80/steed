@@ -40,6 +40,7 @@ import {
   usePolled,
 } from "../../lib/ship/office";
 import { saidNothing } from "../../lib/ship/store";
+import { eachTurn } from "../../lib/ship/turn";
 import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
 import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { promptsFor, SIGN_APART } from "./apart";
@@ -690,7 +691,7 @@ function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault 
 }
 
 /** Plan the trips, invite the companies, and lock each trip's money. */
-export function Plan({ id }: { id: string }) {
+export const Plan = eachTurn(function Plan({ id }: { id: string }) {
   const office = useOffice();
   const online = useOnline();
   const read = useMemo(() => (office ? () => office.api.get(id) : null), [office, id]);
@@ -847,5 +848,5 @@ export function Plan({ id }: { id: string }) {
       />
     </>
   );
-}
+});
 export type Run = (work: (office: Office) => Promise<unknown>) => Promise<boolean>;

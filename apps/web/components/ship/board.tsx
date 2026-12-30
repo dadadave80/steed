@@ -29,6 +29,7 @@ import {
   useOnline,
   usePolled,
 } from "../../lib/ship/office";
+import { eachTurn } from "../../lib/ship/turn";
 import type { Seat } from "../../lib/ship/types";
 import { clock, xlm } from "../../lib/ship/words";
 import { NextLine, sharedPath, useStep } from "./company";
@@ -346,7 +347,7 @@ const oldWords = (ledger: Ledger, fault: unknown, who: string, online: boolean) 
 };
 
 /** The shipper's board: what needs them, why, by when, and one press each. */
-export function Board() {
+export const Board = eachTurn(function Board() {
   const office = useOffice();
   const online = useOnline();
   const [pages, setPages] = useState(1);
@@ -429,4 +430,4 @@ export function Board() {
       list={list === "/board" ? undefined : list}
     />
   );
-}
+});
