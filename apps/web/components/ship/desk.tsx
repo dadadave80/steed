@@ -2,19 +2,15 @@
 
 import type { Money } from "@steed/sdk/shipment";
 import type { Trip } from "@steed/sdk/shipment-wire";
-import { ArrowRight, Check } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { asking } from "../../lib/ship/asking";
-import type { DeskProps, Seat, SlipProps } from "../../lib/ship/types";
+import type { Seat, SlipProps } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { waitWords } from "./apart";
 import { useSay } from "./frame";
 import { useOwn } from "./sign-in";
-import { Ticket } from "./ticket";
 
 type Said = Pick<SlipProps, "done" | "who" | "action">;
-/** more is a second, smaller way out, beside the small print. */
-export type SlipMore = SlipProps & { more?: ReactNode };
 
 const start = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 /** What the live region says after a press: what was done, who you are now, what is next. */
@@ -65,16 +61,15 @@ export function useWait(
   return busy ? waitWords({ own, at, slow, meanwhile, trips }) : null;
 }
 
-/** Speaks what a press did and what is next, once for each change. Answers how often another company came to act. */
+/** Speaks what a press did and what is next, once for each change. */
 export function useSpoken({
   who,
   action,
   done,
   busy,
-}: Pick<SlipProps, "who" | "action" | "done" | "busy">): number {
+}: Pick<SlipProps, "who" | "action" | "done" | "busy">) {
   const say = useSay();
   const last = useRef<Said>({ done, who, action });
-  const [turns, setTurns] = useState(0);
   useEffect(() => {
     // The button's words while it waits are not a next step.
     if (busy) return;
@@ -83,49 +78,12 @@ export function useSpoken({
     last.current = now;
     const text = spoken(before, now);
     if (text) say(text);
-    if (before.who !== who) setTurns((n) => n + 1);
   }, [done, who, action, busy, say]);
   useEffect(() => {
     if (!busy) return;
     last.current = pressed(last.current);
     say(`${action}.`);
   }, [busy, action, say]);
-  return turns;
-}
-
-/** Who you are, the one thing you can do now, and what the last press did. An empty action has no button. */
-export function Slip({ who, action, small, done, wrong, busy, onPress, more }: SlipMore) {
-  const root = useRef<HTMLElement>(null);
-  const turns = useSpoken({ who, action, done, busy });
-  useEffect(() => {
-    if (turns && !matchMedia("(prefers-reduced-motion: reduce)").matches)
-      root.current?.animate([{ translate: "0 100%" }, { translate: "0 0" }], {
-        duration: 380,
-        easing: "cubic-bezier(0.18, 0.8, 0.2, 1)",
-      });
-  }, [turns]);
-  return (
-    <section className="slip" aria-label="What you can do" data-busy={busy || undefined} ref={root}>
-      {done && (
-        <p className="done">
-          {!wrong && <Check aria-hidden="true" />}
-          <span>{done}</span>
-        </p>
-      )}
-      <p className="who">{who}</p>
-      {action && (
-        <button type="button" className="go" aria-disabled={busy} onClick={busy ? undefined : onPress}>
-          {action}
-          {!busy && <ArrowRight aria-hidden="true" />}
-        </button>
-      )}
-      {(small || more) && (
-        <p className="fine">
-          {small} {more}
-        </p>
-      )}
-    </section>
-  );
 }
 
 type Part = { label: string; phone: string; stroops: bigint };
@@ -185,79 +143,5 @@ export function MoneyLine({
         </dd>
       </div>
     </dl>
-  );
-}
-
-/**
- * The money line, the trips and the slip. One trip is open and the others are folded: the one at position at, which the
- * slip acts on. Without it, the trip that moves, else the first that is not over, else the last. as says whose words the
- * money line uses. tripCount is the shipment's own count, because a member's list holds only its own trips.
- */
-export function Desk({
-  money,
-  trips,
-  slip,
-  as,
-  only,
-  at,
-  tripCount,
-}: DeskProps & {
-  slip: SlipMore;
-  as?: "shipper" | "carrier";
-  only?: number;
-  at?: number;
-  tripCount?: number;
-}) {
-  const over = ["cold", "warm", "refunded"];
-  const live = trips.filter((trip) => trip.live);
-  const open =
-    live.find((trip) => trip.position === at) ??
-    live.find((trip) => trip.status === "moving") ??
-    live.find((trip) => !over.includes(trip.status)) ??
-    live.at(-1);
-  const many = trips.length > 4;
-  const rail = useRef<HTMLOListElement>(null);
-  const row = open && trips.indexOf(open);
-  useEffect(() => {
-    // A long rail scrolls sideways. The trip in play starts in view.
-    const box = rail.current;
-    const item = row === undefined ? null : (box?.children[row] as HTMLElement | undefined);
-    if (box && item) box.scrollLeft = item.offsetLeft - box.offsetLeft;
-  }, [row]);
-  return (
-    <section className="desk" aria-label="This shipment">
-      <MoneyLine money={money} as={as} only={only} />
-      <div className="deskrow">
-        <ol
-          className="rail"
-          ref={rail}
-          aria-label={`${trips.length === 1 ? "The trip" : "The trips"} of this shipment`}
-          data-many={many || undefined}
-          tabIndex={many ? 0 : undefined}
-        >
-          {trips.map((trip) => (
-            <li key={`${trip.position}.${trip.attempt}`} data-open={trip === open || undefined}>
-              <Ticket
-                trip={trip}
-                folded={trip !== open}
-                of={tripCount && tripCount > 1 ? tripCount : undefined}
-              />
-            </li>
-          ))}
-        </ol>
-        {live.length > 1 && (
-          <p className="marks" aria-hidden="true">
-            {live.map((trip) => (
-              <i
-                key={`${trip.position}.${trip.attempt}`}
-                data-now={trip === open || undefined}
-                data-is={trip.status}
-              />
-            ))}
-          </p>
-        )}
-        <Slip {...slip} />
-      </div>
-    </section>
   );
 }

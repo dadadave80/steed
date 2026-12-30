@@ -1,8 +1,8 @@
-/* The carrier's and the stop's screens: invitations, work, arrivals, sign and report. */
+/* The carrier's work, the stop's arrivals, and a page that has one thing to say. */
 
 .ship .stops {
   padding: clamp(12px, 3svh, 30px) var(--pad) 48px;
-  color: var(--text);
+  color: var(--ink);
   font-size: var(--t-body);
   line-height: 1.45;
   overflow-wrap: break-word;
@@ -16,113 +16,10 @@
   font-size: var(--t-title);
   font-weight: 740;
 }
-.ship .stops .lead {
-  margin-top: 12px;
-  max-width: 52ch;
-  color: var(--soft);
-}
-.ship .stops .hint {
-  margin-top: 6px;
-  font-size: var(--t-tag);
-  color: var(--muted);
-}
-
-/* The one action of a screen, and the quieter ones beside it. */
-.ship .stops .go {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 50px;
-  padding: 8px 20px;
-  border: 1.5px solid var(--ink);
-  border-radius: var(--r-press);
-  background: var(--ink);
-  color: var(--ground);
-  font-weight: 700;
-  font-size: var(--t-body);
-  line-height: 1.15;
-  text-align: center;
-  text-decoration: none;
-}
-.ship .stops .go.quiet {
-  border-color: var(--border);
-  background: none;
-  color: var(--text);
-}
-.ship .stops .go:is(.off, [aria-disabled="true"]) {
-  border-color: var(--line);
-  background: none;
-  color: var(--muted);
-  opacity: 1;
-  cursor: default;
-}
-.ship .stops .link {
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  font-weight: 700;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-  cursor: pointer;
-}
-
-/* An invitation: what you are asked, what it pays, who asks. */
-.ship .invite {
-  max-width: 760px;
-}
-.ship .invite .pay {
-  margin-top: 22px;
-  border-top: 1px solid var(--line);
-}
-.ship .invite .pay .price {
-  display: grid;
-  grid-template-columns: 5.5em minmax(0, 1fr);
-  gap: 0 8px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
-}
-.ship .invite .price b {
-  font-weight: 800;
-  color: var(--good);
-}
-.ship .invite .pay p {
-  margin-top: 12px;
-}
-.ship .invite .open {
-  font-weight: 700;
-}
-.ship .invite .pair {
-  margin-top: 14px;
-}
-.ship .invite .who-asks {
-  margin-top: 24px;
-}
-.ship .invite .address {
-  font:
-    500 var(--t-tag) / 1.5 "IBM Plex Mono",
-    monospace;
-  overflow-wrap: anywhere;
-  color: var(--soft);
-}
-.ship .invite .who-asks .go {
-  margin-top: 16px;
-}
-.ship .invite .who-asks .mine {
-  margin-top: 8px;
-}
-.ship .stops.invite > .go {
-  margin-top: 22px;
-}
 
 @media (max-width: 759px) {
   .ship .stops {
     padding: 10px var(--pad) 36px;
-  }
-  .ship .invite .go {
-    width: 100%;
   }
 }
 

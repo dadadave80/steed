@@ -49,11 +49,11 @@ export function Chart({
   const holder = box?.stop ? box.stop.company?.address : box?.trip.carrier?.address;
   const line = (
     <StripMap
-      tall
       stops={shipment.stops}
       trips={shipment.trips}
       box={box && holder ? { with: holder, since: box.since } : null}
       now={now}
+      tripCount={shipment.tripCount}
     />
   );
   return (

@@ -94,14 +94,14 @@ export type SlipProps = {
   busy: boolean;
   onPress(): void;
 };
-export type DeskProps = { money: Money; trips: Trip[]; slip: SlipProps };
-export type TicketProps = { trip: Trip; folded?: boolean; paper?: boolean };
 export type StripMapProps = {
   stops: Shipment["stops"];
   trips: Trip[];
   box: { with: string; since: number } | null;
   /** The last closed ledger's time. */
   now: number;
+  /** The shipment's own count, because a member gets only its own trips' stops. */
+  tripCount?: number;
 };
 
 /** Local storage has this one key. Only store.ts reads or writes it. */

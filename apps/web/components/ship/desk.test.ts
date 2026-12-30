@@ -4,13 +4,14 @@ import type { Trip } from "@steed/sdk/shipment-wire";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { ENDINGS, SHIPMENT, START } from "../../lib/ship/sample";
-import { statusWords, xlm } from "../../lib/ship/words";
-import { Desk, moneyLine, pressed, Slip, spoken } from "./desk";
+import { xlm } from "../../lib/ship/words";
+import { MoneyLine, moneyLine, pressed, spoken } from "./desk";
+import { Act } from "./journey";
 import { StripMap } from "./strip-map";
-import { Ticket } from "./ticket";
+import { stubsOf } from "./ticket";
 
 const base = SHIPMENT.trips[0] as Trip;
-const slip = {
+const act = {
   who: "You are Brine Line Marine, the carrier.",
   action: "Sign the pickup",
   small: "Two signatures. Brine Line gets 10 at once.",
@@ -64,7 +65,7 @@ test("the money line always adds up", () => {
   expect(ENDINGS.length).toBe(8);
   for (const ending of ENDINGS) {
     const trips = ending.waybills.map(ended);
-    const html = render(createElement(Desk, { money: moneyOf(trips), trips, slip }));
+    const html = render(createElement(MoneyLine, { money: moneyOf(trips) }));
     const line = html.match(/<dl class="tally".*?<\/dl>/s)?.[0] ?? "";
     const shown = [...line.matchAll(/<dd>([\d.]+)<\/dd>/g)].map((m) => BigInt(stroops(m[1] as string)));
     expect(shown.length, ending.ending).toBeGreaterThan(1);
@@ -98,59 +99,41 @@ test("the money line has the terms of the moment, in the reader's own words", ()
 });
 
 const locked = { ...base.terms, pickupBy: START + 600, deliverBy: START + 1200 };
-const states: Partial<Trip>[] = [
-  { status: "planned" },
-  { status: "waiting" },
-  { status: "open", seenAt: START + 5 },
-  { status: "open", seenAt: START + 700 },
-  { status: "moving", pickedAt: START + 250, seenAt: START + 259 },
-  { status: "moving", pickedAt: START + 250, seenAt: START + 1300 },
-  { status: "delivered", pickedAt: START + 250, deliveredAt: START + 395, seenAt: START + 400 },
-  { status: "delivered", pickedAt: START + 250, deliveredAt: START + 395, seenAt: START + 700 },
-  ...Object.values(ends),
-];
-test("a ticket says its state in words", () => {
-  for (const state of states) {
-    const trip = { ...base, terms: locked, ...state } as Trip;
-    const line = statusWords(trip, trip.seenAt ?? 0);
-    for (const form of [{}, { folded: true }, { paper: true }])
-      expect(words(render(createElement(Ticket, { trip, ...form })))).toContain(line);
-  }
-});
-
-test("each part of an open ticket says what it waits for, or who got it", () => {
+test("each part of a trip's money is planned, locked, paid or back", () => {
   const read = (state: Partial<Trip>) =>
-    words(render(createElement(Ticket, { trip: { ...base, terms: locked, ...state } as Trip })));
-  const open = read({ status: "open", seenAt: START + 5 });
-  expect(open).toContain("10 XLM when both sign the pickup");
-  expect(open).toContain("50 XLM when the receiver signs for the box");
-  expect(open).toContain("Pier 9 Cold Store signs here");
-  expect(open).toContain("20 XLM if the box stays sealed, and between 2 and 8 °C");
-  expect(open).toContain("if it stays sealed and cold");
-  const moving = read({ status: "moving", pickedAt: START + 250, seenAt: START + 259 });
-  expect(moving).toContain("10 XLM paid to Brine Line Both signed");
-  expect(moving).toContain("9 of 15 s");
-  const signed = read({ status: "delivered", ...at, closedAt: null });
-  expect(signed).toContain("50 XLM paid to Brine Line, the moment Pier 9 signed");
-  expect(signed).toContain("Still locked");
-  expect(read(ends.cold as Partial<Trip>)).toContain("20 XLM paid to Brine Line Proven sealed and cold");
-  expect(read(ends.warm as Partial<Trip>)).toContain(
-    "20 XLM back to the shipper Proven opened or out of range",
-  );
-  expect(read(ends.unstarted as Partial<Trip>)).toContain("10 XLM back to the shipper");
+    stubsOf({ ...base, terms: locked, ...state } as Trip).map(
+      ({ amount, is }) => `${xlm(amount)} ${is}`,
+    );
+  expect(read({ status: "planned" })).toEqual(["10 plan", "50 plan", "20 plan"]);
+  expect(read({ status: "waiting" })).toEqual(["10 plan", "50 plan", "20 plan"]);
+  expect(read({ status: "open", seenAt: START + 700 })).toEqual(["10 due", "50 due", "20 due"]);
+  expect(read({ status: "moving", pickedAt: START + 250 })).toEqual(["10 paid", "50 due", "20 due"]);
+  expect(read({ status: "delivered", ...at, closedAt: null })).toEqual(["10 paid", "50 paid", "20 due"]);
+  expect(read(ends.cold as Partial<Trip>)).toEqual(["10 paid", "50 paid", "20 paid"]);
+  expect(read(ends.warm as Partial<Trip>)).toEqual(["10 paid", "50 paid", "20 back"]);
+  expect(read(ends.noproof as Partial<Trip>)).toEqual(["10 paid", "50 paid", "20 back"]);
+  expect(read(ends.undelivered as Partial<Trip>)).toEqual(["10 paid", "50 back", "20 back"]);
+  expect(read(ends.unstarted as Partial<Trip>)).toEqual(["10 back", "50 back", "20 back"]);
+  const clock = (state: Partial<Trip>) =>
+    stubsOf({ ...base, terms: locked, ...state } as Trip).map((part) => part.clock);
+  const none = [undefined, undefined, undefined];
+  expect(clock({ status: "open" })).toEqual(none);
+  const moving = { status: "moving", pickedAt: START + 250 } as const;
+  expect(clock({ ...moving, seenAt: START + 259 })[1]).toBe(9);
+  expect(clock({ ...moving, seenAt: START + 1300 })[1]).toBe(15);
 });
 
 test("a waiting button keeps the focus and does nothing", () => {
-  const html = render(createElement(Slip, { ...slip, busy: true, action: "Signing the pickup" }));
+  const html = render(createElement(Act, { ...act, busy: true, action: "Signing the pickup" }));
   expect(html).toContain('aria-disabled="true"');
   expect(html).not.toContain('disabled=""');
   expect(html).toContain("Signing the pickup");
-  expect(render(createElement(Slip, { ...slip, action: "" }))).not.toContain("<button");
+  expect(render(createElement(Act, { ...act, action: "" }))).not.toContain("<button");
 });
 
 test("only a thing that was done has the check mark", () => {
   const said = (wrong?: boolean) =>
-    render(createElement(Slip, { ...slip, done: "What the press did.", wrong }));
+    render(createElement(Act, { ...act, done: "What the press did.", wrong }));
   expect(said()).toContain("<svg");
   expect(said().split("What the press did.")[0]).toContain("<svg");
   expect(said(true).split("What the press did.")[0]).not.toContain("<svg");
@@ -188,48 +171,6 @@ const live = (position: number, state: Partial<Trip>) =>
     terms: locked,
     ...state,
   }) as Trip;
-const desk = (trips: Trip[], more: object = {}) =>
-  render(createElement(Desk, { money: moneyOf(trips), trips, slip, ...more }));
-/** The ticket that is open, in words. */
-const opened = (html: string) =>
-  words(html.match(/<article class="ticket open">.*?<\/article>/s)?.[0] ?? "");
-
-test("a member's desk counts the shipment's trips, not its own", () => {
-  const depot = SHIPMENT.trips.filter((t) => t.position > 1);
-  expect(opened(desk(depot, { tripCount: 3 }))).toStartWith("Trip 2 of 3 ·");
-  const carrier = SHIPMENT.trips.filter((t) => t.position !== 2);
-  expect(opened(desk(carrier, { tripCount: 3 }))).toStartWith("Trip 1 of 3 ·");
-  expect(opened(desk(depot))).toStartWith("Trip 2 ·");
-  expect(opened(desk(depot.slice(0, 1), { tripCount: 1 }))).toStartWith("Trip 2 ·");
-});
-
-test("the trip that moves is open while an earlier proof is still out", () => {
-  const trips = [
-    live(1, { ...at, status: "cold" }),
-    live(2, {
-      status: "delivered",
-      pickedAt: START + 150,
-      deliveredAt: START + 200,
-      seenAt: START + 259,
-    }),
-    live(3, { status: "moving", pickedAt: START + 250, seenAt: START + 259 }),
-  ];
-  expect(opened(desk(trips))).toStartWith("Trip 3 ·");
-  expect(opened(desk(trips))).toContain("9 of 15 s");
-  // The slip can act on another trip, such as the proof of trip 2.
-  expect(opened(desk(trips, { at: 2 }))).toStartWith("Trip 2 ·");
-  expect(opened(desk(trips, { at: 9 }))).toStartWith("Trip 3 ·");
-  expect(opened(desk(trips.slice(0, 2)))).toStartWith("Trip 2 ·");
-  expect(opened(desk(trips.slice(0, 1)))).toStartWith("Trip 1 ·");
-});
-
-test("a replaced try is not one more mark", () => {
-  const old = { ...live(2, { ...ends.unstarted }), live: false };
-  const trips = [live(1, { ...at, status: "cold" }), old, { ...live(2, {}), attempt: 1 }, live(3, {})];
-  const marks = desk(trips).match(/<p class="marks".*?<\/p>/s)?.[0] ?? "";
-  expect(marks.match(/<i /g)?.length).toBe(3);
-});
-
 test("the strip map reads as an ordered list and says where the box is", () => {
   const trips = SHIPMENT.trips.map((t) =>
     t.position === 1 ? ({ ...t, terms: locked, ...ends.cold } as Trip) : t,

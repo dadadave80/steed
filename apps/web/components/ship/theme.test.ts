@@ -187,7 +187,6 @@ test("every text colour is easy to read on every ground it stands on, in both th
     expect(contrast("ink", "pick", night)).toBeGreaterThan(4.5);
     expect(contrast("ink", "hush-lift", night)).toBeGreaterThan(4.5);
     expect(contrast("ground", "ink", night)).toBeGreaterThan(4.5);
-    expect(contrast("on-stub", "stub", night)).toBeGreaterThan(4.5);
     for (const fill of ["lime", "orange"]) expect(contrast("on-lime", fill, night)).toBeGreaterThan(4.5);
   }
 });

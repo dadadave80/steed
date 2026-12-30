@@ -10,7 +10,6 @@ import { ShipFault } from "../../lib/ship/types";
 import { useShipHeader } from "./frame";
 import { WayOut } from "./sign-in";
 import "./calm.css";
-import "./shipper.css";
 
 /** Puts the company in the seat, and the shipment on screen, in the header. */
 export function useHeader(
