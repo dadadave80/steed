@@ -71,7 +71,7 @@ type Named = { n: number; name: string };
 /**
  * The menu. A visitor sees the way in. A company of the demo sees the one list that is its own: the shipper its board,
  * a carrier its work, a stop its arrivals. A person's own company can ship, carry and receive, so it has all three,
- * named by what they are for. The earlier demos are not in the menu: Home and Docs link to them at the foot.
+ * named by what they are for. The earlier demos are not in the menu: Docs links to them.
  */
 export function destinations(company: Named | null): [string, string][] {
   const lists: Record<string, string> = { "/board": "Board", "/work": "Work", "/arrivals": "Arrivals" };
@@ -85,7 +85,7 @@ export function destinations(company: Named | null): [string, string][] {
           ["/arrivals", "Receiving"],
         ];
   return [
-    ...(company && RELEASE === "shipments" ? own : ([["/", "Shipments"]] as [string, string][])),
+    ...(company && RELEASE === "shipments" ? own : ([["/", "Home"]] as [string, string][])),
     ["/verify", "Check a link"],
     ["/docs", "Docs"],
   ];

@@ -105,6 +105,13 @@
   display: none;
   background: var(--home-still) right center / cover no-repeat;
 }
+/* In a window that is not wide it stands lower, clear of the words. */
+@media (max-aspect-ratio: 3 / 2) and (min-width: 760px) {
+  .home-still {
+    background-position: right bottom;
+    background-size: auto 78%;
+  }
+}
 .home-map[data-state="off"] .home-still {
   display: block;
 }
@@ -178,7 +185,7 @@ html[data-theme="dark"] {
   padding: 72px var(--pad) 56px;
 }
 .home-more h2 {
-  max-width: 22ch;
+  max-width: 32ch;
 }
 .home-more section > p {
   max-width: 58ch;

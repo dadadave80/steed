@@ -224,7 +224,7 @@
   /* Popovers sit in the top layer, and hang from the header by its height. */
   & .pop {
     position: absolute;
-    inset: calc(var(--nav) - 12px) var(--pad) auto auto;
+    inset: calc(var(--nav) - 6px) var(--pad) auto auto;
     width: min(280px, calc(100vw - 24px));
     max-height: calc(100svh - var(--nav) - 4px);
     margin: 0;
@@ -1264,6 +1264,32 @@
     & .chip + .menu {
       margin-left: calc(var(--s3) - var(--s5));
     }
+  }
+}
+/* The foot of every page: what this money is, and the way to read more. */
+.ship-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s5) 48px;
+  margin-top: 56px;
+  padding: 28px var(--pad) calc(32px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  color: var(--quiet);
+  font-size: var(--t-small);
+
+  & p {
+    max-width: 68ch;
+  }
+  & nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--s5);
+    margin-top: 10px;
+  }
+  & .choose {
+    flex: 0 1 260px;
   }
 }
 /* Between a phone and a wide screen the slip lies under the tickets, with its button at the right. */

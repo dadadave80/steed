@@ -197,8 +197,8 @@ test("the menu follows the company and marks where the reader is", () => {
     destinations(company).map(([, label]) => label);
   const rest = ["Check a link", "Docs"];
   // The earlier demos are not in the menu. Home and Docs link to them at the foot.
-  expect(labels(null)).toEqual(["Shipments", ...rest]);
-  const one = (list: string) => [...(RELEASE === "trip" ? ["Shipments"] : [list]), ...rest];
+  expect(labels(null)).toEqual(["Home", ...rest]);
+  const one = (list: string) => [...(RELEASE === "trip" ? ["Home"] : [list]), ...rest];
   // A company of the demo has one list, by what it is.
   expect(labels(seats[0] as Seat)).toEqual(one("Board"));
   for (const n of [2, 3, 4]) expect(labels(seats[n - 1] as Seat)).toEqual(one("Work"));
@@ -206,7 +206,7 @@ test("the menu follows the company and marks where the reader is", () => {
   expect(labels({ n: 9, name: "Marlow Haulage" })).toEqual(one("Work"));
   // A person's own company can ship, carry and receive.
   expect(labels({ n: 9, name: "GCAT…I55U" })).toEqual([
-    ...(RELEASE === "trip" ? ["Shipments"] : ["Shipping", "Carrying", "Receiving"]),
+    ...(RELEASE === "trip" ? ["Home"] : ["Shipping", "Carrying", "Receiving"]),
     ...rest,
   ]);
   expect(destinations({ n: 9, name: "Delta Pharma" }).map(([to]) => to)).toEqual(

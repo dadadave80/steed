@@ -1,7 +1,6 @@
-// Draws the two bay pictures from packages/bay-scene. Needs Playwright's Chromium and cwebp.
+// Draws the bay picture from packages/bay-scene. Needs Playwright's Chromium and cwebp.
 // Run it as: bun art/shipments/bay/capture.ts <output folder>
 // Then: cwebp -q 70 -resize 2976 1020 bay-wide.png -o bay-wide.webp
-//       cwebp -q 70 -resize 1350 1350 bay-tall.png -o bay-tall.webp
 import { join, resolve } from "node:path";
 import { chromium } from "@playwright/test";
 
@@ -41,7 +40,6 @@ const browser = await chromium.launch({
 });
 const sizes = {
   "bay-wide": { w: 1440, h: 640, view: 600, left: 620, right: 420, top: 150, bottom: 60, dpr: 1.6 },
-  "bay-tall": { w: 390, h: 520, view: 700, left: 180, right: 180, top: 170, bottom: 60, dpr: 2.4 },
 };
 for (const [name, size] of Object.entries(sizes)) {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });

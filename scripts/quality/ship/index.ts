@@ -1076,7 +1076,7 @@ async function noPage(v: Visitor) {
       // The menu button works once the browser has the whole page. A page that broke on the way has said so by then.
       await v.until("The page is not whole", () => v.page.locator(".compact-menu").isEnabled());
       const menu = await v.page.locator("nav.wide-nav a").allTextContents();
-      assert.deepEqual(menu, ["Shipments", "Check a link", "Docs"]);
+      assert.deepEqual(menu, ["Home", "Check a link", "Docs"]);
       assert.equal(await v.page.getByRole("link", { name: "Steed home" }).count(), 1);
       await v.layout();
     });

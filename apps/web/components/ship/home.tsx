@@ -423,7 +423,7 @@ export function Home({
           ) : (
             <>
               <h1>
-                <span>The box was opened.</span> <span>Whose trip was it?</span>
+                <span>The box was{"\u00a0"}opened.</span> <span>Whose trip was it?</span>
               </h1>
               <p className="home-lead">
                 Steed pays each carrier for its own trip. When a box arrives opened or warm, it shows
