@@ -183,7 +183,7 @@ export function TripForm(props: {
         {time("pickup", "Pick up within")}
         {time("deliver", "Deliver within")}
         {time("prove", "Time to prove")}
-        {when && <p className="when">{when} The time to prove runs from the delivery.</p>}
+        {when && <p className="quiet lock-times">{when} The time to prove runs from the delivery.</p>}
       </fieldset>
       <p className="ways">
         <button type="submit" className="btn main" aria-disabled={busy}>

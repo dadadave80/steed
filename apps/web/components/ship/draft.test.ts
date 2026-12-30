@@ -198,6 +198,7 @@ test("the plan says before the lock what nobody can undo after a pickup", () => 
   expect(three).toContain(words);
   expect(text(plan(SHIPMENT, { elsewhere: true }))).not.toContain(words);
   // With every trip locked there is nothing to say before a lock, and nothing stands in its place.
-  const locked = { ...SHIPMENT, trips: SHIPMENT.trips.map((t) => ({ ...t, status: "open" as const })) };
+  const sealed = { ...SHIPMENT, shipmentId: "ab".repeat(32) };
+  const locked = { ...sealed, trips: SHIPMENT.trips.map((t) => ({ ...t, status: "open" as const })) };
   expect(text(plan(locked))).toContain("cancel the next one unless it fails. Copy into a new order");
 });

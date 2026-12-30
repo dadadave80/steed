@@ -563,7 +563,8 @@ export function PlanView(props: PlanProps) {
       {!elsewhere && unsent && accepted && (
         <p className="you wrong-one">
           Is one of them wrong? Remove it now and invite again. After the lock you cannot.
-          {shipment.shipmentId && " The first and the last stop are fixed since you pressed Lock."}
+          {shipment.shipmentId &&
+            " The first and the last stop cannot change, because the plan is sealed."}
         </p>
       )}
       {!elsewhere && trips.some((t) => t.status === "open" || t.status === "waiting") && (
@@ -674,7 +675,7 @@ export function PlanView(props: PlanProps) {
                     </p>
                     <p className="dues">{deadlineWords(trip, now)}</p>
                     {unlocked(trip) && lockedNowWords(trip.terms, now) && (
-                      <p className="dues when">{lockedNowWords(trip.terms, now)}</p>
+                      <p className="dues lock-times">{lockedNowWords(trip.terms, now)}</p>
                     )}
                     {!draft && (
                       <p className="stand" data-tone={statusTone(trip, now)}>

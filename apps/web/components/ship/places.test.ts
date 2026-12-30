@@ -86,11 +86,13 @@ test("a wrong company is taken off before the lock, and the next one is invited 
   expect(text(before)).toContain(
     "Is one of them wrong? Remove it now and invite again. After the lock you cannot.",
   );
-  expect(text(before)).not.toContain("fixed since");
+  expect(text(before)).not.toContain("the plan is sealed");
   // A press on Lock seals the plan, also when nothing was sent after it. Its two ends stay from then on.
   const sealed = show(await read());
   expect(offs(sealed)).toEqual(offs(before).slice(1, -1));
-  expect(text(sealed)).toContain("The first and the last stop are fixed since you pressed Lock.");
+  expect(text(sealed)).toContain(
+    "The first and the last stop cannot change, because the plan is sealed.",
+  );
   expect(await off("carrier:2")).toBe("Kestrel Freight is off this plan. Invite a company for trip 2.");
   expect(live(await read(), 2).carrier).toBeNull();
   expect(await off("stop:1")).toBe("Pier 9 Cold Store is off this plan. Invite a company for stop 2.");
