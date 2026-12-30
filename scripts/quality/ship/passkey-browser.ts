@@ -548,6 +548,7 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   await tells(a, "10 XLM");
   const stop = "Nobody can stop this trip after the pickup. If the box is not signed for by";
   assert.deepEqual(await unsaid(a.page, [stop]), []);
+  await shot(a, `${pictures}-half`);
   await on(a, "Sign my half").click();
   const link = await a.page.getByLabel("The link with your half of the pickup").inputValue();
   before = await money(carrier);
@@ -555,6 +556,7 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   await b.page.goto(link);
   await on(b, "Finish the pickup").waitFor();
   await tells(b, "10 XLM");
+  await shot(b, `${pictures}-finish`);
   await on(b, "Finish the pickup").click();
   await moves(carrier, before, 10n);
   assert.equal(b.prompts() - asked, 1);
@@ -566,6 +568,7 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   asked = a.prompts();
   await a.page.getByLabel("How many did you count?").fill("12");
   await tells(a, "50 XLM");
+  await shot(a, `${pictures}-sign`);
   await on(a, /^Sign for /).click();
   await moves(carrier, before, 60n);
   say("the box is signed for, and the carrier has 60 XLM");

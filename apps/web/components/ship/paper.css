@@ -127,6 +127,12 @@
     left: 0;
     border-top: 1.5px solid var(--ink);
   }
+  & > li:first-child::before {
+    left: 8px;
+  }
+  & > li:last-child::before {
+    right: 8px;
+  }
   & > li[data-way="plan"]::before {
     border-top-style: dashed;
   }
@@ -185,6 +191,7 @@
       letter-spacing: -0.012em;
     }
     & .parts {
+      max-width: var(--column);
       margin: var(--s4) 0 var(--s2);
     }
     & .link {
@@ -372,16 +379,13 @@
       grid-template: "from" auto "trip" 1fr "to" auto / minmax(0, 1fr);
       padding-left: 34px;
     }
-    & > li::before {
+    & > li:nth-child(n)::before {
       top: 6px;
       right: auto;
       bottom: -6px;
       left: 8px;
       border-top: 0;
       border-left: 1.5px solid var(--ink);
-    }
-    & > li:last-child::before {
-      bottom: 12px;
     }
     & > li[data-way="plan"]::before {
       border-left-style: dashed;
@@ -406,8 +410,15 @@
       right: auto;
       left: -34px;
     }
+    /* The line ends in the last stop's dot. */
     & .is-last {
+      margin-left: -34px;
+      padding-left: 34px;
+      background: linear-gradient(transparent 10px, var(--ground) 10px);
       text-align: left;
+    }
+    & .is-last::before {
+      left: 0;
     }
     & .doc-ticket {
       max-width: var(--column);
