@@ -76,15 +76,13 @@ export function RouteArt({
     return from && to ? [{ leg, from, to, n, ...bend(from, to, n) }] : [];
   });
   const boxed = box && ("stop" in box ? points[box.stop] : lines[box.leg]?.mid);
-  const crowd = stops.length > 4;
   return (
-    <figure className="route-art" data-crowd={crowd || undefined}>
+    <figure className="route-art">
       <div aria-hidden="true">
         <svg className="lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           {lines.map(({ leg, from, to, by, n }) => {
             const d = `M${from.x} ${from.y}Q${by.x} ${by.y} ${to.x} ${to.y}`;
             return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a trip is its place in the route
               <g key={n} data-way={leg.way}>
                 <path d={d} />
                 {leg.way !== "plan" && <path className="fill" d={d} />}
@@ -102,22 +100,25 @@ export function RouteArt({
           </span>
         ))}
         {boxed && <Box style={at(boxed)} />}
-        {stops.map((stop, n) => (
-          <p
-            // biome-ignore lint/suspicious/noArrayIndexKey: a stop is its place in the route
-            key={n}
-            className="tag"
-            data-under={(n > 0 && n < stops.length - 1) || undefined}
-            data-end={n === stops.length - 1 || undefined}
-            style={at(points[n] as Point)}
-          >
-            <b>{stop.name}</b>
-            {stop.place && <span>{stop.place}</span>}
-          </p>
-        ))}
-        {!crowd &&
+        {/* The words beside the drawing name every stop and trip. Here only as many are named as do not lie over others. */}
+        {stops.map((stop, n) => {
+          const under = n > 0 && n < stops.length - 1;
+          return under && stops.length > 4 ? null : (
+            <p
+              // biome-ignore lint/suspicious/noArrayIndexKey: a stop is its place in the route
+              key={n}
+              className="tag"
+              data-under={under || undefined}
+              data-end={n === stops.length - 1 || undefined}
+              style={at(points[n] as Point)}
+            >
+              <b>{stop.name}</b>
+              {stop.place && <span>{stop.place}</span>}
+            </p>
+          );
+        })}
+        {lines.length < 3 &&
           lines.map(({ leg, mid, n }) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: a trip is its place in the route
             <p key={n} className="tag leg" data-under={n % 2 === 0 || undefined} style={at(mid)}>
               <b>{leg.who}</b>
               <span>{leg.what}</span>
