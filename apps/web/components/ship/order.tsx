@@ -126,7 +126,7 @@ export function OrderView(props: { saving: boolean; sorry?: ReactNode; onSave(dr
   }
   return (
     <div className="office">
-      <h1>New order</h1>
+      <h1>Write an order</h1>
       <form className="edit write" onSubmit={submit} noValidate>
         <Field
           label="Order number"

@@ -182,7 +182,7 @@ export function BoardView(props: BoardProps) {
         <p className="ways">
           {/* One main button a screen: with a next step above, a new order is the second way. */}
           <Link className={step ? "btn" : "btn main"} href="/orders/new">
-            New order
+            Write an order
           </Link>
           {!step && <Link href="/">or ship Order 204 in the demo</Link>}
         </p>
@@ -212,7 +212,7 @@ export function BoardView(props: BoardProps) {
             </Link>
           )}
           <Link className="btn" href="/orders/new">
-            New order
+            Write an order
           </Link>
         </p>
       </div>

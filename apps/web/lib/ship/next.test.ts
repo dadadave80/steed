@@ -220,6 +220,12 @@ test("the one button steps into the company that is next, and never into one thi
     label: "Go to the pickup",
     href: `${home}/trips/1`,
   });
+  // A press for the shipper's own list says what it does. A person's menu has no "board".
+  const late = nextStep(s, terms.pickupBy + 10);
+  expect(nextPress(late, shipper, [seat(9, shipper)])).toEqual({
+    label: "Return the money",
+    href: "/board",
+  });
   // The stop that hands the box over signs the pickup too, so it is its own press as well.
   const giver = s.trips[0]?.giver?.address as string;
   expect(nextPress(next, giver, [seat(5, giver), seat(2, carrier)])).toEqual({

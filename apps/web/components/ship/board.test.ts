@@ -52,11 +52,13 @@ test("the board says who is looking, how much there is and the ledger's own time
 
 test("an empty board says what to do first, how others are invited, and where a carrier's trips are", () => {
   expect(show([])).toContain(
-    "No shipments yet. Write an order, plan its trips, and lock each trip's money with your own key. On the plan you make one invitation link for each carrier and each stop. Each of them opens its link and accepts as its own company. New order or ship Order 204 in the demo",
+    "No shipments yet. Write an order, plan its trips, and lock each trip's money with your own key. On the plan you make one invitation link for each carrier and each stop. Each of them opens its link and accepts as its own company. Write an order or ship Order 204 in the demo",
   );
   expect(show([], { books: { shipments: [], ledger, carries: 2, next: null } })).toContain(
     "You carry 2 trips. Go to your work.",
   );
+  // The press has the name that Home and the form give it, also beside a list.
+  expect(show([SHIPMENT])).toContain("Write an order");
 });
 
 test("the board of a demo carrier or stop says what is next, and gives no order advice", () => {
@@ -81,7 +83,7 @@ test("the board of a demo carrier or stop says what is next, and gives no order 
   const alone = show([], { books, me, list });
   expect(alone).toContain("This is the shipper's board.");
   for (const text of [words(html), stop, alone])
-    for (const wrong of ["No shipments yet", "Write an order", "New order", "ship Order 204"])
+    for (const wrong of ["No shipments yet", "Write an order", "ship Order 204"])
       expect(text).not.toContain(wrong);
 });
 

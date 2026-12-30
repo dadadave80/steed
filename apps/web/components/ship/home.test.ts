@@ -194,7 +194,7 @@ test("a person's own company gets its own next step, with the demo under it", ()
   // Each address names the company's seat, so it acts even when a company of the demo did a moment ago.
   expect(slip).toMatch(/class="home-go" href="\/orders\/new\?seat=9"[^>]*>Write an order/);
   expect(slip).toContain('href="/board?seat=9"');
-  expect(slip.indexOf("Open the board")).toBeLessThan(slip.indexOf("ship Order 204"));
+  expect(slip.indexOf("Open Shipping")).toBeLessThan(slip.indexOf("ship Order 204"));
   expect(slip).not.toMatch(banned);
   // A demo that is starting shows how far it is, and the one-trip release has no company to sign in as.
   expect(html({ state: "working" })).not.toContain("Write an order");

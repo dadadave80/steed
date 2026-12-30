@@ -266,7 +266,7 @@ function OwnSlip({ name, demo }: { name: string; demo: { action: string; press()
         </svg>
       </Link>
       <Link className="home-second" href="/board?seat=9">
-        Open the board
+        Open Shipping
       </Link>
       {demo && (
         <p className="home-fine">
