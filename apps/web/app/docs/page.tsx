@@ -351,8 +351,9 @@ export default function Guide() {
                 have not run one with the real Varial extension.
               </li>
               <li>
-                A company with a passkey has that one passkey. If you lose it, nobody can open the
-                company again, not even Steed.
+                A company with a passkey starts with that one passkey. You can add a second one on
+                another device. If you lose every passkey, nobody can open the company again, not even
+                Steed.
               </li>
               <li>Your passkey works only at usesteed.vercel.app.</li>
               <li>

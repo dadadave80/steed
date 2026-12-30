@@ -18,6 +18,7 @@ import {
   whoActs,
   whyNobody,
 } from "./acting";
+import { invitation } from "./invitation";
 import { SEATS } from "./sample";
 import { forget, stored } from "./store";
 import { ShipFault } from "./types";
@@ -99,6 +100,15 @@ test("a seat in the address is remembered, and another tab reads the same one", 
   forget();
   expect(stored().acting).toBeNull();
   expect(actingNow(demo, 0)?.name).toBe(name(1) as string);
+});
+
+test("deleting the keys drops the invitation that this tab has open", () => {
+  let left = 0;
+  const stop = invitation.watch(() => left++);
+  invitation.keep("#token.seed", "GAAA");
+  forget();
+  stop();
+  expect([invitation.link(), left]).toEqual([null, 1]);
 });
 
 const address = `G${"A".repeat(55)}`;

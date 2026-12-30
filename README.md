@@ -124,7 +124,7 @@ The [waybill contract](https://stellar.expert/explorer/testnet/contract/CCHE6UQZ
 - **A shipment can be locked only from the browser that wrote its order.** If you clear that browser, you have to write the order again.
 - **Both companies sign a pickup.** The demo does that in one browser, with keys that browser made. Two companies on two devices sign one half each: one signs and sends the other a link.
 - **A company signs in with a passkey or with a Varial wallet** that has a Testnet account. We ran whole trips on Testnet with passkeys, and with a test stand-in for the wallet. We have not run one with the real Varial extension.
-- **A company with a passkey has that one passkey.** If you lose it, nobody can open the company again, not even Steed.
+- **A company with a passkey starts with that one passkey.** You can add a second one on another device. If you lose every passkey, nobody can open the company again, not even Steed.
 - **A trip could be locked twice in one rare case.** If a browser loses its own notes of a lock, but not the order, and Steed's server also forgets the lock, a second lock for the same trip is possible.
 - **Testnet only.** The money is worthless. The contract is unaudited, and the proving key came from a test setup with one contributor.
 
