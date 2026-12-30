@@ -223,7 +223,7 @@ test("this browser's own key and logger are asked of a trip only where it holds 
   const { id } = shipment;
   const trip = { position: 2, attempt: 1 };
   const [key, box] = ["4b".repeat(32), "b0".repeat(32)];
-  const none = { shipments: {}, loggers: {}, made: [] };
+  const none = { shipments: {}, made: [] };
   const held = { ...none, shipments: { [id]: { key, box, order: ORDER_FILE } } };
   expect(ownOf(none, id, shipment, trip)).toEqual({});
   const own = ownOf(held, id, shipment, trip);
@@ -234,12 +234,9 @@ test("this browser's own key and logger are asked of a trip only where it holds 
   // A shipment with no id, or with another order, agrees with no waybill.
   expect(ownOf(held, id, { ...shipment, shipmentId: null }, trip).nonce).toBe("");
   expect(ownOf(held, id, { ...shipment, goods: [] }, trip).nonce).toBe("");
-  // An invitation's seed is for the first attempt.
-  const loggers = { [`${id}/2`]: loggerSeed(box, 2, 0) };
-  expect(ownOf({ ...none, loggers }, id, shipment, { position: 2, attempt: 0 })).toEqual({
-    logger: ownOf(held, id, shipment, { position: 2, attempt: 0 }).logger,
-  });
-  expect(ownOf({ ...none, loggers }, id, shipment, trip)).toEqual({});
+  // A key with no order beside it cannot tell this shipment from another, so it agrees with no waybill either.
+  const orphan = { ...none, shipments: { [id]: { key, box, order: "" } } };
+  expect(ownOf(orphan, id, shipment, trip).nonce).toBe("");
 });
 
 test("a shipment of this browser's own shipper with no key here agrees with no waybill", async () => {

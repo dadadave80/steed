@@ -4,6 +4,7 @@ import "./stops.css";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback } from "react";
+import { holderOf, stranded } from "../../lib/ship/board";
 import type { Step } from "../../lib/ship/next";
 import { proven, receiptHref } from "../../lib/ship/sent";
 import { saidNothing } from "../../lib/ship/store";
@@ -143,6 +144,27 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
   return done(state);
 }
 
+/** A box that this carrier still has and that the next carrier takes from it. Its signature is needed for that pickup. */
+function handRow(shipment: Shipment, trip: Trip, seat: number): WorkRow {
+  const now = shipment.ledger.at ?? trip.seenAt ?? 0;
+  const { total, unit } = counted(shipment);
+  const to = called(trip.carrier, "the next carrier");
+  const locked = trip.status === "open" && now < trip.terms.pickupBy;
+  return {
+    key: `${shipment.id}.${trip.position}.${trip.attempt}.hand`,
+    group: locked ? "now" : "coming",
+    title: `Trip ${trip.position} of ${shipment.tripCount}`,
+    order: `Order ${shipment.number}, ${total} ${unit}`,
+    route: `From you to ${to}`,
+    state: statusWords(trip, now),
+    tone: statusTone(trip, now),
+    money: "",
+    terms: "",
+    line: `You still have this box. ${to} takes it from you${locked ? ` by ${clock(trip.terms.pickupBy, now)}` : ""}, and you both sign the pickup.`,
+    action: locked ? "Hand over the box" : "Open the trip",
+    href: `/shipments/${shipment.id}/trips/${trip.position}?seat=${seat}`,
+  };
+}
 /** The trips this company carries, the ones that need it first. */
 export function workRows(
   shipments: Shipment[],
@@ -152,9 +174,13 @@ export function workRows(
 ): WorkRow[] {
   const rank = { now: 0, coming: 1, done: 2 };
   return shipments
-    .flatMap((s) =>
-      s.trips.filter((t) => t.carrier?.address === me).map((t) => workRow(s, t, seat, silent)),
-    )
+    .flatMap((s) => [
+      ...s.trips
+        .filter((t) => t.live && t.giver?.address === me && t.pickedAt === null && !stranded(t))
+        .filter((t) => holderOf(s.trips, t)?.address === me)
+        .map((t) => handRow(s, t, seat)),
+      ...s.trips.filter((t) => t.carrier?.address === me).map((t) => workRow(s, t, seat, silent)),
+    ])
     .sort((a, b) => rank[a.group] - rank[b.group]);
 }
 

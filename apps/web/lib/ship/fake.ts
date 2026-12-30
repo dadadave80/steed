@@ -1081,8 +1081,12 @@ export const fakeLogger: Logger = {
 };
 
 /** What a browser keeps about its shipments and its waybills. */
-export type KeptState = { shipments: { [id: string]: Secrets }; runs: { [waybillId: string]: Run } };
-function fakeKept(state: KeptState, changed: () => void): Kept {
+export type KeptState = {
+  shipments: { [id: string]: Secrets };
+  runs: { [waybillId: string]: Run };
+  loggers?: { [place: string]: string };
+};
+export function fakeKept(state: KeptState, changed: () => void): Kept {
   return {
     shipment: (id) => state.shipments[id],
     saveShipment(id, secrets) {
@@ -1090,8 +1094,14 @@ function fakeKept(state: KeptState, changed: () => void): Kept {
       changed();
     },
     seed(id, position, attempt) {
-      const box = state.shipments[id]?.box;
-      return box ? loggerSeed(box, position, attempt) : undefined;
+      const held = state.shipments[id];
+      return held?.order
+        ? loggerSeed(held.box, position, attempt)
+        : state.loggers?.[`${id}/${position}`];
+    },
+    saveSeed(id, position, seed) {
+      state.loggers = { ...state.loggers, [`${id}/${position}`]: seed };
+      changed();
     },
     run: (id) => state.runs[id],
     runs: () => state.runs,

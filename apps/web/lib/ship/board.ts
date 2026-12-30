@@ -1,14 +1,24 @@
 // What the shipper's screens work out from the server's facts: what needs them, where the box is, and what a plan lacks.
 // now is always the last closed ledger's time, never the visitor's clock. Nothing here asks a server or a ledger.
 import { type Money, moneyOf, parseReport } from "@steed/sdk/shipment";
-import type { Mode, Report, Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Company, Mode, Report, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { readOrder } from "./agreed";
 import { clock, day, hours, statusTone, statusWords, type Tone, xlm } from "./words";
 
 export type Need = {
   /** The row in app.md section 8, from 1 to 9. */
   rank: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
-  kind: "refund" | "proof" | "late" | "pickup" | "report" | "unproven" | "twin" | "unlocked" | "setup";
+  kind:
+    | "refund"
+    | "proof"
+    | "late"
+    | "pickup"
+    | "report"
+    | "unproven"
+    | "twin"
+    | "unlocked"
+    | "setup"
+    | "again";
   /** The shipment's id, and the order number people know it by. */
   shipment: string;
   order: string;
@@ -64,6 +74,13 @@ export function lockedNowWords({ pickupBy, deliverBy }: Trip["terms"], now: numb
   if (!now || isClock(pickupBy)) return "";
   const at = (secs: number) => `${day(now + secs)}, ${hours(now + secs)}`;
   return `If you lock now, pick up by ${at(pickupBy)}, and deliver by ${at(deliverBy)} UTC.`;
+}
+/** What nobody can undo once a trip is picked up, and which money still comes back. Empty for a trip that is over. */
+export function noStopWords({ status, terms }: Pick<Trip, "status" | "terms">, now: number): string {
+  if (!now || !["planned", "waiting", "open", "moving"].includes(status)) return "";
+  const by = isClock(terms.deliverBy) ? terms.deliverBy : now + terms.deliverBy;
+  const back = xlm(BigInt(terms.deliveryFee) + BigInt(terms.bonus));
+  return `Nobody can stop this trip after the pickup. If the box is not signed for by ${day(by)}, ${hours(by)} UTC, ${back} XLM comes back.`;
 }
 export const MODES: Record<Mode, string> = {
   boat: "Boat",
@@ -241,6 +258,41 @@ export function gaps(shipment: Shipment, now: number): Gap[] {
   ];
 }
 
+/** A trip whose money went back before the box arrived. Nothing moves until it is planned again. */
+export const stranded = (trip: Trip) =>
+  trip.live && trip.status === "refunded" && trip.deliveredAt === null;
+/** The stranded trip that has to be planned again before the trips after it are locked, if any of those waits. */
+export function planFirst(trips: readonly Trip[]): Trip | null {
+  const first = liveTrips(trips).find(stranded);
+  return first && trips.some((t) => t.live && unlocked(t) && t.position > first.position) ? first : null;
+}
+/**
+ * The carrier that still has a trip's box: it signed the last pickup of this trip, nobody signed for the box, and the
+ * money that was left went back. Null while the box is at a stop.
+ */
+export function holderOf(
+  trips: readonly Trip[],
+  { position, attempt }: Pick<Trip, "position" | "attempt">,
+): Company | null {
+  const last = trips
+    .filter((t) => t.position === position && t.attempt <= attempt && t.pickedAt !== null)
+    .sort((a, b) => b.attempt - a.attempt)[0];
+  return last?.status === "refunded" && last.deliveredAt === null ? last.carrier : null;
+}
+/** Why no further try of a trip can be planned, with what is left to do. Null while there is room for one. */
+export function noMoreTries(shipment: Pick<Shipment, "trips">, trip: Trip): string | null {
+  const why =
+    trip.attempt >= 4
+      ? "This trip has had five tries, and that is the most."
+      : shipment.trips.length >= 12
+        ? "This shipment has had twelve tries on all its trips, and that is the most."
+        : "";
+  const after = shipment.trips.some((t) => t.position > trip.position && lockedNow(t) > 0n);
+  return why
+    ? `${why} ${after ? "Take back the money of the trips after it, and write" : "Write"} a new order for the box.`
+    : null;
+}
+
 /** Everything that waits for the shipper, the most urgent first. */
 export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
   const found: (Need & { due: number })[] = [];
@@ -387,6 +439,26 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
     const waiting = live.filter(
       (t) => t.status === "planned" || (t.status === "waiting" && now - shipment.updatedAt >= LOCK_SECS),
     );
+    // Money that is locked for the trips after this one waits for a box that does not move.
+    for (const trip of live.filter(stranded)) {
+      const full = noMoreTries(shipment, trip);
+      const holder = holderOf(shipment.trips, trip);
+      const where = holder
+        ? `${holder.name ?? shortAddress(holder.address)} still has the box.`
+        : `The box is still at ${stop(trip.position - 1)}.`;
+      add({
+        rank: 4,
+        kind: "again",
+        position: trip.position,
+        what: full
+          ? `Trip ${trip.position} cannot be planned again`
+          : `Trip ${trip.position} has to be planned again`,
+        why: full ?? `Its money came back before the box arrived. ${where}`,
+        action: full ? "Open the plan" : `Plan trip ${trip.position} again`,
+        href: `${home}/plan#trip-${trip.position}`,
+      });
+    }
+
     if (gap) {
       const none = live.every(unlocked);
       const asked =
@@ -408,7 +480,7 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
         action: "Open the plan",
         href: `${home}/plan`,
       });
-    } else if (waiting.length) {
+    } else if (waiting.length && !planFirst(live)) {
       const each = waiting.map((t) => t.position);
       const money = waiting.reduce((sum, t) => sum + tripTotal(t), 0n);
       const only = waiting.length === 1 ? waiting[0] : undefined;
@@ -457,6 +529,15 @@ export function planFault(shipment: Pick<Shipment, "shipper" | "trips">, now: nu
   for (const trip of liveTrips(shipment.trips).filter(unlocked)) {
     const { position, terms, carrier } = trip;
     const sides = [shipment.shipper, trip.giver, trip.receiver].map((c) => c?.address);
+    // While a carrier still has the box, it goes on with it or hands it over itself. The lock's own guard asks the
+    // ledger the same (lockable in agreed.ts).
+    const holder = holderOf(shipment.trips, { position, attempt: trip.attempt - 1 });
+    const name = holder && (holder.name ?? shortAddress(holder.address));
+    const goesOn = carrier?.address === holder?.address;
+    if (holder && carrier && goesOn === (trip.giver?.address === holder.address))
+      return goesOn
+        ? `${name} still has this box, so it cannot take it over from itself. Change trip ${position} and say that it keeps the box.`
+        : `${name} still has this box. Change trip ${position} and say who takes it.`;
     if (carrier && sides.includes(carrier.address))
       return "A carrier cannot also be the shipper or a stop on its own trip.";
     if (BigInt(terms.deliveryFee) <= 0n || BigInt(terms.bonus) <= 0n)

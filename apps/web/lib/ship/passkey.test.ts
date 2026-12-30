@@ -252,6 +252,7 @@ async function shipment(own: Partial<Record<Seat["n"], Signer>>) {
       shipment: () => undefined,
       saveShipment: () => {},
       seed: world.kept.seed,
+      saveSeed: () => {},
       run: (id) => runs[id],
       runs: () => runs,
       saveRun: (id, run) => {

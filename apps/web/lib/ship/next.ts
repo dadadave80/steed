@@ -7,9 +7,12 @@ import {
   listed,
   liveTrips,
   lockedNow,
+  noMoreTries,
   numberOf,
+  planFirst,
   refundWaiting,
   shortAddress,
+  stranded,
   tripTotal,
   unlocked,
 } from "./board";
@@ -98,6 +101,22 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
       old.terms.pickupBy,
     );
 
+  const again = (trip: Trip) => {
+    const { position } = trip;
+    return noMoreTries(s, trip)
+      ? step(
+          shipper,
+          `writes a new order for the box. Trip ${position} has no tries left.`,
+          `${home}/plan#trip-${position}`,
+          "Open the plan",
+        )
+      : step(
+          shipper,
+          `plans trip ${position} again. Its money came back before the box arrived.`,
+          `${home}/plan#trip-${position}`,
+          `Plan trip ${position} again`,
+        );
+  };
   let left: Next | undefined;
   for (const trip of live) {
     const { position, terms, status } = trip;
@@ -112,6 +131,8 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
           `${home}/plan`,
           "Open the plan",
         );
+      const first = planFirst(live);
+      if (first) return again(first);
       const started = live.some((t) => t.pickedAt !== null);
       // The plan locks every trip that is not locked yet with one press.
       const each = live.filter(unlocked);
@@ -169,13 +190,7 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
       );
     }
     // The money went back and the box never reached the next stop. Only a new try moves it on.
-    if (status === "refunded" && trip.deliveredAt === null)
-      return step(
-        shipper,
-        `plans trip ${position} again. Its money came back before the box arrived.`,
-        `${home}/plan#trip-${position}`,
-        `Plan trip ${position} again`,
-      );
+    if (stranded(trip)) return again(trip);
   }
   if (left) return left;
   const end = (line: string): Next => ({

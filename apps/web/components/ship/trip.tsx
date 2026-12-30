@@ -5,13 +5,23 @@ import type { Company, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type CSSProperties, Fragment, useEffect, useRef, useState } from "react";
 import { isOffset } from "../../lib/ship/agreed";
+import { holderOf, noMoreTries, noStopWords, stranded } from "../../lib/ship/board";
+import { loggerIn, loggerLink } from "../../lib/ship/office";
 import { type LivePlay, usePlay } from "../../lib/ship/play";
 import { SEATS } from "../../lib/ship/sample";
 import { proven, receiptHref } from "../../lib/ship/sent";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Press } from "../../lib/ship/types";
-import { answerWords, clock, sealWords, statusWords, xlm } from "../../lib/ship/words";
+import {
+  answerWords,
+  clock,
+  noLogger,
+  sealWords,
+  statusWords,
+  wrongLogger,
+  xlm,
+} from "../../lib/ship/words";
 import { promptsFor, SIGN_APART } from "./apart";
 import { Cheat, type CheatWords, cheatWords } from "./cheat";
 import { Desk, Slip as SlipView, useWait } from "./desk";
@@ -37,6 +47,8 @@ export type Does =
   /** The other company's half came with the link, and this company signs the rest. */
   | { finish: number }
   | { copy: string }
+  /** The link of this trip for one of its companies, by address. The carrier's carries the logger's key. */
+  | { call: string }
   | { share: string }
   /** Another trip of this shipment. */
   | { show: number }
@@ -53,6 +65,8 @@ export type Apart = {
   share?: boolean;
   /** Whether the person's own company is signed in. */
   own?: boolean;
+  /** The link this page made for a company that has to come here, so that it can be copied by hand too. */
+  called?: { name: string; link: string };
 };
 type Way = { label: string; does: Does };
 type Slip = {
@@ -83,6 +97,12 @@ export type TripWords = {
     note: string;
   } | null;
   cheat: CheatWords | null;
+  /** What this trip's carrier has to know about its logger's key, when the right one is not in this browser. */
+  logger: string | null;
+  /** The carrier on another device to whom this browser can give the logger's key, when the slip does not offer it. */
+  hand: Company | null;
+  /** What nobody can undo after the pickup, for the shipper. */
+  stop: string | null;
   slip: Slip;
   /** Whose words the money line uses. */
   as: "shipper" | "carrier" | undefined;
@@ -165,6 +185,12 @@ function boxWords(box: LivePlay["boxes"][number] | undefined): NonNullable<TripW
   };
 }
 
+/** What the shipper is told about a link that carries a logger's key. */
+const handWords = (carrier: string) =>
+  `The link carries the key of this trip's logger. Send it only to ${carrier}.`;
+/** Whether a way on the slip already makes this company's link. */
+const calls = (way: Way | null, company: Company) =>
+  !!way && "call" in way.does && way.does.call === company.address;
 /** What the play says when signing in would not help. */
 const BROKEN = /^(Steed is not answering|Something broke on this page)/;
 /** The page plays a trip only with the demo's own eight companies. It never signs as a person's own. */
@@ -188,7 +214,18 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       ? moneyOf(own)
       : play.money;
   const none: Slip = { who: "", action: "", small: "", hot: false, does: null, link: null, quiet: null };
-  const plain = { silent: play.quiet, box: null, cheat: null, as, money, only, bay: null } as const;
+  const plain = {
+    silent: play.quiet,
+    box: null,
+    cheat: null,
+    logger: null,
+    hand: null,
+    stop: null,
+    as,
+    money,
+    only,
+    bay: null,
+  } as const;
   // Until the ledger has answered, the page says nothing about any trip or any money. Silence has its own words.
   if (!play.ready)
     return {
@@ -232,6 +269,19 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
   const box = play.boxes[position];
   const mine = next?.position === position;
   const busy = play.busy;
+  // The logger's key matters for as long as the bonus can still be earned.
+  const key = play.logger.keys[position];
+  const running =
+    (status === "open" && now < terms.pickupBy) ||
+    (status === "moving" && now < terms.deliverBy) ||
+    (status === "delivered" && now < (trip.deliveredAt ?? 0) + terms.proveSecs);
+  const keyless =
+    !running || !key || key === "here"
+      ? null
+      : key === "other"
+        ? wrongLogger(nameOf(shipment.shipper, "the shipper"))
+        : noLogger(bonus, nameOf(shipment.shipper, "the shipper"));
+  const hand = running && trip.carrier && play.logger.hand(position) ? trip.carrier : null;
 
   /** The next step of the whole shipment, as one sentence. */
   const nextLine = () => {
@@ -296,11 +346,25 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
   });
   // The companies the next press needs whose keys are not in this browser. They are named, and no button is offered.
   const away = mine ? (next?.away ?? []) : [];
-  const waitsFor = (they: string): Slip => ({
-    ...none,
-    who: `Waiting for ${list(away.map((company) => nameOf(company)))}.`,
-    small: `They ${they}. You do not need to do anything.`,
-  });
+  const waitsFor = (they: string): Slip => {
+    // Each of them can be sent the address of this trip.
+    const [link = null, quiet = null] = solo
+      ? []
+      : away.map(
+          (company): Way => ({
+            label: `Copy the link for ${nameOf(company)}`,
+            does: { call: company.address },
+          }),
+        );
+    const secret = hand && away.includes(hand) ? ` ${handWords(carrier)}` : "";
+    return {
+      ...none,
+      who: `Waiting for ${list(away.map((company) => nameOf(company)))}.`,
+      small: `They ${they}. You do not need to do anything.${secret}`,
+      link,
+      quiet,
+    };
+  };
   /** A pickup whose other company is on another device: sign one half and send it, or finish the half that came. */
   const halfway = (other: string): Slip => {
     const { got, made, busy } = apart;
@@ -315,7 +379,12 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       return {
         ...none,
         who: you,
-        action: busy === "finish" ? "Signing the pickup" : "Finish the pickup",
+        action:
+          busy === "finish"
+            ? "Signing the pickup"
+            : keyless
+              ? "Sign without the logger's key"
+              : "Finish the pickup",
         small: `${other} signed its half. It works for ${minutes(got.until)}. ${short} gets ${amount(pickup)} at once.`,
         does: { finish: position },
       };
@@ -342,7 +411,12 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     return {
       ...none,
       who: you,
-      action: busy === "half" ? "Signing your half" : "Sign my half",
+      action:
+        busy === "half"
+          ? "Signing your half"
+          : keyless
+            ? "Sign without the logger's key"
+            : "Sign my half",
       small: `${link}${
         is(trip.giver) ? "Sign only when you hand the box over." : "Sign only when you take the box."
       } ${other} can finish the pickup for about 8 minutes.`,
@@ -352,9 +426,11 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
 
   const stops = [shipment.stops[position - 1], shipment.stops[position]];
   const leg = { from: stops[0]?.place ?? "", to: stops[1]?.place ?? "" };
+  // The route starts at the stop, also on a later try where another company hands the box over.
+  const start = nameOf(stops[0]?.company ?? null, giver);
   const bay: TripWords["bay"] = {
     caption: `${trips.length > 1 ? `Trip ${position} of ${trips.length}` : "One trip"}. The picture is illustrative.`,
-    from: [giver, trip.pickedAt ? `${leg.from}. Left ${clock(trip.pickedAt, now)}` : leg.from],
+    from: [start, trip.pickedAt ? `${leg.from}. Left ${clock(trip.pickedAt, now)}` : leg.from],
     to: [
       receiver,
       trip.deliveredAt
@@ -370,7 +446,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       : trip.pickedAt
         ? Math.min(1, Math.max(0, (now - trip.pickedAt) / LEAST_SECS))
         : 0,
-    summary: `Trip ${position}, by ${modes[trip.mode].toLowerCase()} with ${carrier}, from ${giver}, ${leg.from}, to ${receiver}, ${leg.to}. ${statusWords(trip, now)}`,
+    summary: `Trip ${position}, by ${modes[trip.mode].toLowerCase()} with ${carrier}, from ${start}, ${leg.from}, to ${receiver}, ${leg.to}. ${statusWords(trip, now)}`,
   };
   const screen = (
     title: string,
@@ -386,6 +462,9 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       ? "The money sits in the contract, not on this page. It stays there while we wait."
       : lead,
     slip,
+    logger: keyless,
+    hand: hand && [slip.link, slip.quiet].some((way) => calls(way, hand)) ? null : hand,
+    stop: as === "shipper" ? noStopWords(trip, now) || null : null,
     ...more,
     cheat: play.quiet ? null : (more.cheat ?? null),
   });
@@ -450,28 +529,41 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
         `${all} XLM is locked for it. This money can still be withdrawn until you pick up.`,
         onward(`Nothing for ${carrier} yet.`, `The box is still on trip ${before.position}. `),
       );
+    // After a missed delivery the box is with the carrier of the try before, and at no stop.
+    const holder = holderOf(shipment.trips, { position, attempt: trip.attempt - 1 });
     return screen(
-      `The box is at ${giver}.`,
+      holder ? `The box is with ${nameOf(holder)}.` : `The box is at ${giver}.`,
       `Look at the seal and read the logger first. If the new seal is open or the box is out of range, it counts against the carrier.${
         away.length === 1 && next?.press === "pickup" ? ` ${SIGN_APART}` : ""
       }`,
-      mine && next?.press === "pickup" && away.length
-        ? away.length === 1
-          ? halfway(nameOf(away[0] ?? null))
-          : waitsFor("sign the pickup")
-        : mine && next?.press === "pickup"
-          ? {
-              ...none,
-              who: `You are ${giver} and ${carrier}.`,
-              action: busy === "pickup" ? "Signing the pickup" : "Sign the pickup",
-              small: `Two signatures. ${short} gets ${amount(pickup)} at once.`,
-              does: press("pickup"),
-              link:
-                !solo && position !== 2 && !busy && pagePlayable(trip)
-                  ? { label: "or let the page play this trip", does: { itself: position } }
-                  : null,
-            }
-          : onward(`Nothing for ${carrier} yet.`),
+      key === "other" && mine && next?.press === "pickup"
+        ? {
+            ...none,
+            who: `You are ${carrier}, the carrier.`,
+            small: "You can sign the pickup when this browser has the right logger key.",
+          }
+        : mine && next?.press === "pickup" && away.length
+          ? away.length === 1
+            ? halfway(nameOf(away[0] ?? null))
+            : waitsFor("sign the pickup")
+          : mine && next?.press === "pickup"
+            ? {
+                ...none,
+                who: `You are ${giver} and ${carrier}.`,
+                action:
+                  busy === "pickup"
+                    ? "Signing the pickup"
+                    : keyless
+                      ? "Sign without the logger's key"
+                      : "Sign the pickup",
+                small: `Two signatures. ${short} gets ${amount(pickup)} at once.`,
+                does: press("pickup"),
+                link:
+                  !solo && position !== 2 && !busy && pagePlayable(trip)
+                    ? { label: "or let the page play this trip", does: { itself: position } }
+                    : null,
+              }
+            : onward(`Nothing for ${carrier} yet.`),
       {
         box:
           mine && (!away.length || (away.length === 1 && is(trip.carrier))) ? boxWords(undefined) : null,
@@ -523,7 +615,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
           ? "The seal stays broken in the record, even if you close the box now."
           : broken
             ? "The bonus is already lost. Every later reading says the seal was opened."
-            : `This breaks the seal and lets warm air in. Or leave it shut and earn all ${all}.`,
+            : `This breaks the seal and lets warm air in.${keyless ? "" : ` Or leave it shut and earn all ${all}.`}`,
         hot: !open && !broken,
         does: open ? { close: position } : press("openBox"),
       },
@@ -561,6 +653,12 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
         ...none,
         who: is(trip.carrier) ? `You are ${carrier}, the carrier.` : `Waiting for ${carrier}.`,
         small: "This browser does not hold this trip's readings, so it cannot make the proof.",
+      });
+    if (keyless)
+      return screen(signed, "The logger signed 16 readings. The ledger has not seen them.", {
+        ...none,
+        who: `You are ${carrier}, the carrier.`,
+        small: "You can file the proof when this browser has the right logger key.",
       });
     const making = busy !== null && play.making;
     const fails = box.failing > 0;
@@ -665,7 +763,17 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     );
   }
 
-  const closed = onward(`Trip ${position} is closed.`);
+  // Only the shipper can go on from a trip whose money came back before the box arrived.
+  const closed: Slip =
+    stranded(trip) && is(shipment.shipper) && !solo && !next
+      ? {
+          ...none,
+          who: `You are ${me.name}, the shipper.`,
+          action: noMoreTries(shipment, trip) ? "Open the plan" : `Plan trip ${position} again`,
+          small: noMoreTries(shipment, trip) ?? "Nothing after this trip is locked before that.",
+          does: { go: `/shipments/${shipment.id}/plan#trip-${position}` },
+        }
+      : onward(`Trip ${position} is closed.`);
   const played = play.pagePlayed.includes(position) ? " The page played this trip." : "";
   if (status === "cold")
     return screen(
@@ -769,6 +877,33 @@ export function TripView({
                 readOnly
                 value={slip.does.copy}
                 aria-label="The link with your half of the pickup"
+                onFocus={(event) => event.target.select()}
+              />
+            )}
+            {words.logger && (
+              <p className="logger-key" role="note">
+                {words.logger}
+              </p>
+            )}
+            {words.stop && <p className="no-stop">{words.stop}</p>}
+            {words.hand && (
+              <p className="logger-link">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => words.hand && go({ call: words.hand.address })}
+                >
+                  Copy the link for {nameOf(words.hand)}
+                </button>{" "}
+                <small>{handWords(nameOf(words.hand))}</small>
+              </p>
+            )}
+            {apart.called && (
+              <input
+                className="half"
+                readOnly
+                value={apart.called.link}
+                aria-label={`The link for ${apart.called.name}`}
                 onFocus={(event) => event.target.select()}
               />
             )}
@@ -900,6 +1035,14 @@ export function TripView({
   );
 }
 
+/** What the slip says after a logger link was opened. */
+const linkWords = {
+  kept: (position: number) => `This browser has the logger's key of trip ${position} now.`,
+  unkept: () => "This browser cannot keep the logger's key. Open the link in another browser.",
+  other: (position: number) =>
+    `This link is for another logger, not the one of trip ${position}. Nothing was kept.`,
+  broken: () => "The logger link is not complete. Ask for it again, and copy all of it.",
+};
 /** The trip screen of a shipment, or of one trip alone. */
 export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
   const solo = props.solo === true;
@@ -917,19 +1060,37 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
   const own = useOwn();
   // A half that came with a link stands after the # and never reaches the server. Opening it signs nothing.
   const [hash, setHash] = useState("");
+  // A logger link's seed stands there too, until the ledger's own key can be compared with it.
+  const [seedLink, setSeedLink] = useState("");
+  const [called, setCalled] = useState<Apart["called"] & { position: number }>();
   const [made, setMade] = useState<NonNullable<Apart["made"]> & { position: number }>();
   const [halfBusy, setHalfBusy] = useState<Apart["busy"]>(null);
-  const [said, setSaid] = useState<{ words: string; wrong: boolean } | null>(null);
+  /** half: it is about a pickup on two devices, so it is over when the pickup is. */
+  const [said, setSaid] = useState<{ words: string; wrong: boolean; half: boolean } | null>(null);
   const halving = useRef(false);
   const [share, setShare] = useState(false);
   useEffect(() => {
-    const read = () => setHash(/^#h\d/.test(location.hash) ? location.hash.slice(1) : "");
+    const read = () => {
+      setHash(/^#h\d/.test(location.hash) ? location.hash.slice(1) : "");
+      setSeedLink(/^#l\d/.test(location.hash) ? location.hash : "");
+    };
     read();
     setShare(typeof navigator.share === "function");
     addEventListener("hashchange", read);
     return () => removeEventListener("hashchange", read);
   }, []);
+  useEffect(() => {
+    if (!seedLink || !play.ready || solo) return;
+    const seed = loggerIn(seedLink);
+    const kept = seed ? play.logger.keep(position, seed) : "broken";
+    // The trip is not locked yet as far as this page knows. The link waits in the address for the next read.
+    if (kept === null) return;
+    history.replaceState(history.state, "", location.pathname + location.search);
+    setSeedLink("");
+    play.told(linkWords[kept](position), kept !== "kept");
+  }, [seedLink, play, position, solo]);
   const apart: Apart = {
+    called: called?.position === position ? called : undefined,
     got: hash && play.ready ? play.half.read(position, hash) : undefined,
     made: made?.position === position ? made : undefined,
     busy: halfBusy,
@@ -986,7 +1147,8 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
     try {
       if (which === "half") {
         const answer = await play.half.sign(position);
-        if (answer.kind !== "ok") return setSaid({ words: answerWords(answer), wrong: true });
+        if (answer.kind !== "ok")
+          return setSaid({ words: answerWords(answer), wrong: true, half: true });
         const { origin, pathname } = location;
         setMade({
           position,
@@ -995,7 +1157,8 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
         });
       } else {
         const answer = await play.half.finish(position, hash);
-        if (answer.kind !== "ok") return setSaid({ words: answerWords(answer), wrong: true });
+        if (answer.kind !== "ok")
+          return setSaid({ words: answerWords(answer), wrong: true, half: true });
         // A half is good for one pickup, so it goes out of the address too.
         history.replaceState(history.state, "", location.pathname + location.search);
         setHash("");
@@ -1003,24 +1166,38 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
       }
     } catch {
       const sent = which === "half" ? "Nothing was sent." : "Look at the trip before you try again.";
-      setSaid({ words: `Something broke on this page. ${sent}`, wrong: true });
+      setSaid({ words: `Something broke on this page. ${sent}`, wrong: true, half: true });
     } finally {
       halving.current = false;
       setHalfBusy(null);
     }
   }
-  const handOver = (work: Promise<void> | undefined, done: string) =>
+  const handOver = (work: Promise<void> | undefined, done: string, half = true) =>
     (work ?? Promise.reject()).then(
-      () => setSaid({ words: done, wrong: false }),
+      () => setSaid({ words: done, wrong: false, half }),
       (error?: Error) => {
         // Closing the share sheet is no fault.
         if (error?.name !== "AbortError")
-          setSaid({ words: "The link was not copied. Copy it from the page.", wrong: true });
+          setSaid({ words: "The link was not copied. Copy it from the page.", wrong: true, half });
       },
     );
+  /** Makes the link that one of this trip's companies opens on its own device. */
+  function call(address: string) {
+    const t = play.shipment.trips.find((x) => x.live && x.position === position);
+    const company = [t?.carrier, t?.giver, t?.receiver].find((x) => x?.address === address);
+    const seed = t?.carrier?.address === address ? play.logger.hand(position) : null;
+    const { origin } = location;
+    const link = seed
+      ? loggerLink(origin, play.shipment.id, position, seed)
+      : `${origin}/shipments/${encodeURIComponent(play.shipment.id)}/trips/${position}`;
+    setCalled({ position, name: nameOf(company ?? null), link });
+    void handOver(navigator.clipboard?.writeText(link), "The link is copied.", false);
+  }
 
   function go(what: Does) {
-    if ("half" in what) void halve("half");
+    if (said && !said.half) setSaid(null);
+    if ("call" in what) call(what.call);
+    else if ("half" in what) void halve("half");
     else if ("finish" in what) void halve("finish");
     else if ("copy" in what)
       void handOver(navigator.clipboard?.writeText(what.copy), "The link is copied.");
@@ -1049,7 +1226,7 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
       position={position}
       solo={solo}
       apart={apart}
-      said={pending ? said : null}
+      said={said && (pending || !said.half) ? said : null}
       go={go}
     />
   );

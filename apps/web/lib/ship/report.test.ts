@@ -41,7 +41,6 @@ async function world() {
       ownOf(
         {
           shipments: { [made.id]: { key: made.key, box: made.box, order: ORDER_FILE } },
-          loggers: {},
           made: [],
         },
         id,

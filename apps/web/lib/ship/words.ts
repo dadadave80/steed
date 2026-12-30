@@ -114,3 +114,10 @@ export function answerWords(answer: Answer<unknown>, notBefore?: number, now = 0
     ? "The contract answered Early. A few more seconds."
     : `The contract answered Early. This money cannot come back before ${clock(notBefore, now)}.`;
 }
+
+/** What a carrier is told whose browser holds another key than the one its trip was locked with. It cannot sign the pickup. */
+export const wrongLogger = (shipper: string) =>
+  `This trip was locked with another logger key, so you could not earn the bonus. Ask ${shipper} for the logger link.`;
+/** What a carrier is told whose browser holds no key for its trip's logger. It may sign the pickup all the same. */
+export const noLogger = (bonus: string, shipper: string) =>
+  `This browser has no key for this trip's logger. Without it you cannot earn the ${xlm(BigInt(bonus))} XLM. Ask ${shipper} for the logger link.`;
