@@ -1,21 +1,29 @@
 "use client";
 
-import { moneyOf } from "@steed/sdk/shipment";
 import type { Ledger, Shipment } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { isDemo, screenOf } from "../../lib/ship/acting";
 import {
   boardMoney,
-  boxAt,
   capital,
   left,
+  liveTrips,
   type Need,
   needsYou,
   number,
+  numberOf,
   plural,
   rowWords,
-  totalOf,
 } from "../../lib/ship/board";
 import { type Step, stepOf } from "../../lib/ship/next";
 import {
@@ -29,57 +37,60 @@ import {
   useOnline,
   usePolled,
 } from "../../lib/ship/office";
+import { stored, watchStore } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Seat } from "../../lib/ship/types";
 import { clock, hours, xlm } from "../../lib/ship/words";
-import { NextLine, sharedPath, useStep } from "./company";
+import { useSetUp } from "./companies";
+import { sharedPath, useStep } from "./company";
+import { useFits } from "./live-map";
+import { wayOf } from "./map-facts";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
-import { StripMap } from "./strip-map";
+import { BESIDE, piece, ShipmentArt } from "./route-art";
 
 export const needKey = (need: Pick<Need, "shipment" | "kind" | "position" | "waybill" | "href">) =>
   [need.shipment, need.kind, need.position, need.waybill ?? need.href].join("/");
 
-/** Where the box is, as an address. Before the first pickup it waits at the first stop. */
-function boxOf(shipment: Shipment) {
-  const box = boxAt(shipment);
-  const by = box ? (box.stop ? box.stop.company : box.trip.carrier) : shipment.stops[0]?.company;
-  return by ? { with: by.address, since: box?.since ?? shipment.createdAt } : null;
-}
+const playsDemo = () => stored().companies.some((c) => c.seat !== 9);
 
-function Money({ shipments, now }: { shipments: Shipment[]; now: number }) {
+/** What is on the ledger, as one bar. A plan's money is not there yet, so it is named apart. */
+export function MoneyBar({ shipments, now }: { shipments: readonly Shipment[]; now: number }) {
   const { money, back } = boardMoney(shipments, now);
+  const all = money.carriers + money.back + money.locked;
   const parts: [string, string, bigint][] = [
-    ["Locked", "Locked", money.locked],
-    ["Carriers have", "Carriers", money.carriers],
-    ["Back to you", "Returned", money.back],
+    ["Paid to carriers", "paid", money.carriers],
+    ["Back to you", "back", money.back],
+    ["Locked", "locked", money.locked],
   ];
-  if (money.toLock > 0n) parts.unshift(["To lock", "To lock", money.toLock]);
   return (
-    <dl className="sums">
-      {parts.map(([label, phone, stroops], n) => (
-        <div key={label}>
-          <dt>
-            {n > 0 && <span aria-hidden="true">+</span>}
-            <span className="wide">{label}</span>
-            <span className="slim">{phone}</span>
-          </dt>
-          <dd>{xlm(stroops)}</dd>
-        </div>
-      ))}
-      <div className="sum">
-        <dt>
-          <span aria-hidden="true">=</span>
-          <span className="heard">total</span>
-        </dt>
-        <dd>{xlm(totalOf(money))} XLM</dd>
+    <section className="money" aria-label="Money">
+      <p>
+        <span>Money</span>
+        <span>{all ? `${xlm(all)} XLM in all` : "Nothing locked yet"}</span>
+      </p>
+      <div className="track" aria-hidden="true">
+        {parts.map(
+          ([label, look, stroops]) =>
+            stroops > 0n && (
+              <i
+                key={label}
+                className={look}
+                style={{ "--part": Number(stroops) / Number(all) } as CSSProperties}
+              />
+            ),
+        )}
       </div>
-      {back > 0n && (
-        <div className="can">
-          <dt className="heard">Can come back now</dt>
-          <dd>{xlm(back)} XLM can come back now.</dd>
-        </div>
-      )}
-    </dl>
+      <dl>
+        {parts.map(([label, , stroops]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{xlm(stroops)}</dd>
+          </div>
+        ))}
+      </dl>
+      {back > 0n && <p className="fine">{xlm(back)} XLM of it can come back now.</p>}
+      {money.toLock > 0n && <p className="fine">{xlm(money.toLock)} XLM is planned and not locked.</p>}
+    </section>
   );
 }
 
@@ -103,26 +114,70 @@ export type BoardProps = {
   step?: Step | null;
   /** The own list of a demo carrier or stop. The board is the demo shipper's, so it has nothing of theirs. */
   list?: "/work" | "/arrivals";
+  /** A second way in, for a company of the visitor's own that has nothing yet. */
+  demo?: ReactNode;
 };
 
+/** By when, and how long that is. With an old ledger time the time left would be a guess. */
 function By({ need, now, stale }: { need: Need; now: number; stale: boolean }) {
-  if (need.kind === "refund")
-    return (
-      <p className="by">
-        <b className="hot">Now</b>
-        <span>The deadline has passed</span>
-      </p>
-    );
-  if (need.by === null) return <p className="by none">No deadline</p>;
+  if (need.kind === "refund") return <b className="hot">The deadline has passed.</b>;
+  if (need.by === null) return null;
   const time = left(need.by, now);
   return (
-    <p className="by">
-      <b>By {clock(need.by, now)}</b>
-      {/* With an old ledger time the time left would be a guess. */}
-      {!stale && <span className={time.soon ? "hot" : undefined}>{time.words}</span>}
-    </p>
+    <>
+      By {clock(need.by, now)}
+      {stale ? "." : ", "}
+      {!stale && <span className={time.soon ? "hot" : undefined}>{time.words}.</span>}
+    </>
   );
 }
+
+/** Opens the demo beside a company of the person's own, or carries on with the one this browser began. */
+function TryDemo({ online }: { online: boolean }) {
+  const { state, stopped, begin } = useSetUp(false);
+  const plays = useSyncExternalStore(watchStore, playsDemo, () => false);
+  const working = state !== "idle";
+  if (plays && !working)
+    return (
+      <Link className="press" href="/board?seat=1">
+        Open the demo
+      </Link>
+    );
+  return (
+    <>
+      <button
+        type="button"
+        className="press"
+        aria-disabled={!online || undefined}
+        aria-busy={working || undefined}
+        onClick={() => online && !working && void begin()}
+      >
+        {working && <i className="wait" aria-hidden="true" />}
+        {working ? "Getting Testnet XLM" : "Try the demo"}
+      </button>
+      <p className="fine" role="status">
+        {stopped ? (
+          <>
+            <b>{stopped[0]}</b> {stopped[1]}
+          </>
+        ) : working ? (
+          "Eight new companies are being set up. This can take 10 seconds. The plan opens by itself."
+        ) : (
+          "The demo plays Order 204 with eight companies that this browser makes. Yours stays as it is."
+        )}
+      </p>
+    </>
+  );
+}
+
+/** The trips of a shipment as pieces of line, in order. The words under them say the same. */
+const Pieces = ({ shipment, now }: { shipment: Shipment; now: number }) => (
+  <span className="pieces" aria-hidden="true">
+    {liveTrips(shipment.trips).map((trip) => (
+      <i key={trip.position} className={piece[wayOf(trip, now)]} />
+    ))}
+  </span>
+);
 
 export function BoardView(props: BoardProps) {
   const {
@@ -138,206 +193,197 @@ export function BoardView(props: BoardProps) {
     online = true,
     step,
     list,
+    demo,
   } = props;
+  const beside = useFits(BESIDE);
   const { shipments, ledger, carries } = books;
   const now = ledger.at ?? 0;
-  const needs = needsYou(shipments, now);
-  const old = !!stale;
   if (!shipments.length && list)
     return (
-      <div className="office">
-        {stale && <Stale>{stale}</Stale>}
-        <div className="pagehead">
+      <div className="calm">
+        <div className="words alone">
+          {stale && <Stale>{stale}</Stale>}
           <h1>{step?.line ?? "This is the shipper's board."}</h1>
-          {step?.press && (
-            <p className="ways">
-              <Link className="btn main" href={step.press.href}>
+          <p className="lead">
+            You are {me.name}. {step && "This is the shipper's board. "}
+            {list === "/work"
+              ? "Your own trips are on your work list."
+              : "The boxes that come to you are on your arrivals list."}
+          </p>
+          <div className="act">
+            {step?.press && (
+              <Link className="press main" href={step.press.href}>
                 {step.press.label}
               </Link>
-            </p>
-          )}
+            )}
+            <Link className={step?.press ? "press" : "press main"} href={list}>
+              Go to your {list.slice(1)}
+            </Link>
+          </div>
         </div>
-        <p className="you">
-          You are {me.name}. {step && "This is the shipper's board. "}
-          {list === "/work"
-            ? "Your own trips are on your work list."
-            : "The boxes that come to you are on your arrivals list."}{" "}
-          <Link href={list}>Go to your {list.slice(1)}</Link>
-        </p>
       </div>
     );
   if (!shipments.length)
     return (
-      <div className="office">
-        {stale && <Stale>{stale}</Stale>}
-        <div className="pagehead">
-          <h1>No shipments yet.</h1>
-        </div>
-        {step && <NextLine step={step} button="btn main" />}
-        <p className="you">
-          Write an order, plan its trips, and lock each trip's money with your own key. On the plan you
-          make one invitation link for each carrier and each stop. Each of them opens its link and
-          accepts as its own company.
-        </p>
-        <p className="ways">
-          {/* One main button a screen: with a next step above, a new order is the second way. */}
-          <Link className={step ? "btn" : "btn main"} href="/orders/new">
-            New order
-          </Link>
-          {!step && <Link href="/">or ship Order 204 in the demo</Link>}
-        </p>
-        {carries > 0 && (
-          <p className="you">
-            You carry {plural(carries, "trip")}. <Link href="/work">Go to your work.</Link>
+      <div className="calm">
+        <div className="words alone">
+          {stale && <Stale>{stale}</Stale>}
+          <h1>{step?.line ?? "Nothing shipped yet."}</h1>
+          <p className="lead">
+            Write an order and plan its trips. Each carrier and each stop accepts by its own link. Then
+            you lock each trip's money with your own key.
           </p>
-        )}
+          <div className="act">
+            {step?.press && (
+              <Link className="press main" href={step.press.href}>
+                {step.press.label}
+              </Link>
+            )}
+            {/* One main button a screen: with a next step before it, an order of one's own is the second way. */}
+            <Link className={step?.press ? "press" : "press main"} href="/orders/new">
+              Write an order
+            </Link>
+            {!step && demo}
+          </div>
+          {carries > 0 && (
+            <p className="note">
+              You carry {plural(carries, "trip")}. <Link href="/work">Go to your work.</Link>
+            </p>
+          )}
+        </div>
       </div>
     );
-  const things = `${capital(number(needs.length))} ${needs.length === 1 ? "thing needs" : "things need"} you.`;
+  const [first, ...others] = needsYou(shipments, now);
+  const shown = shipments.find((s) => s.id === first?.shipment) ?? shipments[0];
+  const art = shown && <ShipmentArt key={shown.id} shipment={shown} now={now} />;
+  const press = (need: Need, main: boolean) => {
+    const look = main ? "press main" : "press short";
+    const returning = busy.includes(needKey(need));
+    if (!need.waybill)
+      return (
+        <Link className={look} href={need.href}>
+          {need.action}
+        </Link>
+      );
+    return (
+      <button
+        type="button"
+        className={look}
+        aria-disabled={returning || !online || undefined}
+        aria-busy={returning || undefined}
+        onClick={returning || !online ? undefined : () => onReturn(need)}
+      >
+        {returning && <i className="wait" aria-hidden="true" />}
+        {returning ? `Returning${need.money ? ` ${xlm(need.money)} XLM` : ""}` : need.action}
+      </button>
+    );
+  };
+  const after = (need: Need) =>
+    need.andThen && (
+      <Link className="link" href={`/shipments/${need.shipment}/plan#trip-${need.position}`}>
+        {need.andThen}
+      </Link>
+    );
   return (
-    <div className="office">
-      {stale && <Stale>{stale}</Stale>}
-      <div className="pagehead">
-        <div>
-          <h1>{needs.length ? things : (step?.line ?? "Nothing needs you.")}</h1>
-          <p className="you">
-            You are {me.name}, the shipper. {plural(shipments.length, "shipment")}.
-            {ledger.at !== null && ` It is ${hours(ledger.at)} on the ledger.`}
+    <div className="calm">
+      <div className="words">
+        {stale && <Stale>{stale}</Stale>}
+        <p className="role">
+          You are <b>{me.name}</b>, the shipper.
+          {ledger.at !== null && ` It is ${hours(ledger.at)} on the ledger.`}
+        </p>
+        <h1>{first ? `${first.what}.` : (step?.line ?? "Nothing needs you now.")}</h1>
+        {first && (
+          <p className="lead">
+            Order {first.order}. {first.why} <By need={first} now={now} stale={!!stale} />
           </p>
-        </div>
-        <p className="ways">
-          {!needs.length && step?.press && (
-            <Link className="btn main" href={step.press.href}>
+        )}
+        <div className="act">
+          <p className="said done" role="status">
+            {done}
+          </p>
+          <p className="said" role="status">
+            {sorry}
+          </p>
+          {first && press(first, true)}
+          {first && after(first)}
+          {first && (
+            <p className="said" role="status">
+              {said[needKey(first)]}
+            </p>
+          )}
+          {!first && step?.press && (
+            <Link className="press main" href={step.press.href}>
               {step.press.label}
             </Link>
           )}
-          <Link className="btn" href="/orders/new">
-            New order
-          </Link>
-        </p>
-      </div>
-      <p className="did" role="status">
-        {done}
-      </p>
-      <p className="said" role="status">
-        {sorry}
-      </p>
-      <Money shipments={shipments} now={now} />
-      {needs.length > 0 && (
-        <>
-          <h2 id="needs" className="part">
-            Needs you
-          </h2>
-          <ol className="needs" aria-labelledby="needs">
-            {needs.map((need, n) => {
-              const key = needKey(need);
-              const returning = busy.includes(key);
-              const words = need.money ? `Returning ${xlm(need.money)} XLM` : "Returning";
-              return (
-                <li key={key}>
+          {first?.waybill && !online && <p className="fine">Needs a connection</p>}
+        </div>
+        <MoneyBar shipments={shipments} now={now} />
+        {beside === false && <div className="art">{art}</div>}
+        {others.length > 0 && (
+          <>
+            <div className="part">
+              <h2 id="needs">
+                {capital(number(others.length))} more{" "}
+                {others.length === 1 ? "thing needs" : "things need"} you
+              </h2>
+            </div>
+            <ol className="list needs" aria-labelledby="needs">
+              {others.map((need) => (
+                <li key={needKey(need)}>
                   <div>
                     <p className="what">
                       Order {need.order}. {need.what}.
                     </p>
-                    <p className="why">{need.why}</p>
-                    <p className="said" role="status">
-                      {said[key]}
+                    <p className="fine">
+                      {need.why} <By need={need} now={now} stale={!!stale} />
                     </p>
+                    {after(need)}
                   </div>
-                  <By need={need} now={now} stale={old} />
-                  <div className="act">
-                    {need.waybill ? (
-                      <button
-                        type="button"
-                        className={n === 0 ? "btn main" : "btn"}
-                        aria-disabled={returning || !online}
-                        onClick={returning || !online ? undefined : () => onReturn(need)}
-                      >
-                        {returning ? words : need.action}
-                      </button>
-                    ) : (
-                      <Link className={n === 0 ? "btn main" : "btn"} href={need.href}>
-                        {need.action}
-                      </Link>
-                    )}
-                    {need.andThen && (
-                      <small>
-                        Then{" "}
-                        <Link href={`/shipments/${need.shipment}/plan#trip-${need.position}`}>
-                          {need.andThen.charAt(0).toLowerCase() + need.andThen.slice(1)}
-                        </Link>
-                      </small>
-                    )}
-                    {!online && need.waybill && <small>Needs a connection</small>}
-                  </div>
+                  {press(need, false)}
+                  <p className="said" role="status">
+                    {said[needKey(need)]}
+                  </p>
                 </li>
-              );
-            })}
-          </ol>
-        </>
-      )}
-      <h2 id="all" className="part">
-        Every shipment
-      </h2>
-      <ol className="rows" aria-labelledby="all">
-        {shipments.map((shipment) => {
-          const money = moneyOf(shipment.trips);
-          const line = rowWords(shipment, now);
-          const goods = shipment.goods[0];
-          const cells: [string, bigint, boolean?][] = [
-            ["Locked", money.locked],
-            ["Carriers", money.carriers],
-          ];
-          if (!money.toLock || money.back) cells.unshift(["Back to you", money.back, money.back > 0n]);
-          if (money.toLock) cells.unshift(["To lock", money.toLock]);
-          return (
-            <li key={shipment.id}>
-              <p className="ord">
-                <Link href={`/shipments/${shipment.id}`}>Order {shipment.number}</Link>
-                {goods && (
-                  <span>
-                    {`${goods.quantity.toLocaleString("en-GB")} ${goods.unit}, ${goods.name}`}
-                    {shipment.goods.length > 1 &&
-                      `, and ${plural(shipment.goods.length - 1, "more line")}`}
-                  </span>
-                )}
-                <span>to {shipment.stops.at(-1)?.name}</span>
-              </p>
-              <div>
-                <StripMap
-                  mini
-                  stops={shipment.stops}
-                  trips={shipment.trips}
-                  box={boxOf(shipment)}
-                  now={now}
-                />
-                <p className="stand" data-tone={line.tone}>
-                  {line.words}
+              ))}
+            </ol>
+          </>
+        )}
+        <div className="part">
+          <h2 id="all">{plural(shipments.length, "shipment")}</h2>
+          <Link className="link" href="/orders/new">
+            New order
+          </Link>
+        </div>
+        <ol className="list rows" aria-labelledby="all">
+          {shipments.map((shipment) => {
+            const goods = shipment.goods[0];
+            return (
+              <li key={shipment.id}>
+                <Link href={`/shipments/${shipment.id}`}>Order {numberOf(shipment)}</Link>
+                <Pieces shipment={shipment} now={now} />
+                <p className="fine">
+                  {goods && `${goods.quantity.toLocaleString("en-GB")} ${goods.unit} of ${goods.name}`}
+                  {shipment.goods.length > 1 &&
+                    `, and ${plural(shipment.goods.length - 1, "more line")}`}{" "}
+                  to {shipment.stops.at(-1)?.name}
                 </p>
-              </div>
-              <dl className="cash">
-                {cells.map(([label, stroops, hot]) => (
-                  <div key={label} data-hot={hot || undefined}>
-                    <dt>{label}</dt>
-                    <dd>{xlm(stroops)}</dd>
-                  </div>
-                ))}
-              </dl>
-            </li>
-          );
-        })}
-      </ol>
-      {books.next && (
-        <button type="button" className="link" onClick={onOlder}>
-          Older shipments
-        </button>
-      )}
-      {ledger.at !== null && (
-        <p className="quiet">
-          Amounts are XLM held by or paid from each shipment's waybills, read from Stellar at{" "}
-          {hours(ledger.at)}.
-        </p>
-      )}
+                <p className="fine">{rowWords(shipment, now).words}</p>
+              </li>
+            );
+          })}
+        </ol>
+        {books.next && (
+          <button type="button" className="link" onClick={onOlder}>
+            Older shipments
+          </button>
+        )}
+        {ledger.at !== null && (
+          <p className="fine test-money">Money is read from Stellar at {hours(ledger.at)}.</p>
+        )}
+      </div>
+      {beside !== false && <div className="art">{art}</div>}
     </div>
   );
 }
@@ -434,6 +480,7 @@ export const Board = eachTurn(function Board() {
       onOlder={() => setPages((n) => n + 1)}
       step={step}
       list={list === "/board" ? undefined : list}
+      demo={office.me.n === 9 && <TryDemo online={online} />}
     />
   );
 });

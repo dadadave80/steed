@@ -41,19 +41,39 @@ const late: Shipment = {
 test("the board says who is looking, how much there is and the ledger's own time", () => {
   const text = show([SHIPMENT]);
   expect(text).toContain(
-    "You are Alder Vale Medical, the shipper. 1 shipment. It is 08:00 on the ledger.",
+    "You are Alder Vale Medical, the shipper. It is 08:00 on the ledger. Nothing is locked yet. Order 204.",
   );
-  expect(text).toContain("One thing needs you.");
-  expect(text).toContain("To lock 235");
-  expect(text).toContain("235 XLM");
-  expect(text).toContain("Order 204 400 doses, Vaccine, single-dose vials to Harbor Street Clinic");
+  // No sum on the board is money that the ledger does not hold.
+  expect(text).toContain("Money Nothing locked yet Paid to carriers 0 Back to you 0 Locked 0");
+  expect(text).toContain("235 XLM is planned and not locked.");
+  expect(text).toContain("1 shipment New order");
+  expect(text).toContain("Order 204 400 doses of Vaccine, single-dose vials to Harbor Street Clinic");
   expect(text).toContain("read from Stellar at 08:00.");
 });
 
 test("an empty board says what to do first, how others are invited, and where a carrier's trips are", () => {
   expect(show([])).toContain(
-    "No shipments yet. Write an order, plan its trips, and lock each trip's money with your own key. On the plan you make one invitation link for each carrier and each stop. Each of them opens its link and accepts as its own company. New order or ship Order 204 in the demo",
+    "Nothing shipped yet. Write an order and plan its trips. Each carrier and each stop accepts by its own link. Then you lock each trip's money with your own key. Write an order",
   );
+  // The demo stands beside the order, after it and never as the main button.
+  const demo = createElement("button", { type: "button", className: "press" }, "Try the demo");
+  const html = renderToStaticMarkup(
+    createElement(BoardView, {
+      books: { shipments: [], ledger, carries: 0, next: null },
+      me: { name: "North Pier Foods" },
+      busy: [],
+      said: {},
+      onReturn: () => {},
+      demo,
+    }),
+  );
+  expect(html).toMatch(
+    /<a class="press main" href="\/orders\/new">Write an order<\/a><button type="button" class="press">/,
+  );
+  // A company with a shipment is not offered it any more.
+  expect(show([SHIPMENT], { demo })).not.toContain("Try the demo");
+  // Nothing that looks like money, an order or a payment stands on an empty board.
+  expect(words(html)).not.toMatch(/\d+ XLM|Order \d|Paid/);
   expect(show([], { books: { shipments: [], ledger, carries: 2, next: null } })).toContain(
     "You carry 2 trips. Go to your work.",
   );
@@ -73,15 +93,16 @@ test("the board of a demo carrier or stop says what is next, and gives no order 
   expect(html).toContain(`<h1>${step.line}</h1>`);
   expect(html).toContain(`href="${step.press.href}"`);
   expect(words(html)).toContain(
-    "You are Brine Line Marine. This is the shipper's board. Your own trips are on your work list. Go to your work",
+    "You are Brine Line Marine. This is the shipper's board. Your own trips are on your work list. Go on as Pier 9 Cold Store Go to your work",
   );
   const stop = show([], { books, me: { name: "Pier 9 Cold Store" }, step, list: "/arrivals" });
-  expect(stop).toContain("The boxes that come to you are on your arrivals list. Go to your arrivals");
+  expect(stop).toContain("The boxes that come to you are on your arrivals list.");
+  expect(stop).toContain("Go to your arrivals");
   // Before the next step is known, and when there is none.
   const alone = show([], { books, me, list });
   expect(alone).toContain("This is the shipper's board.");
   for (const text of [words(html), stop, alone])
-    for (const wrong of ["No shipments yet", "Write an order", "New order", "ship Order 204"])
+    for (const wrong of ["Nothing shipped yet", "Write an order", "New order", "Try the demo"])
       expect(text).not.toContain(wrong);
 });
 
@@ -106,9 +127,9 @@ test("a board with nothing for the shipper says who is next and offers one press
     }),
   );
   expect(words(html)).toContain("Next: Brine Line Marine picks up the box by 09:35.");
-  expect(words(html)).not.toContain("Nothing needs you.");
+  expect(words(html)).not.toContain("Nothing needs you now.");
   expect(html).toContain(
-    '<a class="btn main" href="/shipments/order-204/trips/1?seat=2">Go on as Brine Line Marine</a>',
+    '<a class="press main" href="/shipments/order-204/trips/1?seat=2">Go on as Brine Line Marine</a>',
   );
   // A wallet's own shipment: the same line, and no button to act as somebody else.
   const own = show([open], { step: { ...step, press: null } });
@@ -116,10 +137,10 @@ test("a board with nothing for the shipper says who is next and offers one press
   expect(own).not.toContain("Go on as");
   // What needs the shipper itself comes first, with its own button.
   const needs = show([SHIPMENT], { step });
-  expect(needs).toContain("One thing needs you.");
+  expect(needs).toContain("Nothing is locked yet. Order 204.");
   expect(needs).not.toContain("Go on as");
   // With no step at all the old words stand.
-  expect(show([open])).toContain("Nothing needs you.");
+  expect(show([open])).toContain("Nothing needs you now.");
 });
 
 test("a row that waits says so, and an old ledger hides the time left", () => {
