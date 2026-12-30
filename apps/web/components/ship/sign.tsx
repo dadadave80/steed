@@ -361,7 +361,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
           at={position}
           tripCount={shipment.tripCount}
           slip={{
-            who: whoYouAre(seat),
+            who: whoYouAre(seat, trip),
             action: busy ? "Signing for the box" : online ? slip.action : "Needs a connection",
             small: wait ?? slip.small,
             done: null,

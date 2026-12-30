@@ -253,7 +253,7 @@ export const ReportScreen = forgettable(function ReportScreen({
           at={position}
           tripCount={shipment.tripCount}
           slip={{
-            who: whoYouAre(seat),
+            who: whoYouAre(seat, trip),
             action: busy ? "Signing the report" : online ? "Sign the report" : "Needs a connection",
             small: wait ?? NO_MONEY,
             done: null,
