@@ -10,13 +10,13 @@ import {
 } from "../../lib/ship/sign-in-types";
 import type { Store } from "../../lib/ship/store";
 
-/** What a press does. money and out are for a company that is signed in. */
-export type Deed = "passkey" | "create" | "check" | "varial" | "money" | "out";
+/** What a press does. backup, money and out are for a company that is signed in. */
+export type Deed = "passkey" | "create" | "check" | "varial" | "backup" | "money" | "out";
 /**
- * Where the dialog opens. new: making a company, for somebody who has none. mine: the company that is signed in. With
- * none it is the ways to sign in.
+ * Where the dialog opens. new: making a company, for somebody who has none. mine: the company that is signed in. backup:
+ * a second passkey for it. With none it is the ways to sign in.
  */
-export type Opening = "ways" | "new" | "mine" | "out";
+export type Opening = "ways" | "new" | "mine" | "backup" | "out";
 export type Sorry = {
   head: string;
   line: string;
@@ -32,6 +32,9 @@ export type View =
   | { at: "wait"; deed: Deed; step: SignInStep }
   | { at: "fault"; sorry: Sorry }
   | { at: "name"; saving: boolean; fault?: string }
+  /** What a backup is, before the first prompt, and that it works. */
+  | { at: "backup" }
+  | { at: "backed" }
   /** landed: the sign-in has just worked, and there is something to read before the dialog closes. */
   | { at: "mine"; landed: boolean };
 export type FlowState = {
@@ -49,23 +52,27 @@ const calls = {
   create: "createPasskey",
   check: "checkCreation",
   varial: "connectVarial",
+  backup: "addBackup",
 } as const;
 const first: Record<Deed, SignInStep> = {
   passkey: "ask",
   create: "ask",
   check: "ask",
   varial: "wallet",
+  backup: "ask",
   money: "money",
   out: "ask",
 };
 
+/** A press for the company that is signed in, and that leaves it signed in when it does not work. */
+export const ofOwn = (deed: Deed) => deed === "backup" || deed === "money" || deed === "out";
 /** Anything but a SignInFault means that the code behind the button did not load. */
 export function sorryFor(error: unknown, deed: Deed): Sorry {
   if (error instanceof SignInFault) {
     const { head, line, next, code } = error;
     return { head, line, next, deed, ...(code === "NOT_ON_TESTNET" && { outside: true }) };
   }
-  const still = deed === "money" || deed === "out" ? "Nothing was changed." : "Nobody was signed in.";
+  const still = ofOwn(deed) ? "Nothing was changed." : "Nobody was signed in.";
   return {
     head: "This page did not load fully.",
     line: `${still} Check your connection, then try again.`,
@@ -194,6 +201,11 @@ export function signInFlow({
         show({ at: "wait", deed, step });
       });
       left();
+      if (deed === "backup") {
+        // The same company goes on with the same passkey, so no page has to open it again.
+        set({ last, open: true, view: { at: "backed" } });
+        return;
+      }
       fresh = true;
       unread = worthReading(last);
       set({ last });
@@ -226,7 +238,8 @@ export function signInFlow({
       if (!busy) {
         const own = held() && (unread || at === "mine");
         ways = at === "new" ? { at: "ways", making: true } : { at: "ways" };
-        show(own ? { at: "mine", landed: unread } : ways);
+        if (at === "backup" && !unread && held()?.passkey) show({ at: "backup" });
+        else show(own ? { at: "mine", landed: unread } : ways);
         if (at === "out") void press("out");
         else if (state.view.at === "ways") void ask();
       }
@@ -239,6 +252,17 @@ export function signInFlow({
       unread = false;
       close();
     },
+    /** The person says that the other passkey is theirs. The caller has kept that. */
+    known() {
+      if (!state.last) return;
+      const last = { ...state.last, shared: false };
+      set({ last });
+      if (!unread || worthReading(last)) return;
+      unread = false;
+      close();
+    },
+    /** What a backup is, before anything is asked. */
+    backup: () => show({ at: "backup" }),
     press,
     ask,
     settle,
@@ -246,7 +270,7 @@ export function signInFlow({
     back() {
       if (busy) return;
       const deed = state.view.at === "fault" ? state.view.sorry.deed : null;
-      if (held() && (fresh || deed === "money" || deed === "out"))
+      if (held() && (fresh || state.view.at === "backup" || (deed && ofOwn(deed))))
         return show({ at: "mine", landed: fresh || unread });
       show(ways);
       void ask();

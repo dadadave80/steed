@@ -14,10 +14,10 @@ import {
   useSyncExternalStore,
 } from "react";
 import { SIGN_IN, type SignedIn, type SignInStep, type Ways } from "../../lib/ship/sign-in-types";
-import { isSolo, type Store, stored, watchStore } from "../../lib/ship/store";
+import { isSolo, knowPasskeys, type Store, stored, watchStore } from "../../lib/ship/store";
 import { TEST_MONEY, xlm } from "../../lib/ship/words";
 import { useOnline, useSetUp } from "./companies";
-import type { Deed, Flow, Opening, Sorry, View } from "./sign-in-flow";
+import { type Deed, type Flow, type Opening, ofOwn, type Sorry, type View } from "./sign-in-flow";
 import { ThemeChoice } from "./theme-choice";
 import { nameOf } from "./ticket";
 import "./sign-in.css";
@@ -266,9 +266,37 @@ const stages: [SignInStep, string][] = [
   ["enter", "Sign in with the passkey"],
   ["money", "Get test XLM"],
 ];
+/** A backup's five prompts, and Stellar between the last two. The passkey of this browser is asked first and fourth. */
+const backing: [SignInStep, string][] = [
+  ["enter", "Use the passkey you have"],
+  ["make", "Make the new passkey on the other device"],
+  ["prove", "Check that the new one works"],
+  ["approve", "Approve it with the passkey you have"],
+  ["build", "Add it to the company on Stellar"],
+  ["open", "Open the company with the new one"],
+];
+const backupWords: Partial<Record<SignInStep, [string, string]>> = {
+  enter: ["Use the passkey you have.", "It shows that this is your company. This is 1 of 5."],
+  make: [
+    "Make the new passkey.",
+    "Choose another phone, another computer or a security key. This is 2 of 5.",
+  ],
+  prove: ["Use the new passkey.", "The other device asks, to check that it works. This is 3 of 5."],
+  approve: [
+    "Approve the new passkey.",
+    "Use the passkey you have. It lets the new one open the company. This is 4 of 5.",
+  ],
+  build: [
+    "Adding the new passkey.",
+    "Stellar takes about 5 seconds. Your device asks once more after it.",
+  ],
+  open: ["Use the new passkey once more.", "It opens the company. This is 5 of 5."],
+};
 /** What is going on, and whether the device or Varial is waiting for the person. */
 export function waitWords(deed: Deed, step: SignInStep): [string, string] {
   if (deed === "out") return ["Signing out.", "One moment."];
+  const backup = deed === "backup" && backupWords[step];
+  if (backup) return backup;
   if (step === "make") return ["Make your passkey.", "Your device asks now. This is 1 of 3."];
   if (step === "prove")
     return ["Use your new passkey.", "Your device asks again, to check that it works. This is 2 of 3."];
@@ -288,13 +316,14 @@ export function waitWords(deed: Deed, step: SignInStep): [string, string] {
 }
 export function WaitView({ deed, step }: { deed: Deed; step: SignInStep }) {
   const [, line] = waitWords(deed, step);
-  const at = stages.findIndex(([name]) => name === step);
+  const list = deed === "backup" ? backing : stages;
+  const at = list.findIndex(([name]) => name === step);
   return (
     <>
       <p className="lead">{line}</p>
-      {deed === "create" && (
+      {(deed === "create" || deed === "backup") && (
         <ol className="steps">
-          {stages.map(([name, words], n) => (
+          {list.map(([name, words], n) => (
             <li key={name} data-done={n < at || undefined} aria-current={n === at ? "step" : undefined}>
               {n < at ? <Check aria-hidden="true" /> : <i aria-hidden="true" />}
               {words}
@@ -328,7 +357,8 @@ export function FaultView({
     fund: ["Try the faucet again", "money"],
   };
   const to = next ? goes[next] : undefined;
-  const own = deed === "money" || deed === "out";
+  // After the last prompt of a backup nobody is signed in, and its button signs in again.
+  const own = ofOwn(deed) && next !== "enter";
   return (
     <>
       {line && <p className="lead">{line}</p>}
@@ -427,6 +457,68 @@ export function NameView({
   );
 }
 
+const LOSS = "If you lose this passkey, nobody can open the company again, not even Steed.";
+/** What a backup is and what it asks, before the first prompt. */
+export function BackupView({
+  online,
+  onPress,
+  onBack,
+}: {
+  online: boolean;
+  onPress(deed: Deed): void;
+  onBack(): void;
+}) {
+  return (
+    <>
+      <p className="lead">
+        <b>{LOSS}</b> A second passkey opens it too.
+      </p>
+      <p>
+        You are asked five times. When your device asks where to keep the new passkey, choose another
+        phone, another computer or a security key.
+      </p>
+      <ol className="steps">
+        {backing.map(([name, words]) => (
+          <li key={name}>
+            <i aria-hidden="true" />
+            {words}
+          </li>
+        ))}
+      </ol>
+      <p className="note">
+        The new passkey can do everything that this one can. Make it only on a device of your own.
+      </p>
+      <div className="does">
+        <button
+          type="button"
+          className="press main"
+          aria-disabled={!online || undefined}
+          onClick={() => online && onPress("backup")}
+        >
+          Add a passkey on another device
+        </button>
+        <button type="button" className="press" onClick={onBack}>
+          Not now
+        </button>
+      </div>
+    </>
+  );
+}
+export function BackedView({ name, onDone }: { name: string; onDone(): void }) {
+  return (
+    <>
+      <p className="lead">
+        Either passkey now opens {name}. This browser goes on with the passkey it had.
+      </p>
+      <div className="does">
+        <button type="button" className="press main" onClick={onDone}>
+          Continue
+        </button>
+      </div>
+    </>
+  );
+}
+
 /** The faucet fills an account up to this and no further. */
 const FULL = 100_000_000_000n;
 export function MineView({
@@ -437,6 +529,8 @@ export function MineView({
   balance,
   onPress,
   onName,
+  onKnow,
+  onBackup,
   onDone,
 }: {
   own: NonNullable<Store["wallet"]>;
@@ -446,6 +540,9 @@ export function MineView({
   balance(): Promise<bigint | null>;
   onPress(deed: Deed): void;
   onName(): void;
+  /** The other passkey is the person's own. */
+  onKnow(): void;
+  onBackup(): void;
   onDone(): void;
 }) {
   const [stroops, setStroops] = useState<bigint | null>();
@@ -463,8 +560,11 @@ export function MineView({
       )}
       {last?.shared === true && (
         <p className="note">
-          <b>Another passkey can open this company too.</b> If you did not add it yourself, do not send
-          this company any money.
+          <b>Another passkey can open this company too.</b> Did you add it? If not, do not send this
+          company any money.{" "}
+          <button type="button" onClick={onKnow}>
+            Yes, I added it
+          </button>
         </p>
       )}
       {own.passkey && last?.shared === null && (
@@ -523,6 +623,11 @@ export function MineView({
             Name your company
           </button>
         )}
+        {own.passkey && !landed && (
+          <button type="button" className="press" onClick={onBackup}>
+            Add a passkey on another device
+          </button>
+        )}
         <button
           type="button"
           className="press"
@@ -541,6 +646,8 @@ export function headOf(view: View, own: Store["wallet"]): string {
   if (view.at === "wait") return waitWords(view.deed, view.step)[0];
   if (view.at === "fault") return view.sorry.head;
   if (view.at === "name") return "What is your company called?";
+  if (view.at === "backup") return "Add a backup passkey";
+  if (view.at === "backed") return "Your backup works.";
   if (view.at === "mine" && own) return calledOwn(own);
   return view.at === "ways" && view.making ? "Create your company" : "Sign in";
 }
@@ -707,8 +814,19 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
             balance={flow.balance}
             onPress={flow.press}
             onName={flow.rename}
+            onKnow={() => {
+              if (last?.passkeys) knowPasskeys(own.address, last.passkeys);
+              flow.known();
+            }}
+            onBackup={flow.backup}
             onDone={flow.done}
           />
+        )}
+        {!working && shown.at === "backup" && (
+          <BackupView online={online} onPress={flow.press} onBack={flow.close} />
+        )}
+        {!working && shown.at === "backed" && (
+          <BackedView name={own ? calledOwn(own) : "your company"} onDone={flow.close} />
         )}
         <button type="button" className="shut" aria-label="Close" onClick={flow.close}>
           <X aria-hidden="true" />

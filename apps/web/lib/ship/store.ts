@@ -21,6 +21,11 @@ export type Store = Stored & {
    * needed. It is never a company. A sign-out leaves it here.
    */
   feeKey: string | null;
+  /**
+   * By a company's address: how many passkeys open it as far as the person has said, and whether this browser has asked
+   * them for a backup. It stays through a sign-out, so nobody is asked twice.
+   */
+  passkeys: { [address: string]: { known?: number; asked?: true } };
 };
 /** Which passkey signs for a company: its id, its public key and the account's rule for it. No secret is in it. */
 export type Passkey = { credentialId: string; publicKey: string; ruleId: number };
@@ -74,6 +79,7 @@ function parse(text: string | null): Store {
     acting: seatNumber(kept.acting),
     wallet: walletOf(kept.wallet),
     feeKey: /^[0-9a-f]{64}$/.test(String(kept.feeKey)) ? String(kept.feeKey) : null,
+    passkeys: record(kept.passkeys) as Store["passkeys"],
   };
 }
 // Reaching for localStorage throws where the browser blocks it, and there is none on the server.
@@ -109,6 +115,29 @@ export function stored(): Store {
 export function passkeyFor(address: string): Passkey | undefined {
   const { wallet } = stored();
   return wallet?.address === address ? wallet.passkey : undefined;
+}
+/** How many passkeys the person knows to open a company. Anything more that Stellar says is news to them. */
+export function knownPasskeys(address: string): number {
+  const known = record(stored().passkeys[address]) as { known?: number };
+  return Number.isInteger(known.known) ? Math.max(1, known.known as number) : 1;
+}
+/** Remembers what the person said, or made here. A browser that keeps nothing asks again. */
+export function knowPasskeys(address: string, known: number) {
+  try {
+    change((store) => {
+      store.passkeys[address] = { ...store.passkeys[address], known };
+    });
+  } catch {}
+}
+/** Whether this browser has asked for a backup passkey of this company. asked: it does so now. */
+export function askedForBackup(address: string, asked = false): boolean {
+  if (asked)
+    try {
+      change((store) => {
+        store.passkeys[address] = { ...store.passkeys[address], asked };
+      });
+    } catch {}
+  return asked || stored().passkeys[address]?.asked === true;
 }
 let runs = () => stored().runs;
 /** The fake build keeps its notes about waybills in the tab, and says here where. */

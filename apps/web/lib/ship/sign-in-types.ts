@@ -4,14 +4,19 @@ import type { Seat } from "./types";
 /** In place of a page's address: a button with this target opens the sign-in over the page. */
 export const SIGN_IN = "#sign-in";
 
-/** What is going on after a press. make, prove, enter and wallet wait for the person. */
-export type SignInStep = "ask" | "make" | "prove" | "build" | "enter" | "wallet" | "money";
+/**
+ * What is going on after a press. All but ask, build and money wait for the person. approve and open are a backup's: the
+ * passkey of this browser lets the new one in, and the new one then opens the company.
+ */
+export type SignInStep =
+  "ask" | "make" | "prove" | "approve" | "build" | "enter" | "open" | "wallet" | "money";
 export type SignInNext = "again" | "enter" | "create" | "check" | "ways" | "fund" | null;
 export type SignInCode =
   | "UNSUPPORTED"
   | "ORIGIN"
   | "CANCELLED"
   | "CREATED"
+  | "ADDED"
   | "UNKNOWN"
   | "REVOKED"
   | "WRONG_COMPANY"
@@ -46,8 +51,13 @@ export type SignedIn = {
   name: string | null;
   /** late: the faucet did not answer. Offer testMoney(). A Varial company is always "there". */
   money: "there" | "late";
-  /** Whether another passkey opens this company too, as Stellar says. null: Stellar did not answer. */
+  /**
+   * Whether a passkey that the person has not called theirs opens this company too, as Stellar says. null: Stellar did
+   * not answer.
+   */
   shared: boolean | null;
+  /** How many passkeys open the company, when Stellar said it. */
+  passkeys?: number;
 };
 export type Ways = {
   passkey: boolean;
@@ -66,6 +76,11 @@ export interface SignIn {
   createPasskey(tell?: Tell): Promise<SignedIn>;
   checkCreation(tell?: Tell): Promise<SignedIn>;
   connectVarial(tell?: Tell): Promise<SignedIn>;
+  /**
+   * Lets a passkey on another device open the signed-in company too. Five prompts. The passkey this browser signs with
+   * stays the one it had. The person must have read that the new one can do everything.
+   */
+  addBackup(tell?: Tell): Promise<SignedIn>;
   nameCompany(name: string): Promise<void>;
   /** Asks the faucet for the signed-in passkey company. */
   testMoney(): Promise<void>;

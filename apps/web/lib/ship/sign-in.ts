@@ -23,7 +23,7 @@ import {
   type SignInNext,
   type SignInStep,
 } from "./sign-in-types";
-import { canStore, type Passkey, passkeyFor, stored } from "./store";
+import { canStore, knownPasskeys, knowPasskeys, type Passkey, passkeyFor, stored } from "./store";
 import { askFaucet, balanceOf } from "./testnet";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { connectWallet, walletSeat, walletWords } from "./wallet";
@@ -50,7 +50,7 @@ export type SignInGround = {
 };
 
 type Said = readonly [head: string, line: string, next: SignInNext];
-const said: Record<Exclude<SignInCode, "CANCELLED" | "VARIAL" | "SERVER">, Said> = {
+const said: Record<Exclude<SignInCode, "CANCELLED" | "ADDED" | "VARIAL" | "SERVER">, Said> = {
   UNSUPPORTED: ["This browser cannot use passkeys.", "Connect Varial, or start the demo.", "ways"],
   ORIGIN: [
     "Passkeys do not work at this web address.",
@@ -120,12 +120,52 @@ const notChosen: Said = [
   "Nobody was signed in. If you have no passkey for Steed here, create one.",
   "again",
 ];
+const leftOver =
+  "Nothing was added. The other device may keep a passkey that opens nothing. You can delete it.";
+/** The same for a backup, where the company is there already and stays signed in. */
+const notBacked: Partial<Record<SignInStep, Said>> = {
+  make: ["The new passkey was not made.", "Nothing was added. Your company still has the one.", "again"],
+  prove: ["The new passkey was not checked.", leftOver, "again"],
+  approve: ["The new passkey was not approved.", leftOver, "again"],
+};
+const backup: Partial<Record<SignInCode, Said>> = {
+  CANCELLED: ["The passkey prompt was closed.", "Nothing was added.", "again"],
+  ADDED: [
+    "Your backup passkey is added.",
+    "This browser was not signed in with it. Sign in again with either passkey.",
+    "enter",
+  ],
+  DUPLICATE: [
+    "This device already has a passkey for this company.",
+    "Use another phone, another computer or a security key.",
+    "again",
+  ],
+  PENDING: [
+    "Stellar has not confirmed the new passkey yet.",
+    "Nothing more is sent. Sign in again in a minute or two. Steed then says whether it was added.",
+    "enter",
+  ],
+  DISABLED: [
+    "Steed cannot add a passkey right now.",
+    "Nothing was added. Today's changes are used up, or they are paused. The passkey you have still works.",
+    null,
+  ],
+  BUSY: ["Steed is busy.", `${leftOver} Try again in a minute.`, "again"],
+  INVALID: ["The new passkey was not added.", `The request was not accepted. ${leftOver}`, "again"],
+  UNKNOWN: [
+    "This is not the company's passkey.",
+    "Nothing was added. Use the passkey that this browser signs with.",
+    "again",
+  ],
+  UNAVAILABLE: ["Steed or Stellar did not answer.", "Nothing was added.", "again"],
+};
 const fault = (code: keyof typeof said) => new SignInFault(code, ...said[code]);
 const steps: Partial<Record<AccountStep, SignInStep>> = {
   enroll: "make",
   "verify-new": "prove",
   confirm: "build",
   reconcile: "build",
+  "approve-add": "approve",
   "sign-in": "enter",
 };
 
@@ -174,8 +214,8 @@ export function makeSignIn(ground: SignInGround): SignIn {
         if (owner.ruleId === 0 && deploymentFor(owner).address !== owner.address) return "no";
         for (let left = 3; ; left--) {
           const said = await ground.owned.ownsNow(owner);
-          // The node that is asked can be some seconds behind the one that has just made the account.
-          if (said !== "no" || !left || accounts.confirmedChange?.type !== "create") return said;
+          // The node that is asked can be some seconds behind the one that has just made the account or its new rule.
+          if (said !== "no" || !left || !accounts.confirmedChange) return said;
           await ground.wait(2000);
         }
       },
@@ -183,7 +223,7 @@ export function makeSignIn(ground: SignInGround): SignIn {
         now.session = session;
       },
       onStep: (at) => {
-        const next = steps[at];
+        const next = at === "sign-in" && accounts.confirmedChange?.type === "add" ? "open" : steps[at];
         if (next) step(next);
       },
     });
@@ -269,7 +309,8 @@ export function makeSignIn(ground: SignInGround): SignIn {
       seat: walletSeat(address, name, passkey),
       name,
       money: has,
-      shared: rules === null ? null : rules > 1,
+      shared: rules === null ? null : rules > knownPasskeys(address),
+      ...(rules !== null && { passkeys: rules }),
     };
   }
   const ready = () => {
@@ -388,6 +429,48 @@ export function makeSignIn(ground: SignInGround): SignIn {
         throw new SignInFault("VARIAL", ...words, smart ? "ways" : "again");
       }
     },
+    async addBackup(tell) {
+      const { accounts, now, step } = press(tell);
+      const { address, name, passkey } = here();
+      const added = () => accounts.confirmedChange?.type === "add";
+      const known = knownPasskeys(address);
+      try {
+        ready();
+        if (!passkey) throw fault("UNSUPPORTED");
+        step("ask");
+        await accounts.signIn({ address, ruleId: passkey.ruleId });
+        await accounts.addBackup({ acceptFullOwnership: true });
+        // The session is the new passkey's from here on. What signs in this browser is still the one it had.
+        knowPasskeys(address, known + 1);
+        const rules = await ground.owned.rulesOf(address);
+        return {
+          seat: walletSeat(address, name, passkey),
+          name,
+          money: "there",
+          shared: rules === null ? null : rules > known + 1,
+          ...(rules !== null && { passkeys: rules }),
+        };
+      } catch (error) {
+        if (added()) knowPasskeys(address, known + 1);
+        // Steed ends every session of a company whose passkeys changed. A prompt that was closed before ends none.
+        if (now.taken && now.session?.principalId !== address)
+          keepActing(stored().acting === NINE ? null : stored().acting, null);
+        if (error instanceof SignInFault) throw error;
+        if (error instanceof AccountError && error.code === "WRONG_OWNER" && !added())
+          throw fault("WRONG_COMPANY");
+        const code = (() => {
+          if (added()) return "ADDED";
+          if (!(error instanceof AccountError)) return "UNAVAILABLE";
+          if (error.code === "SIGN_IN") return "UNKNOWN";
+          return ["SCOPE", "UNSUBMITTED", "EXPIRED"].includes(error.code) ? "INVALID" : error.code;
+        })() as SignInCode;
+        if (code === "CANCELLED" && notBacked[now.step])
+          throw new SignInFault(code, ...(notBacked[now.step] as Said));
+        const words = backup[code];
+        if (words) throw new SignInFault(code, ...words);
+        throw code in said ? fault(code as keyof typeof said) : served(error);
+      }
+    },
     async nameCompany(name) {
       const { address, passkey } = here();
       try {
@@ -464,6 +547,7 @@ function pretend(pageWorld: () => Promise<{ seats: Seat[] }>): SignIn {
     createPasskey: enter,
     checkCreation: enter,
     connectVarial: enter,
+    addBackup: enter,
     async nameCompany(name) {
       const { seat } = await enter();
       await shipApi(seat).nameCompany(name);

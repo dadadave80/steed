@@ -15,7 +15,7 @@ import {
   type SignInNext,
   type SignInStep,
 } from "./sign-in-types";
-import { change, passkeyFor, stored } from "./store";
+import { askedForBackup, change, knownPasskeys, knowPasskeys, passkeyFor, stored } from "./store";
 import { ShipFault } from "./types";
 import { walletSeat } from "./wallet";
 
@@ -488,6 +488,149 @@ test("a company that another passkey opens too says so, and silence says that no
   expect(await caught(owned("silent", 2).continueWithPasskey())).toMatchObject({ code: "UNAVAILABLE" });
 });
 
+const FIVE: SignInStep[] = ["ask", "enter", "make", "prove", "approve", "build", "open"];
+test("a backup is made in five prompts, opens the company, and this browser goes on with the passkey it had", async () => {
+  const p = person();
+  const { seat } = await p.signIn.createPasskey();
+  await p.signIn.nameCompany("Alder Vale");
+  const [address, had] = [seat.signer.address, passkeyFor(seat.signer.address)!];
+  const asked = prompts(p);
+  p.steps.length = 0;
+  const backed = await p.signIn.addBackup(p.tell);
+  expect(p.steps).toEqual(FIVE);
+  // Making a key is a prompt that counts nothing, so four of the five leave a mark.
+  expect([p.device.keys.size, prompts(p) - asked]).toEqual([2, 4]);
+  expect(backed).toMatchObject({ name: "Alder Vale", shared: false });
+  expect(p.device.chosen).not.toBe(had.credentialId);
+  expect(stored().wallet).toEqual({ address, name: "Alder Vale", passkey: had });
+  expect([await rulesOf(address), knownPasskeys(address)]).toEqual([2, 2]);
+  // Steed goes on answering this browser, which now holds the session of the new passkey.
+  expect(p.profile.session()?.principalId).toBe(address);
+  // The first passkey still opens it, and nobody is warned of the one that was made here.
+  await p.signIn.signOut();
+  p.device.chosen = had.credentialId;
+  expect(await p.signIn.continueWithPasskey()).toMatchObject({ name: "Alder Vale", shared: false });
+  expect(passkeyFor(address)).toEqual(had);
+});
+
+test("the backup alone signs in on another device, which asks once whether the other passkey is theirs", async () => {
+  const p = person();
+  const { seat } = await p.signIn.createPasskey();
+  const { address } = seat.signer;
+  await p.signIn.addBackup();
+  const added = p.device.chosen;
+  // The other device: nothing of the first browser is there but the new passkey.
+  kept.clear();
+  const other = person({}, {}, p.service);
+  other.device.chosen = added;
+  other.device.keys.set(added, p.device.keys.get(added)!);
+  const there = await other.signIn.continueWithPasskey();
+  expect(there).toMatchObject({ shared: true, passkeys: 2 });
+  expect(there.seat.signer.address).toBe(address);
+  expect(passkeyFor(address)).toMatchObject({ credentialId: added, ruleId: 1 });
+  knowPasskeys(address, 2);
+  expect((await other.signIn.continueWithPasskey()).shared).toBe(false);
+  // A third one is somebody's news again.
+  const more = makeSignIn({ ...other.ground, owned: { ownsNow, rulesOf: async () => 3 } });
+  expect((await more.continueWithPasskey()).shared).toBe(true);
+});
+
+test("each prompt of a backup that is closed says what is left, and only the last one adds it", async () => {
+  const nothing = "Nothing was added.";
+  const rows: [SignInStep, SignInCode, string, SignInNext][] = [
+    ["enter", "CANCELLED", "The passkey prompt was closed.", "again"],
+    ["make", "CANCELLED", "The new passkey was not made.", "again"],
+    ["prove", "CANCELLED", "The new passkey was not checked.", "again"],
+    ["approve", "CANCELLED", "The new passkey was not approved.", "again"],
+    ["open", "ADDED", "Your backup passkey is added.", "enter"],
+  ];
+  for (const [at, code, head, next] of rows) {
+    stellar.stop();
+    stellar = simulatedRpc();
+    const p = person();
+    const { seat } = await p.signIn.createPasskey();
+    const { address } = seat.signer;
+    const had = passkeyFor(address);
+    const fault = await caught(
+      p.signIn.addBackup((step) => {
+        if (step === at) p.device.cancel = true;
+      }),
+    );
+    expect([at, fault.code, fault.head, fault.next]).toEqual([at, code, head, next]);
+    const added = at === "open";
+    expect(fault.line.startsWith(nothing)).toBe(!added);
+    expect([await rulesOf(address), knownPasskeys(address)]).toEqual(added ? [2, 2] : [1, 1]);
+    p.device.cancel = false;
+    if (added) {
+      // Steed ends every sign-in of a company that has a new passkey, so this browser says that it is out.
+      expect([stored().wallet, stored().acting]).toEqual([null, null]);
+      expect(await p.signIn.continueWithPasskey()).toMatchObject({ shared: false });
+    } else {
+      expect(passkeyFor(address)).toEqual(had!);
+      expect(p.profile.session()?.principalId).toBe(address);
+      p.device.chosen = had!.credentialId;
+      await p.signIn.addBackup();
+    }
+    expect(await rulesOf(address)).toBe(2);
+  }
+});
+
+test("a backup on the device that holds the passkey already, a lost answer and a refusal add nothing twice", async () => {
+  const p = person();
+  const { seat } = await p.signIn.createPasskey();
+  const { address } = seat.signer;
+  const register = p.device.register;
+  p.device.register = async () => {
+    throw new DOMException("It is here", "InvalidStateError");
+  };
+  expect(await caught(p.signIn.addBackup())).toMatchObject({
+    code: "DUPLICATE",
+    head: "This device already has a passkey for this company.",
+    line: "Use another phone, another computer or a security key.",
+    next: "again",
+  });
+  p.device.register = register;
+  const { credentialId } = passkeyFor(address)!;
+  for (const [code, status, next] of [
+    ["BUSY", 503, "again"],
+    ["DISABLED", 503, null],
+    ["INVALID", 400, "again"],
+  ] as const) {
+    p.device.chosen = credentialId;
+    p.world.early = (path) => (path === "auth/relay" ? refuse(code, status) : undefined);
+    const fault = await caught(p.signIn.addBackup());
+    expect([code, fault.code, fault.next]).toEqual([code, code, next]);
+    expect(fault.line).toContain("Nothing was added.");
+    expect(await rulesOf(address)).toBe(1);
+  }
+  // The answer is lost after Stellar took it. Nothing says that it failed, and the next sign-in asks about it.
+  p.device.chosen = credentialId;
+  p.world.early = () => undefined;
+  p.world.late = (path, answer) => {
+    if (path === "auth/relay") throw new TypeError("network");
+    return answer;
+  };
+  expect(await caught(p.signIn.addBackup())).toMatchObject({ code: "PENDING", next: "enter" });
+  expect([await rulesOf(address), knownPasskeys(address)]).toEqual([2, 1]);
+  p.world.late = (_path, answer) => answer;
+  p.device.chosen = credentialId;
+  expect(await p.signIn.continueWithPasskey()).toMatchObject({ shared: true, passkeys: 2 });
+});
+
+test("what a person was asked about passkeys stays through a sign-out, and only a whole record counts", async () => {
+  const p = person();
+  const { seat } = await p.signIn.createPasskey();
+  const { address } = seat.signer;
+  expect([knownPasskeys(address), askedForBackup(address)]).toEqual([1, false]);
+  askedForBackup(address, true);
+  await p.signIn.signOut();
+  expect([knownPasskeys(address), askedForBackup(address)]).toEqual([1, true]);
+  change((store) => {
+    store.passkeys = { [address]: { known: "9" as never } };
+  });
+  expect([knownPasskeys(address), askedForBackup(address)]).toEqual([1, false]);
+});
+
 test("a passkey that Steed never saw, one that was removed, and one from the wrong place", async () => {
   const p = person();
   await p.device.register({ challenge: "AAAA" } as Parameters<Device["register"]>[0]);
@@ -709,6 +852,7 @@ test("a name that Steed does not take keeps the old one, and an ended sign-in as
 
 test("the page's own sign-in loads and asks nothing of anybody by itself", async () => {
   expect(Object.keys(seatNine).sort()).toEqual([
+    "addBackup",
     "balance",
     "checkCreation",
     "connectVarial",
