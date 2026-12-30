@@ -541,7 +541,7 @@ export function PlanView(props: PlanProps) {
   const noStop =
     waiting.length === 1
       ? noStopWords(waiting[0] as Trip, now)
-      : waiting.length &&
+      : waiting.length > 1 &&
         "Nobody can stop a trip after its pickup. If its box is not signed for in time, the money for the delivery and the bonus comes back.";
   return (
     <div className="office plan" data-still={(!at.locking && !at.busy) || undefined}>

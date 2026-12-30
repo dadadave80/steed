@@ -1237,7 +1237,7 @@ async function missedDelivery(v: Visitor) {
     await v.picture("plan-again");
     await v.press(v.button("Lock trip 1 again, 80 XLM"));
     await v.until("Trip 1 is not locked", async () =>
-      /locked/i.test(await v.page.locator("#trip-1 .stand").innerText()),
+      /^Locked/.test(await v.page.locator("#trip-1 .stand").innerText()),
     );
   });
   await v.must("the second try is picked up and delivered", async () => {
