@@ -6,6 +6,7 @@ import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
+import { isDemo } from "../../lib/ship/acting";
 import {
   arrived,
   boxAt,
@@ -145,6 +146,8 @@ export type ShipmentSlip = Omit<SlipProps, "onPress"> & {
   href?: string;
   /** The quiet way to a proof that its carrier chose not to file, while the ledger still takes it. */
   late?: { label: string; href: string };
+  /** The person's customer can have the shipment link now, so a button that copies it stands beside. */
+  copies?: boolean;
 };
 /** The one thing this company can do from the shipment page, or who acts next. */
 export function shipmentSlip(
@@ -200,13 +203,16 @@ export function shipmentSlip(
       `${home}/plan`,
     );
   const over = (t: Trip) => t.status === "cold" || t.status === "warm" || t.status === "refunded";
-  if (shipper && arrived(shipment) && live.every(over))
-    return slip(
-      `Order ${numberOf(shipment)} has arrived.`,
-      "Open the shipment page",
-      "Or ship it again and open a different box.",
-      "share",
-    );
+  if (shipper && arrived(shipment) && live.every(over)) {
+    const who = `Order ${numberOf(shipment)} has arrived.`;
+    if (isDemo(me))
+      return slip(who, "Open the shipment page", "Or ship it again and open a different box.", "share");
+    const small = "The shipment link shows your customer every trip, every price and the order.";
+    return {
+      ...slip(who, "Write the next order", small, "next", null, "/orders/new"),
+      copies: true,
+    };
+  }
   // A box that never came through a trip cannot leave on the next one.
   const broken = live.find((t) => t.status === "refunded" && t.deliveredAt === null);
   if (shipper && broken)
@@ -522,6 +528,25 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, stil
   );
 }
 
+/** Copies the shipment link from the slip. Where the browser refuses it, the field under Share has it. */
+function CopyForCustomer({ link }: { link: string }) {
+  const [said, setSaid] = useState("Copy the link for your customer");
+  return (
+    <button
+      type="button"
+      className="or-link"
+      onClick={() =>
+        navigator.clipboard.writeText(link).then(
+          () => setSaid("Copied"),
+          () => setSaid("Copy it from the field under Share"),
+        )
+      }
+    >
+      {said}
+    </button>
+  );
+}
+
 function Share({ link }: { link: string | null }) {
   const [copied, setCopied] = useState<boolean>();
   return (
@@ -580,7 +605,7 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
   const { ledger } = shipment;
   const now = ledger.at ?? 0;
   const link = shareLink(shipment, location.origin);
-  const { does, trip, href, late, ...slip } = shipmentSlip(shipment, office.me, now, {
+  const { does, trip, href, late, copies, ...slip } = shipmentSlip(shipment, office.me, now, {
     returning,
     online,
     done,
@@ -630,10 +655,12 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
             small={wait ?? slip.small}
             onPress={press}
             more={
-              late && (
+              late ? (
                 <button type="button" className="or-link" onClick={() => router.push(late.href)}>
                   {late.label}
                 </button>
+              ) : (
+                copies && link && <CopyForCustomer link={link} />
               )
             }
           />

@@ -145,6 +145,13 @@ test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () 
     action: "Open the shipment page",
     does: "share",
   });
+  // A person's own order is no demo to play again. Its next step is the next order, and the customer gets the link.
+  const own = shipmentSlip(over, { ...shipper, n: 9, name: "Kestrel Foods" }, time(), at);
+  expect(own).toMatchObject({
+    ...{ action: "Write the next order", does: "next", href: "/orders/new", copies: true, busy: false },
+  });
+  expect(own.small).not.toContain("different box");
+  expect(shipmentSlip(over, shipper, time(), at).copies).toBeUndefined();
   // The number is the one in the order's own text, whatever a server lists beside it.
   expect(shipmentSlip({ ...over, number: "999" }, shipper, time(), at).who).toBe(
     "Order 204 has arrived.",
