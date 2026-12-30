@@ -611,6 +611,9 @@ function Terms({ trips, now, locking }: { trips: Trip[]; now: number; locking: b
   );
 }
 
+/** A fault stands over the button of the lock, and it is brought there when the press was further away. */
+const toMiddle = (note: HTMLElement | null) => note?.scrollIntoView({ block: "center" });
+
 /** The plan: who carries what, for how much and by when, then the lock, then every place with its company. */
 export function PlanView(props: PlanProps) {
   const { shipment, me, now, at, links, sorry, stale, together, extra, desk, onDraft } = props;
@@ -851,11 +854,6 @@ export function PlanView(props: PlanProps) {
         <p className="lead order">{order.join(" ")}</p>
         {!ready && <p className="fine under">{line}</p>}
         {elsewhere && <p className="note elsewhere">{ELSEWHERE}</p>}
-        {sorry && (
-          <p className="note" role="alert">
-            {sorry}
-          </p>
-        )}
         {!elsewhere && trips.some((t) => t.status === "open" || t.status === "waiting") && (
           <p className="fine too-late">
             It is too late to remove a company from a locked trip. Take back the trip's money before the
@@ -917,6 +915,11 @@ export function PlanView(props: PlanProps) {
           </>
         )}
         {!elsewhere && trips.some(unlocked) && <p className="fine only-here">{ONLY_HERE}</p>}
+        {sorry && (
+          <p ref={toMiddle} className="note" role="alert">
+            {sorry}
+          </p>
+        )}
         {desk}
         {folded && (
           <details className="places">

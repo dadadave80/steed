@@ -1555,6 +1555,11 @@ async function ownCompany(v: Visitor) {
     await page.keyboard.press("Escape");
     await v.until("The window stays", async () => !(await dialog.isVisible()));
     await says(v, "You closed the approval. Nothing was signed.");
+    // Why nothing happened stands where the person is looking: over the button that was pressed.
+    const said = (await page.getByRole("alert").getByText("Nothing was signed.").boundingBox())!;
+    const lock = (await v.button("Lock 135 XLM").boundingBox())!;
+    const above = lock.y - said.y - said.height;
+    assert(said.y >= 0 && above >= 0 && above < 120, `The words are ${above} px over the button`);
     assert.equal(await opens(), 0);
   });
   await v.must("the second approval closed leaves one trip locked", async () => {
