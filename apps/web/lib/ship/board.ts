@@ -3,7 +3,7 @@
 import { type Money, moneyOf, parseReport } from "@steed/sdk/shipment";
 import type { Mode, Report, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { readOrder } from "./agreed";
-import { clock, statusTone, statusWords, type Tone, xlm } from "./words";
+import { clock, day, hours, statusTone, statusWords, type Tone, xlm } from "./words";
 
 export type Need = {
   /** The row in app.md section 8, from 1 to 9. */
@@ -40,8 +40,31 @@ export const plural = (n: number, one: string, more = `${one}s`) => `${n} ${n ==
 export const listed = (parts: (string | number)[]) =>
   parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 export const shortAddress = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`;
-export const day = (time: number) =>
-  new Date(time * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+const DAY = 86_400;
+export const UNITS = { days: DAY, hours: 3600, minutes: 60 } as const;
+export type Unit = keyof typeof UNITS;
+/** The largest unit that a length of time fills whole. Seconds round to minutes. */
+export const unitOf = (secs: number): Unit =>
+  (Object.keys(UNITS) as Unit[]).find((unit) => secs >= UNITS[unit] && secs % UNITS[unit] === 0) ??
+  "minutes";
+/** A length of time in that unit: 25 minutes, 36 hours, 3 days. */
+export const span = (secs: number) => {
+  const unit = unitOf(secs);
+  return plural(Math.round(secs / UNITS[unit]), unit.slice(0, -1));
+};
+/** The deadlines a person's own order starts with, counted from the lock. The demo keeps its short ones. */
+export const OWN_TIMES = { pickupBy: DAY, deliverBy: 3 * DAY, proveSecs: DAY } as const;
+/** The deadlines of the trip after one with these, where a plan counts in days. Six such trips end within 14 days. */
+export const nextDays = (last: Pick<Trip["terms"], "deliverBy">) => ({
+  pickupBy: last.deliverBy + DAY,
+  deliverBy: last.deliverBy + 2 * DAY,
+});
+/** What a plan's deadlines would be for a lock at this moment. Empty until the ledger's time is known. */
+export function lockedNowWords({ pickupBy, deliverBy }: Trip["terms"], now: number): string {
+  if (!now || isClock(pickupBy)) return "";
+  const at = (secs: number) => `${day(now + secs)}, ${hours(now + secs)}`;
+  return `If you lock now, pick up by ${at(pickupBy)}, and deliver by ${at(deliverBy)} UTC.`;
+}
 export const MODES: Record<Mode, string> = {
   boat: "Boat",
   truck: "Truck",
@@ -123,7 +146,7 @@ export function shipmentWords(shipment: Shipment, now: number): string {
   const whole = shipment.role === "shipper";
   if (!box) return whole ? `${order} has not started.` : `${order}. Your trip has not started.`;
   if (box.trip.deliveredAt === null) {
-    const holder = `${carrierName(box.trip)} since ${clock(box.since)}`;
+    const holder = `${carrierName(box.trip)} since ${clock(box.since, now)}`;
     return box.trip.status === "moving" && now < box.trip.terms.deliverBy
       ? `The box is on trip ${box.trip.position} of ${shipment.tripCount}, with ${holder}.`
       : `The box is with ${holder}. It was never signed for.`;
@@ -134,8 +157,8 @@ export function shipmentWords(shipment: Shipment, now: number): string {
       : `${order} arrived. Not every trip is proven sealed and cold. Check the goods before anyone uses them.`;
   const stop = box.stop?.name ?? "the stop";
   return boxLeft(shipment)
-    ? `${capital(stop)} signed for the box at ${clock(box.since)}. It leaves there with the next carrier.`
-    : `The box is at ${stop} since ${clock(box.since)}.`;
+    ? `${capital(stop)} signed for the box at ${clock(box.since, now)}. It leaves there with the next carrier.`
+    : `The box is at ${stop} since ${clock(box.since, now)}.`;
 }
 
 /** The board row's state line, for the trip in play. */
@@ -259,10 +282,13 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
       if (refundWaiting(trip, now)) {
         const [what, when] =
           status === "open"
-            ? [`Nobody picked up trip ${position}`, `The pickup deadline was ${clock(due)}.`]
+            ? [`Nobody picked up trip ${position}`, `The pickup deadline was ${clock(due, now)}.`]
             : status === "moving"
-              ? [`Trip ${position} was never signed for`, `The delivery deadline was ${clock(due)}.`]
-              : [`Trip ${position} filed no proof`, `The proof was due by ${clock(due)}.`];
+              ? [
+                  `Trip ${position} was never signed for`,
+                  `The delivery deadline was ${clock(due, now)}.`,
+                ]
+              : [`Trip ${position} filed no proof`, `The proof was due by ${clock(due, now)}.`];
         add(
           {
             rank: 1,
@@ -283,7 +309,7 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
           rank: 2,
           kind: "proof",
           what: `Trip ${position} has no proof yet`,
-          why: `Delivered ${clock(trip.deliveredAt ?? 0)}. If no proof comes, ${back} can come back.`,
+          why: `Delivered ${clock(trip.deliveredAt ?? 0, now)}. If no proof comes, ${back} can come back.`,
         });
       else if (status === "moving") {
         if (4 * (due - now) < due - (trip.pickedAt ?? 0))
@@ -292,7 +318,7 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
             rank: 3,
             kind: "late",
             what: `Trip ${position} is not signed for yet`,
-            why: `Due at ${stop(position)} by ${clock(due)}. After that the carrier keeps ${xlm(BigInt(terms.pickupFee))} and ${back} can come back.`,
+            why: `Due at ${stop(position)} by ${clock(due, now)}. After that the carrier keeps ${xlm(BigInt(terms.pickupFee))} and ${back} can come back.`,
           });
       } else if (!trip.live)
         add({
@@ -320,7 +346,7 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
             rank: 4,
             kind: "pickup",
             what: `Nobody has picked up trip ${position} yet`,
-            why: `The window closes at ${clock(due)}. After that ${back} can come back and the box stays at ${stop(position - 1)}.`,
+            why: `The window closes at ${clock(due, now)}. After that ${back} can come back and the box stays at ${stop(position - 1)}.`,
             andThen: "Replace this trip",
           });
       }
@@ -367,8 +393,8 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
         gap.sentAt === null
           ? "Nobody has been invited yet."
           : gap.over
-            ? `The invitation ran out at ${clock(gap.sentAt + INVITE_SECS)} on ${day(gap.sentAt + INVITE_SECS)}. Send a new one.`
-            : `The invitation was sent at ${clock(gap.sentAt)} and has not been accepted.`;
+            ? `The invitation ran out at ${hours(gap.sentAt + INVITE_SECS)} on ${day(gap.sentAt + INVITE_SECS)}. Send a new one.`
+            : `The invitation was sent at ${clock(gap.sentAt, now)} and has not been accepted.`;
       add({
         rank: 9,
         kind: "setup",
@@ -424,7 +450,6 @@ export function boardMoney(shipments: readonly Shipment[], now: number) {
   };
 }
 
-const DAY = 86_400;
 /** Until the lock a deadline counts from the moment of locking. After it, it is a time on the ledger. */
 export const isClock = (time: number) => time > 1_000_000_000;
 /** Why this plan must not be signed, or null. It looks only at the trips a press would lock. */

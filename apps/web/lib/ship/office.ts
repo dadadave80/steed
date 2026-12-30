@@ -21,7 +21,7 @@ import {
   sealedOf,
   wholeId,
 } from "./agreed";
-import { carrierName, day, deadline, listed, plural, refundWaiting, tripTotal } from "./board";
+import { carrierName, deadline, listed, plural, refundWaiting, tripTotal } from "./board";
 import { faultWords, shipApi, signedIn, signIn } from "./client";
 import type { Lock } from "./lock";
 import { storeKept } from "./play";
@@ -32,7 +32,7 @@ import { change, StoreFault, stored } from "./store";
 import { useOfTurn, useTurn } from "./turn";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { madeHere } from "./wallet";
-import { answerWords, clock, STATE_WORDS, xlm } from "./words";
+import { answerWords, clock, hours, STATE_WORDS, xlm } from "./words";
 
 export type Spare = {
   name: string;
@@ -402,7 +402,7 @@ export function returnedWords({ answer, money, early }: Returned, trip: Trip, wh
     if (trip.status === "open")
       return `Too late to replace. The pickup landed first, so trip ${position} has started.`;
     return early
-      ? `${answerWords(answer, early)} Nothing moved.`
+      ? `${answerWords(answer, early, trip.seenAt ?? 0)} Nothing moved.`
       : "The contract answered Early. Nothing moved.";
   }
   return answerWords(answer);
@@ -456,10 +456,8 @@ export function lockedWords(
   if (answer.kind === "partial") return NOT_THE_WHOLE_LEDGER;
   if (answer.kind === "pending") {
     // The form counts a trip's deadlines from the lock, so the first ones cannot be put back. They can only run out.
-    // An hour alone comes round again before a pickup time on a later day has passed.
     const free = Math.ceil(answer.until / 60) * 60;
-    const from = day(free) === day(answer.now) ? clock(free) : `${clock(free)} on ${day(free)}`;
-    return `This browser already signed trip ${answer.position} with other terms, and that lock may still land. Nothing was signed and nothing was sent. Trip ${answer.position} can be locked with new terms from ${from}, when the first pickup time has passed.`;
+    return `This browser already signed trip ${answer.position} with other terms, and that lock may still land. Nothing was signed and nothing was sent. Trip ${answer.position} can be locked with new terms from ${clock(free, answer.now)}, when the first pickup time has passed.`;
   }
   if (answer.kind === "elsewhere")
     return "Another tab is locking this shipment. Nothing was sent from this one.";
@@ -621,4 +619,4 @@ export function sorryWords(fault: unknown, who: string, online = true): Sorry {
 export const staleWords = (ledger: Ledger) =>
   ledger.at === null
     ? "Stellar is slow to answer."
-    : `Stellar is slow to answer. This is what we saw at ${clock(ledger.at)}.`;
+    : `Stellar is slow to answer. This is what we saw at ${hours(ledger.at)}.`;

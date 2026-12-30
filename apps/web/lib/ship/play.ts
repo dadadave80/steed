@@ -1414,7 +1414,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         wrong = false;
       }
     } else if (!free || answer.kind !== "refused") {
-      done = said || answerWords(answer, due);
+      done = said || answerWords(answer, due, now);
       wrong = true;
     }
     await sync(p === "lock");
@@ -1455,7 +1455,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     note(position, { unsaid: true });
     const due = (t.deliveredAt ?? 0) + t.terms.proveSecs;
     told(
-      `Nothing was signed or sent. Trip ${position} has no proof. Its ${xlm(BigInt(t.terms.bonus))} XLM can go back to the shipper after ${clock(due)} UTC.`,
+      `Nothing was signed or sent. Trip ${position} has no proof. Its ${xlm(BigInt(t.terms.bonus))} XLM can go back to the shipper after ${clock(due, now)} UTC.`,
     );
     return play.next;
   }

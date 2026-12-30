@@ -41,7 +41,7 @@ import { proven, receiptHref } from "../../lib/ship/sent";
 import { saidNothing } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Seat, SlipProps } from "../../lib/ship/types";
-import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
+import { clock, hours, STATE_WORDS, xlm } from "../../lib/ship/words";
 import { MoneyLine, Slip } from "./desk";
 import { LiveMap } from "./live-map";
 import { mapFacts } from "./map-facts";
@@ -170,7 +170,7 @@ export function shipmentSlip(
   const due = shipment.trips.find((t) => refundWaiting(t, now));
   if (due) {
     const money = `${xlm(lockedNow(due))} XLM`;
-    const by = clock(deadline(due) ?? 0);
+    const by = clock(deadline(due) ?? 0, now);
     const kept = moneyOf([due]).carriers;
     const why =
       due.status === "open"
@@ -248,7 +248,7 @@ export function shipmentSlip(
       ...slip(
         you,
         shipper ? `Return ${xlm(lockedNow(open))} XLM` : "Nothing to do now",
-        goesBack(open, nameOf(shipment.shipper)),
+        goesBack(open, nameOf(shipment.shipper), now),
         null,
         open,
       ),
@@ -414,6 +414,7 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, stil
           stops={shipment.stops}
           trips={shipment.trips}
           box={box && holder ? { with: holder, since: box.since } : null}
+          now={now}
         />
       </div>
       <section aria-labelledby="trips">
@@ -486,8 +487,8 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, stil
                     </summary>
                     {report.note && <p>“{report.note}”</p>}
                     <p>
-                      Signed at {clock(count.time)} for trip {count.trip.position}. This is what the stop
-                      signed:
+                      Signed at {clock(count.time, now)} for trip {count.trip.position}. This is what the
+                      stop signed:
                     </p>
                     <pre>{report.text}</pre>
                   </details>
@@ -506,7 +507,7 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, stil
         <ol className="list lines">
           {lines.map((line) => (
             <li key={`${line.at}/${line.who}/${line.what}`}>
-              <time dateTime={new Date(line.at * 1000).toISOString()}>{clock(line.at)}</time>
+              <time dateTime={new Date(line.at * 1000).toISOString()}>{clock(line.at, now)}</time>
               <span>
                 <b>{line.who}</b> {line.what} {line.you && <em>You</em>}
               </span>
@@ -603,7 +604,7 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
   }
   const offline = online
     ? undefined
-    : `You are offline. Nothing is sent while you are.${ledger.at === null ? "" : ` This is what the page had at ${clock(ledger.at)}.`}`;
+    : `You are offline. Nothing is sent while you are.${ledger.at === null ? "" : ` This is what the page had at ${hours(ledger.at)}.`}`;
   const old = fault ? sorryWords(fault, office.me.name, online).head : undefined;
   return (
     <>

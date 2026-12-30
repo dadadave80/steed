@@ -253,7 +253,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
   const waits = () => {
     const t = trips.find((x) => x.position !== position && play.unsaid.includes(x.position));
     return t
-      ? `Next: after ${clock((t.deliveredAt ?? 0) + t.terms.proveSecs)} the ${amount(t.terms.bonus)} XLM of trip ${t.position} can go back to the shipper.`
+      ? `Next: after ${clock((t.deliveredAt ?? 0) + t.terms.proveSecs, now)} the ${amount(t.terms.bonus)} XLM of trip ${t.position} can go back to the shipper.`
       : "";
   };
   const onward = (who: string, before = ""): Slip => {
@@ -291,7 +291,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     ...none,
     who: `The ${what} deadline has passed`,
     action: busy === "refund" ? "Returning the money" : `Return the ${back} XLM`,
-    small: `The deadline was ${clock(deadline)} UTC. Anyone can press this.`,
+    small: `The deadline was ${clock(deadline, now)} UTC. Anyone can press this.`,
     does: press("refund"),
   });
   // The companies the next press needs whose keys are not in this browser. They are named, and no button is offered.
@@ -354,13 +354,13 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
   const leg = { from: stops[0]?.place ?? "", to: stops[1]?.place ?? "" };
   const bay: TripWords["bay"] = {
     caption: `${trips.length > 1 ? `Trip ${position} of ${trips.length}` : "One trip"}. The picture is illustrative.`,
-    from: [giver, trip.pickedAt ? `${leg.from}. Left ${clock(trip.pickedAt)}` : leg.from],
+    from: [giver, trip.pickedAt ? `${leg.from}. Left ${clock(trip.pickedAt, now)}` : leg.from],
     to: [
       receiver,
       trip.deliveredAt
-        ? `${leg.to}. Signed for ${clock(trip.deliveredAt)}`
+        ? `${leg.to}. Signed for ${clock(trip.deliveredAt, now)}`
         : status === "open" || status === "moving"
-          ? `${leg.to}. Due by ${clock(terms.deliverBy)}`
+          ? `${leg.to}. Due by ${clock(terms.deliverBy, now)}`
           : leg.to,
     ],
     plate: `${modes[trip.mode]} · ${carrier}`,
@@ -439,7 +439,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
   if (status === "open") {
     if (now >= terms.pickupBy)
       return screen(
-        `Too late to pick up. The deadline was ${clock(terms.pickupBy)}.`,
+        `Too late to pick up. The deadline was ${clock(terms.pickupBy, now)}.`,
         `All ${all} can go back to the shipper.`,
         returns("pickup", terms.pickupBy, all),
       );
@@ -482,7 +482,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
   if (status === "moving") {
     if (now >= terms.deliverBy)
       return screen(
-        `Too late to sign for the box. The deadline was ${clock(terms.deliverBy)}.`,
+        `Too late to sign for the box. The deadline was ${clock(terms.deliverBy, now)}.`,
         `${carrier} keeps the ${amount(pickup)} for the pickup. The other ${amount(delivery, bonus)} can go back to the shipper. A late trip can never be proven sealed and cold.`,
         returns("delivery", terms.deliverBy, amount(delivery, bonus)),
       );
@@ -565,7 +565,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     const making = busy !== null && play.making;
     const fails = box.failing > 0;
     const settles = fails
-      ? `It sends ${amount(bonus)} XLM back to the shipper now, not after ${clock(due)} UTC.`
+      ? `It sends ${amount(bonus)} XLM back to the shipper now, not after ${clock(due, now)} UTC.`
       : `It pays ${amount(bonus)} XLM to the carrier.`;
     if (unsaid) {
       // Its carrier has chosen, so the button is somebody else's next step and the proof is the quiet way. While the
@@ -573,7 +573,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       const here = play.pagePlays === null && (making || busy === "prove");
       return screen(
         `Trip ${position} has no proof.`,
-        `${carrier} said nothing, and nothing was signed for it. After ${clock(due)} the ${amount(bonus)} XLM can go back to the shipper, and the trip then reads No proof filed.`,
+        `${carrier} said nothing, and nothing was signed for it. After ${clock(due, now)} the ${amount(bonus)} XLM can go back to the shipper, and the trip then reads No proof filed.`,
         here
           ? {
               ...none,
@@ -591,7 +591,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
             },
       );
     }
-    const goesBack = `Say nothing, and the ${amount(bonus)} XLM can go back after ${clock(due)} UTC.`;
+    const goesBack = `Say nothing, and the ${amount(bonus)} XLM can go back after ${clock(due, now)} UTC.`;
     // Only a record that fails gives a reason to say nothing.
     const quiet: Slip["quiet"] =
       fails && !busy ? { label: "or say nothing", does: { nothing: position } } : null;
@@ -643,7 +643,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     return screen(
       fails ? (box.opened ? "The seal was broken on this trip." : "A reading is out of range.") : signed,
       fails
-        ? `A proof of it sends ${amount(bonus)} XLM back to the shipper now. Say nothing, and it can go back after ${clock(due)}. The trip then reads No proof filed.`
+        ? `A proof of it sends ${amount(bonus)} XLM back to the shipper now. Say nothing, and it can go back after ${clock(due, now)}. The trip then reads No proof filed.`
         : "The logger signed 16 readings. The ledger has not seen them.",
       {
         ...none,

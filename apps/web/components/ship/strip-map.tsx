@@ -24,6 +24,7 @@ export function StripMap({
   stops,
   trips,
   box,
+  now,
   mini = false,
   tripCount,
 }: StripMapProps & { mini?: boolean; tripCount?: number }) {
@@ -48,7 +49,7 @@ export function StripMap({
         const last = n === stops.length - 1;
         const here = stop === rest;
         const aboard = !!out && out === held;
-        const since = box ? clock(box.since) : "";
+        const since = box ? clock(box.since, now) : "";
         return (
           <li key={stop.position} data-way={last ? undefined : way(out)} data-here={here || undefined}>
             <p className="vh">

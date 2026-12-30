@@ -203,7 +203,7 @@ test("the sample's rows give its attention list in order", () => {
       what: n.what,
       why: n.why,
       money: n.money === null ? null : xlm(n.money),
-      by: n.by === null ? null : clock(n.by),
+      by: n.by === null ? null : clock(n.by, NOW),
       action: n.action,
       andThen: n.andThen,
       order: n.order,

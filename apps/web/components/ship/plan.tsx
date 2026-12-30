@@ -11,15 +11,18 @@ import {
   isClock,
   listed,
   liveTrips,
+  lockedNowWords,
   lockWords,
   MODES,
+  nextDays,
   number,
   numberOf,
   planFault,
-  plural,
   shortAddress,
+  span,
   tries,
   tripTotal,
+  UNITS,
   unlocked,
 } from "../../lib/ship/board";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
@@ -62,10 +65,12 @@ export const draftOf = (shipment: Shipment): Draft => ({
 /** One more stop before the destination, and the trip that leaves it. Its deadlines follow the last trip's. */
 export function addTrip(draft: Draft): Draft {
   const last = draft.trips.at(-1);
-  const [pickupBy, deliverBy] = LADDER[draft.trips.length] ?? [
+  const [soon, later] = LADDER[draft.trips.length] ?? [
     (last?.pickupBy ?? 0) + 900,
     (last?.deliverBy ?? 0) + 900,
   ];
+  const times =
+    last && last.deliverBy >= UNITS.days ? nextDays(last) : { pickupBy: soon, deliverBy: later };
   const trip = {
     pickupFee: "100000000",
     deliveryFee: "500000000",
@@ -76,7 +81,7 @@ export function addTrip(draft: Draft): Draft {
   return {
     ...draft,
     stops: [...draft.stops.slice(0, -1), NEW_STOP, ...draft.stops.slice(-1)],
-    trips: [...draft.trips, { ...trip, ...last, pickupBy, deliverBy }],
+    trips: [...draft.trips, { ...trip, ...last, ...times }],
   };
 }
 export const dropTrip = (draft: Draft): Draft => ({
@@ -85,13 +90,12 @@ export const dropTrip = (draft: Draft): Draft => ({
   trips: draft.trips.slice(0, -1),
 });
 
-const minutes = (secs: number) => plural(Math.round(secs / 60), "minute");
 /** A plan's deadlines count from the lock. A locked trip's are the ledger's times. */
-export function deadlineWords({ terms }: Pick<Trip, "terms">): string {
-  const prove = `${minutes(terms.proveSecs)} to prove.`;
+export function deadlineWords({ terms }: Pick<Trip, "terms">, now: number): string {
+  const prove = `${span(terms.proveSecs)} to prove.`;
   return isClock(terms.pickupBy)
-    ? `Pick up by ${clock(terms.pickupBy)}. Deliver by ${clock(terms.deliverBy)}. ${prove}`
-    : `Pick up within ${minutes(terms.pickupBy)} of the lock. Deliver within ${minutes(terms.deliverBy)}. ${prove}`;
+    ? `Pick up by ${clock(terms.pickupBy, now)}. Deliver by ${clock(terms.deliverBy, now)}. ${prove}`
+    : `Pick up within ${span(terms.pickupBy)} of the lock. Deliver within ${span(terms.deliverBy)}. ${prove}`;
 }
 
 /** The headline and the line under it. locking: a press is on its way, so nothing has failed yet. */
@@ -470,6 +474,7 @@ export function PlanView(props: PlanProps) {
                   <TripForm
                     terms={trip.terms}
                     mode={trip.mode}
+                    now={now}
                     save={`Save trip ${trip.position}`}
                     busy={at.busy}
                     onCancel={() => setEditing(null)}
@@ -508,7 +513,10 @@ export function PlanView(props: PlanProps) {
                       <b>{xlm(BigInt(trip.terms.bonus))}</b> if it stays sealed and cold ={" "}
                       <strong>{xlm(tripTotal(trip))} XLM</strong>
                     </p>
-                    <p className="dues">{deadlineWords(trip)}</p>
+                    <p className="dues">{deadlineWords(trip, now)}</p>
+                    {unlocked(trip) && lockedNowWords(trip.terms, now) && (
+                      <p className="dues when">{lockedNowWords(trip.terms, now)}</p>
+                    )}
                     {!draft && (
                       <p className="stand" data-tone={statusTone(trip, now)}>
                         {statusWords({ ...trip, attempt: 0 }, now)}

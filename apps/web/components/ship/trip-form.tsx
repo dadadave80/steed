@@ -2,25 +2,36 @@
 
 import type { Mode, Trip } from "@steed/sdk/shipment-wire";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
-import { MODES, stroops } from "../../lib/ship/board";
+import { lockedNowWords, MODES, stroops, UNITS, type Unit, unitOf } from "../../lib/ship/board";
 import { xlm } from "../../lib/ship/words";
 
 export type TripTerms = Trip["terms"];
 type Typed = Record<"pickupFee" | "deliveryFee" | "bonus" | "pickup" | "deliver" | "prove", string>;
 
 const money = (amount: string) => xlm(BigInt(amount));
+/** The unit each deadline is typed in. */
+type Units = Record<"pickup" | "deliver" | "prove", Unit>;
+const MINUTES: Units = { pickup: "minutes", deliver: "minutes", prove: "minutes" };
+const unitsOf = (terms: TripTerms): Units => ({
+  pickup: unitOf(terms.pickupBy),
+  deliver: unitOf(terms.deliverBy),
+  prove: unitOf(terms.proveSecs),
+});
+const inUnit = (secs: number) => String(Math.round(secs / UNITS[unitOf(secs)]));
 const typedOf = (terms: TripTerms): Typed => ({
   pickupFee: money(terms.pickupFee),
   deliveryFee: money(terms.deliveryFee),
   bonus: money(terms.bonus),
-  pickup: String(Math.round(terms.pickupBy / 60)),
-  deliver: String(Math.round(terms.deliverBy / 60)),
-  prove: String(Math.round(terms.proveSecs / 60)),
+  pickup: inUnit(terms.pickupBy),
+  deliver: inUnit(terms.deliverBy),
+  prove: inUnit(terms.proveSecs),
 });
-const whole = (typed: string) => (/^[1-9]\d{0,5}$/.test(typed.trim()) ? Number(typed) * 60 : null);
+const whole = (typed: string, unit: Unit) =>
+  /^[1-9]\d{0,5}$/.test(typed.trim()) ? Number(typed) * UNITS[unit] : null;
 /** The typed terms, or what is wrong with each field. Deadlines count from the moment of locking. */
 export function readTerms(
   typed: Typed,
+  units: Units = MINUTES,
 ): { terms: TripTerms } | { faults: Partial<Record<keyof Typed, string>> } {
   const faults: Partial<Record<keyof Typed, string>> = {};
   const [pickupFee, deliveryFee, bonus] = (["pickupFee", "deliveryFee", "bonus"] as const).map((key) => {
@@ -30,7 +41,7 @@ export function readTerms(
     return String(amount ?? 0n);
   }) as [string, string, string];
   const [pickupBy, deliverBy, proveSecs] = (["pickup", "deliver", "prove"] as const).map((key) => {
-    const secs = whole(typed[key]);
+    const secs = whole(typed[key], units[key]);
     if (secs === null) faults[key] = "Give a whole number more than 0.";
     return secs ?? 0;
   }) as [number, number, number];
@@ -50,7 +61,7 @@ export function Field(props: {
   onChange(value: string): void;
   fault?: string;
   hint?: string;
-  unit?: string;
+  unit?: ReactNode;
   max?: number;
   type?: string;
   numeric?: boolean;
@@ -96,18 +107,21 @@ export function Field(props: {
 export function TripForm(props: {
   terms: TripTerms;
   mode?: Mode;
+  /** The ledger's time, for the dates a lock at this moment would give. */
+  now: number;
   save: string;
   busy: boolean;
   onSave(terms: TripTerms, mode: Mode): void;
   onCancel?(): void;
   children?: ReactNode;
 }) {
-  const { mode, save, busy, onSave, onCancel, children } = props;
+  const { mode, now, save, busy, onSave, onCancel, children } = props;
   const [typed, setTyped] = useState(() => typedOf(props.terms));
+  const [units, setUnits] = useState(() => unitsOf(props.terms));
   const [way, setWay] = useState<Mode>(mode ?? "other");
   const [faults, setFaults] = useState<Partial<Record<keyof Typed, string>>>({});
   const id = useId();
-  const field = (key: keyof Typed, label: string, unit: string) => (
+  const field = (key: keyof Typed, label: string, unit: ReactNode) => (
     <Field
       label={label}
       unit={unit}
@@ -118,10 +132,28 @@ export function TripForm(props: {
       onChange={(value) => setTyped((last) => ({ ...last, [key]: value }))}
     />
   );
+  const time = (key: keyof Units, label: string) =>
+    field(
+      key,
+      label,
+      <select
+        aria-label={`${label}, minutes, hours or days`}
+        value={units[key]}
+        onChange={(event) => setUnits((last) => ({ ...last, [key]: event.target.value as Unit }))}
+      >
+        {(["minutes", "hours", "days"] as const).map((unit) => (
+          <option key={unit} value={unit}>
+            {unit}
+          </option>
+        ))}
+      </select>,
+    );
+  // The dates follow what is typed. Terms that cannot be saved have none.
+  const read = readTerms(typed, units);
+  const when = "terms" in read ? lockedNowWords(read.terms, now) : "";
   function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    const read = readTerms(typed);
     setFaults("faults" in read ? read.faults : {});
     if ("terms" in read) onSave(read.terms, way);
   }
@@ -148,9 +180,10 @@ export function TripForm(props: {
       </fieldset>
       <fieldset>
         <legend>Deadlines, counted from the lock</legend>
-        {field("pickup", "Pick up within", "minutes")}
-        {field("deliver", "Deliver within", "minutes")}
-        {field("prove", "Time to prove", "minutes")}
+        {time("pickup", "Pick up within")}
+        {time("deliver", "Deliver within")}
+        {time("prove", "Time to prove")}
+        {when && <p className="when">{when} The time to prove runs from the delivery.</p>}
       </fieldset>
       <p className="ways">
         <button type="submit" className="btn main" aria-disabled={busy}>

@@ -4,7 +4,8 @@ import { LADDER, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Draft } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useRef, useState } from "react";
-import { sameTurn } from "../../lib/ship/acting";
+import { isDemo, sameTurn } from "../../lib/ship/acting";
+import { OWN_TIMES } from "../../lib/ship/board";
 import { type Office, sorryWords, useOffice, useOnline } from "../../lib/ship/office";
 import { StoreFault, stored } from "../../lib/ship/store";
 import { Loading, SignedOut, useHeader } from "./office-parts";
@@ -24,10 +25,14 @@ export type TypedOrder = {
 export const MOST_LINES = 20;
 const MOST_BYTES = 4000;
 
-/** The draft to send, or what is wrong beside each field. today is the visitor's date: an order moves no money. */
+/**
+ * The draft to send, or what is wrong beside each field. today is the visitor's date: an order moves no money. demo: the
+ * demo's shipper writes it, so its deadlines are short enough to watch.
+ */
 export function readTyped(
   typed: TypedOrder,
   today: number,
+  demo = false,
 ): { draft: Draft } | { faults: Record<string, string> } {
   const faults: Record<string, string> = {};
   const [number, to, town] = [typed.number.trim(), typed.to.trim(), typed.town.trim()];
@@ -58,6 +63,7 @@ export function readTyped(
   if (new TextEncoder().encode(orderFile).length > MOST_BYTES)
     return { faults: { note: "This order is too long. Shorten the note." } };
   const [pickupBy, deliverBy] = LADDER[0];
+  const times = demo ? { pickupBy, deliverBy, proveSecs: PROVE_SECS } : OWN_TIMES;
   return {
     draft: {
       orderFile,
@@ -71,9 +77,7 @@ export function readTyped(
           pickupFee: "100000000",
           deliveryFee: "500000000",
           bonus: "200000000",
-          pickupBy,
-          deliverBy,
-          proveSecs: PROVE_SECS,
+          ...times,
           mode: "other",
         },
       ],
@@ -83,8 +87,14 @@ export function readTyped(
 
 const blank = (id: number): Line => ({ id, name: "", quantity: "", unit: "" });
 
-export function OrderView(props: { saving: boolean; sorry?: string; onSave(draft: Draft): void }) {
-  const { saving, sorry, onSave } = props;
+export function OrderView(props: {
+  saving: boolean;
+  sorry?: string;
+  /** Whether the demo's shipper writes it. */
+  demo?: boolean;
+  onSave(draft: Draft): void;
+}) {
+  const { saving, sorry, demo, onSave } = props;
   const [typed, setTyped] = useState({ number: "", to: "", town: "", needBy: "", note: "" });
   const [goods, setGoods] = useState<Line[]>([blank(0)]);
   const [faults, setFaults] = useState<Record<string, string>>({});
@@ -97,7 +107,7 @@ export function OrderView(props: { saving: boolean; sorry?: string; onSave(draft
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
-    const read = readTyped({ ...typed, goods }, Date.now());
+    const read = readTyped({ ...typed, goods }, Date.now(), demo);
     if ("draft" in read) {
       setFaults({});
       return onSave(read.draft);
@@ -283,5 +293,5 @@ function Writing({ office }: { office: Office | null | undefined }) {
       setSaving(false);
     }
   }
-  return <OrderView saving={saving} sorry={sorry} onSave={save} />;
+  return <OrderView saving={saving} sorry={sorry} demo={!!office && isDemo(office.me)} onSave={save} />;
 }

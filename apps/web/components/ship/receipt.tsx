@@ -7,7 +7,7 @@ import Link from "next/link";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { EXAMPLE_RECEIPT, EXAMPLE_RECEIPTS } from "../../lib/ship/release";
 import { fragmentOf } from "../../lib/ship/sent";
-import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
+import { hours, STATE_WORDS, xlm } from "../../lib/ship/words";
 import {
   Claims,
   CopyLink,
@@ -116,7 +116,7 @@ type Parts = ReturnType<typeof parts>;
 
 function deadlines(w: Waybill, now: number) {
   const say = (t: number) =>
-    sameDay(t, w.closed_at || now) ? `${clock(t)} UTC` : `${clock(t)} UTC on ${onDay(t)}`;
+    sameDay(t, w.closed_at || now) ? `${hours(t)} UTC` : `${hours(t)} UTC on ${onDay(t)}`;
   const [pickup, delivery, proof] = [
     Number(w.terms.pickup_by),
     Number(w.terms.deliver_by),
@@ -237,7 +237,7 @@ export function receiptClaims({ id, reading, link, proof, limit }: ReceiptView) 
     const p = parts(w);
     const by = deadlines(w, now);
     const closed = w.closed_at
-      ? `closed on ${onDay(w.closed_at)} at ${clock(w.closed_at)} UTC`
+      ? `closed on ${onDay(w.closed_at)} at ${hours(w.closed_at)} UTC`
       : "not closed yet";
     set(
       0,

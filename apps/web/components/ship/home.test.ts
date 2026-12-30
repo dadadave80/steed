@@ -246,7 +246,7 @@ test("a shipment under way says what is locked and where the box is", () => {
   } as const;
   expect(underWay(at(moving, open, open))).toEqual({
     who: "Welcome back. 225 XLM is still locked.",
-    where: "The box is on trip 1 of 3, with Brine Line Marine since 08:00.",
+    where: "The box is on trip 1 of 3, with Brine Line Marine since 08:00 on 15 January.",
     href: "/shipments/a/trips/1",
   });
   expect(underWay(at(passed, open, open))).toEqual({
@@ -256,7 +256,7 @@ test("a shipment under way says what is locked and where the box is", () => {
   });
   const lost = { status: "refunded", pickedAt: START, closedAt: START + 999 } as const;
   expect(underWay(at(lost, open, open))?.where).toBe(
-    "The box is with Brine Line Marine since 08:00. It was never signed for.",
+    "The box is with Brine Line Marine since 08:00 on 15 January. It was never signed for.",
   );
   expect(underWay(at(passed, { ...passed, status: "warm" }, passed))).toBeNull();
 });

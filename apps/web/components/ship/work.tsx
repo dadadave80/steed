@@ -72,7 +72,7 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
     state,
     tone: statusTone(trip, now),
     money: locked ? `${xlm(locked)} XLM locked` : "",
-    terms: `${xlm(pickup)} XLM at the pickup, ${xlm(delivery)} XLM when ${to} signs for the box, ${xlm(bonus)} XLM if the box stays sealed, and between 2 and 8 °C. ${deadlines(terms)}`,
+    terms: `${xlm(pickup)} XLM at the pickup, ${xlm(delivery)} XLM when ${to} signs for the box, ${xlm(bonus)} XLM if the box stays sealed, and between 2 and 8 °C. ${deadlines(terms, now)}`,
     href: page,
   };
   const open = (group: WorkRow["group"], action: string, line: string) => ({
@@ -91,7 +91,7 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
   });
   if (status === "planned" || status === "waiting")
     return open("coming", "Read the terms", "Not locked yet.");
-  const expired = `Expired. Nobody signed the pickup by ${clock(terms.pickupBy)}.`;
+  const expired = `Expired. Nobody signed the pickup by ${clock(terms.pickupBy, now)}.`;
   if (status === "open") {
     if (now >= terms.pickupBy) return done(expired);
     // A carrier sees only its own trips, so it knows the box is here only at the first stop or from its own delivery.
@@ -102,8 +102,8 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
         "now",
         "Go to the pickup",
         since
-          ? `The box has been at ${from} since ${clock(since)}. Pick up by ${clock(terms.pickupBy)}.`
-          : `The box is at ${from}. Pick up by ${clock(terms.pickupBy)}.`,
+          ? `The box has been at ${from} since ${clock(since, now)}. Pick up by ${clock(terms.pickupBy, now)}.`
+          : `The box is at ${from}. Pick up by ${clock(terms.pickupBy, now)}.`,
       );
     return open(
       "coming",
@@ -117,8 +117,8 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
       "now",
       "Open the trip",
       left <= 4
-        ? `Due in ${left} ${left === 1 ? "minute" : "minutes"}. After ${clock(terms.deliverBy)} the receiver can no longer sign, and you keep only the ${xlm(pickup)}.`
-        : `Due at ${to} by ${clock(terms.deliverBy)}.`,
+        ? `Due in ${left} ${left === 1 ? "minute" : "minutes"}. After ${clock(terms.deliverBy, now)} the receiver can no longer sign, and you keep only the ${xlm(pickup)}.`
+        : `Due at ${to} by ${clock(terms.deliverBy, now)}.`,
     );
   }
   const proofBy = (trip.deliveredAt ?? 0) + terms.proveSecs;
@@ -126,10 +126,14 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
     return open(
       "coming",
       "Open the trip",
-      `You filed no proof. After ${clock(proofBy)} the ${xlm(bonus)} XLM can go back to ${called(shipment.shipper, "the shipper")}.`,
+      `You filed no proof. After ${clock(proofBy, now)} the ${xlm(bonus)} XLM can go back to ${called(shipment.shipper, "the shipper")}.`,
     );
   if (status === "delivered" && now < proofBy)
-    return open("now", "File the proof", `${xlm(bonus)} XLM waits for a proof until ${clock(proofBy)}.`);
+    return open(
+      "now",
+      "File the proof",
+      `${xlm(bonus)} XLM waits for a proof until ${clock(proofBy, now)}.`,
+    );
   if (status === "refunded" && trip.pickedAt === null && (trip.closedAt ?? 0) < terms.pickupBy)
     return done(
       `Withdrawn. ${called(shipment.shipper, "The shipper")} took the money back before pickup.`,

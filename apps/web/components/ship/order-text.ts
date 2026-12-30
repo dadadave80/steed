@@ -1,8 +1,7 @@
 // The order file, as the browser writes it and as every screen reads it.
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import { type Order, readOrder } from "../../lib/ship/agreed";
-import { day } from "../../lib/ship/board";
-import { clock } from "../../lib/ship/words";
+import { day, hours } from "../../lib/ship/words";
 
 /** One exact text for one order. Its bytes are what the shipment's fingerprint covers. */
 export const writeOrder = ({ number, goods, deliverTo, needBy, note }: Order) =>
@@ -34,6 +33,6 @@ export function orderLines(shipment: Pick<Shipment, "goods" | "orderFile">): str
   const by = Date.parse(order.needBy) / 1000;
   return [
     [goods, order.note].filter(Boolean).join(" "),
-    `To ${order.deliverTo}${Number.isFinite(by) ? `, by ${day(by)} ${clock(by)}` : ""}.`,
+    `To ${order.deliverTo}${Number.isFinite(by) ? `, by ${day(by)} ${hours(by)}` : ""}.`,
   ];
 }

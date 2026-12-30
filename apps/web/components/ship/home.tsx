@@ -136,6 +136,7 @@ function OneTrip() {
 export function underWay(s: Shipment): { who: string; where: string; href: string | null } | null {
   const trips = s.trips.filter((t) => t.live).sort((a, b) => a.position - b.position);
   const at = `/shipments/${encodeURIComponent(s.id)}`;
+  const now = s.ledger.at ?? 0;
   const locked = moneyOf(s.trips).locked;
   const open = trips.find((t) => !["cold", "warm", "refunded"].includes(t.status));
   if (!open) return null;
@@ -158,8 +159,8 @@ export function underWay(s: Shipment): { who: string; where: string; href: strin
     : last.deliveredAt !== null
       ? `The box is at ${stop}.`
       : last.status === "moving"
-        ? `The box is on trip ${last.position} of ${s.tripCount}, with ${carrier} since ${clock(last.pickedAt ?? 0)}.`
-        : `The box is with ${carrier} since ${clock(last.pickedAt ?? 0)}. It was never signed for.`;
+        ? `The box is on trip ${last.position} of ${s.tripCount}, with ${carrier} since ${clock(last.pickedAt ?? 0, now)}.`
+        : `The box is with ${carrier} since ${clock(last.pickedAt ?? 0, now)}. It was never signed for.`;
   return { who, where, href };
 }
 
