@@ -40,7 +40,7 @@ import { change, type Passkey, passkeyFor, stored } from "../../../apps/web/lib/
 import { askFaucet, balanceOf } from "../../../apps/web/lib/ship/testnet";
 import type { Seat } from "../../../apps/web/lib/ship/types";
 import { walletSeat } from "../../../apps/web/lib/ship/wallet";
-import { ownsNow, rulesOf } from "../../../packages/accounts/src/owned";
+import { ownsNow, passkeysOf } from "../../../packages/accounts/src/owned";
 import { deploymentFor } from "../../../packages/accounts/src/owner";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
 import { SyntheticAuthenticator } from "../../../packages/auth-service/test/authenticator";
@@ -153,7 +153,7 @@ function browser(
     onTestnet: async () => true,
     balanceOf,
     askFaucet: faucet,
-    owned: { ownsNow, rulesOf },
+    owned: { ownsNow, passkeysOf },
     wait: Bun.sleep,
   });
   let seat: Seat | undefined;

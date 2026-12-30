@@ -22,10 +22,10 @@ export type Store = Stored & {
    */
   feeKey: string | null;
   /**
-   * By a company's address: how many passkeys open it as far as the person has said, and whether this browser has asked
-   * them for a backup. It stays through a sign-out, so nobody is asked twice.
+   * By a company's address: which passkeys the person has said are theirs, as passkeyMark in @steed/accounts writes
+   * them, and whether this browser has asked them for a backup. It stays through a sign-out, so nobody is asked twice.
    */
-  passkeys: { [address: string]: { known?: number; asked?: true } };
+  passkeys: { [address: string]: { known?: string[]; asked?: true } };
 };
 /** Which passkey signs for a company: its id, its public key and the account's rule for it. No secret is in it. */
 export type Passkey = { credentialId: string; publicKey: string; ruleId: number };
@@ -116,13 +116,14 @@ export function passkeyFor(address: string): Passkey | undefined {
   const { wallet } = stored();
   return wallet?.address === address ? wallet.passkey : undefined;
 }
-/** How many passkeys the person knows to open a company. Anything more that Stellar says is news to them. */
-export function knownPasskeys(address: string): number {
-  const known = record(stored().passkeys[address]) as { known?: number };
-  return Number.isInteger(known.known) ? Math.max(1, known.known as number) : 1;
+/** The passkeys of a company that the person knows. Any other that Stellar names is news to them. */
+export function knownPasskeys(address: string): string[] {
+  const { known } = record(stored().passkeys[address]) as { known?: unknown };
+  return Array.isArray(known) ? known.filter((mark) => typeof mark === "string") : [];
 }
-/** Remembers what the person said, or made here. A browser that keeps nothing asks again. */
-export function knowPasskeys(address: string, known: number) {
+/** Remembers passkeys that the person used, made here or called theirs. A browser that keeps nothing asks again. */
+export function knowPasskeys(address: string, marks: string[]) {
+  const known = [...new Set([...knownPasskeys(address), ...marks])];
   try {
     change((store) => {
       store.passkeys[address] = { ...store.passkeys[address], known };

@@ -56,8 +56,8 @@ export type SignedIn = {
    * not answer.
    */
   shared: boolean | null;
-  /** How many passkeys open the company, when Stellar said it. */
-  passkeys?: number;
+  /** The passkeys that open the company, when Stellar gave the whole list. It belongs to seat's company and no other. */
+  passkeys?: string[];
 };
 export type Ways = {
   passkey: boolean;

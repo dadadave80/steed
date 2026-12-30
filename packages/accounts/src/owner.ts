@@ -32,6 +32,10 @@ export function ownerSigner(enrollment: Enrollment) {
   return createWebAuthnSigner(TESTNET.webauthnVerifierAddress, key, id);
 }
 
+/** Which passkey opens an account by which rule, as one text: the rule's number, the credential's id and the key. */
+export const passkeyMark = ({ ruleId, ...enrollment }: Enrollment & { ruleId: number }) =>
+  `${ruleId}:${xdr.ScVal.scvVec([signerToScVal(ownerSigner(enrollment))]).toXdr("base64")}`;
+
 /** Rebuild the entire immutable create operation from verified WebAuthn enrollment. */
 export function deploymentFor(enrollment: Enrollment) {
   const contractIdPreimage = xdr.ContractIdPreimage.contractIdPreimageFromAddress(

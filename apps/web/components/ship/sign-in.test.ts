@@ -24,7 +24,7 @@ import {
   WaysView,
   waitWords,
 } from "./sign-in";
-import { dropSeat, signInFlow, sorryFor, worthReading } from "./sign-in-flow";
+import { dropSeat, lastOf, signInFlow, sorryFor, worthReading } from "./sign-in-flow";
 
 const ADDRESS = `C${"A".repeat(51)}WXYZ`;
 const own: NonNullable<Store["wallet"]> = {
@@ -52,6 +52,7 @@ function desk(over: Partial<SignIn> = {}) {
   let wallet: Store["wallet"] = null;
   const told: string[] = [];
   const calls: string[] = [];
+  const knows: [string, string[]][] = [];
   const signed = (change: Partial<SignedIn> = {}): SignedIn => {
     wallet = { address: ADDRESS, name: change.name ?? null, passkey: own.passkey };
     const signer = { address: ADDRESS } as SignedIn["seat"]["signer"];
@@ -74,7 +75,7 @@ function desk(over: Partial<SignIn> = {}) {
     checkCreation: async () => signed(),
     async addBackup() {
       calls.push("backup");
-      return signed({ name: "North Pier Foods", passkeys: 2 });
+      return signed({ name: "North Pier Foods", passkeys: ["0:a", "1:b"] });
     },
     connectVarial: async () => signed({ name: "North Pier Foods" }),
     async nameCompany(name) {
@@ -94,10 +95,16 @@ function desk(over: Partial<SignIn> = {}) {
     held: () => wallet,
     changed: (how) => told.push(how),
     say: (words) => told.push(words),
+    know: (...given) => knows.push(given),
   });
   return {
     flow,
     told,
+    knows,
+    /** Another tab signs in as another company. */
+    turn(address: string) {
+      wallet = { address, name: "Tidewell Pharma", passkey: own.passkey };
+    },
     calls,
     signed,
     leave: async () => {
@@ -638,13 +645,13 @@ test("the company's own view offers a backup to a passkey, and asks whose anothe
   expect(controls(view(null))).toContain("Add a passkey on another device");
   expect(controls(view(null, { passkey: undefined }))).not.toContain("Add a passkey on another device");
   // Right after a sign-in there is only what has to be read.
-  expect(controls(view({ shared: true, passkeys: 2 }, {}, true))).toEqual([
+  expect(controls(view({ shared: true, passkeys: ["0:a", "1:b"] }, {}, true))).toEqual([
     "Yes, I added it",
     "Copy the address",
     "Continue",
     "Sign out",
   ]);
-  expect(text(view({ shared: true, passkeys: 2 }))).toContain(
+  expect(text(view({ shared: true, passkeys: ["0:a", "1:b"] }))).toContain(
     "Did you add it? If not, do not send this company any money.",
   );
   expect(controls(view({ shared: null }))).not.toContain("Yes, I added it");
@@ -689,15 +696,59 @@ test("a backup that did not work leads back to the company, and one that ended t
 });
 
 test("a passkey that the person calls theirs is not asked about again, and lets the page go on", async () => {
-  const shared = async () => signed({ name: "North Pier Foods", shared: true, passkeys: 2 });
-  const { flow, signed, told } = desk({ continueWithPasskey: () => shared() });
+  const shared = async () =>
+    signed({ name: "North Pier Foods", shared: true, passkeys: ["0:a", "1:b"] });
+  const { flow, signed, told, knows } = desk({ continueWithPasskey: () => shared() });
   const closed = flow.open();
   await flow.press("passkey");
   expect(flow.now().view).toEqual({ at: "mine", landed: true });
   flow.known();
+  // Exactly the ones that were on the screen, for the company they are of.
+  expect(knows).toEqual([[ADDRESS, ["0:a", "1:b"]]]);
   expect(flow.now()).toMatchObject({ open: false, last: { shared: false } });
   expect(await closed).toBe(true);
   expect(told).toEqual(["in", "Signed in as North Pier Foods."]);
+});
+
+test("what one company's sign-in said of its passkeys is never shown or kept for another company", async () => {
+  const shared = async () =>
+    signed({ name: "North Pier Foods", shared: true, passkeys: ["0:a", "1:b"] });
+  const { flow, signed, knows, turn } = desk({ continueWithPasskey: () => shared() });
+  void flow.open();
+  await flow.press("passkey");
+  const other = `C${"B".repeat(55)}`;
+  turn(other);
+  const { last } = flow.now();
+  expect(lastOf(last, { address: ADDRESS })?.shared).toBe(true);
+  expect(lastOf(last, { address: other })).toBeNull();
+  expect(lastOf(last, null)).toBeNull();
+  flow.known();
+  expect(knows).toEqual([]);
+  expect(flow.now().last?.shared).toBe(true);
+});
+
+test("a warning that comes with a backup is read before the dialog closes", async () => {
+  for (const [shared, passkeys] of [
+    [true, ["0:a", "1:b", "7:c"]],
+    [null, undefined],
+  ] as const) {
+    const { flow, signed, told } = desk({
+      addBackup: async () =>
+        signed({ name: "North Pier Foods", shared, ...(passkeys && { passkeys: [...passkeys] }) }),
+    });
+    await flow.press("passkey");
+    told.length = 0;
+    const closed = flow.open("backup");
+    await flow.press("backup");
+    expect(flow.now()).toMatchObject({ open: true, view: { at: "backed" } });
+    // The cross and Continue both lead over it.
+    flow.close();
+    expect(flow.now()).toMatchObject({ open: true, view: { at: "mine", landed: true } });
+    flow.done();
+    expect(flow.now().open).toBe(false);
+    expect(await closed).toBe(false);
+    expect(told).toEqual([]);
+  }
 });
 
 test("a balance that Stellar did not say is never shown as zero", () => {

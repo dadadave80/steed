@@ -7,7 +7,7 @@ import {
   createSteedAccounts,
   type SteedAccounts,
 } from "@steed/accounts";
-import { deploymentFor } from "@steed/accounts/owner";
+import { deploymentFor, passkeyMark } from "@steed/accounts/owner";
 import { AccountError, type Session as Guest, relyingParty } from "@steed/accounts/protocol";
 import { browserPasskeys } from "@steed/accounts/sign";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
@@ -45,7 +45,7 @@ export type SignInGround = {
   onTestnet(address: string): Promise<boolean>;
   balanceOf(address: string): Promise<bigint | null>;
   askFaucet(address: string): Promise<void>;
-  owned: Pick<typeof import("@steed/accounts/owned"), "ownsNow" | "rulesOf">;
+  owned: Pick<typeof import("@steed/accounts/owned"), "ownsNow" | "passkeysOf">;
   wait(ms: number): Promise<void>;
 };
 
@@ -294,13 +294,15 @@ export function makeSignIn(ground: SignInGround): SignIn {
       await accounts.disconnect().catch(() => {});
       throw fault("STORAGE");
     }
-    const [known, has, rules] = await Promise.all([
+    // Whoever has just signed in with a passkey has it. Any other one has to be called theirs.
+    knowPasskeys(address, [passkeyMark(passkey)]);
+    const [known, has, opens] = await Promise.all([
       ground
         .api(walletSeat(address, null, passkey))
         .company()
         .catch(() => null),
       money(address, step),
-      ground.owned.rulesOf(address),
+      ground.owned.passkeysOf(address),
     ]);
     // With no answer the name this browser knew is still the company's.
     const name = known ? known.name || null : (stored().wallet?.name ?? null);
@@ -309,9 +311,14 @@ export function makeSignIn(ground: SignInGround): SignIn {
       seat: walletSeat(address, name, passkey),
       name,
       money: has,
-      shared: rules === null ? null : rules > knownPasskeys(address),
-      ...(rules !== null && { passkeys: rules }),
+      ...othersIn(address, opens, passkeyMark(passkey)),
     };
+  }
+  /** What Stellar's list says of passkeys that the person has not called theirs. A list without own is not believed. */
+  function othersIn(address: string, opens: string[] | null, own: string) {
+    if (!opens?.includes(own)) return { shared: null };
+    const known = knownPasskeys(address);
+    return { shared: opens.some((mark) => !known.includes(mark)), passkeys: opens };
   }
   const ready = () => {
     if (!ground.passkeys.supported()) throw fault("UNSUPPORTED");
@@ -433,7 +440,11 @@ export function makeSignIn(ground: SignInGround): SignIn {
       const { accounts, now, step } = press(tell);
       const { address, name, passkey } = here();
       const added = () => accounts.confirmedChange?.type === "add";
-      const known = knownPasskeys(address);
+      /** The one passkey that was made in this press, and no other that Stellar may name by now. */
+      const know = () => {
+        const made = accounts.addedPasskey;
+        if (made) knowPasskeys(address, [passkeyMark(made)]);
+      };
       try {
         ready();
         if (!passkey) throw fault("UNSUPPORTED");
@@ -441,17 +452,16 @@ export function makeSignIn(ground: SignInGround): SignIn {
         await accounts.signIn({ address, ruleId: passkey.ruleId });
         await accounts.addBackup({ acceptFullOwnership: true });
         // The session is the new passkey's from here on. What signs in this browser is still the one it had.
-        knowPasskeys(address, known + 1);
-        const rules = await ground.owned.rulesOf(address);
+        know();
+        const opens = await ground.owned.passkeysOf(address);
         return {
           seat: walletSeat(address, name, passkey),
           name,
           money: "there",
-          shared: rules === null ? null : rules > known + 1,
-          ...(rules !== null && { passkeys: rules }),
+          ...othersIn(address, opens, passkeyMark(passkey)),
         };
       } catch (error) {
-        if (added()) knowPasskeys(address, known + 1);
+        know();
         // Steed ends every session of a company whose passkeys changed. A prompt that was closed before ends none.
         if (now.taken && now.session?.principalId !== address)
           keepActing(stored().acting === NINE ? null : stored().acting, null);
@@ -527,7 +537,7 @@ const live = () =>
     askFaucet,
     owned: {
       ownsNow: async (owner) => (await import("@steed/accounts/owned")).ownsNow(owner),
-      rulesOf: async (address) => (await import("@steed/accounts/owned")).rulesOf(address),
+      passkeysOf: async (address) => (await import("@steed/accounts/owned")).passkeysOf(address),
     },
     wait: (ms) => new Promise((done) => setTimeout(done, ms)),
   });

@@ -4,7 +4,8 @@ import { SyntheticAuthenticator } from "../../auth-service/test/authenticator";
 import { authHarness, ORIGIN } from "../../auth-service/test/harness";
 import { simulatedRpc } from "../../auth-service/test/simulated-rpc";
 import { createSteedAccounts } from "../src";
-import { ownsNow, rulesOf } from "../src/owned";
+import { ownsNow, passkeysOf } from "../src/owned";
+import { passkeyMark } from "../src/owner";
 
 let stop = () => {};
 afterEach(() => stop());
@@ -70,18 +71,40 @@ test("a rule with an end, a second signer or a policy is not a whole owner, and 
     throw Error("down");
   });
   expect(await ownsNow(owner)).toBe("silent");
-  expect(await rulesOf(owner.address)).toBeNull();
+  expect(await passkeysOf(owner.address)).toBeNull();
   answer.mockImplementation(async () => ({ error: "budget exceeded" }) as never);
   expect(await ownsNow(owner)).toBe("silent");
   answer.mockRestore();
 });
 
-test("a second owner is counted", async () => {
-  const { accounts } = await made();
+test("each passkey is listed as itself, also past a removed one, and half a list is none", async () => {
+  const { accounts, sim } = await made();
   const { address } = accounts.owner;
-  expect(await rulesOf(address)).toBe(1);
+  const first = passkeyMark(accounts.owner);
+  expect(await passkeysOf(address)).toEqual([first]);
   await accounts.addBackup({ acceptFullOwnership: true });
-  expect(await rulesOf(address)).toBe(2);
+  const second = passkeyMark(accounts.owner);
   expect(accounts.owner.ruleId).toBe(1);
   expect(await ownsNow(accounts.owner)).toBe("yes");
+  expect(await passkeysOf(address)).toEqual([first, second]);
+  // One goes and another comes: the number is the same, and the list is not.
+  const one = sim.rules.get(1) as xdr.ScVal;
+  sim.rules.delete(0);
+  sim.rules.set(5, one);
+  const swapped = (await passkeysOf(address)) as string[];
+  expect(swapped[0]).toBe(second);
+  expect(swapped[1]).not.toBe(second);
+  // A rule that is more or less than one whole passkey is never taken for one.
+  if (one.type !== "scvMap") throw Error("no rule");
+  const ends = (one.map ?? []).map((e) =>
+    e.key.type === "scvSymbol" && e.key.sym.toString() === "valid_until"
+      ? new xdr.ScMapEntry({ key: e.key, val: xdr.ScVal.scvU32(9_000_000) })
+      : e,
+  );
+  sim.rules.set(1, xdr.ScVal.scvMap(ends));
+  expect(await passkeysOf(address)).not.toContain(second);
+  // More rules are counted than can be found.
+  sim.rules.delete(5);
+  sim.rules.set(5_000, one);
+  expect(await passkeysOf(address)).toBeNull();
 });

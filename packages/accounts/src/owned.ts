@@ -1,6 +1,5 @@
 import { Account, BASE_FEE, Operation, rpc, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
-import { signerToScVal } from "smart-account-kit";
-import { ownerSigner } from "./owner";
+import { passkeyMark } from "./owner";
 import { hostInvocation, type PasskeyOwner, TESTNET } from "./protocol";
 
 const node = () => new rpc.Server(TESTNET.rpcUrl, { timeout: 10_000 });
@@ -31,14 +30,41 @@ async function runs(server: rpc.Server, address: string, wasm: string) {
   );
 }
 
+/** What a rule says, by name. */
+const saysOf = (rule: xdr.ScVal) =>
+  new Map(
+    rule.type === "scvMap"
+      ? rule.map?.map(({ key, val }) => [key.type === "scvSymbol" ? key.sym.toString() : "", val])
+      : [],
+  );
+/** Whether a rule with this number opens the whole account, for good and with nothing else asked. */
+function opensAll(says: Map<string, xdr.ScVal>, id: number) {
+  const wanted: Record<string, xdr.ScVal> = {
+    id: xdr.ScVal.scvU32(id),
+    context_type: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Default")]),
+    valid_until: xdr.ScVal.scvVoid(),
+    policies: xdr.ScVal.scvVec([]),
+  };
+  return Object.entries(wanted).every(
+    ([name, value]) => says.get(name)?.toXdr("base64") === value.toXdr("base64"),
+  );
+}
+
+/** A rule as one text. One that is not a whole passkey keeps all it says, so it is never taken for one. */
+function markOf(rule: xdr.ScVal, id: number) {
+  const says = saysOf(rule);
+  const signers = says.get("signers");
+  return `${id}:${(signers && opensAll(says, id) ? signers : rule).toXdr("base64")}`;
+}
+
 /**
  * Whether this passkey, and no more than it, opens this account by this rule now, as Stellar says. "silent" when
  * Stellar did not say, which is never a no.
  */
 export async function ownsNow(owner: PasskeyOwner, server = node()): Promise<"yes" | "no" | "silent"> {
-  let signer: xdr.ScVal;
+  let mark: string;
   try {
-    signer = signerToScVal(ownerSigner(owner));
+    mark = passkeyMark(owner);
   } catch {
     // This is no passkey at all.
     return "no";
@@ -49,30 +75,34 @@ export async function ownsNow(owner: PasskeyOwner, server = node()): Promise<"ye
       runs(server, TESTNET.webauthnVerifierAddress, TESTNET.verifierWasmHash),
       ask(server, owner.address, "get_context_rule", [xdr.ScVal.scvU32(owner.ruleId)]),
     ]);
-    if (!known || !verified || rule?.type !== "scvMap") return "no";
-    const has = new Map(
-      rule.map?.map(({ key, val }) => [key.type === "scvSymbol" ? key.sym.toString() : "", val]),
-    );
-    const wanted: Record<string, xdr.ScVal> = {
-      id: xdr.ScVal.scvU32(owner.ruleId),
-      context_type: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Default")]),
-      valid_until: xdr.ScVal.scvVoid(),
-      policies: xdr.ScVal.scvVec([]),
-      signers: xdr.ScVal.scvVec([signer]),
-    };
-    return Object.entries(wanted).every(
-      ([name, value]) => has.get(name)?.toXdr("base64") === value.toXdr("base64"),
-    )
-      ? "yes"
-      : "no";
+    return known && verified && rule && markOf(rule, owner.ruleId) === mark ? "yes" : "no";
   } catch (error) {
     // Nothing is at this address. The node says that as an answer, and every other failure is no answer.
     return (error as { code?: unknown } | null)?.code === 404 ? "no" : "silent";
   }
 }
 
-/** How many rules open this account. Each is one owner. Null when Stellar did not say. */
-export async function rulesOf(address: string, server = node()): Promise<number | null> {
-  const count = await ask(server, address, "get_context_rules_count").catch(() => null);
-  return count?.type === "scvU32" ? count.u32 : null;
+/** An account with more rules than this was not made or changed by Steed. Numbers are never used twice. */
+const RULES = 64;
+/**
+ * Every rule that opens this account, each as one text that no other rule has. A rule for one whole passkey reads as
+ * passkeyMark writes it. Null when Stellar did not give the whole list, because half a list hides somebody.
+ */
+export async function passkeysOf(address: string, server = node()): Promise<string[] | null> {
+  try {
+    const count = await ask(server, address, "get_context_rules_count");
+    if (count?.type !== "scvU32") return null;
+    const marks: string[] = [];
+    // A removed rule leaves a gap in the numbers.
+    for (let id = 0; marks.length < count.u32 && id < RULES; ) {
+      const ids = Array.from({ length: count.u32 - marks.length }, () => id++);
+      const rules = await Promise.all(
+        ids.map((n) => ask(server, address, "get_context_rule", [xdr.ScVal.scvU32(n)])),
+      );
+      marks.push(...rules.flatMap((rule, n) => (rule ? markOf(rule, ids[n] as number) : [])));
+    }
+    return marks.length === count.u32 ? marks : null;
+  } catch {
+    return null;
+  }
 }

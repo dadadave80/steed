@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { type AccountOptions, createSteedAccounts, type Session } from "@steed/accounts";
-import { ownsNow, rulesOf } from "@steed/accounts/owned";
-import { deploymentFor } from "@steed/accounts/owner";
+import { ownsNow, passkeysOf } from "@steed/accounts/owned";
+import { deploymentFor, passkeyMark } from "@steed/accounts/owner";
 import { AccountError, type AccountErrorCode, type PasskeyOwner } from "@steed/accounts/protocol";
 import { rpc, StrKey } from "@stellar/stellar-sdk";
 import { passkeyRecovery } from "../access";
@@ -141,7 +141,7 @@ function person(
       faucet.push(address);
       money.set(address, 10_000n * 10_000_000n);
     },
-    owned: { ownsNow, rulesOf },
+    owned: { ownsNow, passkeysOf },
     wait: async () => {},
     ...over,
   };
@@ -164,6 +164,11 @@ function person(
   };
 }
 type Person = ReturnType<typeof person>;
+/** As in a browser that was never told of any passkey. */
+const forgetPasskeys = () =>
+  change((store) => {
+    store.passkeys = {};
+  });
 async function caught(run: Promise<unknown>): Promise<SignInFault> {
   const error = await run.then(
     () => null,
@@ -343,7 +348,7 @@ test("a Steed that names another key, another passkey or another address signs n
   // The address is made from the passkey's id alone, so an account with somebody else's key can stand at it. Stellar
   // then says yes to that key, and only the passkey's own answer tells that it is another one.
   expect(deploymentFor({ credentialId, publicKey: keyOf(other) }).address).toBe(address);
-  const signIn = makeSignIn({ ...victim.ground, owned: { rulesOf, ownsNow: async () => "yes" } });
+  const signIn = makeSignIn({ ...victim.ground, owned: { passkeysOf, ownsNow: async () => "yes" } });
   const wrong: Record<string, Partial<PasskeyOwner>> = {
     key: { address, publicKey: keyOf(other) },
     passkey: { address: theirs, credentialId: other.device.chosen, publicKey: keyOf(victim) },
@@ -381,7 +386,7 @@ test("an account at this passkey's own address that another key opens is refused
 
 test("a new company's key is the one that this browser made, whatever Steed and the device say after it", async () => {
   // Stellar says yes: the account that Steed names was made for that other key.
-  const p = person({ owned: { rulesOf, ownsNow: async () => "yes" } });
+  const p = person({ owned: { passkeysOf, ownsNow: async () => "yes" } });
   const swapped = person();
   await swapped.device.register({ challenge: "AAAA" } as Parameters<Device["register"]>[0]);
   // After the account is made, something else answers under the passkey's id, and Steed names its key.
@@ -439,7 +444,7 @@ test("a node that has not seen the new account yet is asked again, and a returni
   const waits: number[] = [];
   let blind = 2;
   const p = person({
-    owned: { rulesOf, ownsNow: async (owner) => (blind-- > 0 ? "no" : ownsNow(owner)) },
+    owned: { passkeysOf, ownsNow: async (owner) => (blind-- > 0 ? "no" : ownsNow(owner)) },
     wait: async (ms) => void waits.push(ms),
   });
   await p.signIn.createPasskey();
@@ -467,7 +472,7 @@ test("a company that another passkey opens too says so, and silence says that no
   await accounts.addBackup({ acceptFullOwnership: true });
   // The backup's address does not come from its own bytes, so Stellar says whose it is.
   const asked: string[] = [];
-  const owned = (answer: "yes" | "no" | "silent", rules: number | null) =>
+  const owned = (answer: "yes" | "no" | "silent", listed: boolean) =>
     makeSignIn({
       ...p.ground,
       owned: {
@@ -475,17 +480,21 @@ test("a company that another passkey opens too says so, and silence says that no
           asked.push(owner.credentialId);
           return answer === "yes" ? ownsNow(owner) : answer;
         },
-        rulesOf: async (address) => (rules === 2 ? rulesOf(address) : rules),
+        passkeysOf: async (address) => (listed ? passkeysOf(address) : null),
       },
     });
-  const seen = async (answer: "yes" | "no" | "silent", rules: number | null) =>
-    (await owned(answer, rules).continueWithPasskey()).shared;
-  expect(await seen("yes", 2)).toBe(true);
-  expect(await seen("yes", null)).toBeNull();
+  const seen = async (answer: "yes" | "no" | "silent", listed: boolean) =>
+    (await owned(answer, listed).continueWithPasskey()).shared;
+  // It was made outside this dialog, so the passkey from before is the one that is news here.
+  forgetPasskeys();
+  expect(await seen("yes", true)).toBe(true);
+  expect(await seen("yes", false)).toBeNull();
   expect(asked).toEqual([p.device.chosen, p.device.chosen]);
   expect(passkeyFor(stored().wallet!.address)?.ruleId).toBe(1);
-  expect(await caught(owned("no", 2).continueWithPasskey())).toMatchObject({ code: "WRONG_COMPANY" });
-  expect(await caught(owned("silent", 2).continueWithPasskey())).toMatchObject({ code: "UNAVAILABLE" });
+  expect(await caught(owned("no", true).continueWithPasskey())).toMatchObject({ code: "WRONG_COMPANY" });
+  expect(await caught(owned("silent", true).continueWithPasskey())).toMatchObject({
+    code: "UNAVAILABLE",
+  });
 });
 
 const FIVE: SignInStep[] = ["ask", "enter", "make", "prove", "approve", "build", "open"];
@@ -503,7 +512,10 @@ test("a backup is made in five prompts, opens the company, and this browser goes
   expect(backed).toMatchObject({ name: "Alder Vale", shared: false });
   expect(p.device.chosen).not.toBe(had.credentialId);
   expect(stored().wallet).toEqual({ address, name: "Alder Vale", passkey: had });
-  expect([await rulesOf(address), knownPasskeys(address)]).toEqual([2, 2]);
+  const [first, second] = (await passkeysOf(address)) as [string, string];
+  expect(first).toBe(passkeyMark(had));
+  expect(second).toStartWith("1:");
+  expect(knownPasskeys(address)).toEqual([first, second]);
   // Steed goes on answering this browser, which now holds the session of the new passkey.
   expect(p.profile.session()?.principalId).toBe(address);
   // The first passkey still opens it, and nobody is warned of the one that was made here.
@@ -525,14 +537,70 @@ test("the backup alone signs in on another device, which asks once whether the o
   other.device.chosen = added;
   other.device.keys.set(added, p.device.keys.get(added)!);
   const there = await other.signIn.continueWithPasskey();
-  expect(there).toMatchObject({ shared: true, passkeys: 2 });
+  expect(there.shared).toBe(true);
+  expect(there.passkeys).toEqual((await passkeysOf(address)) as string[]);
   expect(there.seat.signer.address).toBe(address);
   expect(passkeyFor(address)).toMatchObject({ credentialId: added, ruleId: 1 });
-  knowPasskeys(address, 2);
+  // What the person is told of is what "Yes, I added it" is about, and nothing that comes later.
+  knowPasskeys(address, there.passkeys as string[]);
   expect((await other.signIn.continueWithPasskey()).shared).toBe(false);
-  // A third one is somebody's news again.
-  const more = makeSignIn({ ...other.ground, owned: { ownsNow, rulesOf: async () => 3 } });
+  const more = makeSignIn({
+    ...other.ground,
+    owned: { ownsNow, passkeysOf: async (at) => [...((await passkeysOf(at)) ?? []), "2:somebody"] },
+  });
   expect((await more.continueWithPasskey()).shared).toBe(true);
+});
+
+test("a stranger's passkey in the place of a removed one warns, though the number is the same", async () => {
+  const p = person();
+  const { seat } = await p.signIn.createPasskey();
+  const { address } = seat.signer;
+  await p.signIn.addBackup();
+  const [first, backup] = [stellar.rules.get(0), stellar.rules.get(1)];
+  expect((await p.signIn.continueWithPasskey()).shared).toBe(false);
+  // Another person's company, to have another person's key.
+  const stranger = person();
+  stellar.rules.clear();
+  await stranger.signIn.createPasskey();
+  const theirs = stellar.rules.get(0) as {
+    map: { key: { sym?: { toString(): string } }; val: unknown }[];
+  };
+  stellar.rules.clear();
+  stellar.rules.set(1, backup);
+  stellar.rules.set(2, theirs);
+  const seen = await p.signIn.continueWithPasskey();
+  expect(seen.passkeys?.length).toBe(2);
+  expect(seen.shared).toBe(true);
+  // And with nobody in the way it is quiet again.
+  stellar.rules.clear();
+  stellar.rules.set(0, first);
+  stellar.rules.set(1, backup);
+  expect((await p.signIn.continueWithPasskey()).shared).toBe(false);
+  expect(knownPasskeys(address).length).toBe(2);
+});
+
+test("a stranger's passkey that is there while a backup is added is told of, and only the backup becomes known", async () => {
+  const p = person();
+  const { seat } = await p.signIn.createPasskey();
+  const { address } = seat.signer;
+  const signIn = makeSignIn({
+    ...p.ground,
+    owned: { ownsNow, passkeysOf: async (at) => [...((await passkeysOf(at)) ?? []), "7:somebody"] },
+  });
+  const backed = await signIn.addBackup();
+  expect(backed.shared).toBe(true);
+  expect(knownPasskeys(address)).toEqual((await passkeysOf(address)) as string[]);
+  // Stellar does not say: not known, and never quiet.
+  const silent = person({ owned: { ownsNow, passkeysOf: async () => null } });
+  await silent.signIn.createPasskey();
+  expect(await silent.signIn.addBackup()).toMatchObject({ shared: null });
+});
+
+test("a list without the passkey that has just signed in is not believed", async () => {
+  const p = person();
+  await p.signIn.createPasskey();
+  const signIn = makeSignIn({ ...p.ground, owned: { ownsNow, passkeysOf: async () => [] } });
+  expect(await signIn.continueWithPasskey()).toMatchObject({ shared: null });
 });
 
 test("each prompt of a backup that is closed says what is left, and only the last one adds it", async () => {
@@ -559,7 +627,8 @@ test("each prompt of a backup that is closed says what is left, and only the las
     expect([at, fault.code, fault.head, fault.next]).toEqual([at, code, head, next]);
     const added = at === "open";
     expect(fault.line.startsWith(nothing)).toBe(!added);
-    expect([await rulesOf(address), knownPasskeys(address)]).toEqual(added ? [2, 2] : [1, 1]);
+    const there = (await passkeysOf(address)) as string[];
+    expect([there.length, knownPasskeys(address)]).toEqual([added ? 2 : 1, there]);
     p.device.cancel = false;
     if (added) {
       // Steed ends every sign-in of a company that has a new passkey, so this browser says that it is out.
@@ -571,7 +640,7 @@ test("each prompt of a backup that is closed says what is left, and only the las
       p.device.chosen = had!.credentialId;
       await p.signIn.addBackup();
     }
-    expect(await rulesOf(address)).toBe(2);
+    expect(stellar.rules.size).toBe(2);
   }
 });
 
@@ -601,7 +670,7 @@ test("a backup on the device that holds the passkey already, a lost answer and a
     const fault = await caught(p.signIn.addBackup());
     expect([code, fault.code, fault.next]).toEqual([code, code, next]);
     expect(fault.line).toContain("Nothing was added.");
-    expect(await rulesOf(address)).toBe(1);
+    expect(stellar.rules.size).toBe(1);
   }
   // The answer is lost after Stellar took it. Nothing says that it failed, and the next sign-in asks about it.
   p.device.chosen = credentialId;
@@ -611,24 +680,28 @@ test("a backup on the device that holds the passkey already, a lost answer and a
     return answer;
   };
   expect(await caught(p.signIn.addBackup())).toMatchObject({ code: "PENDING", next: "enter" });
-  expect([await rulesOf(address), knownPasskeys(address)]).toEqual([2, 1]);
+  expect([stellar.rules.size, knownPasskeys(address).length]).toEqual([2, 1]);
   p.world.late = (_path, answer) => answer;
   p.device.chosen = credentialId;
-  expect(await p.signIn.continueWithPasskey()).toMatchObject({ shared: true, passkeys: 2 });
+  expect((await p.signIn.continueWithPasskey()).shared).toBe(true);
 });
 
 test("what a person was asked about passkeys stays through a sign-out, and only a whole record counts", async () => {
   const p = person();
   const { seat } = await p.signIn.createPasskey();
   const { address } = seat.signer;
-  expect([knownPasskeys(address), askedForBackup(address)]).toEqual([1, false]);
+  const own = (await passkeysOf(address)) as string[];
+  expect([knownPasskeys(address), askedForBackup(address)]).toEqual([own, false]);
   askedForBackup(address, true);
   await p.signIn.signOut();
-  expect([knownPasskeys(address), askedForBackup(address)]).toEqual([1, true]);
-  change((store) => {
-    store.passkeys = { [address]: { known: "9" as never } };
-  });
-  expect([knownPasskeys(address), askedForBackup(address)]).toEqual([1, false]);
+  expect([knownPasskeys(address), askedForBackup(address)]).toEqual([own, true]);
+  // An older note was a number. It does not say which passkeys, so it is worth nothing.
+  for (const known of ["9", 2, { 0: "a" }, [2, null]]) {
+    change((store) => {
+      store.passkeys = { [address]: { known: known as never } };
+    });
+    expect([knownPasskeys(address), askedForBackup(address)]).toEqual([[], false]);
+  }
 });
 
 test("a passkey that Steed never saw, one that was removed, and one from the wrong place", async () => {

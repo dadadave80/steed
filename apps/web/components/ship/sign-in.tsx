@@ -14,10 +14,18 @@ import {
   useSyncExternalStore,
 } from "react";
 import { SIGN_IN, type SignedIn, type SignInStep, type Ways } from "../../lib/ship/sign-in-types";
-import { isSolo, knowPasskeys, type Store, stored, watchStore } from "../../lib/ship/store";
+import { isSolo, type Store, stored, watchStore } from "../../lib/ship/store";
 import { TEST_MONEY, xlm } from "../../lib/ship/words";
 import { useOnline, useSetUp } from "./companies";
-import { type Deed, type Flow, type Opening, ofOwn, type Sorry, type View } from "./sign-in-flow";
+import {
+  type Deed,
+  type Flow,
+  lastOf,
+  type Opening,
+  ofOwn,
+  type Sorry,
+  type View,
+} from "./sign-in-flow";
 import { ThemeChoice } from "./theme-choice";
 import { nameOf } from "./ticket";
 import "./sign-in.css";
@@ -808,16 +816,13 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
         {!working && shown.at === "mine" && own && (
           <MineView
             own={own}
-            last={last}
+            last={lastOf(last, own)}
             landed={shown.landed}
             online={online}
             balance={flow.balance}
             onPress={flow.press}
             onName={flow.rename}
-            onKnow={() => {
-              if (last?.passkeys) knowPasskeys(own.address, last.passkeys);
-              flow.known();
-            }}
+            onKnow={flow.known}
             onBackup={flow.backup}
             onDone={flow.done}
           />

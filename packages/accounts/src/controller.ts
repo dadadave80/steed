@@ -130,6 +130,7 @@ export class SteedAccounts {
   private extension?: StellarWallet;
   private pending?: PendingChange;
   private completed?: Pick<ConfirmedChange, "type" | "ruleId">;
+  private made?: Enrollment;
   private busy = false;
   private readonly unsent: NonNullable<AccountOptions["unsent"]>;
 
@@ -201,6 +202,12 @@ export class SteedAccounts {
   get confirmedChange() {
     return this.completed && { ...this.completed };
   }
+  /** The passkey that this operation made for a confirmed change. It stays when the login after it is cancelled. */
+  get addedPasskey() {
+    return this.completed?.type === "add" && this.made
+      ? { ...this.made, ruleId: this.completed.ruleId }
+      : undefined;
+  }
   get isBusy() {
     return this.busy;
   }
@@ -224,6 +231,7 @@ export class SteedAccounts {
     requireAccount(!this.busy, "BUSY");
     this.busy = true;
     this.completed = undefined;
+    this.made = undefined;
     try {
       return await fn();
     } catch (error) {
@@ -400,6 +408,7 @@ export class SteedAccounts {
     requireAccount(challenge.purpose === purpose, "SCOPE");
     this.options.onStep?.("enroll");
     const { request, made } = await this.passkeys.register(challenge, this.options.onStep);
+    this.made = made;
     const result = await this.relay(request, { type: "add", address, ruleId });
     await this.clearLocal();
     this.api.forget();

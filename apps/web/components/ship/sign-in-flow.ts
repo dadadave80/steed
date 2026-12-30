@@ -8,7 +8,7 @@ import {
   type SignInStep,
   type Ways,
 } from "../../lib/ship/sign-in-types";
-import type { Store } from "../../lib/ship/store";
+import { knowPasskeys, type Store } from "../../lib/ship/store";
 
 /** What a press does. backup, money and out are for a company that is signed in. */
 export type Deed = "passkey" | "create" | "check" | "varial" | "backup" | "money" | "out";
@@ -88,11 +88,16 @@ export function sorryFor(error: unknown, deed: Deed): Sorry {
 export const worthReading = ({ shared, money }: Pick<SignedIn, "shared" | "money">) =>
   shared !== false || money === "late";
 
+/** What the last sign-in said, when it was by the company on the screen. Another tab can have signed in as another. */
+export const lastOf = (last: SignedIn | null, own: { address: string } | null) =>
+  last && last.seat.signer.address === own?.address ? last : null;
+
 export function signInFlow({
   load,
   held,
   changed,
   say,
+  know = knowPasskeys,
 }: {
   load(): Promise<SignIn>;
   /** The company that is signed in, as this browser keeps it. */
@@ -101,6 +106,8 @@ export function signInFlow({
   changed(how: "in" | "out"): void;
   /** Speaks a sentence on the page. */
   say(words: string): void;
+  /** The person called these passkeys of this company theirs. */
+  know?(address: string, passkeys: string[]): void;
 }) {
   let state: FlowState = { open: false, view: { at: "ways" }, ways: null, last: null };
   const heard = new Set<() => void>();
@@ -148,8 +155,8 @@ export function signInFlow({
   function close() {
     if (!state.open) return;
     left();
-    // Leaving the name does not skip what has to be read after it.
-    if (unread && state.view.at === "name") return message();
+    // Leaving the name, or the news of a backup, does not skip what has to be read after it.
+    if (unread && (state.view.at === "name" || state.view.at === "backed")) return message();
     set({ open: false });
     const signedIn = fresh;
     if (fresh) tellPage();
@@ -203,6 +210,7 @@ export function signInFlow({
       left();
       if (deed === "backup") {
         // The same company goes on with the same passkey, so no page has to open it again.
+        unread = worthReading(last);
         set({ last, open: true, view: { at: "backed" } });
         return;
       }
@@ -252,10 +260,12 @@ export function signInFlow({
       unread = false;
       close();
     },
-    /** The person says that the other passkey is theirs. The caller has kept that. */
+    /** The person says that the other passkeys on the screen are theirs. */
     known() {
-      if (!state.last) return;
-      const last = { ...state.last, shared: false };
+      const said = lastOf(state.last, held());
+      if (!said?.passkeys) return;
+      know(said.seat.signer.address, said.passkeys);
+      const last = { ...said, shared: false };
       set({ last });
       if (!unread || worthReading(last)) return;
       unread = false;
