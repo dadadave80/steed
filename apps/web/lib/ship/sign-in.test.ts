@@ -497,6 +497,11 @@ test("a company that another passkey opens too says so, and silence says that no
   });
 });
 
+const marksOf = async (address: string) => (await passkeysOf(address))?.marks ?? [];
+const listed = (marks: string[], ...more: string[]) => ({
+  count: marks.length + more.length,
+  marks: [...marks, ...more],
+});
 const FIVE: SignInStep[] = ["ask", "enter", "make", "prove", "approve", "build", "open"];
 test("a backup is made in five prompts, opens the company, and this browser goes on with the passkey it had", async () => {
   const p = person();
@@ -512,7 +517,7 @@ test("a backup is made in five prompts, opens the company, and this browser goes
   expect(backed).toMatchObject({ name: "Alder Vale", shared: false });
   expect(p.device.chosen).not.toBe(had.credentialId);
   expect(stored().wallet).toEqual({ address, name: "Alder Vale", passkey: had });
-  const [first, second] = (await passkeysOf(address)) as [string, string];
+  const [first, second] = (await marksOf(address)) as [string, string];
   expect(first).toBe(passkeyMark(had));
   expect(second).toStartWith("1:");
   expect(knownPasskeys(address)).toEqual([first, second]);
@@ -538,7 +543,7 @@ test("the backup alone signs in on another device, which asks once whether the o
   other.device.keys.set(added, p.device.keys.get(added)!);
   const there = await other.signIn.continueWithPasskey();
   expect(there.shared).toBe(true);
-  expect(there.passkeys).toEqual((await passkeysOf(address)) as string[]);
+  expect(there.passkeys).toEqual(await marksOf(address));
   expect(there.seat.signer.address).toBe(address);
   expect(passkeyFor(address)).toMatchObject({ credentialId: added, ruleId: 1 });
   // What the person is told of is what "Yes, I added it" is about, and nothing that comes later.
@@ -546,7 +551,7 @@ test("the backup alone signs in on another device, which asks once whether the o
   expect((await other.signIn.continueWithPasskey()).shared).toBe(false);
   const more = makeSignIn({
     ...other.ground,
-    owned: { ownsNow, passkeysOf: async (at) => [...((await passkeysOf(at)) ?? []), "2:somebody"] },
+    owned: { ownsNow, passkeysOf: async (at) => listed(await marksOf(at), "2:somebody") },
   });
   expect((await more.continueWithPasskey()).shared).toBe(true);
 });
@@ -585,11 +590,11 @@ test("a stranger's passkey that is there while a backup is added is told of, and
   const { address } = seat.signer;
   const signIn = makeSignIn({
     ...p.ground,
-    owned: { ownsNow, passkeysOf: async (at) => [...((await passkeysOf(at)) ?? []), "7:somebody"] },
+    owned: { ownsNow, passkeysOf: async (at) => listed(await marksOf(at), "7:somebody") },
   });
   const backed = await signIn.addBackup();
   expect(backed.shared).toBe(true);
-  expect(knownPasskeys(address)).toEqual((await passkeysOf(address)) as string[]);
+  expect(knownPasskeys(address)).toEqual(await marksOf(address));
   // Stellar does not say: not known, and never quiet.
   const silent = person({ owned: { ownsNow, passkeysOf: async () => null } });
   await silent.signIn.createPasskey();
@@ -599,8 +604,39 @@ test("a stranger's passkey that is there while a backup is added is told of, and
 test("a list without the passkey that has just signed in is not believed", async () => {
   const p = person();
   await p.signIn.createPasskey();
-  const signIn = makeSignIn({ ...p.ground, owned: { ownsNow, passkeysOf: async () => [] } });
-  expect(await signIn.continueWithPasskey()).toMatchObject({ shared: null });
+  const after = async (list: ReturnType<typeof listed>) => {
+    const signIn = makeSignIn({ ...p.ground, owned: { ownsNow, passkeysOf: async () => list } });
+    const { shared, passkeys } = await signIn.continueWithPasskey();
+    return [shared, passkeys];
+  };
+  expect(await after(listed([]))).toEqual([null, undefined]);
+  // Somebody is in it all the same, so that is a warning, and nothing to call one's own.
+  expect(await after(listed([], "7:somebody"))).toEqual([true, undefined]);
+});
+
+test("a passkey that is counted and cannot be shown gives the whole warning, and nothing to call one's own", async () => {
+  const p = person();
+  const { seat } = await p.signIn.createPasskey();
+  const { address } = seat.signer;
+  const after = async (count: number, marks: string[]) => {
+    const signIn = makeSignIn({
+      ...p.ground,
+      owned: { ownsNow, passkeysOf: async () => ({ count, marks }) },
+    });
+    const { shared, passkeys } = await signIn.continueWithPasskey();
+    return [shared, passkeys];
+  };
+  const [own] = (await marksOf(address)) as [string];
+  expect(await after(1, [own])).toEqual([false, [own]]);
+  // Its number is past the ones that are looked through, or its rule was not read.
+  expect(await after(2, [own])).toEqual([true, undefined]);
+  expect(await after(2, [])).toEqual([true, undefined]);
+  // The passkey that has just signed in is there, whether or not its rule was read a second time.
+  expect(await after(1, [])).toEqual([false, undefined]);
+  // One that the person knows and one that nobody can show.
+  knowPasskeys(address, ["1:mine"]);
+  expect(await after(3, [own, "1:mine"])).toEqual([true, undefined]);
+  expect(await after(2, [own, "1:mine"])).toEqual([false, [own, "1:mine"]]);
 });
 
 test("each prompt of a backup that is closed says what is left, and only the last one adds it", async () => {
@@ -627,7 +663,7 @@ test("each prompt of a backup that is closed says what is left, and only the las
     expect([at, fault.code, fault.head, fault.next]).toEqual([at, code, head, next]);
     const added = at === "open";
     expect(fault.line.startsWith(nothing)).toBe(!added);
-    const there = (await passkeysOf(address)) as string[];
+    const there = await marksOf(address);
     expect([there.length, knownPasskeys(address)]).toEqual([added ? 2 : 1, there]);
     p.device.cancel = false;
     if (added) {
@@ -690,7 +726,7 @@ test("what a person was asked about passkeys stays through a sign-out, and only 
   const p = person();
   const { seat } = await p.signIn.createPasskey();
   const { address } = seat.signer;
-  const own = (await passkeysOf(address)) as string[];
+  const own = await marksOf(address);
   expect([knownPasskeys(address), askedForBackup(address)]).toEqual([own, false]);
   askedForBackup(address, true);
   await p.signIn.signOut();

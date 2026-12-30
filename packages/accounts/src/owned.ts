@@ -82,27 +82,34 @@ export async function ownsNow(owner: PasskeyOwner, server = node()): Promise<"ye
   }
 }
 
-/** An account with more rules than this was not made or changed by Steed. Numbers are never used twice. */
+/** Rules are looked for under this many numbers. Numbers only grow, so one of them can be past the last. */
 const RULES = 64;
 /**
- * Every rule that opens this account, each as one text that no other rule has. A rule for one whole passkey reads as
- * passkeyMark writes it. Null when Stellar did not give the whole list, because half a list hides somebody.
+ * How many rules open this account, and each one that could be read, as one text that no other rule has. A rule for
+ * one whole passkey reads as passkeyMark writes it. Fewer marks than the count: somebody is there who cannot be
+ * shown. Null only when Stellar did not even say how many there are.
  */
-export async function passkeysOf(address: string, server = node()): Promise<string[] | null> {
-  try {
-    const count = await ask(server, address, "get_context_rules_count");
-    if (count?.type !== "scvU32") return null;
-    const marks: string[] = [];
-    // A removed rule leaves a gap in the numbers.
-    for (let id = 0; marks.length < count.u32 && id < RULES; ) {
-      const ids = Array.from({ length: count.u32 - marks.length }, () => id++);
-      const rules = await Promise.all(
-        ids.map((n) => ask(server, address, "get_context_rule", [xdr.ScVal.scvU32(n)])),
-      );
-      marks.push(...rules.flatMap((rule, n) => (rule ? markOf(rule, ids[n] as number) : [])));
-    }
-    return marks.length === count.u32 ? marks : null;
-  } catch {
-    return null;
+export async function passkeysOf(
+  address: string,
+  server = node(),
+): Promise<{ count: number; marks: string[] } | null> {
+  const said = await ask(server, address, "get_context_rules_count").catch(() => null);
+  if (said?.type !== "scvU32") return null;
+  const count = said.u32;
+  const marks: string[] = [];
+  let unread = 0;
+  // A removed rule leaves a gap in the numbers, so the first ones may not be all.
+  for (let id = 0, size = count; marks.length + unread < count && id < RULES; size = 16) {
+    const ids = Array.from({ length: Math.min(size, RULES - id) }, () => id++);
+    const rules = await Promise.allSettled(
+      ids.map(async (n) => {
+        const rule = await ask(server, address, "get_context_rule", [xdr.ScVal.scvU32(n)]);
+        return rule && markOf(rule, n);
+      }),
+    );
+    for (const rule of rules)
+      if (rule.status === "rejected") unread++;
+      else if (rule.value) marks.push(rule.value);
   }
+  return { count, marks };
 }

@@ -570,9 +570,13 @@ export function MineView({
         <p className="note">
           <b>Another passkey can open this company too.</b> Did you add it? If not, do not send this
           company any money.{" "}
-          <button type="button" onClick={onKnow}>
-            Yes, I added it
-          </button>
+          {last.passkeys ? (
+            <button type="button" onClick={onKnow}>
+              Yes, I added it
+            </button>
+          ) : (
+            "Steed could not read which one it is."
+          )}
         </p>
       )}
       {own.passkey && last?.shared === null && (

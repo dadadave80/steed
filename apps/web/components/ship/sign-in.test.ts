@@ -655,6 +655,11 @@ test("the company's own view offers a backup to a passkey, and asks whose anothe
     "Did you add it? If not, do not send this company any money.",
   );
   expect(controls(view({ shared: null }))).not.toContain("Yes, I added it");
+  // One that is counted and cannot be shown is warned of, and nobody can call it theirs.
+  const unshown = view({ shared: true });
+  expect(text(unshown)).toContain("Another passkey can open this company too.");
+  expect(text(unshown)).toContain("Steed could not read which one it is.");
+  expect(controls(unshown)).not.toContain("Yes, I added it");
 });
 
 test("a backup keeps the page as it is, and says at the end that it works", async () => {

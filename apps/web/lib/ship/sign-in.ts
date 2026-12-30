@@ -314,11 +314,22 @@ export function makeSignIn(ground: SignInGround): SignIn {
       ...othersIn(address, opens, passkeyMark(passkey)),
     };
   }
-  /** What Stellar's list says of passkeys that the person has not called theirs. A list without own is not believed. */
-  function othersIn(address: string, opens: string[] | null, own: string) {
-    if (!opens?.includes(own)) return { shared: null };
-    const known = knownPasskeys(address);
-    return { shared: opens.some((mark) => !known.includes(mark)), passkeys: opens };
+  /**
+   * What Stellar says of passkeys that the person has not called theirs. The one that has just signed in is there. One
+   * that is counted and could not be shown is a warning like any other, but nobody can call it theirs.
+   */
+  function othersIn(
+    address: string,
+    opens: Awaited<ReturnType<SignInGround["owned"]["passkeysOf"]>>,
+    own: string,
+  ) {
+    if (!opens?.count) return { shared: null };
+    const { count, marks } = opens;
+    const known = [own, ...knownPasskeys(address)];
+    const found = new Set([own, ...marks.filter((mark) => known.includes(mark))]);
+    const shared = count > found.size || marks.some((mark) => !known.includes(mark));
+    const whole = marks.length === count && marks.includes(own);
+    return { shared, ...(whole && { passkeys: marks }) };
   }
   const ready = () => {
     if (!ground.passkeys.supported()) throw fault("UNSUPPORTED");

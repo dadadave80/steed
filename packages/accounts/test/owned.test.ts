@@ -77,21 +77,21 @@ test("a rule with an end, a second signer or a policy is not a whole owner, and 
   answer.mockRestore();
 });
 
-test("each passkey is listed as itself, also past a removed one, and half a list is none", async () => {
+test("each passkey is listed as itself, also past a removed one, and one that cannot be listed is counted", async () => {
   const { accounts, sim } = await made();
   const { address } = accounts.owner;
   const first = passkeyMark(accounts.owner);
-  expect(await passkeysOf(address)).toEqual([first]);
+  expect(await passkeysOf(address)).toEqual({ count: 1, marks: [first] });
   await accounts.addBackup({ acceptFullOwnership: true });
   const second = passkeyMark(accounts.owner);
   expect(accounts.owner.ruleId).toBe(1);
   expect(await ownsNow(accounts.owner)).toBe("yes");
-  expect(await passkeysOf(address)).toEqual([first, second]);
+  expect(await passkeysOf(address)).toEqual({ count: 2, marks: [first, second] });
   // One goes and another comes: the number is the same, and the list is not.
   const one = sim.rules.get(1) as xdr.ScVal;
   sim.rules.delete(0);
   sim.rules.set(5, one);
-  const swapped = (await passkeysOf(address)) as string[];
+  const swapped = (await passkeysOf(address))?.marks as string[];
   expect(swapped[0]).toBe(second);
   expect(swapped[1]).not.toBe(second);
   // A rule that is more or less than one whole passkey is never taken for one.
@@ -102,9 +102,44 @@ test("each passkey is listed as itself, also past a removed one, and half a list
       : e,
   );
   sim.rules.set(1, xdr.ScVal.scvMap(ends));
-  expect(await passkeysOf(address)).not.toContain(second);
-  // More rules are counted than can be found.
-  sim.rules.delete(5);
-  sim.rules.set(5_000, one);
-  expect(await passkeysOf(address)).toBeNull();
+  expect((await passkeysOf(address))?.marks).not.toContain(second);
+  // Numbers only grow, so somebody who can open the company can push a rule past what is looked through.
+  for (const far of [65, 5_000]) {
+    sim.rules.clear();
+    sim.rules.set(1, one);
+    sim.rules.set(far, one);
+    expect(await passkeysOf(address)).toEqual({ count: 2, marks: [second] });
+  }
+});
+
+test("a rule that is counted and not read stays counted, and no count makes the page ask without end", async () => {
+  const { accounts } = await made();
+  const { address } = accounts.owner;
+  const first = passkeyMark(accounts.owner);
+  await accounts.addBackup({ acceptFullOwnership: true });
+  const node = new rpc.Server("https://node.invalid");
+  let asked = 0;
+  const server = (nth: (call: number, answer: { result: { retval: xdr.ScVal } }) => unknown) => {
+    asked = 0;
+    return Object.assign(Object.create(node), {
+      simulateTransaction: async (tx: Parameters<typeof node.simulateTransaction>[0]) =>
+        nth(++asked, (await node.simulateTransaction(tx)) as never),
+    }) as rpc.Server;
+  };
+  // The count, the first rule, the second rule.
+  const cut = server((call, answer) => {
+    if (call === 3) throw Error("down");
+    return answer;
+  });
+  expect(await passkeysOf(address, cut)).toEqual({ count: 2, marks: [first] });
+  const many = server((call, answer) =>
+    call === 1 ? { ...answer, result: { retval: xdr.ScVal.scvU32(4_000_000_000) } } : answer,
+  );
+  expect((await passkeysOf(address, many))?.count).toBe(4_000_000_000);
+  expect(asked).toBe(65);
+  const silent = server((call, answer) => {
+    if (call === 1) throw Error("down");
+    return answer;
+  });
+  expect(await passkeysOf(address, silent)).toBeNull();
 });
