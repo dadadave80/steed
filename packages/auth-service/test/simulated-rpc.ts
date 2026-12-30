@@ -70,6 +70,7 @@ export function simulatedRpc() {
     ledger: 4500000,
     next: 1,
     accountCode: String(TESTNET.accountWasmHash),
+    verifierCode: String(TESTNET.verifierWasmHash),
     delayed: false,
   };
   const server = new rpc.Server("https://offline.invalid");
@@ -123,7 +124,7 @@ export function simulatedRpc() {
     spyOn(contract.Spec, "fromWasm").mockReturnValue(spec),
     spyOn(rpc.Server.prototype, "getContractData").mockImplementation(async (id) => {
       const code =
-        String(id) === TESTNET.webauthnVerifierAddress ? TESTNET.verifierWasmHash : state.accountCode;
+        String(id) === TESTNET.webauthnVerifierAddress ? state.verifierCode : state.accountCode;
       const executable = xdr.ContractExecutable.contractExecutableWasm(xdr.decodeBytes(code, "hex"));
       return {
         val: {
