@@ -172,21 +172,37 @@ export function boxLeft(shipment: Pick<Shipment, "role" | "stops" | "trips" | "t
 export const numberOf = (shipment: Pick<Shipment, "number" | "orderFile">): string =>
   readOrder(shipment.orderFile)?.number ?? shipment.number;
 
-/** Which trips of an arrived shipment are not proven sealed and cold, and what to do. Empty when every trip is. */
-function unproven(trips: readonly Trip[]): string {
-  const live = liveTrips(trips);
-  const which = (...status: Trip["status"][]) =>
-    live.filter((t) => status.includes(t.status)).map((t) => t.position);
+type Trips = Pick<Shipment, "trips" | "tripCount">;
+/** The trips a shipment has by its count, and that the answer does not show. */
+const unshown = ({ trips, tripCount }: Trips) =>
+  Array.from({ length: tripCount }, (_, n) => n + 1).filter(
+    (position) => !trips.some((t) => t.live && t.position === position),
+  );
+/**
+ * Which trips of an arrived shipment are not proven sealed and cold, and what to do. Empty when every trip is: a trip
+ * that is not shown, or that stands in a state without a proof, counts as one with no proof.
+ */
+function unproven(shipment: Trips): string {
+  const live = liveTrips(shipment.trips);
+  const which = (is: (status: Trip["status"]) => boolean) =>
+    live.filter((t) => is(t.status)).map((t) => t.position);
   const said = (found: number[], one: (trips: string) => string) =>
     found.length ? [one(`trip${found.length > 1 ? "s" : ""} ${listed(found)}`)] : [];
-  const warm = which("warm");
+  const warm = which((status) => status === "warm");
+  const none = which((status) => !["cold", "warm", "refunded"].includes(status));
   const words = [
     ...said(
       warm,
       (t) => `${capital(t)} ${warm.length > 1 ? "were" : "was"} proven opened or out of range.`,
     ),
-    ...said(which("refunded"), (t) => `No proof was filed for ${t}.`),
-    ...said(which("delivered", "moving", "open"), (t) => `There is no proof for ${t} yet.`),
+    ...said(
+      which((status) => status === "refunded"),
+      (t) => `No proof was filed for ${t}.`,
+    ),
+    ...said(
+      [...new Set([...none, ...unshown(shipment)])].sort((a, b) => a - b),
+      (t) => `There is no proof for ${t} yet.`,
+    ),
   ];
   return words.length ? `${words.join(" ")} Check the goods before anyone uses them.` : "";
 }
@@ -207,7 +223,7 @@ export function shipmentWords(shipment: Shipment, now: number): string {
       : `The box is with ${holder}. It was never signed for.`;
   }
   if (whole && arrived(shipment))
-    return `${order} arrived. ${unproven(shipment.trips) || "Every trip is proven sealed and cold."}`;
+    return `${order} arrived. ${unproven(shipment) || "Every trip is proven sealed and cold."}`;
   const stop = box.stop?.name ?? "the stop";
   return boxLeft(shipment)
     ? `${capital(stop)} signed for the box at ${clock(box.since, now)}. It leaves there with the next carrier.`
@@ -231,7 +247,7 @@ export function rowWords(shipment: Shipment, now: number): { words: string; tone
   }
   const box = boxAt(shipment);
   if (box && arrived(shipment)) {
-    const cold = trips.every((t) => t.status === "cold");
+    const cold = !unproven(shipment);
     return {
       words: `Arrived ${day(box.since)}. ${cold ? "Every" : "Not every"} trip ${cold ? "" : "is "}proven sealed and cold.`,
       tone: cold ? "outline" : "orange",
@@ -531,13 +547,14 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
     // A proof that can still come is not a failed trip, so this waits for the proof windows.
     if (
       arrived(shipment) &&
-      live.some((t) => t.status !== "cold" && (t.status !== "delivered" || refundWaiting(t, now)))
+      (live.some((t) => t.status !== "cold" && (t.status !== "delivered" || refundWaiting(t, now))) ||
+        (shipment.role === "shipper" && unshown(shipment).length > 0))
     )
       add({
         rank: 6,
         kind: "unproven",
         what: "Not every trip is proven sealed and cold",
-        why: unproven(live),
+        why: unproven(shipment),
         action: "Open the shipment",
       });
 

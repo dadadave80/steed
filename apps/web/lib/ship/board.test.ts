@@ -367,6 +367,38 @@ test("a plan nobody locked asks once, not once a trip", () => {
   );
 });
 
+test("no line says that every trip is proven while one of them is not there with its proof", () => {
+  const now = at("08:45");
+  const all = change(change(order204, 2, { status: "cold" }), 3, {
+    ...{ status: "cold", deliveredAt: at("08:41"), closedAt: at("08:42") },
+  });
+  const says = (s: Shipment) => [
+    shipmentWords(s, now),
+    rowWords(s, now).words,
+    needsYou([s], now).find((n) => n.kind === "unproven")?.why,
+  ];
+  expect(says(all)).toEqual([
+    "Order 204 arrived. Every trip is proven sealed and cold.",
+    "Arrived 15 January. Every trip proven sealed and cold.",
+    undefined,
+  ]);
+  const why = "There is no proof for trip 2 yet. Check the goods before anyone uses them.";
+  const without = { ...all, trips: all.trips.filter((t) => t.position !== 2) };
+  const dead = { ...all, trips: all.trips.map((t) => (t.position === 2 ? { ...t, live: false } : t)) };
+  const other = "lost" as Trip["status"];
+  for (const status of ["planned", "waiting", "open", "moving", other] as const) {
+    const [line, row, need] = says(change(all, 2, { status }));
+    expect([status, line, need]).toEqual([status, `Order 204 arrived. ${why}`, why]);
+    expect(row).not.toContain("Every trip");
+  }
+  for (const s of [without, dead])
+    expect(says(s)).toEqual([
+      `Order 204 arrived. ${why}`,
+      "Arrived 15 January. Not every trip is proven sealed and cold.",
+      why,
+    ]);
+});
+
 test("an arrived shipment with a failed trip says to check the goods, and never which check failed", () => {
   const done = change(order204, 3, { status: "cold", deliveredAt: at("08:41"), closedAt: at("08:42") });
   expect(shipmentWords(done, at("08:45"))).toBe(

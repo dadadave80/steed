@@ -444,6 +444,10 @@ test("every arrived shipment with a trip not passed says to check the goods", as
   const early = page(await view([trip(1), trip(2, { state: "Cold" }), open]));
   expect(early).toContain(EXAMPLE.shipmentLine);
   expect(early).not.toContain("Every trip is proven");
+  // The other two are cold, and trip 2 is not in the link.
+  const gap = page(await view([trip(1), trip(3)]));
+  expect(gap).toContain("This shipment does not check. Do not rely on it.");
+  expect(gap).not.toContain("Every trip is proven");
 });
 
 test("a moving shipment says who has the box", async () => {
