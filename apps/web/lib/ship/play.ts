@@ -35,6 +35,7 @@ import {
   NO_SUCH_GIVER,
   NOT_ALL_READ,
   NOT_KEPT,
+  NOT_THE_HOLDER,
   NOT_THE_LEDGER,
   NOT_THE_PLAN,
   NOT_THE_RECORD,
@@ -42,9 +43,11 @@ import {
   nextTry,
   notesOf,
   sealedOf,
+  seedToHand,
   waits,
   wholeId,
 } from "./agreed";
+import { planFirst, stranded } from "./board";
 import { known, type Lock, lock as lockBy, send } from "./lock";
 import { ORDER_FILE, SEATS, SHIPMENT } from "./sample";
 import { noting } from "./sent";
@@ -60,7 +63,7 @@ import {
   ShipFault,
   type Stored,
 } from "./types";
-import { answerWords, clock, xlm } from "./words";
+import { answerWords, clock, noLogger, wrongLogger, xlm } from "./words";
 
 type Lie = "changeAnswer" | "swapReadings";
 /**
@@ -85,6 +88,8 @@ export type Run = Omit<Stored["runs"][string], "refusals"> & {
   cheat?: boolean;
   /** The carrier chose to file no proof. Nothing is signed for that, and a proof can still come before its deadline. */
   unsaid?: boolean;
+  /** The carrier's key signed the pickup here, so its logger is on until the stop signs, whether a page is open or not. */
+  on?: boolean;
   /** Lies whose recording was sent and got no answer: the transaction of each. */
   lost?: { [press in Lie]?: string };
 };
@@ -101,6 +106,8 @@ export type Kept = {
   saveShipment(id: string, secrets: Secrets): void;
   /** The simulated logger's seed for one try of a trip, if this browser holds it. */
   seed(id: string, position: number, attempt: number): string | undefined;
+  /** Keeps the seed that came with a trip's link, in place of an older one for that trip. */
+  saveSeed(id: string, position: number, seed: string): void;
   run(waybillId: string): Run | undefined;
   /** Every waybill this browser keeps something about. */
   runs(): { [waybillId: string]: Run };
@@ -167,6 +174,8 @@ export type Box = {
   /** The reading the seal opened at, counted from 1. 0 while it is closed. */
   openedFrom: number;
 };
+/** What a browser holds of a trip's logger key: the ledger's own, another one, or none. */
+export type LoggerKey = "here" | "other" | "none";
 /** The next press. away: the companies it needs whose keys are not in this browser. No seat stands in for them. */
 export type Next = NonNullable<Play["next"]> & { away?: Company[] };
 /** The play, and what only this browser knows about it. */
@@ -207,8 +216,20 @@ export type LivePlay = Play & {
   /** The page signs this trip's steps with its companies' own keys. */
   playItself(position: number): Promise<void>;
   refresh(): Promise<void>;
-  /** Puts on the slip what another screen of this play has just done. */
-  told(words: string): void;
+  /** Puts on the slip what another screen of this play has just done, or why it did not. */
+  told(words: string, wrong?: boolean): void;
+  /** The key of each trip's simulated logger, which only the shipper's and the carrier's own browser need. */
+  logger: {
+    /** What this browser holds for each locked trip whose carrier it can sign as. */
+    keys: { [position: number]: LoggerKey };
+    /** The seed for a carrier on another device. Null where this browser has none to give, or nobody needs it. */
+    hand(position: number): string | null;
+    /**
+     * Keeps a seed that came with a link, if it makes the very key that is on the ledger. other: it is another
+     * trip's, and nothing was kept. null: the ledger has not shown this trip locked yet.
+     */
+    keep(position: number, seed: string): "kept" | "unkept" | "other" | null;
+  };
   /** One company's half of a pickup, for the other company to finish on its own device. */
   half: {
     /** Asks this company's key once and answers the part after "#", and when it ends (ms). */
@@ -323,7 +344,10 @@ export function nextPress(
           now >= (deliveredAt ?? 0) + terms.proveSecs,
   );
   if (late) return anyone("refund", late.position, 1, shipment.shipper);
-  const unlocked = trips.find((trip) => trip.status === "planned" || trip.status === "waiting");
+  // One press locks every trip that waits. None of them is locked past a trip that has to be planned again first.
+  const unlocked = planFirst(trips)
+    ? undefined
+    : trips.find((trip) => trip.status === "planned" || trip.status === "waiting");
   // A plan whose pickup time has passed cannot be locked. The contract takes no such terms.
   if (unlocked && (isOffset(unlocked.terms.pickupBy) || now < unlocked.terms.pickupBy))
     return by("lock", unlocked.position, 1, shipment.shipper);
@@ -347,7 +371,7 @@ export function nextPress(
       );
     }
     // A trip that was refunded before the box arrived has to be replaced before anything else can happen.
-    if (status === "refunded" && trip.deliveredAt === null) break;
+    if (stranded(trip)) break;
   }
   return null;
 }
@@ -418,6 +442,7 @@ function still(solo: boolean): LivePlay {
     playItself: idle,
     refresh: idle,
     told: () => {},
+    logger: { keys: {}, hand: () => null, keep: () => null },
     half: noHalf,
   };
 }
@@ -494,6 +519,30 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         })()
       : kept.seed(id, trip.position, trip.attempt);
 
+  /** Whether this browser holds the key that is in a waybill's terms. */
+  function keyOf(trip: Trip, w: Waybill): LoggerKey {
+    const seed = seedOf(trip);
+    return !seed ? "none" : logger.key(seed) === w.terms.logger ? "here" : "other";
+  }
+  /** What a carrier is told about a key that is not here. */
+  const keyWords = (trip: Trip, key: Exclude<LoggerKey, "here">) => {
+    const shipper = base.shipper.name ?? "the shipper";
+    return key === "other" ? wrongLogger(shipper) : noLogger(trip.terms.bonus, shipper);
+  };
+  function keepLogger(position: number, seed: string): ReturnType<LivePlay["logger"]["keep"]> {
+    const t = ready && !solo ? liveTrips().find((x) => x.position === position) : undefined;
+    const w = t?.waybillId ? waybills.get(t.waybillId) : undefined;
+    if (!t || !w) return null;
+    if (logger.key(seed) !== w.terms.logger) return "other";
+    if (keyOf(t, w) !== "here")
+      try {
+        kept.saveSeed(id, position, seed);
+      } catch {
+        return "unkept";
+      }
+    emit();
+    return "kept";
+  }
   /** The single trip's own shipment id, so its nonce cannot meet another waybill's. */
   function oneNonce(key: string) {
     const [origin, destination] = [base.stops[0]?.company, base.stops[1]?.company];
@@ -508,10 +557,17 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   }
   /** What only this browser can know of a trip's waybill: its nonce from the shipment's key, and its logger. */
   function ownOf(t: Trip) {
-    const [held, seed] = [secrets(), seedOf(t)];
+    const held = secrets();
+    // A carrier's own seed is compared by itself (keyOf), because a wrong one says nothing against the waybill.
+    const seed = held && seedOf(t);
+    // Only the shipper is shown the end stops. Where the shipper has signed out, the id counts that was fixed here at
+    // the lock, and only for a waybill whose lock was signed here. The server's word for this company decides nothing.
+    const terms = desk.signed.all().find((note) => note.id === t.waybillId)?.terms;
+    const left = terms && !world.seats.some((seat) => seat.signer.address === terms.sponsor);
     // The order is this browser's own copy where it kept one. A server that leaves the order out changes nothing.
-    const whole =
-      held && !solo
+    const whole = left
+      ? held?.sealed
+      : held && !solo
         ? wholeId({ ...base, orderFile: held.order || base.orderFile }, held.key, base.shipper.address)
         : null;
     return {
@@ -541,6 +597,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       note: NOT_THE_RECORD,
       sealed: NOT_THE_SEALED,
       giver: NO_SUCH_GIVER,
+      holder: NOT_THE_HOLDER,
     };
     return off(words[answer.with as keyof typeof words] ?? NOT_THE_PLAN);
   }
@@ -574,7 +631,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     return ok(null);
   }
 
-  /** The simulated logger. One reading a second on the ledger's clock while the box is out, and never a gap. */
+  /**
+   * The simulated logger, on the ledger's clock while the box is out. One reading a second at the start of a trip and
+   * while the box warms or cools. Later on it reads more seldom, and never less than 20 times in a slot of the record.
+   */
   function sample(trip: Trip, w: Waybill, upTo: number, opening = false) {
     if (!w.picked_at) return;
     const run = kept.run(w.id) ?? fresh();
@@ -586,9 +646,15 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     let centi = last?.centi ?? 460;
     let opened = last?.opened ?? false;
     const open = lids.has(trip.position);
-    let at = last ? (Math.floor(last.at / 1000) + 1) * 1000 : w.picked_at * 1000;
-    for (; at <= end; at += Math.max(1, Math.floor((at / 1000 - w.picked_at) / 1800)) * 1000) {
-      const rest = 460 + (calm[(at / 1000 - w.picked_at) % calm.length] ?? 0);
+    const wait = (second: number) => {
+      const still = open ? centi >= 2200 : centi <= 500;
+      return still ? Math.max(1, Math.floor((second - w.picked_at) / 300)) : 1;
+    };
+    const from = last ? Math.floor(last.at / 1000) : 0;
+    let second = last ? from + wait(from) : w.picked_at;
+    for (; second * 1000 <= end; second += wait(second)) {
+      const at = second * 1000;
+      const rest = 460 + (calm[(second - w.picked_at) % calm.length] ?? 0);
       centi = open ? Math.min(centi + 45, 2200) : centi > rest + 30 ? centi - 30 : rest;
       opened ||= open;
       readings.push({ at, centi, opened });
@@ -608,8 +674,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     for (const trip of liveTrips()) {
       const w = trip.waybillId ? waybills.get(trip.waybillId) : undefined;
       if (!w) continue;
-      // A browser that read nothing while the box was out makes up no record afterwards.
-      if (w.state === "Moving" || (w.state === "Delivered" && kept.run(w.id)?.readings.length))
+      const run = kept.run(w.id);
+      // A browser that read nothing while the box was out, and that did not turn the logger on, makes up no record.
+      if (w.state === "Moving" || (w.state === "Delivered" && (run?.on || run?.readings.length)))
         sample(trip, w, ledgerMs(), opening === trip.position);
     }
   }
@@ -708,11 +775,14 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const boxes: LivePlay["boxes"] = {};
     const lies: LivePlay["lies"] = {};
     const recording: LivePlay["recording"] = {};
+    const keys: LivePlay["logger"]["keys"] = {};
     const silent = new Set<number>();
     let chosen: number | null = null;
     for (const trip of trips.filter((t) => t.live)) {
       const box = boxOf(trip);
       if (box) boxes[trip.position] = box;
+      const w = trip.waybillId ? waybills.get(trip.waybillId) : undefined;
+      if (w && seatOf(trip.carrier)) keys[trip.position] = keyOf(trip, w);
       const run = trip.waybillId ? kept.run(trip.waybillId) : undefined;
       if (run?.refusals.length) lies[trip.position] = run.refusals;
       if (run?.byPage) pagePlayed.add(trip.position);
@@ -787,6 +857,14 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       playItself,
       refresh,
       told,
+      logger: {
+        keys,
+        hand: (position) => {
+          const t = trips.find((x) => x.live && x.position === position);
+          return t && !solo ? seedToHand(t, secrets(), world.seats) : null;
+        },
+        keep: keepLogger,
+      },
       half: { sign: signHalf, read: readLink, finish: finishHalf },
     };
     for (const hear of heard) hear(play);
@@ -821,9 +899,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     );
     if (asked) void playItself(asked.position);
   }
-  function told(words: string) {
+  function told(words: string, failed = false) {
     done = words;
-    wrong = false;
+    wrong = failed;
     emit();
   }
   const trip = (position: number) => play.shipment.trips.find((t) => t.live && t.position === position);
@@ -976,7 +1054,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
 
   function traceOf(t: Trip, w: Waybill): Trace | null {
     const [run, seed] = [kept.run(w.id), seedOf(t)];
-    if (!run?.readings.length || !seed || !w.delivered_at) return null;
+    if (!run?.readings.length || !seed || !w.delivered_at || keyOf(t, w) !== "here") return null;
     return {
       id: w.id,
       seed,
@@ -1075,10 +1153,14 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       const signs = { [as]: me.signer.address };
       if (agreed(planned, base.shipper.address, w, world.waybillId, { ...ownOf(planned), signs }))
         return says(failed("other"), NOT_THE_LEDGER);
+      if (as === "carrier" && keyOf(planned, w) === "other")
+        return says(failed("other"), `${keyWords(planned, "other")} Nothing was signed.`);
       const elsewhere = boxElsewhere(position);
       if (elsewhere) return says(failed("other"), elsewhere);
       const signed = await chain.half({ kind: "pickup", id: w.id }, me.signer);
       if (signed.kind !== "ok") return says(signed, answerWords(signed));
+      // The other company may send it while this page is closed.
+      if (as === "carrier") note(position, { on: true });
       const { entry, until } = signed.value;
       return says(
         ok({ hash: linkOf(entry), until: endOf(until) }),
@@ -1182,14 +1264,23 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       const elsewhere = w.state === "Open" ? boxElsewhere(position) : null;
       if (elsewhere) return { answer: failed("other"), said: elsewhere };
       if (!takes || !gives) return { answer: failed("signature") };
+      if (w.state === "Open" && carrier && keyOf(planned, w) === "other")
+        return {
+          answer: failed("other"),
+          said: `${keyWords(planned, "other")} Nothing was signed and nothing was sent.`,
+        };
       // The carrier pays the fee, but for a carrier who signed on another device.
       const [payer, other] = takes === held ? [gives, takes] : [takes, gives];
+      // Noted before the send, because the page may be closed before Stellar answers. Taken back if nothing was signed.
+      const starts = w.state === "Open" && !!carrier && !kept.run(wid)?.on;
+      if (starts) note(position, { on: true });
       const answer = await sendOnce(
         { kind: "pickup", id: wid },
         { payer, signers: [other] },
         "Open",
         (x) => x.picked_at > 0,
       );
+      if (starts && answer.kind !== "ok" && answer.kind !== "silent") note(position, { on: false });
       // The proof files are asked for now, so they are here before the box is.
       if (answer.kind === "ok") logger.warm?.();
       return {
@@ -1257,11 +1348,16 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       return { answer: failed("other"), said: `${NO_PROOF} Nothing was sent.` };
     const late = (answer: Answer<unknown>) => answer.kind === "refused" && answer.code === 305;
     const filed = hasRecord(boxOf(t)) ? filingOf(t, w) : null;
-    if (!filed)
+    if (!filed) {
+      const key = hasRecord(boxOf(t)) ? keyOf(t, w) : "here";
       return {
         answer: failed("other"),
-        said: "This browser does not hold this trip's readings. Nothing was sent.",
+        said:
+          key === "here"
+            ? "This browser does not hold this trip's readings. Nothing was sent."
+            : `${keyWords(t, key)} Nothing was sent.`,
       };
+    }
     /** A proof is made in this browser. The slip says so until it is ready. */
     const make = async (proof: Promise<Filing>) => {
       making = true;
@@ -1414,7 +1510,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         wrong = false;
       }
     } else if (!free || answer.kind !== "refused") {
-      done = said || answerWords(answer, due);
+      done = said || answerWords(answer, due, now);
       wrong = true;
     }
     await sync(p === "lock");
@@ -1434,7 +1530,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     emit();
   }
   /** Notes a choice of the visitor beside the trip's readings, so that it outlives a reload. */
-  function note(position: number, choice: Pick<Run, "byPage" | "cheat" | "unsaid">) {
+  function note(position: number, choice: Pick<Run, "byPage" | "cheat" | "unsaid" | "on">) {
     const wid = trip(position)?.waybillId;
     try {
       if (wid) kept.saveRun(wid, { ...(kept.run(wid) ?? fresh()), ...choice });
@@ -1455,7 +1551,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     note(position, { unsaid: true });
     const due = (t.deliveredAt ?? 0) + t.terms.proveSecs;
     told(
-      `Nothing was signed or sent. Trip ${position} has no proof. Its ${xlm(BigInt(t.terms.bonus))} XLM can go back to the shipper after ${clock(due)} UTC.`,
+      `Nothing was signed or sent. Trip ${position} has no proof. Its ${xlm(BigInt(t.terms.bonus))} XLM can go back to the shipper after ${clock(due, now)} UTC.`,
     );
     return play.next;
   }
@@ -1551,9 +1647,13 @@ export const storeKept: Kept = {
     }),
   seed(id, position, attempt) {
     const { shipments, loggers } = stored();
-    const box = shipments[id]?.box;
-    return box ? loggerSeed(box, position, attempt) : loggers[`${id}/${position}`];
+    const held = shipments[id];
+    return held?.order ? loggerSeed(held.box, position, attempt) : loggers[`${id}/${position}`];
   },
+  saveSeed: (id, position, seed) =>
+    void change((store) => {
+      store.loggers[`${id}/${position}`] = seed;
+    }),
   run: (id) => stored().runs[id],
   runs: () => stored().runs,
   saveRun: (id, run) =>

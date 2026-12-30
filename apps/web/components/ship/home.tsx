@@ -4,6 +4,7 @@ import type { Shipment } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { boxAt } from "../../lib/ship/board";
 import { EXAMPLE_LINK, EXAMPLE_RECEIPT, RELEASE } from "../../lib/ship/release";
 import { isSolo, SOLO, stored, watchStore } from "../../lib/ship/store";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
@@ -84,6 +85,7 @@ function OneTrip() {
 export function underWay(s: Shipment): { who: string; where: string; href: string | null } | null {
   const trips = s.trips.filter((t) => t.live).sort((a, b) => a.position - b.position);
   const at = `/shipments/${encodeURIComponent(s.id)}`;
+  const now = s.ledger.at ?? 0;
   const locked = moneyOf(s.trips).locked;
   const open = trips.find((t) => !["cold", "warm", "refunded"].includes(t.status));
   if (!open) return null;
@@ -98,7 +100,8 @@ export function underWay(s: Shipment): { who: string; where: string; href: strin
     !trips.some((t) => t.pickedAt !== null)
       ? `${at}/plan`
       : `${at}/trips/${open.position}`;
-  const last = trips.filter((t) => t.pickedAt !== null).at(-1);
+  // Also from a try that is over: a carrier that missed its delivery still has the box.
+  const last = boxAt(s)?.trip;
   const stop = s.stops.find((x) => x.position === last?.position)?.name ?? "the next stop";
   const carrier = last?.carrier?.name ?? "the carrier";
   const where = !last
@@ -106,8 +109,8 @@ export function underWay(s: Shipment): { who: string; where: string; href: strin
     : last.deliveredAt !== null
       ? `The box is at ${stop}.`
       : last.status === "moving"
-        ? `The box is on trip ${last.position} of ${s.tripCount}, with ${carrier} since ${clock(last.pickedAt ?? 0)}.`
-        : `The box is with ${carrier} since ${clock(last.pickedAt ?? 0)}. It was never signed for.`;
+        ? `The box is on trip ${last.position} of ${s.tripCount}, with ${carrier} since ${clock(last.pickedAt ?? 0, now)}.`
+        : `The box is with ${carrier} since ${clock(last.pickedAt ?? 0, now)}. It was never signed for.`;
   return { who, where, href };
 }
 

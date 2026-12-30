@@ -18,8 +18,19 @@ export const sealWords = (opened: boolean) => (opened ? "Seal opened" : "Seal cl
 
 export type Tone = "outline" | "lime" | "orange" | "grey";
 
-/** A ledger time as the screens print it: hours and minutes, UTC. */
-export const clock = (time: number) => new Date(time * 1000).toISOString().slice(11, 16);
+/** Hours and minutes alone, UTC: for a line that names the day itself, or says when the ledger was last read. */
+export const hours = (time: number) => new Date(time * 1000).toISOString().slice(11, 16);
+/** 31 December, UTC. */
+export const day = (time: number) =>
+  new Date(time * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+/**
+ * A ledger time as the screens print it, UTC: 14:10, and 14:10 on 31 December when that is not the ledger's own day.
+ * now is the last closed ledger's time, never the visitor's clock.
+ */
+export const clock = (time: number, now: number) =>
+  Math.floor(time / 86_400) === Math.floor(now / 86_400)
+    ? hours(time)
+    : `${hours(time)} on ${day(time)}`;
 /** Stroops as XLM, with no float in between: 2350000000 reads 235, and 700000001 reads 70.0000001. */
 export function xlm(stroops: bigint): string {
   const part = (stroops % 10_000_000n).toString().padStart(7, "0").replace(/0+$/, "");
@@ -34,18 +45,21 @@ function line(trip: Trip, now: number): [string, Tone] {
   if (status === "waiting") return ["Locking. Waiting for the ledger.", "outline"];
   if (status === "open")
     return now < terms.pickupBy
-      ? [`Locked. Pick up by ${clock(terms.pickupBy)}.`, "lime"]
+      ? [`Locked. Pick up by ${clock(terms.pickupBy, now)}.`, "lime"]
       : ["Expired. Refund waiting.", "orange"];
   if (status === "moving") {
     const carrier = trip.carrier ? (trip.carrier.name ?? short(trip.carrier.address)) : "the carrier";
     return now < terms.deliverBy
-      ? [`With ${carrier} since ${clock(pickedAt ?? 0)}. Due by ${clock(terms.deliverBy)}.`, "lime"]
+      ? [
+          `With ${carrier} since ${clock(pickedAt ?? 0, now)}. Due by ${clock(terms.deliverBy, now)}.`,
+          "lime",
+        ]
       : ["Not delivered. Refund waiting.", "orange"];
   }
   if (status === "delivered") {
     const due = (deliveredAt ?? 0) + terms.proveSecs;
     return now < due
-      ? [`Signed for at ${clock(deliveredAt ?? 0)}. Proof due by ${clock(due)}.`, "lime"]
+      ? [`Signed for at ${clock(deliveredAt ?? 0, now)}. Proof due by ${clock(due, now)}.`, "lime"]
       : [`${STATE_WORDS.noProof}. Refund waiting.`, "orange"];
   }
   if (status === "cold") return [`${STATE_WORDS.cold}.`, "lime"];
@@ -87,9 +101,9 @@ const silent = {
 /**
  * What to say for an answer that is not a plain yes. Only a refusal the contract returned says so.
  * notBefore: for a refund or a withdrawal, the ledger time the money can first come back. The contract answers Early
- * to those too, and there the wait is not a few seconds.
+ * to those too, and there the wait is not a few seconds. now: the ledger's time, so that another day is named.
  */
-export function answerWords(answer: Answer<unknown>, notBefore?: number): string {
+export function answerWords(answer: Answer<unknown>, notBefore?: number, now = 0): string {
   if (answer.kind === "ok") return "";
   if (answer.kind === "failed") return failed[answer.why];
   if (answer.kind === "silent")
@@ -102,5 +116,12 @@ export function answerWords(answer: Answer<unknown>, notBefore?: number): string
   if (answer.code !== 306) return `The contract refused. It answered ${name}, code ${answer.code}.`;
   return notBefore === undefined
     ? "The contract answered Early. A few more seconds."
-    : `The contract answered Early. This money cannot come back before ${clock(notBefore)}.`;
+    : `The contract answered Early. This money cannot come back before ${clock(notBefore, now)}.`;
 }
+
+/** What a carrier is told whose browser holds another key than the one its trip was locked with. It cannot sign the pickup. */
+export const wrongLogger = (shipper: string) =>
+  `This trip was locked with another logger key, so you could not earn the bonus. Ask ${shipper} for the logger link.`;
+/** What a carrier is told whose browser holds no key for its trip's logger. It may sign the pickup all the same. */
+export const noLogger = (bonus: string, shipper: string) =>
+  `This browser has no key for this trip's logger. Without it you cannot earn the ${xlm(BigInt(bonus))} XLM. Ask ${shipper} for the logger link.`;

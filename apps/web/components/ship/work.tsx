@@ -4,6 +4,7 @@ import "./stops.css";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback } from "react";
+import { boxWith, holderOf, stranded } from "../../lib/ship/board";
 import type { Step } from "../../lib/ship/next";
 import { proven, receiptHref } from "../../lib/ship/sent";
 import { saidNothing } from "../../lib/ship/store";
@@ -72,7 +73,7 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
     state,
     tone: statusTone(trip, now),
     money: locked ? `${xlm(locked)} XLM locked` : "",
-    terms: `${xlm(pickup)} XLM at the pickup, ${xlm(delivery)} XLM when ${to} signs for the box, ${xlm(bonus)} XLM if the box stays sealed, and between 2 and 8 °C. ${deadlines(terms)}`,
+    terms: `${xlm(pickup)} XLM at the pickup, ${xlm(delivery)} XLM when ${to} signs for the box, ${xlm(bonus)} XLM if the box stays sealed, and between 2 and 8 °C. ${deadlines(terms, now)}`,
     href: page,
   };
   const open = (group: WorkRow["group"], action: string, line: string) => ({
@@ -91,10 +92,21 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
   });
   if (status === "planned" || status === "waiting")
     return open("coming", "Read the terms", "Not locked yet.");
-  const expired = `Expired. Nobody signed the pickup by ${clock(terms.pickupBy)}.`;
+  const expired = `Expired. Nobody signed the pickup by ${clock(terms.pickupBy, now)}.`;
   if (status === "open") {
     if (now >= terms.pickupBy) return done(expired);
     // A carrier sees only its own trips, so it knows the box is here only at the first stop or from its own delivery.
+    const holder = boxWith(shipment, trip);
+    if (holder)
+      return open(
+        "now",
+        "Go to the pickup",
+        `${
+          holder.address === trip.carrier?.address
+            ? `You still have this box. Sign its pickup again with ${called(trip.giver, "the shipper")}`
+            : `${called(holder, "The carrier before you")} still has this box and hands it to you`
+        } by ${clock(terms.pickupBy, now)}.`,
+      );
     const before = shipment.trips.find((t) => t.live && t.position === position - 1);
     const since = before?.deliveredAt;
     if (position === 1 || since)
@@ -102,8 +114,8 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
         "now",
         "Go to the pickup",
         since
-          ? `The box has been at ${from} since ${clock(since)}. Pick up by ${clock(terms.pickupBy)}.`
-          : `The box is at ${from}. Pick up by ${clock(terms.pickupBy)}.`,
+          ? `The box has been at ${from} since ${clock(since, now)}. Pick up by ${clock(terms.pickupBy, now)}.`
+          : `The box is at ${from}. Pick up by ${clock(terms.pickupBy, now)}.`,
       );
     return open(
       "coming",
@@ -117,8 +129,8 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
       "now",
       "Open the trip",
       left <= 4
-        ? `Due in ${left} ${left === 1 ? "minute" : "minutes"}. After ${clock(terms.deliverBy)} the receiver can no longer sign, and you keep only the ${xlm(pickup)}.`
-        : `Due at ${to} by ${clock(terms.deliverBy)}.`,
+        ? `Due in ${left} ${left === 1 ? "minute" : "minutes"}. After ${clock(terms.deliverBy, now)} the receiver can no longer sign, and you keep only the ${xlm(pickup)}.`
+        : `Due at ${to} by ${clock(terms.deliverBy, now)}.`,
     );
   }
   const proofBy = (trip.deliveredAt ?? 0) + terms.proveSecs;
@@ -126,10 +138,14 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
     return open(
       "coming",
       "Open the trip",
-      `You filed no proof. After ${clock(proofBy)} the ${xlm(bonus)} XLM can go back to ${called(shipment.shipper, "the shipper")}.`,
+      `You filed no proof. After ${clock(proofBy, now)} the ${xlm(bonus)} XLM can go back to ${called(shipment.shipper, "the shipper")}.`,
     );
   if (status === "delivered" && now < proofBy)
-    return open("now", "File the proof", `${xlm(bonus)} XLM waits for a proof until ${clock(proofBy)}.`);
+    return open(
+      "now",
+      "File the proof",
+      `${xlm(bonus)} XLM waits for a proof until ${clock(proofBy, now)}.`,
+    );
   if (status === "refunded" && trip.pickedAt === null && (trip.closedAt ?? 0) < terms.pickupBy)
     return done(
       `Withdrawn. ${called(shipment.shipper, "The shipper")} took the money back before pickup.`,
@@ -139,6 +155,27 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
   return done(state);
 }
 
+/** A box that this carrier still has and that the next carrier takes from it. Its signature is needed for that pickup. */
+function handRow(shipment: Shipment, trip: Trip, seat: number): WorkRow {
+  const now = shipment.ledger.at ?? trip.seenAt ?? 0;
+  const { total, unit } = counted(shipment);
+  const to = called(trip.carrier, "the next carrier");
+  const locked = trip.status === "open" && now < trip.terms.pickupBy;
+  return {
+    key: `${shipment.id}.${trip.position}.${trip.attempt}.hand`,
+    group: locked ? "now" : "coming",
+    title: `Trip ${trip.position} of ${shipment.tripCount}`,
+    order: `Order ${shipment.number}, ${total} ${unit}`,
+    route: `From you to ${to}`,
+    state: statusWords(trip, now),
+    tone: statusTone(trip, now),
+    money: "",
+    terms: "",
+    line: `You still have this box. ${to} takes it from you${locked ? ` by ${clock(trip.terms.pickupBy, now)}` : ""}, and you both sign the pickup.`,
+    action: locked ? "Hand over the box" : "Open the trip",
+    href: `/shipments/${shipment.id}/trips/${trip.position}?seat=${seat}`,
+  };
+}
 /** The trips this company carries, the ones that need it first. */
 export function workRows(
   shipments: Shipment[],
@@ -148,9 +185,13 @@ export function workRows(
 ): WorkRow[] {
   const rank = { now: 0, coming: 1, done: 2 };
   return shipments
-    .flatMap((s) =>
-      s.trips.filter((t) => t.carrier?.address === me).map((t) => workRow(s, t, seat, silent)),
-    )
+    .flatMap((s) => [
+      ...s.trips
+        .filter((t) => t.live && t.giver?.address === me && t.pickedAt === null && !stranded(t))
+        .filter((t) => holderOf(s.trips, t)?.address === me)
+        .map((t) => handRow(s, t, seat)),
+      ...s.trips.filter((t) => t.carrier?.address === me).map((t) => workRow(s, t, seat, silent)),
+    ])
     .sort((a, b) => rank[a.group] - rank[b.group]);
 }
 

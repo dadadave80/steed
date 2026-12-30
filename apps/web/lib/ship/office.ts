@@ -10,10 +10,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { actingNow, askedSeat, SIGN_IN_ENDED, seatedNow, wayBack } from "./acting";
 import {
   agreed,
+  ELSEWHERE,
   type Held,
   loggerKey,
   NO_ORDER_HERE,
   NO_SUCH_GIVER,
+  NOT_THE_HOLDER,
   NOT_THE_SEALED,
   type Notes,
   notesOf,
@@ -21,7 +23,18 @@ import {
   sealedOf,
   wholeId,
 } from "./agreed";
-import { carrierName, day, deadline, listed, plural, refundWaiting, tripTotal } from "./board";
+import {
+  carrierName,
+  deadline,
+  holderOf,
+  inPlace,
+  listed,
+  placeName,
+  plural,
+  refundWaiting,
+  shortAddress,
+  tripTotal,
+} from "./board";
 import { faultWords, shipApi, signedIn, signIn } from "./client";
 import type { Lock } from "./lock";
 import { storeKept } from "./play";
@@ -32,7 +45,7 @@ import { change, StoreFault, stored } from "./store";
 import { useOfTurn, useTurn } from "./turn";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { madeHere } from "./wallet";
-import { answerWords, clock, STATE_WORDS, xlm } from "./words";
+import { answerWords, clock, hours, STATE_WORDS, xlm } from "./words";
 
 export type Spare = {
   name: string;
@@ -323,8 +336,10 @@ export type Returned = {
  * Whether a waybill read from the ledger is the trip on the page. signer is who is about to sign. held is what this
  * browser keeps for the shipment, if anything: then the nonce and the logger must be this trip's too.
  */
-function isThisTrip(w: Waybill, shipment: Shipment, trip: Trip, signer: string, held?: Held): boolean {
+function isThisTrip(w: Waybill, shipment: Shipment, trip: Trip, signer: string, kept?: Held): boolean {
   try {
+    // Secrets with no order beside them are not the ones this shipment was locked with.
+    const held = kept?.order ? kept : undefined;
     const shipper = shipment.role === "shipper";
     // A member's view lacks the order and most stops, so only the shipper can work the id out again.
     const id =
@@ -402,7 +417,7 @@ export function returnedWords({ answer, money, early }: Returned, trip: Trip, wh
     if (trip.status === "open")
       return `Too late to replace. The pickup landed first, so trip ${position} has started.`;
     return early
-      ? `${answerWords(answer, early)} Nothing moved.`
+      ? `${answerWords(answer, early, trip.seenAt ?? 0)} Nothing moved.`
       : "The contract answered Early. Nothing moved.";
   }
   return answerWords(answer);
@@ -450,16 +465,15 @@ export function lockedWords(
     if (answer.with === "shipment") return NOT_THE_SHIPMENT;
     if (answer.with === "sealed") return NOT_THE_SEALED;
     if (answer.with === "giver") return NO_SUCH_GIVER;
+    if (answer.with === "holder") return NOT_THE_HOLDER;
     if (answer.with === "order") return NO_ORDER_HERE;
     return "The server's answer does not match the plan on this page. Nothing was signed and nothing was sent. Load the page again.";
   }
   if (answer.kind === "partial") return NOT_THE_WHOLE_LEDGER;
   if (answer.kind === "pending") {
     // The form counts a trip's deadlines from the lock, so the first ones cannot be put back. They can only run out.
-    // An hour alone comes round again before a pickup time on a later day has passed.
     const free = Math.ceil(answer.until / 60) * 60;
-    const from = day(free) === day(answer.now) ? clock(free) : `${clock(free)} on ${day(free)}`;
-    return `This browser already signed trip ${answer.position} with other terms, and that lock may still land. Nothing was signed and nothing was sent. Trip ${answer.position} can be locked with new terms from ${from}, when the first pickup time has passed.`;
+    return `This browser already signed trip ${answer.position} with other terms, and that lock may still land. Nothing was signed and nothing was sent. Trip ${answer.position} can be locked with new terms from ${clock(free, answer.now)}, when the first pickup time has passed.`;
   }
   if (answer.kind === "elsewhere")
     return "Another tab is locking this shipment. Nothing was sent from this one.";
@@ -508,9 +522,31 @@ export type Again = Pick<
   "pickupFee" | "deliveryFee" | "bonus" | "pickupBy" | "deliverBy"
 > & {
   proveSecs: number;
-  /** same keeps the carrier. spare is this browser's ninth company. Anything else is a name to invite. */
-  carrier: "same" | "spare" | { label: string };
+  /**
+   * same keeps the carrier. holder is the carrier that still has the box from an earlier try. spare is this browser's
+   * ninth company. Anything else is a name to invite.
+   */
+  carrier: "same" | "holder" | "spare" | { label: string };
 };
+/**
+ * What the server is asked for when a trip is planned again. While the carrier of an earlier try still has the box it
+ * either goes on, and the shipper hands over, or it hands the box to another carrier itself. newCarrier: the place is
+ * emptied, also for the same company when another one has taken it since.
+ */
+export function handover(
+  shipment: Pick<Shipment, "trips">,
+  trip: Trip,
+  carrier: Again["carrier"],
+): { newCarrier: boolean; giver: "stop" | "shipper" | "carrier" } {
+  const holder = holderOf(shipment.trips, trip);
+  const keeps = carrier === "same" || carrier === "holder";
+  if (!holder) return { newCarrier: !keeps, giver: "stop" };
+  const goesOn = carrier === "holder" || (keeps && trip.carrier?.address === holder.address);
+  return {
+    newCarrier: carrier === "holder" ? trip.carrier?.address !== holder.address : !keeps,
+    giver: goesOn ? "shipper" : "carrier",
+  };
+}
 /** Seats this browser's ninth company as a trip's carrier, with an invitation like anyone else's. */
 export async function seatSpare(office: Pick<Office, "api" | "spare">, id: string, position: number) {
   const seat = await office.spare?.ready();
@@ -549,11 +585,14 @@ export async function planAgain(
   await office.api.saveTrip(route, trip.position, {
     attempt,
     terms,
-    newCarrier: carrier !== "same",
-    giver: "stop",
+    ...handover(shipment, trip, carrier),
   });
   if (carrier === "spare") await seatSpare(office, route, trip.position);
-  return carrier;
+  // Another carrier took its place on the plan since, so the one that has the box is invited again.
+  const holder = carrier === "holder" && holderOf(shipment.trips, trip);
+  return holder && holder.address !== trip.carrier?.address
+    ? { label: holder.name ?? "The carrier that has the box" }
+    : carrier;
 }
 
 /** An invitation's link. A carrier's link also carries the seed of its trip's simulated logger, after a dot. */
@@ -568,6 +607,65 @@ export function inviteLink(
   const trip = shipment.trips.find((t) => t.live && t.position === Number(position));
   const seed = kind === "carrier" && trip ? `.${loggerSeed(box, trip.position, trip.attempt)}` : "";
   return `${origin}/invite#${token}${seed}`;
+}
+/** A trip's address with its logger's seed after the "#", which never reaches the server. For the trip's carrier alone. */
+export const loggerLink = (origin: string, route: string, position: number, seed: string) =>
+  `${origin}/shipments/${encodeURIComponent(route)}/trips/${position}#l1.${seed}`;
+/** The seed in the part of an address after the "#", if it is a logger link's. */
+export const loggerIn = (hash: string) => /^#?l1\.([0-9a-f]{64})$/.exec(hash)?.[1] ?? null;
+/** Makes a place's invitation, and its link. A browser without the order makes neither: its loggers would be others. */
+export async function inviteTo(
+  { api, held }: Pick<Office, "api" | "held">,
+  origin: string,
+  route: string,
+  shipment: Shipment,
+  slot: string,
+  label: string,
+): Promise<Record<string, string>> {
+  const kept = held(route);
+  if (!kept?.order) throw new Astray(ELSEWHERE);
+  const made = await api.invite(route, [{ slot, label }]);
+  return Object.fromEntries(
+    made.map((one) => [one.slot, inviteLink(origin, one.token, one.slot, shipment, kept.box)]),
+  );
+}
+
+/**
+ * Takes a company, or an invitation nobody has answered, off a place of the plan, and answers with what the page says.
+ * The server decides whether it is too late, because a lock may have been sent since the page was read.
+ */
+export async function takeOff(
+  { api }: Pick<Office, "api">,
+  route: string,
+  shipment: Shipment,
+  slot: string,
+): Promise<string> {
+  const company = inPlace(shipment, slot);
+  const label = shipment.invites?.find((invite) => invite.slot === slot)?.label ?? "this company";
+  const name = company ? (company.name ?? shortAddress(company.address)) : label;
+  try {
+    await api.removeInvite(route, slot);
+  } catch (fault) {
+    if (fault instanceof ShipFault && fault.code === "ALREADY_APPLIED")
+      throw new Astray(
+        `It is too late to remove ${name}. Its trip is locked, or its lock is on its way. Nothing changed.`,
+      );
+    throw fault;
+  }
+  return company
+    ? `${name} is off this plan. Invite a company for ${placeName(slot)}.`
+    : `The invitation for ${name} is cancelled. Its link opens nothing now.`;
+}
+
+/** Deletes a plan that was never sealed. The server refuses any other, because its waybills may be on the ledger. */
+export async function deleteDraft({ api }: Pick<Office, "api">, route: string): Promise<void> {
+  try {
+    await api.remove(route);
+  } catch (fault) {
+    if (fault instanceof ShipFault && fault.code === "ALREADY_APPLIED")
+      throw new Astray("This plan is sealed now, so it is no draft any more. Nothing was deleted.");
+    throw fault;
+  }
 }
 
 export type Sorry = { head: string; line: string; go?: [string, string] };
@@ -621,4 +719,4 @@ export function sorryWords(fault: unknown, who: string, online = true): Sorry {
 export const staleWords = (ledger: Ledger) =>
   ledger.at === null
     ? "Stellar is slow to answer."
-    : `Stellar is slow to answer. This is what we saw at ${clock(ledger.at)}.`;
+    : `Stellar is slow to answer. This is what we saw at ${hours(ledger.at)}.`;

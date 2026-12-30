@@ -31,7 +31,7 @@ import {
 } from "../../lib/ship/office";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Seat } from "../../lib/ship/types";
-import { clock, xlm } from "../../lib/ship/words";
+import { clock, hours, xlm } from "../../lib/ship/words";
 import { NextLine, sharedPath, useStep } from "./company";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { StripMap } from "./strip-map";
@@ -117,7 +117,7 @@ function By({ need, now, stale }: { need: Need; now: number; stale: boolean }) {
   const time = left(need.by, now);
   return (
     <p className="by">
-      <b>By {clock(need.by)}</b>
+      <b>By {clock(need.by, now)}</b>
       {/* With an old ledger time the time left would be a guess. */}
       {!stale && <span className={time.soon ? "hot" : undefined}>{time.words}</span>}
     </p>
@@ -202,7 +202,7 @@ export function BoardView(props: BoardProps) {
           <h1>{needs.length ? things : (step?.line ?? "Nothing needs you.")}</h1>
           <p className="you">
             You are {me.name}, the shipper. {plural(shipments.length, "shipment")}.
-            {ledger.at !== null && ` It is ${clock(ledger.at)} on the ledger.`}
+            {ledger.at !== null && ` It is ${hours(ledger.at)} on the ledger.`}
           </p>
         </div>
         <p className="ways">
@@ -304,7 +304,13 @@ export function BoardView(props: BoardProps) {
                 <span>to {shipment.stops.at(-1)?.name}</span>
               </p>
               <div>
-                <StripMap mini stops={shipment.stops} trips={shipment.trips} box={boxOf(shipment)} />
+                <StripMap
+                  mini
+                  stops={shipment.stops}
+                  trips={shipment.trips}
+                  box={boxOf(shipment)}
+                  now={now}
+                />
                 <p className="stand" data-tone={line.tone}>
                   {line.words}
                 </p>
@@ -329,7 +335,7 @@ export function BoardView(props: BoardProps) {
       {ledger.at !== null && (
         <p className="quiet">
           Amounts are XLM held by or paid from each shipment's waybills, read from Stellar at{" "}
-          {clock(ledger.at)}.
+          {hours(ledger.at)}.
         </p>
       )}
     </div>
@@ -338,7 +344,7 @@ export function BoardView(props: BoardProps) {
 
 const oldWords = (ledger: Ledger, fault: unknown, who: string, online: boolean) => {
   if (!online)
-    return `You are offline. Nothing is sent while you are.${ledger.at === null ? "" : ` This is what the page had at ${clock(ledger.at)}.`}`;
+    return `You are offline. Nothing is sent while you are.${ledger.at === null ? "" : ` This is what the page had at ${hours(ledger.at)}.`}`;
   if (fault) {
     const { head, line } = sorryWords(fault, who);
     return `${head} ${line}`.trim();

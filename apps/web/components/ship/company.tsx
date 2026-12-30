@@ -14,6 +14,7 @@ import {
 } from "react";
 import { isDemo, SIGN_IN_ENDED, screenOf as screenFor, wayBack } from "../../lib/ship/acting";
 import { about } from "../../lib/ship/asked";
+import { span } from "../../lib/ship/board";
 import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
 import { owes, type Step, stepOf } from "../../lib/ship/next";
 import type { Kind, Session } from "../../lib/ship/session";
@@ -21,7 +22,7 @@ import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import { forget } from "../../lib/ship/store";
 import { eachTurn, useOfTurn, useTurn } from "../../lib/ship/turn";
 import { type Seat, type ShipApi, ShipFault } from "../../lib/ship/types";
-import { clock } from "../../lib/ship/words";
+import { clock, hours } from "../../lib/ship/words";
 import { useShipHeader } from "./frame";
 import { WayOut } from "./sign-in";
 import { nameOf } from "./ticket";
@@ -425,10 +426,10 @@ export function counted({ goods }: Pick<Shipment, "goods">) {
 }
 
 /** A plan's deadlines are seconds after the lock. A locked trip's are ledger times. */
-export function deadlines({ pickupBy, deliverBy }: Terms) {
+export function deadlines({ pickupBy, deliverBy }: Terms, now: number) {
   return pickupBy < 1_000_000_000
-    ? `Pick up within ${pickupBy / 60} minutes of the lock. Deliver within ${deliverBy / 60} minutes.`
-    : `Pick up by ${clock(pickupBy)}. Deliver by ${clock(deliverBy)}.`;
+    ? `Pick up within ${span(pickupBy)} of the lock. Deliver within ${span(deliverBy)}.`
+    : `Pick up by ${clock(pickupBy, now)}. Deliver by ${clock(deliverBy, now)}.`;
 }
 
 /**
@@ -515,7 +516,7 @@ export function useSeen(words: string) {
 export function Standing({ online, ledger }: { online: boolean; ledger: Ledger }) {
   if (online && !ledger.stale) return null;
   // No ledger time: Stellar has said nothing yet, so there is no time to name.
-  const at = ledger.at === null ? null : clock(ledger.at);
+  const at = ledger.at === null ? null : hours(ledger.at);
   return (
     <p className="stale">
       {online

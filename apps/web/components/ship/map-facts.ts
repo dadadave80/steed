@@ -72,12 +72,12 @@ function wayOf(trip: Trip, now: number): Way {
   if (status === "refunded") return trip.deliveredAt !== null ? "unproven" : "ended";
   return status === "moving" ? "moving" : "open";
 }
-function tagOf(trip: Trip, way: Way): string {
+function tagOf(trip: Trip, way: Way, now: number): string {
   if (trip.pickedAt !== null && trip.deliveredAt === null)
     return trip.status === "moving"
-      ? `On the way since ${clock(trip.pickedAt)}`
-      : `Left ${clock(trip.pickedAt)}. Never signed for`;
-  if (trip.deliveredAt !== null) return `Signed for ${clock(trip.deliveredAt)}`;
+      ? `On the way since ${clock(trip.pickedAt, now)}`
+      : `Left ${clock(trip.pickedAt, now)}. Never signed for`;
+  if (trip.deliveredAt !== null) return `Signed for ${clock(trip.deliveredAt, now)}`;
   return way === "plan" ? "Not locked" : way === "open" ? "Locked" : way === "late" ? "Expired" : "";
 }
 function moneyWords(trip: Trip): string {
@@ -124,7 +124,7 @@ export function mapFacts(given: {
         carrier: carrier === "no carrier yet" ? "No carrier yet" : carrier,
         way,
         at: trip.pickedAt === null ? "from" : trip.deliveredAt === null ? "way" : "to",
-        tag: tagOf(trip, way),
+        tag: tagOf(trip, way, given.now),
         end: ENDS[way] ?? "",
         words: `Trip ${trip.position}, ${MODES[trip.mode].toLowerCase()}, ${carrier}. ${said}`,
       };
@@ -148,16 +148,16 @@ export function mapFacts(given: {
       box = { leg: trip.position };
     boxWords =
       trip.status === "moving"
-        ? `The box is on trip ${trip.position} with ${carrier} since ${clock(held.since)}. No record says where on the way.`
-        : `The box left with ${carrier} at ${clock(held.since)}. It was never signed for. ${whole ? "No record says where it is." : "Your trips do not show where it is."}`;
+        ? `The box is on trip ${trip.position} with ${carrier} since ${clock(held.since, given.now)}. No record says where on the way.`
+        : `The box left with ${carrier} at ${clock(held.since, given.now)}. It was never signed for. ${whole ? "No record says where it is." : "Your trips do not show where it is."}`;
   } else if (held.stop) {
     const next = held.trip.position + 1;
     const last = held.trip.position >= given.tripCount;
     if (whole || last || given.trips.some((trip) => trip.live && trip.position === next)) {
       box = { stop: held.stop.position };
-      boxWords = `The box is at ${held.stop.name}, ${held.stop.place}, since ${clock(held.since)}.`;
+      boxWords = `The box is at ${held.stop.name}, ${held.stop.place}, since ${clock(held.since, given.now)}.`;
     } else
-      boxWords = `${held.stop.name} signed for the box at ${clock(held.since)}. Your trips do not show where it went after that.`;
+      boxWords = `${held.stop.name} signed for the box at ${clock(held.since, given.now)}. Your trips do not show where it went after that.`;
   }
   const places = stops.map(({ position, name, place }) => ({
     position,

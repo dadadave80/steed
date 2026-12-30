@@ -592,7 +592,11 @@ test("a browser that holds one company is not told that it is the others", async
   expect(tripWords(hub.get(), 1).slip).toMatchObject({
     who: "Waiting for Sorrel Biologics and Brine Line Marine.",
     action: "",
-    small: "They sign the pickup. You do not need to do anything.",
+    // This browser wrote the order, so it can give the carrier its logger's key.
+    small:
+      "They sign the pickup. You do not need to do anything. The link carries the key of this trip's logger. Send it only to Brine Line Marine.",
+    link: { label: "Copy the link for Sorrel Biologics" },
+    quiet: { label: "Copy the link for Brine Line Marine" },
   });
 
   await play.get().press("pickup", 1);

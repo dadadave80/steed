@@ -1301,6 +1301,136 @@ async function themes(v: Visitor) {
   await v.picture("get-started");
 }
 
+const says = (v: Visitor, words: string) =>
+  v.until(`The page does not say "${words}"`, async () =>
+    (await v.page.locator("main").innerText()).replace(/\s+/g, " ").includes(words),
+  );
+const pressed = (v: Visitor, role: "button" | "link", name: string) =>
+  v.press(v.page.getByRole(role, { name, exact: true }).first());
+
+/** A wrong company is taken off, an invitation is cancelled, and the order is copied into a draft that is deleted. */
+async function wrongCompany(v: Visitor) {
+  await v.must("Try the demo opens a plan that can be locked", () => setUp(v));
+  const plan = v.path();
+  await v.must("a wrong company is taken off the plan", async () => {
+    await pressed(v, "button", "Remove Kestrel Freight from trip 2");
+    await says(v, "Kestrel Freight is off this plan. Invite a company for trip 2.");
+    await says(v, "Trip 2's carrier has not accepted yet.");
+  });
+  await v.must("another company is invited, and that invitation is cancelled", async () => {
+    const place = v.page.locator("#trip-2");
+    await place.getByLabel("Company").fill("Marlow Haulage");
+    await v.press(place.getByRole("button", { name: "Make an invitation link" }));
+    await v.until("No invitation link", () => place.getByLabel("Invitation link").isVisible());
+    await v.check("the layout of a plan with an invitation", () => v.layout());
+    await v.picture("plan-invited");
+    await pressed(v, "button", "Cancel the invitation for Marlow Haulage");
+    await says(v, "The invitation for Marlow Haulage is cancelled. Its link opens nothing now.");
+    await v.until(
+      "The old link is still offered",
+      async () => !(await v.page.getByLabel("Invitation link").count()),
+    );
+  });
+  await v.must("the order is copied into a new one", async () => {
+    await pressed(v, "link", "Copy into a new order");
+    await says(v, "Copied from order 204, with its goods, its stops and its prices.");
+    await v.check("the layout of a copied order", () => v.layout());
+    await v.picture("order-copied");
+    const number = v.page.getByLabel("Order number");
+    assert.equal(await number.inputValue(), "");
+    assert.equal(await v.page.getByLabel("Deliver to").inputValue(), "Harbor Street Clinic");
+    await v.page.getByLabel("Needed by").fill("2031-01-15T09:00");
+    await number.fill("205");
+    await pressed(v, "button", "Plan the trips");
+    await says(v, "Order 205. Three trips, three prices.");
+    assert.notEqual(v.path(), plan);
+    await v.check("the layout of a copied plan", () => v.layout());
+    await v.picture("plan-copied");
+  });
+  await v.must("the draft is deleted in two presses, and the first order stays", async () => {
+    const draft = v.path();
+    await pressed(v, "button", "Delete this draft");
+    await says(
+      v,
+      "Delete order 205? Its invitations stop working. Nothing was locked, so no money moves.",
+    );
+    await v.picture("plan-delete");
+    await pressed(v, "button", "Yes, delete it");
+    await v.until("The board did not open", async () => at("/board").test(v.path()));
+    await v.until("Order 205 is still on the board", async () => {
+      const words = await v.page.locator("main").innerText();
+      return words.includes("Order 204") && !words.includes("Order 205");
+    });
+    await v.page.goto(draft);
+    await says(v, "There is no shipment here for Alder Vale Medical.");
+  });
+}
+
+/** Nobody signs for the box. The plan asks who has it, the same carrier goes on, and the shared page finds no gap. */
+async function missedDelivery(v: Visitor) {
+  await v.must("Try the demo opens a plan that can be locked", () => setUp(v));
+  const id = v.path().split("/")[2];
+  const trip = `/shipments/${id}/trips/1`;
+  await v.must("trip 1 is picked up and its delivery is missed", async () => {
+    await v.press(v.button("Lock 235 XLM"));
+    await v.until("Trip 1 did not open", async () => v.path() === trip);
+    await v.press(v.button("Sign the pickup"));
+    await says(v, "The simulated logger runs until the stop signs, also when this page is closed.");
+    await v.check("the layout of a trip on the road", () => v.layout());
+    await v.picture("trip-moving");
+    await v.pass(1300);
+    await says(v, "Too late to sign for");
+  });
+  await v.must("the money comes back, and the plan asks who has the box", async () => {
+    await v.page.goto(`/shipments/${id}/plan?seat=1`);
+    await v.press(v.page.locator("#trip-1").getByRole("button", { name: "Return 70 XLM" }));
+    await says(v, "Who has the box now?");
+    await says(v, "Brine Line Marine keeps it and tries again");
+    await says(v, "Another carrier takes it from Brine Line Marine");
+    await says(
+      v,
+      "Is neither true? Steed cannot record a box that went back. Write a new order for it.",
+    );
+    await v.check("the layout of the question", () => v.layout());
+    await v.picture("plan-who-has-the-box");
+  });
+  await v.must("the same carrier is locked again", async () => {
+    await v.press(v.page.locator("#trip-1").getByRole("button", { name: "Save trip 1" }));
+    await v.until("Trip 1 cannot be locked", () => v.button("Lock trip 1 again, 80 XLM").isVisible());
+    await v.picture("plan-again");
+    await v.press(v.button("Lock trip 1 again, 80 XLM"));
+    await v.until("Trip 1 is not locked", async () =>
+      /^Locked/.test(await v.page.locator("#trip-1 .stand").innerText()),
+    );
+  });
+  await v.must("the second try is picked up and delivered", async () => {
+    await v.page.goto(trip);
+    await says(v, "The box is with Brine Line Marine.");
+    await v.picture("trip-again");
+    await v.press(v.button("Sign the pickup"));
+    await says(v, "The simulated logger runs until the stop signs, also when this page is closed.");
+    await v.pass(20);
+    await v.page.goto(`${trip}/sign?seat=6`);
+    await v.press(v.button("Sign for 400 doses"));
+    await v.until("Trip 1 is not delivered", () => v.holds(money(175, 70, 70)));
+  });
+  await v.must("the shared page finds no gap between the two tries", async () => {
+    await v.page.goto(`/shipments/${id}?seat=1`);
+    await v.check("the layout of a shipment with two tries of a trip", () => v.layout());
+    await v.picture("shipment-again");
+    await v.page.goto(await v.page.getByLabel("Shipment link").inputValue());
+    await claims(
+      v,
+      (rows) =>
+        rows.some(
+          ([claim, verdict]) => claim === "Did the box change hands with no gap?" && verdict === "Holds",
+        ) && rows.every(([, verdict]) => verdict !== "Does not hold"),
+    );
+    await v.check("the layout of the shared page of two tries", () => v.layout());
+    await v.picture("shared-again");
+  });
+}
+
 async function fake(site: Site) {
   const open = (name: string, way: Way) =>
     profile(site, name, way, { steed: "off", others: [], fake: true });
@@ -1357,6 +1487,10 @@ async function fake(site: Site) {
     ),
     journey(open("Steed down", {}), steedDown),
     journey(open("go on as the next company", {}), goOnAs),
+    journey(open("a wrong company, desktop", {}), wrongCompany),
+    journey(open("a wrong company, phone", { size: [390, 844], touch: true }), wrongCompany),
+    journey(open("a missed delivery, desktop", {}), missedDelivery),
+    journey(open("a missed delivery, phone", { size: [390, 844], touch: true }), missedDelivery),
     journey(open("sign in over the page, keyboard, still", { keyboard: true, still: true }), signInOver),
     journey(open("sign in over the page, phone", phone), signInOver),
     // The run's clock would draw frames of its own, so these two use the browser's.

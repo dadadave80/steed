@@ -100,6 +100,8 @@ export type StripMapProps = {
   stops: Shipment["stops"];
   trips: Trip[];
   box: { with: string; since: number } | null;
+  /** The last closed ledger's time. */
+  now: number;
 };
 
 /** Local storage has this one key. Only store.ts reads or writes it. */

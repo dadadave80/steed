@@ -15,7 +15,10 @@ export type Lock = {
      * before, not about the shipment the page asked for, or not the shipment this browser sealed. giver: the trip's
      * giver is none that a server can be asked for. order: the order was not written in this browser.
      */
-    | { kind: "unmatched"; with: "plan" | "ledger" | "note" | "shipment" | "sealed" | "giver" | "order" }
+    | {
+        kind: "unmatched";
+        with: "plan" | "ledger" | "note" | "shipment" | "sealed" | "giver" | "holder" | "order";
+      }
     /** Stellar gave only part of the shipper's waybills. */
     | { kind: "partial" }
     /** This browser signed other terms for this trip, and they may still land until their pickup time. */

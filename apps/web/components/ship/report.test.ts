@@ -14,6 +14,7 @@ const view = (over: Partial<Parameters<typeof ReportView>[0]> = {}) =>
   render(
     createElement(ReportView, {
       trip,
+      now: START,
       carrier: "Kestrel Freight",
       shipper: "Alder Vale Medical",
       expected: 400,

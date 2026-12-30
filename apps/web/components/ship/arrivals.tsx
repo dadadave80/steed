@@ -47,8 +47,11 @@ function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
     `/shipments/${shipment.id}/trips/${t.position}${more}?seat=${seat}`;
   /** Without a ledger time there is nothing to count the minutes to. */
   const here = (since: number) =>
-    `Here since ${clock(since)}${
-      shipment.ledger.at === null ? "" : `, ${Math.floor((now - since) / 60)} minutes`
+    `Here since ${clock(since, now)}${
+      // After two hours the time itself says it better.
+      shipment.ledger.at === null || now - since >= 7200
+        ? ""
+        : `, ${Math.floor((now - since) / 60)} minutes`
     }.`;
   const receipt = (t: Trip) => ({
     label: "Open the receipt",
@@ -70,13 +73,13 @@ function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
     const lines = [
       `${order} ${
         trip.status === "moving" ? `Arriving with ${carrier}.` : `${carrier} has not picked it up yet.`
-      }${locked ? ` Due by ${clock(deliverBy)}.` : " Not locked yet."}`,
+      }${locked ? ` Due by ${clock(deliverBy, now)}.` : " Not locked yet."}`,
     ];
     const left = Math.ceil((deliverBy - now) / 60);
-    if (late) lines[0] = `${order} ${carrier} did not deliver by ${clock(deliverBy)}.`;
+    if (late) lines[0] = `${order} ${carrier} did not deliver by ${clock(deliverBy, now)}.`;
     else if (trip.status === "moving" && left <= 4)
       lines.push(
-        `${carrier} is due in ${left} ${left === 1 ? "minute" : "minutes"}. After ${clock(deliverBy)} you can no longer sign for this box.`,
+        `${carrier} is due in ${left} ${left === 1 ? "minute" : "minutes"}. After ${clock(deliverBy, now)} you can no longer sign for this box.`,
       );
     const ready = trip.status === "moving" && !late && now >= (trip.pickedAt ?? 0) + 15;
     const acts: Act[] = [
@@ -108,7 +111,7 @@ function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
       row(
         "gone",
         trip,
-        [`Order ${shipment.number}. Left with ${carrier} at ${clock(trip.pickedAt)}.`],
+        [`Order ${shipment.number}. Left with ${carrier} at ${clock(trip.pickedAt, now)}.`],
         [
           receipt(trip),
           {
@@ -131,8 +134,8 @@ function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
         `Withdrawn. ${called(shipment.shipper, "The shipper")} took the money back before pickup. The box is still with you.`,
       );
     else if (expired)
-      lines.push(`Nobody picked it up by ${clock(pickupBy)}. The box is still with you.`);
-    else if (trip.status === "open") lines.push(`${carrier} picks it up by ${clock(pickupBy)}.`);
+      lines.push(`Nobody picked it up by ${clock(pickupBy, now)}. The box is still with you.`);
+    else if (trip.status === "open") lines.push(`${carrier} picks it up by ${clock(pickupBy, now)}.`);
     else lines.push("Not locked yet.");
     const acts: Act[] = expired
       ? []
