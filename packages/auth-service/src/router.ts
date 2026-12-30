@@ -20,6 +20,7 @@ import { type Sponsor, sponsorRequest } from "./sponsor";
 import { type AccountLedger, payloadHash, testnetLedger, validateChange } from "./stellar";
 import {
   AccountStore,
+  type Candidate,
   type Challenge,
   DEFAULT_LIMITS,
   type Limits,
@@ -137,6 +138,7 @@ async function prepare(
   actor: Actor,
   challenge: Challenge,
   body: RelayRequest,
+  now: number,
 ): Promise<PendingAction> {
   const { payload } = body;
   const base = {
@@ -164,15 +166,22 @@ async function prepare(
       challenge.purpose === "replacement",
     "SCOPE",
   );
-  requireAccount(body.registration && body.possession);
-  const candidate = await verifyCandidate(
-    origin,
-    challenge,
-    body.registration,
-    body.possession,
-    challenge.purpose === "create" ? "primary" : challenge.purpose,
-  );
+  requireAccount(body.possession && challenge.possession);
   if (challenge.purpose === "create") {
+    let candidate: Candidate;
+    if (body.registration)
+      candidate = await verifyCandidate(
+        origin,
+        challenge,
+        body.registration,
+        body.possession,
+        "primary",
+      );
+    else {
+      // Steed was busy when this passkey was made. The device answers a new challenge with it all the same.
+      candidate = await store.kept(actor.workspaceId, body.possession.id, now);
+      candidate.counter = await authenticate(candidate, body.possession, challenge.possession, origin);
+    }
     const contractId = await validateChange(
       { type: "create", enrollment: candidate },
       payload,
@@ -189,6 +198,14 @@ async function prepare(
       ...(actor.principalId === null ? { setupSession: actor.sessionId } : {}),
     };
   }
+  requireAccount(body.registration);
+  const candidate = await verifyCandidate(
+    origin,
+    challenge,
+    body.registration,
+    body.possession,
+    challenge.purpose,
+  );
   const { owner } = await resolveOwner(store, actor, challenge);
   const contractId = await validateChange(
     { type: "add", owner: publicBinding(owner), enrollment: candidate },
@@ -407,12 +424,22 @@ export function createAuthRouter(options: AuthOptions) {
     const body = relaySchema.parse(await c.req.json());
     const challenge = await store.beginRelay(actor.sessionId, body.challengeId, now());
     requireAccount(sponsor && enabled(), "DISABLED");
-    const action = await prepare(origin, store, ledger, actor, challenge, body);
+    const action = await prepare(origin, store, ledger, actor, challenge, body, now());
     // A valid challenge may predate a pause. Preserve the daily quota for existing owners.
     if (action.type === "create") requireAccount(await creationOpen(c), "DISABLED");
     requireAccount(challenge.expires > now() && actor.expiresAt > now(), "EXPIRED");
-    await store.reserve(action, limits, now(), networkOf(c), actor.sessionId);
     const { operationId, workspaceId, contractId, type } = action;
+    /** Nothing was sent. A new passkey that is refused only because Steed is busy stays good for the next try. */
+    const refused = async (error: AccountError) => {
+      if (error.code === "BUSY" && action.type === "create")
+        await store.keep(workspaceId, action.candidate, now());
+      return error;
+    };
+    try {
+      await store.reserve(action, limits, now(), networkOf(c), actor.sessionId);
+    } catch (error) {
+      throw error instanceof AccountError ? await refused(error) : error;
+    }
     const recordHash = (hash: string, prepared?: SubmissionWindow) =>
       store.submitted(operationId, hash, prepared && { ...action, prepared });
     try {
@@ -432,7 +459,9 @@ export function createAuthRouter(options: AuthOptions) {
     } catch (error) {
       if ((await store.action(workspaceId, operationId)).hash) throw new AccountError("PENDING");
       await store.fail(operationId);
-      throw error;
+      // From here on nothing can be sent for this request, whatever went wrong. "Unavailable" would leave the person
+      // waiting for Stellar to confirm it.
+      throw await refused(error instanceof AccountError ? error : new AccountError("BUSY"));
     }
     return c.json(await confirm(c, operationId));
   });

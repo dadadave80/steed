@@ -25,6 +25,8 @@ const recoveryWindow = 3600;
 const preparationWindow = 120;
 const relaySession = (sessionId: string) => `relay:${sessionId}`;
 const retiredSetup = (sessionId: string) => `retired:${sessionId}`;
+/** No challenge has an id like this, and with no session of its own the row can never be used as one. */
+const keptId = (workspaceId: string, credentialId: string) => `kept:${workspaceId}:${credentialId}`;
 
 /** Public facts from the exact prepared envelope. No signed payload is retained. */
 export type SubmissionWindow = {
@@ -190,6 +192,26 @@ export class AccountStore {
     const [row] = await this.db`UPDATE steed_auth_challenges SET session_id=${relaySession(sessionId)}
       WHERE scope=${this.scope} AND id=${challengeId} AND session_id=${sessionId}
       AND session_id<>'' AND expires>${now} RETURNING challenge`;
+    requireAccount(row, "EXPIRED");
+    return JSON.parse(row.challenge);
+  }
+
+  /**
+   * Remembers a new passkey whose account was never sent for, so that its owner can ask again with the same one. Its
+   * registration was checked, and it opens nothing until the device proves again that it holds it.
+   */
+  async keep(workspaceId: string, candidate: Candidate, now: number) {
+    await prepareAccountSchema(this.db);
+    await this.db`INSERT INTO steed_auth_challenges(scope, id, session_id, expires, challenge)
+      VALUES (${this.scope}, ${keptId(workspaceId, candidate.credentialId)}, '', ${now + recoveryWindow},
+        ${JSON.stringify(candidate)})
+      ON CONFLICT (scope, id) DO UPDATE SET expires=excluded.expires, challenge=excluded.challenge`;
+  }
+
+  async kept(workspaceId: string, credentialId: string, now: number): Promise<Candidate> {
+    await prepareAccountSchema(this.db);
+    const [row] = await this.db`SELECT challenge FROM steed_auth_challenges
+      WHERE scope=${this.scope} AND id=${keptId(workspaceId, credentialId)} AND expires>${now}`;
     requireAccount(row, "EXPIRED");
     return JSON.parse(row.challenge);
   }
