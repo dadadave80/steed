@@ -794,7 +794,7 @@ export const PLAY = {
       seat: 1,
       screen: "/shipments/[id]",
       who: "You are Alder Vale Medical, the shipper",
-      button: "Open the shipment page",
+      button: "Copy the share link",
       after: "Finished",
       states: ["cold", "cold", "cold"],
       money: {
@@ -1121,7 +1121,7 @@ export const PLAY = {
       seat: 1,
       screen: "/shipments/[id]",
       who: "You are Alder Vale Medical, the shipper",
-      button: "Open the shipment page",
+      button: "Copy the share link",
       after: "Finished",
       states: ["warm", "cold", "cold"],
       money: {
@@ -1430,7 +1430,7 @@ export const PLAY = {
       seat: 1,
       screen: "/shipments/[id]",
       who: "You are Alder Vale Medical, the shipper",
-      button: "Open the shipment page",
+      button: "Copy the share link",
       after: "Finished",
       states: ["cold", "warm", "cold"],
       money: {

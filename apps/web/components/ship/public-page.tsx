@@ -19,8 +19,9 @@ import { type ReactNode, useEffect, useState } from "react";
 import { EXAMPLE_LINK } from "../../lib/ship/release";
 import { receiptHref } from "../../lib/ship/sent";
 import { type ShipApi, ShipFault } from "../../lib/ship/types";
-import { hours, NOT_INSIDE, SIMULATED, statusTone, statusWords, xlm } from "../../lib/ship/words";
+import { hours, NOT_INSIDE, num, SIMULATED, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { type Coin, Coins, wayOf } from "./coins";
+import { goodsWords } from "./order-text";
 import {
   type Claim,
   Claims,
@@ -719,7 +720,7 @@ function Ticket({ t, earlier, paper }: { t: PaperTrip; earlier: PaperTrip[]; pap
         coins={[
           coin("pickup", terms.pickup_fee, w.picked_at > 0, "at pickup"),
           coin("delivery", terms.delivery_fee, w.delivered_at > 0, "at delivery"),
-          coin("bonus", terms.bonus, w.state === "Cold", "if it stays sealed and cold"),
+          coin("bonus", terms.bonus, w.state === "Cold", "for the proof"),
         ]}
       />
       <p>
@@ -842,11 +843,8 @@ function Goods({ paper }: { paper: Paper }) {
       <h2>Goods and counts</h2>
       {copy?.order ? (
         <p className="doc-sub">
-          Order {copy.order.number}:{" "}
-          {copy.order.goods
-            .map((g) => `${g.quantity} ${g.unit} of ${g.name.charAt(0).toLowerCase()}${g.name.slice(1)}`)
-            .join("; ")}
-          . {copy.order.note} <span className="doc-tag">Steed's copy</span>
+          Order {copy.order.number}: {goodsWords(copy.order.goods)}. {copy.order.note}{" "}
+          <span className="doc-tag">Steed's copy</span>
         </p>
       ) : (
         <p className="doc-sub">
@@ -865,8 +863,8 @@ function Goods({ paper }: { paper: Paper }) {
             <li key={`${f.waybill}.${f.stop}.${f.role}.${f.time}.${f.counted}.${f.condition}.${f.note}`}>
               <time>{moment(f.time, paper.now)}</time>
               <p>
-                <b>{who(f.stop)}</b> counted {f.counted} of {f.expected}, {conditions[f.condition]}.
-                {note && ` "${note}"`}
+                <b>{who(f.stop)}</b> counted {num(f.counted)} of {num(f.expected)},{" "}
+                {conditions[f.condition]}.{note && ` "${note}"`}
                 <small>
                   {f.role === "receiver" ? "After" : "Before"} trip {index}. The time is the stop's own.
                 </small>

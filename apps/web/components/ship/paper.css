@@ -387,6 +387,9 @@
       border-top: 0;
       border-left: 1.5px solid var(--ink);
     }
+    & > li:last-child::before {
+      bottom: 0;
+    }
     & > li[data-way="plan"]::before {
       border-left-style: dashed;
     }

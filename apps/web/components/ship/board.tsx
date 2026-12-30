@@ -47,6 +47,7 @@ import { sharedPath, useStep } from "./company";
 import { useFits } from "./live-map";
 import { wayOf } from "./map-facts";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
+import { goodsWords } from "./order-text";
 import { BESIDE, piece, ShipmentArt } from "./route-art";
 import { useBalance } from "./sign-in";
 
@@ -399,7 +400,7 @@ export function BoardView(props: BoardProps) {
                 <Link href={`/shipments/${shipment.id}`}>Order {numberOf(shipment)}</Link>
                 <Pieces shipment={shipment} now={now} />
                 <p className="fine">
-                  {goods && `${num(goods.quantity)} ${goods.unit} of ${goods.name}`}
+                  {goods && goodsWords([goods])}
                   {shipment.goods.length > 1 &&
                     `, and ${plural(shipment.goods.length - 1, "more line")}`}{" "}
                   to {shipment.stops.at(-1)?.name}

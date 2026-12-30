@@ -998,7 +998,7 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   // The person's order is over. The next step is the next order, and the link is for the customer.
   await a.page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await on(a, "Copy the link for your customer").click();
-  await on(a, "Copied").waitFor();
+  await a.page.getByText("The link is copied.").first().waitFor();
   assert.equal(await a.page.evaluate(() => navigator.clipboard.readText()), share);
   assert(!/different box/.test(await a.page.locator("main").innerText()));
   await shot(a, `${pictures}-the-order-is-over`);

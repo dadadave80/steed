@@ -1,7 +1,7 @@
 // The order file, as the browser writes it and as every screen reads it.
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import { type Order, readOrder } from "../../lib/ship/agreed";
-import { day, hours } from "../../lib/ship/words";
+import { day, hours, num } from "../../lib/ship/words";
 
 /** One exact text for one order. Its bytes are what the shipment's fingerprint covers. */
 export const writeOrder = ({ number, goods, deliverTo, needBy, note }: Order) =>
@@ -20,9 +20,11 @@ export const writeOrder = ({ number, goods, deliverTo, needBy, note }: Order) =>
  */
 export const goodsOf = (shipment: Pick<Shipment, "goods" | "orderFile">): Order["goods"] | null =>
   shipment.orderFile === undefined ? shipment.goods : (readOrder(shipment.orderFile)?.goods ?? null);
-const lower = (words: string) => words.charAt(0).toLowerCase() + words.slice(1);
+/** A name in the middle of a sentence. One that starts with two capitals, as HPV does, stays as it is. */
+export const lower = (words: string) =>
+  /^\p{Lu}(?!\p{Lu})/u.test(words) ? words.charAt(0).toLowerCase() + words.slice(1) : words;
 export const goodsWords = (goods: Order["goods"]) =>
-  goods.map((g) => `${g.quantity.toLocaleString("en-US")} ${g.unit} of ${lower(g.name)}`).join(", ");
+  goods.map((g) => `${num(g.quantity)} ${g.unit} of ${lower(g.name)}`).join(", ");
 /** The order in two lines: what, and where to by when. A carrier or a stop sees the goods alone. */
 export function orderLines(shipment: Pick<Shipment, "goods" | "orderFile">): string[] {
   const order = readOrder(shipment.orderFile);

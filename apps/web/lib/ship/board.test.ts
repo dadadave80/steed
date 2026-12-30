@@ -370,7 +370,18 @@ test("a plan nobody locked asks once, not once a trip", () => {
 test("an arrived shipment with a failed trip says to check the goods, and never which check failed", () => {
   const done = change(order204, 3, { status: "cold", deliveredAt: at("08:41"), closedAt: at("08:42") });
   expect(shipmentWords(done, at("08:45"))).toBe(
-    "Order 204 arrived. Not every trip is proven sealed and cold. Check the goods before anyone uses them.",
+    "Order 204 arrived. Trip 2 was proven opened or out of range. Check the goods before anyone uses them.",
+  );
+  expect(needsYou([done], at("08:45")).at(-1)?.why).toBe(
+    "Trip 2 was proven opened or out of range. Check the goods before anyone uses them.",
+  );
+  const ended = (first: Trip["status"], second: Trip["status"]) =>
+    shipmentWords(change(change(done, 1, { status: first }), 2, { status: second }), at("08:45"));
+  expect(ended("warm", "warm")).toBe(
+    "Order 204 arrived. Trips 1 and 2 were proven opened or out of range. Check the goods before anyone uses them.",
+  );
+  expect(ended("refunded", "delivered")).toBe(
+    "Order 204 arrived. No proof was filed for trip 1. There is no proof for trip 2 yet. Check the goods before anyone uses them.",
   );
   expect(kinds(done, at("08:45"))).toEqual([
     "5 Bayline Depot reported a problem on trip 2",

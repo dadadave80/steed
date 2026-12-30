@@ -149,8 +149,27 @@ test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () 
   );
   expect(shipmentSlip(over, shipper, time(), at)).toMatchObject({
     who: "Order 204 has arrived.",
-    action: "Open the shipment page",
+    action: "Copy the share link",
+    small:
+      "Anyone with the link sees every trip, every price and the order. It cannot be changed or called back.",
     does: "share",
+    ways: [
+      { label: "Open the shared page", href: "shared" },
+      { label: "Back to your company", href: "/board" },
+    ],
+  });
+  // A company whose own trips are over goes back to its list. No button is dead.
+  const list = async (name: string) => {
+    const seat = w.seats.find((s) => s.name === name)!;
+    const theirs = await w.api.as(seat.signer.address).get(over.id);
+    return shipmentSlip(theirs, { ...seat, n: 9 }, time(), at);
+  };
+  expect(await list("Brine Line Marine")).toMatchObject({
+    ...{ action: "Go to your work", does: "next", href: "/work", busy: false },
+    small: "Every trip here is over. Nothing is locked any more.",
+  });
+  expect(await list("Sorrel Biologics")).toMatchObject({
+    ...{ action: "Go to your arrivals", does: "next", href: "/arrivals", busy: false },
   });
   // A person's own order is no demo to play again. Its next step is the next order, and the customer gets the link.
   const own = shipmentSlip(over, { ...shipper, n: 9, name: "Kestrel Foods" }, time(), at);
@@ -379,7 +398,7 @@ test("the shipment link opens to the same shipment, and only the shipper has one
   expect(shareLink(seen, "https://steed.test")).toBeNull();
   const text = show(seen, START);
   expect(text).toContain("You see your own trips. Alder Vale Medical sees all of it.");
-  expect(text).not.toContain("Copy the shipment link");
+  expect(text).not.toContain("Copy the share link");
 });
 
 test("a stale page says what came back, not what it showed", async () => {

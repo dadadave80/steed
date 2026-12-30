@@ -5,7 +5,7 @@ import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useMemo, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
 import {
   arrived,
@@ -41,9 +41,9 @@ import { proven, receiptHref } from "../../lib/ship/sent";
 import { saidNothing } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Seat, SlipProps } from "../../lib/ship/types";
-import { clock, hours, STATE_WORDS, xlm } from "../../lib/ship/words";
+import { clock, day, hours, num, STATE_WORDS, xlm } from "../../lib/ship/words";
 import { MoneyLine, useWait } from "./desk";
-import { Act, Chart, Copy, TripRow } from "./journey";
+import { Act, Chart, Copy, TripRow, type Way } from "./journey";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { goodsOf, orderLines } from "./order-text";
 
@@ -74,7 +74,7 @@ const did: Record<string, (position: string) => string> = {
   "invites.sent": () => "invited companies.",
   "invite.accepted": () => "accepted an invitation.",
   "invite.removed": () => "removed an invitation.",
-  "shipment.sealed": () => "sealed the shipment. The order can no longer change.",
+  "shipment.sealed": () => "fixed the order. It can no longer change.",
   "waybill.registered": (n) => `sent the waybill of trip ${n}.`,
   "waybill.refused": (n) => `named a waybill for trip ${n} that did not match this shipment.`,
   "trip.replaced": (n) => `planned trip ${n} again.`,
@@ -134,6 +134,16 @@ export function activity(shipment: Shipment, mine: readonly string[]): Line[] {
     .map((x) => x.line);
 }
 
+/** The lines under their days. n counts from the oldest, so a new line moves no other. */
+function days(lines: readonly Line[]) {
+  const found = new Map<string, (Line & { n: number })[]>();
+  for (const [i, line] of lines.entries()) {
+    const date = day(line.at);
+    found.set(date, [...(found.get(date) ?? []), { ...line, n: lines.length - i }]);
+  }
+  return [...found];
+}
+
 export type ShipmentAt = { returning: boolean; online: boolean; done: string | null };
 type Does = "plan" | "refund" | "share" | "next" | null;
 export type ShipmentSlip = Omit<SlipProps, "onPress"> & {
@@ -144,6 +154,8 @@ export type ShipmentSlip = Omit<SlipProps, "onPress"> & {
   late?: { label: string; href: string };
   /** The person's customer can have the shipment link now, so a button that copies it stands beside. */
   copies?: boolean;
+  /** Quiet ways to other pages. shared: the page behind the shipment link. */
+  ways?: { label: string; href: string | "shared" }[];
 };
 /** The one thing this company can do from the shipment page, or who acts next. */
 export function shipmentSlip(
@@ -202,7 +214,18 @@ export function shipmentSlip(
   if (shipper && arrived(shipment) && live.every(over)) {
     const who = `Order ${numberOf(shipment)} has arrived.`;
     if (isDemo(me))
-      return slip(who, "Open the shipment page", "Or ship it again and open a different box.", "share");
+      return {
+        ...slip(
+          who,
+          "Copy the share link",
+          "Anyone with the link sees every trip, every price and the order. It cannot be changed or called back.",
+          "share",
+        ),
+        ways: [
+          { label: "Open the shared page", href: "shared" },
+          { label: "Back to your company", href: "/board" },
+        ],
+      };
     const small = "The shipment link shows your customer every trip, every price and the order.";
     return {
       ...slip(who, "Write the next order", small, "next", null, "/orders/new"),
@@ -233,7 +256,15 @@ export function shipmentSlip(
   // The demo's browser holds every company. A company of its own files no other company's proof.
   const ours = (t: Trip) => isDemo(me) || t.carrier?.address === shipment.me;
   const open = inPlay(live, silent, ours);
-  if (!open) return slip(you, "Every trip here is over", "Nothing is locked any more.", null);
+  if (!open) {
+    const over = "Every trip here is over. Nothing is locked any more.";
+    const list = shipper
+      ? (["Back to your board", "/board"] as const)
+      : live.some((t) => t.carrier?.address === shipment.me)
+        ? (["Go to your work", "/work"] as const)
+        : (["Go to your arrivals", "/arrivals"] as const);
+    return slip(you, list[0], over, "next", null, list[1]);
+  }
   if (unlocked(open))
     return shipper
       ? slip(
@@ -464,7 +495,7 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, chil
           {(goodsOf(shipment) ?? []).map((g) => (
             <li key={`${g.name}/${g.unit}`}>
               <b>
-                {g.quantity.toLocaleString("en-GB")} {g.unit}
+                {num(g.quantity)} {g.unit}
               </b>
               , {g.name}
             </li>
@@ -480,7 +511,7 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, chil
               <li key={report.id} id={`report-${report.id}`} data-hot={problem || undefined}>
                 <details>
                   <summary>
-                    {nameOf(count.by)} counted {count.counted} of {count.expected},{" "}
+                    {nameOf(count.by)} counted {num(count.counted)} of {num(count.expected)},{" "}
                     {CONDITIONS[count.condition]}.
                   </summary>
                   {report.note && <p>“{report.note}”</p>}
@@ -498,17 +529,24 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, chil
       </section>
       <section className="more" aria-labelledby="activity">
         <h2 id="activity">Activity</h2>
-        <ol className="list lines">
-          {lines.map((line, n) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: counted from the oldest, so a new line moves no other
-            <li key={lines.length - n}>
-              <time dateTime={new Date(line.at * 1000).toISOString()}>{clock(line.at, now)}</time>
-              <span>
-                <b>{line.who}</b> {line.what} {line.you && <em>You</em>}
-              </span>
-            </li>
-          ))}
-        </ol>
+        {days(lines).map(([date, some]) => (
+          <Fragment key={date}>
+            <h3>{date}</h3>
+            <ol className="list lines">
+              {some.map(({ n, ...line }) => (
+                <li key={n}>
+                  <time dateTime={new Date(line.at * 1000).toISOString()}>
+                    {hours(line.at)}
+                    {day(line.at) !== day(now) && <span className="vh"> on {date}</span>}
+                  </time>
+                  <span>
+                    <b>{line.who}</b> {line.what} {line.you && <em>You</em>}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </Fragment>
+        ))}
       </section>
       <p className="simulated">
         {me.name === nameOf(shipment.shipper) ? "" : `You are ${me.name}. `}Times are the ledger's, in
@@ -526,23 +564,12 @@ const Share = ({ link }: { link: string | null }) => (
       later. Send it only to people who may see all of it.
     </p>
     {link ? (
-      <Copy value={link} label="Shipment link" button="Copy the shipment link" />
+      <Copy value={link} label="Shipment link" button="Copy the share link" />
     ) : (
       <p className="quiet">There is a link once the first trip is locked.</p>
     )}
   </section>
 );
-
-/** Puts the shipment link on the clipboard. Where the browser refuses it, the field under Share has it. */
-function useCopied() {
-  const [label, setLabel] = useState("Copy the link for your customer");
-  const copy = (link: string) =>
-    void (navigator.clipboard?.writeText(link) ?? Promise.reject()).then(
-      () => setLabel("Copied"),
-      () => setLabel("Copy it from the field under Share"),
-    );
-  return [label, copy] as const;
-}
 
 /** One shipment, as far as this company may see it. */
 export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: string }) {
@@ -559,7 +586,6 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
   const [done, setDone] = useState<string | null>(null);
   const [sorry, setSorry] = useState<string>();
   const wait = useWait(returning, office?.me ?? null, data?.trips ?? []);
-  const [copied, copy] = useCopied();
   useHeader(office, data ?? null, data?.ledger.stale);
   if (office === null) return <SignedOut />;
   if (!office || (!data && fault === undefined)) return <Loading />;
@@ -568,7 +594,7 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
   const { ledger } = shipment;
   const now = ledger.at ?? 0;
   const link = shareLink(shipment, location.origin);
-  const { does, trip, href, late, copies, ...slip } = shipmentSlip(shipment, office.me, now, {
+  const { does, trip, href, late, copies, ways, ...slip } = shipmentSlip(shipment, office.me, now, {
     returning,
     online,
     done,
@@ -584,10 +610,20 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
     await reload();
     setReturning(false);
   }
+  /** Where the browser refuses the clipboard, the field under Share has the link. */
+  function copy() {
+    if (!link) return setSorry("The link is not there yet. Load this page again.");
+    setDone(null);
+    setSorry(undefined);
+    void (navigator.clipboard?.writeText(link) ?? Promise.reject()).then(
+      () => setDone("The link is copied."),
+      () => setSorry("The link was not copied. Copy it from the field under Share."),
+    );
+  }
   function press() {
     if (!office) return;
     if (does === "refund" && trip) back(trip);
-    else if (does === "share" && link) router.push(link.slice(location.origin.length));
+    else if (does === "share") copy();
     else if (href) router.push(href);
   }
   const offline = online
@@ -610,13 +646,17 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
         busy={returning}
         off={!returning && slip.busy}
         onPress={press}
-        ways={
-          late
-            ? [{ label: late.label, onPress: () => router.push(late.href) }]
-            : copies && link
-              ? [{ id: "copy", label: copied, onPress: () => copy(link) }]
-              : []
-        }
+        ways={[
+          ...(late ? [{ label: late.label, onPress: () => router.push(late.href) }] : []),
+          ...(copies && link ? [{ label: "Copy the link for your customer", onPress: copy }] : []),
+          ...(ways ?? []).flatMap(({ label, href }): Way[] =>
+            href !== "shared"
+              ? [{ label, href }]
+              : link
+                ? [{ label, onPress: () => router.push(link.slice(location.origin.length)) }]
+                : [],
+          ),
+        ]}
       />
     </ShipmentView>
   );

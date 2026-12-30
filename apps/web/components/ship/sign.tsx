@@ -46,6 +46,7 @@ import {
 import { MoneyLine, useWait } from "./desk";
 import { useSay } from "./frame";
 import { Act, Amounts, Chart, Role } from "./journey";
+import { lower } from "./order-text";
 
 const choices = [
   ["intact", "Intact"],
@@ -360,8 +361,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
           ) : (
             <>
               You should have {num(total)} {unit} of{" "}
-              {shipment.goods.map((g) => g.name.charAt(0).toLowerCase() + g.name.slice(1)).join(" and ")}
-              . Keep between 2 and 8 °C.
+              {shipment.goods.map((g) => lower(g.name)).join(" and ")}. Keep between 2 and 8 °C.
             </>
           )}
         </p>

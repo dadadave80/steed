@@ -157,8 +157,8 @@ function story(w: Waybill, p: Parts, now: number): string {
     delivered: by.passed
       ? `${signed} No proof was accepted by ${by.proof}, so the other ${held} can go back.`
       : `${signed} The other ${held} waits for a proof until ${by.proof}.`,
-    cold: `${locked} The receiver signed, so ${xlm(w.terms.pickup_fee + w.terms.delivery_fee)} was paid. The box stayed sealed and all 16 readings were inside 2 to 8 °C, so the bonus of ${xlm(w.terms.bonus)} was paid too.`,
-    warm: `${signed} The box was opened, or was outside 2 to 8 °C, so the other ${back} went back. The contract cannot say which.`,
+    cold: `${locked} The receiver signed, so ${xlm(w.terms.pickup_fee + w.terms.delivery_fee)} was paid. The logger's record shows the seal closed and 2 to 8 °C in all 16 readings, so the bonus of ${xlm(w.terms.bonus)} was paid too.`,
+    warm: `${signed} The logger's record shows an open seal, or a reading outside 2 to 8 °C, so the other ${back} went back. The contract cannot say which.`,
     "no proof": `${signed} No proof was accepted by ${by.proof}, so the other ${back} went back.`,
     "no delivery": `${picked} The receiver did not sign by ${by.delivery}, so the other ${back} went back.`,
     "no pickup": `${locked} This waybill closed before pickup. Nobody signed by ${by.pickup}, so all of it went back.`,

@@ -3,7 +3,7 @@
 import { type Money, moneyOf, parseReport } from "@steed/sdk/shipment";
 import type { Company, Mode, Report, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { readOrder } from "./agreed";
-import { clock, day, hours, statusTone, statusWords, type Tone, xlm } from "./words";
+import { clock, day, hours, num, statusTone, statusWords, type Tone, xlm } from "./words";
 
 export type Need = {
   /** The row in app.md section 8, from 1 to 9. */
@@ -172,6 +172,25 @@ export function boxLeft(shipment: Pick<Shipment, "role" | "stops" | "trips" | "t
 export const numberOf = (shipment: Pick<Shipment, "number" | "orderFile">): string =>
   readOrder(shipment.orderFile)?.number ?? shipment.number;
 
+/** Which trips of an arrived shipment are not proven sealed and cold, and what to do. Empty when every trip is. */
+function unproven(trips: readonly Trip[]): string {
+  const live = liveTrips(trips);
+  const which = (...status: Trip["status"][]) =>
+    live.filter((t) => status.includes(t.status)).map((t) => t.position);
+  const said = (found: number[], one: (trips: string) => string) =>
+    found.length ? [one(`trip${found.length > 1 ? "s" : ""} ${listed(found)}`)] : [];
+  const warm = which("warm");
+  const words = [
+    ...said(
+      warm,
+      (t) => `${capital(t)} ${warm.length > 1 ? "were" : "was"} proven opened or out of range.`,
+    ),
+    ...said(which("refunded"), (t) => `No proof was filed for ${t}.`),
+    ...said(which("delivered", "moving", "open"), (t) => `There is no proof for ${t} yet.`),
+  ];
+  return words.length ? `${words.join(" ")} Check the goods before anyone uses them.` : "";
+}
+
 /** One line for a whole shipment. A member sees its own trips only, so it is never told about every trip. */
 export function shipmentWords(shipment: Shipment, now: number): string {
   const order = `Order ${numberOf(shipment)}`;
@@ -188,9 +207,7 @@ export function shipmentWords(shipment: Shipment, now: number): string {
       : `The box is with ${holder}. It was never signed for.`;
   }
   if (whole && arrived(shipment))
-    return liveTrips(shipment.trips).every((trip) => trip.status === "cold")
-      ? `${order} arrived. Every trip is proven sealed and cold.`
-      : `${order} arrived. Not every trip is proven sealed and cold. Check the goods before anyone uses them.`;
+    return `${order} arrived. ${unproven(shipment.trips) || "Every trip is proven sealed and cold."}`;
   const stop = box.stop?.name ?? "the stop";
   return boxLeft(shipment)
     ? `${capital(stop)} signed for the box at ${clock(box.since, now)}. It leaves there with the next carrier.`
@@ -505,7 +522,7 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
         kind: "report",
         position: count.trip.position,
         what: `${count.by.name ?? shortAddress(count.by.address)} reported a problem on trip ${count.trip.position}`,
-        why: `${count.counted} of ${count.expected}, ${CONDITIONS[count.condition]}. A report moves no money.`,
+        why: `${num(count.counted)} of ${num(count.expected)}, ${CONDITIONS[count.condition]}. A report moves no money.`,
         action: "Read the report",
         href: `${home}#report-${report.id}`,
       });
@@ -520,7 +537,7 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
         rank: 6,
         kind: "unproven",
         what: "Not every trip is proven sealed and cold",
-        why: "Check the goods before anyone uses them.",
+        why: unproven(live),
         action: "Open the shipment",
       });
 

@@ -105,7 +105,7 @@ test("a sealed and cold trip holds four claims, and nobody can check the logger"
   const html = page(await receipt(coldBox, link(cold)));
   expect(html).toContain("All 80 XLM went\nto the carrier.");
   expect(html).toContain(
-    "The box stayed sealed and all 16 readings were inside 2 to 8 °C, so the bonus of 20 was paid too.",
+    "The logger's record shows the seal closed and 2 to 8 °C in all 16 readings, so the bonus of 20 was paid too.",
   );
   expect(html).toContain("to the carrier. Proven sealed and cold.");
   expect(claim(html, "This waybill is on Stellar")).toEqual([
@@ -134,7 +134,7 @@ test("a trip that failed never says which of the two rules it broke", async () =
   const html = page(await receipt(warmBox, link(warm)));
   expect(html).toContain("60 XLM to the carrier.\n20 back to the shipper.");
   expect(html).toContain(
-    "The box was opened, or was outside 2 to 8 °C, so the other 20 went back. The contract cannot say which.",
+    "The logger's record shows an open seal, or a reading outside 2 to 8 °C, so the other 20 went back. The contract cannot say which.",
   );
   expect(html).toContain("back to the shipper. Proven opened or out of range.");
   expect(claim(html, "The money adds up")?.[1]).toBe(

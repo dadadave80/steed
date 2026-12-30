@@ -47,7 +47,7 @@ test("the board says who is looking, how much there is and the ledger's own time
   expect(text).toContain("Money Nothing locked yet Paid to carriers 0 Back to you 0 Locked 0");
   expect(text).toContain("235 XLM is planned and not locked.");
   expect(text).toContain("1 shipment Write an order");
-  expect(text).toContain("Order 204 400 doses of Vaccine, single-dose vials to Harbor Street Clinic");
+  expect(text).toContain("Order 204 400 doses of vaccine, single-dose vials to Harbor Street Clinic");
   expect(text).toContain("read from Stellar at 08:00.");
 });
 

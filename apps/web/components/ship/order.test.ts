@@ -20,7 +20,7 @@ import {
   staysWritten,
   type TypedOrder,
 } from "./order";
-import { orderLines, writeOrder } from "./order-text";
+import { goodsWords, orderLines, writeOrder } from "./order-text";
 import { draftOf } from "./plan";
 
 const typed: TypedOrder = {
@@ -281,6 +281,9 @@ test("the goods a shipper reads are those of the order's own text", () => {
   expect(orderLines(lied).join(" ")).not.toContain("400");
   // A carrier or a stop is given no order text, and reads the goods the server lists.
   expect(orderLines({ goods: SHIPMENT.goods })).toEqual(["400 doses of vaccine, single-dose vials."]);
+  expect(goodsWords([{ name: "HPV vaccine", quantity: 1200, unit: "doses" }])).toBe(
+    "1,200 doses of HPV vaccine",
+  );
   // A text that is no order shows no goods at all, least of all the server's.
   for (const orderFile of [
     "",

@@ -857,10 +857,18 @@ async function shipment(site: Site, v: Visitor, name: keyof typeof PLAY): Promis
     await lockedOnce(v, 3);
   }
   const mine = await carried(v, "the shipment page", 3);
-  await v.must(`${last.button} opens the shared link`, async () => {
-    await v.press(v.button(last.button));
-    await v.until("The shared link did not open", async () => at("/shipment/[id]").test(v.path()));
-  });
+  await v.must(
+    `${last.button} copies the link of the shared page, and a quiet way opens it`,
+    async () => {
+      assert.equal(await copied(v.button(last.button)), link);
+      await v.until("No word about the copy", async () =>
+        (await v.slip().innerText()).includes("The link is copied."),
+      );
+      assert(await v.slip().getByRole("link", { name: "Back to your company" }).isVisible());
+      await v.press(v.button("Open the shared page"));
+      await v.until("The shared link did not open", async () => at("/shipment/[id]").test(v.path()));
+    },
+  );
   await stranger(v, name, true);
   await carried(v, "the shared page", 3);
   for (const [list, seat] of [
@@ -1363,11 +1371,12 @@ async function noPage(v: Visitor) {
   for (const path of ["/nope", "/missions/none/at/all", "/board/none"]) {
     await v.page.goto(path);
     await v.check(`${path} is no page and has the product's menu`, async () => {
-      // The menu button works once the browser has the whole page. A page that broke on the way has said so by then.
-      await v.until("The page is not whole", () => v.page.locator(".compact-menu").isEnabled());
-      const menu = await v.page.locator("nav.wide-nav a").allTextContents();
-      assert.deepEqual(menu, ["Shipments", "Check a link", "Docs"]);
-      assert.equal(await v.page.getByRole("link", { name: "Steed home" }).count(), 1);
+      // The header is ready once the browser has the whole page. A page that broke on the way has said so by then.
+      await v.page.locator(".chip[data-ready]").waitFor();
+      const menu = await v.page.locator("nav.bar a").allTextContents();
+      assert.deepEqual(menu, ["Check a link", "Docs"]);
+      assert.equal(await v.page.getByRole("link", { name: "Steed, home" }).count(), 1);
+      assert.equal(await v.headline(), "Page not found.");
       await v.layout();
     });
   }

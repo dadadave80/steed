@@ -1036,12 +1036,18 @@
     font-size: var(--t-small);
     line-height: 1.5;
 
-    & h2 {
+    & :is(h2, h3) {
       color: var(--ink);
       font-size: var(--t-body);
       font-weight: var(--w-strong);
       font-stretch: var(--plain);
       letter-spacing: -0.012em;
+    }
+    & h3 {
+      margin-top: var(--s4);
+      color: var(--quiet);
+      font-size: inherit;
+      font-weight: var(--w-text);
     }
     & :is(p, ul, ol, .copy) {
       margin-top: var(--s2);
