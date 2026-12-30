@@ -640,7 +640,7 @@
   }
 
   /* The foot of every screen: the theme, and what this place is. */
-  & .under {
+  & .ship-foot {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--s5) 56px;
@@ -1266,32 +1266,6 @@
     }
   }
 }
-/* The foot of every page: what this money is, and the way to read more. */
-.ship-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--s5) 48px;
-  margin-top: 56px;
-  padding: 28px var(--pad) calc(32px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--line);
-  color: var(--quiet);
-  font-size: var(--t-small);
-
-  & p {
-    max-width: 68ch;
-  }
-  & nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--s5);
-    margin-top: 10px;
-  }
-  & .choose {
-    flex: 0 1 260px;
-  }
-}
 /* Between a phone and a wide screen the slip lies under the tickets, with its button at the right. */
 @media (max-width: 1160px) and (min-width: 760px) and (min-height: 600px) {
   .ship {
@@ -1365,7 +1339,7 @@
       right: 12px;
       padding: 20px;
     }
-    & .under {
+    & .ship-foot {
       grid-template-columns: minmax(0, 1fr);
       padding: var(--s5) 0 calc(var(--s6) + env(safe-area-inset-bottom));
 

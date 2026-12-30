@@ -585,7 +585,7 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
       const now = document.activeElement;
       // Safari still names what had the focus inside the closed dialog.
       if (now && now !== document.body && !box.current?.contains(now)) return;
-      document.querySelector<HTMLElement>(".ship .chip :is(button, a)")?.focus({ preventScroll: true });
+      document.querySelector<HTMLElement>(".ship .chip .seat")?.focus({ preventScroll: true });
     });
   }
   // The focused button goes with the view it was in, so the focus goes to the new headline, or into the name's field.
@@ -616,6 +616,11 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
       ref={box}
       className="window signin"
       aria-labelledby={title}
+      // Escape. The page hears of it now and not a moment later, when the button may have been pressed again.
+      onCancel={() => {
+        ours.current = true;
+        flow.close();
+      }}
       onClose={closed}
       // Only a press that starts and ends outside counts, so marking text up to the edge closes nothing.
       onPointerDown={(event) => {

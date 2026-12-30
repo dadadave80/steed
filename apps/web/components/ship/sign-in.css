@@ -182,11 +182,11 @@
     overflow: hidden;
   }
 }
-/* A phone has no browser extension. Its own line says so in place of a button that could only fail. */
+/* A phone has no browser extension, and its own line says so. Without passkeys the button is the only way, so it stays. */
 @media (max-width: 759px) and (hover: none) and (pointer: coarse) {
-  .ship dialog.signin {
+  .ship dialog.signin .other:has(> .link) {
     & .varial,
-    & .other :is(.link, .press) {
+    & .link {
       display: none;
     }
     & .varial-phone {

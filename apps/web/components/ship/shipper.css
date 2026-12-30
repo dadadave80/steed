@@ -699,7 +699,7 @@
 }
 @media (max-width: 759px) {
   .ship .office {
-    padding: 10px 18px 44px;
+    padding: 10px var(--pad) 44px;
 
     .wide {
       display: none;

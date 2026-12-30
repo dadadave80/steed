@@ -957,16 +957,19 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
       );
     heard.current = lies;
   }, [lies, action, play.ready, play.shipment.trips, position, say]);
-  // On a phone the desk can lie over the second lie, so the page goes on to the newest refusal and to what it says.
+  // On a phone the desk can lie over the second lie, and a page that was scrolled to its foot has it above the window.
+  // So the page goes to the newest refusal and to what it says.
   const told = words.cheat?.moves.map((move) => move.ledger ?? "").join("|");
   useEffect(() => {
     if (!told || told === "|") return;
     const lie = [...document.querySelectorAll(".moves > [data-stamped]")].at(-1);
     const desk = document.querySelector(".desk");
     if (!lie || !desk) return;
-    const under = lie.getBoundingClientRect().bottom - desk.getBoundingClientRect().top;
+    const { top, bottom } = lie.getBoundingClientRect();
+    const under = bottom - desk.getBoundingClientRect().top;
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (under > 0) scrollBy({ top: under, behavior: still ? "auto" : "smooth" });
+    const by = under > 0 ? under : Math.min(0, top - 12);
+    if (by) scrollBy({ top: by, behavior: still ? "auto" : "smooth" });
   }, [told]);
   // The seal breaking is spoken once. Later readings are not.
   const opened = words.box?.opened ?? false;

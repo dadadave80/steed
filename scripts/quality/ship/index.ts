@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { chromium, type Locator, type Page } from "@playwright/test";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { GROUND } from "../../../apps/web/components/ship/theme";
 import { EXAMPLE_RECEIPT, RELEASE } from "../../../apps/web/lib/ship/release";
 import { PLAY, SEATS, TRIPS } from "../../../apps/web/lib/ship/sample";
 import { STATE_WORDS, sealWords, xlm } from "../../../apps/web/lib/ship/words";
@@ -69,6 +70,32 @@ const reason = (error: unknown) =>
     .join(" / ");
 let shots: string | undefined;
 
+/**
+ * What a screen may not lose, whatever it looks like: what a person has to know before a signature, and what Steed
+ * cannot promise. A screen that is drawn anew adds its own row here.
+ */
+const SAYS = {
+  Home: [
+    "The demo needs no account. Test money only.",
+    "Example: Order 204, 400 vaccine doses, 2 to 8 °C.",
+    "Proven sealed and cold. Proven opened or out of range. No proof filed.",
+    "A proof covers the record, not the box.",
+    "Trips, seals and loggers are simulated.",
+    "The contract is unaudited.",
+    "No customer has been interviewed.",
+    "Map data: U.S. Geological Survey.",
+  ],
+  "every page's foot": [
+    "Test money. It has no value and stays in this company. Stellar can reset the test network, and then old shipments are gone.",
+    "The contract is not audited. The proving key is a test key.",
+  ],
+  "making a company": [
+    "Your device asks three times.",
+    "If you lose this passkey, nobody can open the company again, not even Steed.",
+    "Your passkey works only at",
+  ],
+} as const;
+
 /** One visitor in one browser profile. Each check is told as it ends, and a failed one is kept for the end. */
 class Visitor {
   presses = 0;
@@ -115,6 +142,49 @@ class Visitor {
     for (const end = Date.now() + patience; ; await Bun.sleep(100)) {
       if (await holds().catch(() => false)) return;
       if (Date.now() > end) throw Error(`${what}. The page says: ${await this.words()}`);
+    }
+  }
+  /** Every sentence is on the screen in both themes, in a colour that can be read on what lies behind it. */
+  async says(screen: keyof typeof SAYS) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await this.page.emulateMedia({ colorScheme });
+      const wrong = await this.page.evaluate((sentences) => {
+        const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext(
+          "2d",
+          { willReadFrequently: true },
+        )!;
+        const channels = (colour: string) => {
+          pen.clearRect(0, 0, 1, 1);
+          pen.fillStyle = colour;
+          pen.fillRect(0, 0, 1, 1);
+          return [...pen.getImageData(0, 0, 1, 1).data] as [number, number, number, number];
+        };
+        const light = ([red, green, blue]: readonly number[]) => {
+          const [r, g, b] = [red, green, blue].map((one) => {
+            const c = (one ?? 0) / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          }) as [number, number, number];
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const flat = (words: string | null) => (words ?? "").replace(/\s+/g, " ");
+        return sentences.flatMap((sentence) => {
+          const at = [...document.querySelectorAll<HTMLElement>(".ship *")]
+            .filter((one) => flat(one.textContent).includes(sentence))
+            .filter((one) => one.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+            .at(-1);
+          if (!at) return [`not shown: ${sentence}`];
+          let behind: Element | null = at;
+          while (behind && channels(getComputedStyle(behind).backgroundColor)[3] < 255)
+            behind = behind.parentElement;
+          const [a, b] = [
+            light(channels(getComputedStyle(at).color)),
+            light(channels(getComputedStyle(behind ?? document.body).backgroundColor)),
+          ];
+          const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+          return ratio < 4.5 ? [`contrast ${ratio.toFixed(1)}: ${sentence}`] : [];
+        });
+      }, SAYS[screen]);
+      assert.deepEqual(wrong, [], `In ${colorScheme}`);
     }
   }
   /** The headline and the slip, for a failure's message. */
@@ -174,8 +244,15 @@ class Visitor {
     );
   }
   async layout() {
-    const { wide, moving } = await this.page.evaluate(() => ({
+    const { wide, part, moving } = await this.page.evaluate(() => ({
       wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      // The part that reaches furthest to the right, for the message.
+      part: [...document.querySelectorAll("body *")]
+        .map((one) => ({
+          right: one.getBoundingClientRect().right,
+          name: `${one.tagName} ${one.className}`,
+        }))
+        .reduce((a, b) => (b.right > a.right ? b : a)).name,
       // The site switches motion off by making it end at once, so a very short change is not a movement.
       moving: document
         .getAnimations()
@@ -183,7 +260,7 @@ class Visitor {
           (one) => one.playState === "running" && Number(one.effect?.getComputedTiming().duration) > 50,
         ).length,
     }));
-    assert(wide <= 0, `The page scrolls sideways by ${wide} px`);
+    assert(wide <= 0, `The page scrolls sideways by ${wide} px. Furthest right: ${part}`);
     if (this.way.still)
       assert.equal(moving, 0, "Something moves although the visitor asked for no motion");
   }
@@ -537,7 +614,7 @@ async function journey(made: Promise<Visitor>, work: (v: Visitor) => Promise<voi
 async function setUp(v: Visitor): Promise<Map<string, string>> {
   const solo = RELEASE === "trip";
   await v.page.goto("/");
-  const go = v.page.getByRole("button", { name: solo ? "Move the box" : "Ship Order 204" });
+  const go = v.page.getByRole("button", { name: solo ? "Move the box" : "Try the demo" });
   await v.check("the home page fits the screen and shows its button", async () => {
     await v.layout();
     const { bottom, tall } = await go.evaluate((one) => ({
@@ -652,7 +729,7 @@ async function faucetDown(v: Visitor) {
   });
   await v.press(v.page.getByRole("link", { name: "Steed, home" }));
   await v.must("a dead faucet says that no money has moved", async () => {
-    await v.press(v.page.getByRole("button", { name: "Ship Order 204" }));
+    await v.press(v.page.getByRole("button", { name: "Try the demo" }));
     await v.until("No word about the faucet", async () => {
       const words = await v.page.locator(".home-slip").first().innerText();
       return (
@@ -869,6 +946,7 @@ async function leftBehind(v: Visitor) {
   await v.must("the carrier of trip 2 opens the box and says nothing", async () => {
     await v.press(v.button("Sign the pickup"));
     await v.press(v.button("Open the box"));
+    await v.until("No opened seal", () => v.page.getByText(sealWords(true)).first().isVisible());
     await v.page.goto(`/shipments/${await fakeId(v)}/trips/2/sign`);
     await v.pass(16);
     await v.press(v.button("Sign for 400 doses"));
@@ -1015,7 +1093,7 @@ const acting = async (v: Visitor) =>
  * board's "Go on as" opens the pickup as the company in the button, and the next plain link shows the same one.
  */
 async function goOnAs(v: Visitor) {
-  await v.must("Ship Order 204 opens a plan that can be locked", () => setUp(v));
+  await v.must("Try the demo opens a plan that can be locked", () => setUp(v));
   await v.page.goto("/work?seat=2");
   await v.must("a carrier chosen by its address acts on its work list", () =>
     v.until("The header does not name it", async () =>
@@ -1076,7 +1154,7 @@ async function noPage(v: Visitor) {
       // The menu button works once the browser has the whole page. A page that broke on the way has said so by then.
       await v.until("The page is not whole", () => v.page.locator(".compact-menu").isEnabled());
       const menu = await v.page.locator("nav.wide-nav a").allTextContents();
-      assert.deepEqual(menu, ["Home", "Check a link", "Docs"]);
+      assert.deepEqual(menu, ["Shipments", "Check a link", "Docs"]);
       assert.equal(await v.page.getByRole("link", { name: "Steed home" }).count(), 1);
       await v.layout();
     });
@@ -1109,7 +1187,7 @@ async function signInOver(v: Visitor) {
     await dialog.getByText("This browser cannot use passkeys.").waitFor();
     assert.equal(await dialog.getByRole("button", { name: "Continue with a passkey" }).count(), 0);
     assert(await dialog.getByRole("button", { name: "Connect Varial" }).isVisible());
-    assert(await dialog.getByRole("button", { name: "Ship Order 204 in the demo." }).isVisible());
+    assert(await dialog.getByRole("button", { name: "Try the demo" }).isVisible());
   });
   await v.check("the layout with the dialog open", () => v.layout());
   await v.picture("sign-in");
@@ -1139,11 +1217,96 @@ async function signInOver(v: Visitor) {
   });
 }
 
+/**
+ * Light, dark, or as the device says. The page follows the device until somebody chooses, a choice outlives a reload,
+ * and the page never shows the other theme on its way in.
+ */
+async function themes(v: Visitor) {
+  type Seen = typeof globalThis & { grounds: string[] };
+  // Every ground the page has shown, frame by frame, from the moment it has one.
+  await v.page.addInitScript(() => {
+    const seen = window as unknown as Seen;
+    seen.grounds = [];
+    const look = () => {
+      if (document.querySelector(".ship")) {
+        const now = getComputedStyle(document.documentElement).backgroundColor;
+        if (seen.grounds.at(-1) !== now) seen.grounds.push(now);
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  const grounds = () => v.page.evaluate(() => (window as unknown as Seen).grounds);
+  const bar = () =>
+    v.page.evaluate(
+      () =>
+        [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')].find(
+          (one) => !one.media || matchMedia(one.media).matches,
+        )?.content,
+    );
+  const [light, dark] = [GROUND.light, GROUND.dark].map((hex) => {
+    const [r, g, b] = [1, 3, 5].map((n) => Number.parseInt(hex.slice(n, n + 2), 16));
+    return `rgb(${r}, ${g}, ${b})`;
+  }) as [string, string];
+  const choose = async (name: string) => {
+    await v.press(v.page.getByRole("button", { name: v.way.touch ? "Menu" : /^Theme/ }));
+    const choice = v.page.locator(".pop:popover-open").getByText(name, { exact: true });
+    await v.press(choice);
+    await v.page.keyboard.press("Escape");
+  };
+  // Styles that come late are where another theme would show.
+  await v.page.route("**/*.css", async (route) => {
+    await Bun.sleep(250);
+    await route.fallback();
+  });
+  await v.page.emulateMedia({ colorScheme: "dark" });
+  await v.page.goto("/");
+  await v.page.locator(".chip[data-ready]").waitFor();
+  await v.check("a new visitor gets the device's theme, and no other for a moment", async () => {
+    assert.deepEqual(await grounds(), [dark]);
+    assert.equal(await bar(), GROUND.dark);
+  });
+  await v.check("the page follows the device while it is open", async () => {
+    await v.page.emulateMedia({ colorScheme: "light" });
+    await v.until("It stays dark", async () => (await grounds()).at(-1) === light);
+    assert.equal(await bar(), GROUND.light);
+  });
+  await v.check(
+    "a choice wins over the device, and is there from the start after a reload",
+    async () => {
+      await choose("Dark");
+      await v.until("It stays light", async () => (await grounds()).at(-1) === dark);
+      await v.page.goto("/invite");
+      await v.page.goto("/");
+      await v.page.locator(".chip[data-ready]").waitFor();
+      assert.deepEqual(await grounds(), [dark]);
+      assert.equal(await bar(), GROUND.dark);
+    },
+  );
+  await v.check("System gives the page back to the device", async () => {
+    await choose("System");
+    await v.until("It stays dark", async () => (await grounds()).at(-1) === light);
+    await v.page.reload();
+    await v.page.locator(".chip[data-ready]").waitFor();
+    assert.deepEqual(await grounds(), [light]);
+  });
+  await v.check("Home says what it must, in both themes", () => v.says("Home"));
+  await v.check("the foot says what it must, in both themes", () => v.says("every page's foot"));
+  await v.check("Get started says what a passkey costs, before the first prompt", async () => {
+    await v.press(v.page.getByRole("button", { name: "Get started" }));
+    await v.page.getByRole("dialog", { name: "Create your company", exact: true }).waitFor();
+    // The window fades in.
+    await v.until("It does not", () => v.says("making a company").then(() => true));
+    await v.layout();
+  });
+  await v.picture("get-started");
+}
+
 async function fake(site: Site) {
   const open = (name: string, way: Way) =>
     profile(site, name, way, { steed: "off", others: [], fake: true });
   const whole = (name: keyof typeof PLAY) => async (v: Visitor) => {
-    if (!(await v.check("Ship Order 204 opens a plan that can be locked", () => setUp(v))))
+    if (!(await v.check("Try the demo opens a plan that can be locked", () => setUp(v))))
       // The failure stands. The fake world has a shipment of its own, and the rest is played on that one.
       await v.page.goto(`/shipments/${await fakeId(v)}/plan`);
     await shipment(site, v, name);
@@ -1197,6 +1360,16 @@ async function fake(site: Site) {
     journey(open("go on as the next company", {}), goOnAs),
     journey(open("sign in over the page, keyboard, still", { keyboard: true, still: true }), signInOver),
     journey(open("sign in over the page, phone", phone), signInOver),
+    // The run's clock would draw frames of its own, so these two use the browser's.
+    ...[{}, phone].map((way: Way) =>
+      journey(
+        profile(site, `light, dark and system${way.touch ? ", phone" : ""}`, way, {
+          steed: "off",
+          others: [],
+        }),
+        themes,
+      ),
+    ),
     // The header of that page is the earlier demos' and asks Steed for its network. This run has no server.
     journey(
       profile(site, "an address that is no page", {}, { steed: "blocked", others: [], fake: true }),

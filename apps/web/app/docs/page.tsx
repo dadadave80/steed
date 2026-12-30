@@ -354,6 +354,7 @@ export default function Guide() {
                 A company with a passkey has that one passkey. If you lose it, nobody can open the
                 company again, not even Steed.
               </li>
+              <li>Your passkey works only at usesteed.vercel.app.</li>
               <li>
                 If a browser loses its own notes of a lock, but not the order, and Steed’s server also
                 forgets the lock, a second lock for the same trip is possible.
@@ -368,7 +369,10 @@ export default function Guide() {
           </section>
           <section id="fresh-delivery">
             <h2>Earlier demos: run a fresh delivery</h2>
-            <p>The rest of this guide is about Steed’s earlier demos. They run on their own contract.</p>
+            <p>
+              The rest of this guide is about Steed’s earlier demos, a drone delivery and a payment
+              agent. They run on their own contract. <Link href="/app">Open the earlier demos</Link>.
+            </p>
             <p>
               Create a new agreement, record a simulated handoff and earn 100 Testnet XLM with a fresh
               proof. The command signs real Testnet transactions on your computer.
