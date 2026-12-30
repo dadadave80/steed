@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { inspect } from "node:util";
 import { createApi } from "@steed/api";
 import type { SponsorRequest } from "@steed/auth-service";
@@ -19,6 +22,7 @@ import { runtimeConfig } from "../src/config";
 import {
   gatewayBudget,
   healthGuard,
+  lastSent,
   selectPlanner,
   sendDelivery,
   serializedSponsor,
@@ -375,6 +379,27 @@ test("Only one account operation may hold the payer while a sponsored call is in
     await store.close();
   }
 });
+test("what the fee payer sent last survives a restart, and one payer's note is not another's", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "steed-payer-"));
+  const place = {
+    sqlitePath: join(folder, "steed.sqlite"),
+    epoch: "payer",
+    encryptionKey: crypto.getRandomValues(new Uint8Array(32)),
+  };
+  const last = { hash: "a".repeat(64), sequence: "9007199254740993", maxTime: 1_800_000_000 };
+  try {
+    const before = await openStore(place);
+    await lastSent(before, "fee-payer").put(last);
+    await before.close();
+    const after = await openStore(place);
+    expect(await lastSent(after, "fee-payer").get()).toEqual(last);
+    expect(await lastSent(after, "other-payer").get()).toBeNull();
+    await after.close();
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
+
 test("a full job budget stops neither new passkeys nor owner changes, and they share one payer lock", async () => {
   const store = await openStore({
     sqlitePath: ":memory:",

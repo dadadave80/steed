@@ -1,5 +1,5 @@
 import { AccountError } from "@steed/accounts/protocol";
-import type { Sponsor } from "@steed/auth-service";
+import type { LastSent, Sponsor } from "@steed/auth-service";
 import { ServiceError, type Store } from "@steed/db";
 import { createGatewayPlanner, createLocalPlanner, type Planner } from "@steed/payment-agent";
 import { signDelivery } from "@steed/worker";
@@ -29,6 +29,11 @@ export function selectPlanner(
   }
   if (config.localModel)
     return createLocalPlanner({ origin: "http://127.0.0.1:11434", model: config.localModel });
+}
+/** What the fee payer sent last, beside its lock: every API replica knows it, also after a restart. */
+export function lastSent(store: Pick<Store, "cas">, payer: string) {
+  const sent = store.cas<LastSent>("account.payer.sent.v1");
+  return { get: () => sent.get(payer), put: (last: LastSent) => sent.put(payer, last) };
 }
 // Credential registration has its own fee payer. Share its sequence lock between API replicas.
 export function serializedSponsor(

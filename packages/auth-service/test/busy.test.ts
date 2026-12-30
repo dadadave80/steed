@@ -103,6 +103,24 @@ test.serial("a fourth company at the same moment is told the same, and can come 
   expect([two.device.keys.size, w.rpc.txs.size]).toEqual([1, 2]);
 });
 
+test.serial("people who left before Stellar answered take nobody's turn for long", async () => {
+  let now = Math.floor(Date.now() / 1000);
+  await using w = await steed({ limits: { concurrent: 1 }, now: () => now });
+  // Its answer is lost, and its browser never asks again.
+  const send = w.rpc.server.sendTransaction.bind(w.rpc.server);
+  w.rpc.server.sendTransaction = async (tx) => {
+    await send(tx);
+    throw Error("Connection lost after submission");
+  };
+  const [gone, next] = [w.person(), w.person()];
+  await expect(gone.accounts.createPasskey()).rejects.toThrow(PROBLEMS.PENDING);
+  w.rpc.server.sendTransaction = send;
+  await expect(next.accounts.createPasskey()).rejects.toThrow(PROBLEMS.BUSY);
+  now += 600;
+  await next.accounts.createPasskey();
+  expect(w.rpc.txs.size).toBe(2);
+});
+
 test.serial(
   "a kept passkey opens nothing without the device, in another browser, or after an hour",
   async () => {

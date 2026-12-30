@@ -23,6 +23,8 @@ export type Challenge = Ceremony & {
 type Recovery = { principalId: string | null; sessionId: string; now: number };
 const recoveryWindow = 3600;
 const preparationWindow = 120;
+/** Longer than anything takes from its turn to its last ledger. An older one has no answer yet, and is in nobody's way. */
+const flightWindow = 300;
 const relaySession = (sessionId: string) => `relay:${sessionId}`;
 const retiredSetup = (sessionId: string) => `retired:${sessionId}`;
 /** No challenge has an id like this, and with no session of its own the row can never be used as one. */
@@ -300,7 +302,7 @@ export class AccountStore {
         requireAccount(spent, "DISABLED");
       }
       const [total] = await db`SELECT count(*) AS amount FROM steed_auth_actions
-        WHERE scope=${this.scope} AND state='pending'`;
+        WHERE scope=${this.scope} AND state='pending' AND created_at>${now - flightWindow}`;
       requireAccount(Number(total.amount) < limits.concurrent, "BUSY");
       if (action.type !== "remove") {
         const { credentialId, publicKey } = action.candidate;

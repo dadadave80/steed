@@ -11,7 +11,7 @@ import { createDeliveryApp } from "@steed/worker";
 import type { SQL } from "bun";
 import { Hono } from "hono";
 import type { RuntimeConfig } from "./config";
-import { healthGuard, selectPlanner, sendDelivery, serializedSponsor } from "./guard";
+import { healthGuard, lastSent, selectPlanner, sendDelivery, serializedSponsor } from "./guard";
 import { assemble } from "./index";
 import { privateReports, reportTransport } from "./reports";
 
@@ -74,7 +74,11 @@ export function testnetRuntime(
   const accountDb = config.preview === true ? undefined : accountSql;
   const submit =
     accountDb && config.writing
-      ? createTestnetSponsor({ feePayer: accounts.passkeyPayer, maxFeeStroops: 1_000_000 })
+      ? createTestnetSponsor({
+          feePayer: accounts.passkeyPayer,
+          maxFeeStroops: 1_000_000,
+          last: lastSent(store, accounts.passkeyPayer.publicKey()),
+        })
       : undefined;
   // It asks Stellar for the network, the fee payer and a trial run of the very call. A new company needs nothing else,
   // so it does not wait for the old demos' contracts, whose storage ends long before.
