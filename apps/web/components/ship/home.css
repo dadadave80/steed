@@ -54,7 +54,12 @@
   margin-top: var(--s6);
 }
 .home-act .press:not(.main) {
-  width: 172px;
+  width: auto;
+  min-width: 172px;
+  white-space: nowrap;
+}
+.ship .home-hero[data-working] .press {
+  width: auto;
 }
 .home-who {
   flex: 1 0 100%;
@@ -152,6 +157,13 @@ html[data-theme="dark"] {
   opacity: 0;
 }
 .ship:has(.home-page):has(.window[open]) .home-map :is(canvas, .home-still) {
+  opacity: 0.25;
+}
+/* So it does behind the list of companies that are being set up. */
+.home-hero[data-working] .home-map :is(figcaption, .live-map-tags, .live-map-keys) {
+  visibility: hidden;
+}
+.home-hero[data-working] .home-map :is(canvas, .home-still) {
   opacity: 0.25;
 }
 .ship:has(.home-page) .window::backdrop {
@@ -320,7 +332,7 @@ html[data-theme="dark"] {
     flex: 1 1 0;
     min-height: 170px;
   }
-  .home-hero[data-working] .home-map {
+  .ship .home-hero[data-working] :is(.home-map, .home-key) {
     display: none;
   }
   .home-still {
@@ -367,6 +379,8 @@ html[data-theme="dark"] {
   .ship .home-act .press {
     flex: 1 1 150px;
     width: auto;
+    min-width: 0;
+    padding-inline: 12px;
   }
   .home-who {
     font-size: 1rem;

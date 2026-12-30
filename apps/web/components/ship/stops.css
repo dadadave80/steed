@@ -1,5 +1,4 @@
 /* The carrier's and the stop's screens: invitations, work, arrivals, sign and report. */
-@import "./tokens.css";
 
 .ship .stops,
 .ship .notice {
@@ -224,7 +223,7 @@
 .ship .stops.sign {
   display: flex;
   flex-direction: column;
-  min-height: 100svh;
+  min-height: calc(100svh - var(--nav));
   padding-bottom: 0;
 }
 .ship .sign .signfor {

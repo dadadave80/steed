@@ -9,6 +9,7 @@ import {
   type Ways,
 } from "../../lib/ship/sign-in-types";
 import type { Store } from "../../lib/ship/store";
+import { TEST_MONEY } from "../../lib/ship/words";
 import {
   BalanceWords,
   Demo,
@@ -562,6 +563,9 @@ test("the company's own view shows its whole address, and warns of another passk
     });
   expect(text(view(null))).toContain(ADDRESS);
   expect(controls(view(null))).toEqual(["Copy the address", "Sign out"]);
+  expect(text(view(null))).toContain(TEST_MONEY);
+  expect(text(view(null))).toContain("Theme Light Dark System");
+  expect(text(view(null, {}, true))).not.toContain("Theme");
   expect(controls(view(null, { name: null }))).toContain("Name your company");
   expect(text(view({ shared: true }))).toContain("Another passkey can open this company too.");
   expect(text(view({ shared: null }))).toContain("could not check whether another passkey");

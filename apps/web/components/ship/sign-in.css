@@ -165,6 +165,12 @@
       min-height: 32px;
     }
   }
+  & dl + .hint {
+    margin-top: var(--s4);
+  }
+  & .hint + .choose {
+    margin-top: var(--s5);
+  }
 }
 
 @media (max-width: 759px) {

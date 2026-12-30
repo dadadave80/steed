@@ -7,7 +7,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
 import { RELEASE } from "../../lib/ship/release";
 import type { Seat } from "../../lib/ship/types";
-import { xlm } from "../../lib/ship/words";
+import { TEST_MONEY, xlm } from "../../lib/ship/words";
 import { Balance, useBalance, useOwn, useSignIn } from "./sign-in";
 import type { Opening } from "./sign-in-flow";
 import { ThemeChoice } from "./theme-choice";
@@ -244,10 +244,7 @@ export function SeatChip(props: MenuProps) {
             does.
           </p>
         )}
-        <p className="note">
-          Test money. It has no value and stays in this company. Stellar can reset the test network, and
-          then old shipments are gone.
-        </p>
+        <p className="note">{TEST_MONEY}</p>
         {sure ? (
           <p className="note" role="alert">
             This deletes their keys. Money still locked can come back to the shipper's address after its

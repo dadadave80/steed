@@ -31,6 +31,7 @@ import {
 import { RELEASE } from "../../lib/ship/release";
 import { type Store, stored, watchStore } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
+import { TEST_MONEY } from "../../lib/ship/words";
 import { partOf, type Role, SeatChip } from "./seat";
 import { SignInContext, SignInDialog } from "./sign-in";
 import { dropSeat, type Opening, signInFlow } from "./sign-in-flow";
@@ -290,10 +291,7 @@ export function ShipFrame({ children }: { children: ReactNode }) {
         <main id="main">{children}</main>
         <footer className="ship-foot">
           <div>
-            <p>
-              Test money. It has no value and stays in this company. Stellar can reset the test network,
-              and then old shipments are gone.
-            </p>
+            <p>{TEST_MONEY}</p>
             <p>The contract is not audited. The proving key is a test key.</p>
             <nav aria-label="More">
               <Link className="link" href="/verify">

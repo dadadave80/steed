@@ -2,6 +2,10 @@
 import type { Trip } from "@steed/sdk/shipment-wire";
 import { type Answer, WAYBILL_ERRORS } from "@steed/sdk/waybill-types";
 
+/** On every page's foot and in the company's menu. */
+export const TEST_MONEY =
+  "Test money. It has no value and stays in this company. Stellar can reset the test network, and then old shipments are gone.";
+
 /** The contract's three endings, as the screens say them. The contract gives one answer: it cannot say which of the two failed a trip. */
 export const STATE_WORDS = {
   cold: "Proven sealed and cold",

@@ -15,9 +15,10 @@ import {
 } from "react";
 import { SIGN_IN, type SignedIn, type SignInStep, type Ways } from "../../lib/ship/sign-in-types";
 import { isSolo, type Store, stored, watchStore } from "../../lib/ship/store";
-import { xlm } from "../../lib/ship/words";
+import { TEST_MONEY, xlm } from "../../lib/ship/words";
 import { useOnline, useSetUp } from "./companies";
 import type { Deed, Flow, Opening, Sorry, View } from "./sign-in-flow";
+import { ThemeChoice } from "./theme-choice";
 import { nameOf } from "./ticket";
 import "./sign-in.css";
 
@@ -498,6 +499,9 @@ export function MineView({
           </dd>
         </div>
       </dl>
+      <p className="hint">{TEST_MONEY}</p>
+      {/* This is the company's menu. Right after a sign-in it only has what has to be read. */}
+      {!landed && <ThemeChoice />}
       <div className="does">
         {landed && (
           <button type="button" className="press main" onClick={onDone}>
