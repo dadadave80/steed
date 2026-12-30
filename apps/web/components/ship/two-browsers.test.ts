@@ -294,6 +294,102 @@ test("no invitation leaves a browser without the order, and that browser can sti
   expect((await d.live(1)).status).toBe("refunded");
 });
 
+for (const last of ["carrier", "stop"] as const)
+  test(`the logger that a carrier starts runs on while its page is closed, also when the ${last} sent the pickup`, async () => {
+    const d = await devices();
+    await d.lock();
+    const [factory, hub, kept] = [await d.device([5]), await d.device([6]), d.store()];
+    kept.saveSeed(d.id, 1, loggerSeed(d.box, 1, 0));
+    const carrier = await d.device([2], kept);
+    if (last === "carrier") {
+      expect(code(await d.pickup(1, factory, carrier))).toBe("ok");
+      expect(tripWords(carrier.get(), 1).running).toBe(
+        "The simulated logger runs until the stop signs, also when this page is closed.",
+      );
+    } else expect(code(await d.pickup(1, carrier, factory))).toBe("ok");
+    // The carrier's page is closed from here on. Nothing reads the box in its browser.
+    d.wait(400);
+    await hub.refresh();
+    expect(code(await hub.get().press("deliver", 1))).toBe("ok");
+    const wid = (await d.live(1)).waybillId as string;
+    expect(kept.run(wid)?.readings.length).toBeLessThan(2);
+    d.wait(30);
+    // Another browser of the same company holds the key and never signed. It makes up no record.
+    const never = await d.device([2]);
+    never.get().logger.keep(1, loggerSeed(d.box, 1, 0));
+    expect(never.kept.run(wid)?.readings ?? []).toEqual([]);
+    expect(code(await never.get().press("prove", 1))).toBe("failed");
+    expect(never.get().done).toBe("This browser does not hold this trip's readings. Nothing was sent.");
+    const open = await d.device([2], kept);
+    expect(open.get().boxes[1]).toMatchObject({ signed: true, failing: 0 });
+    expect(open.get().boxes[1]?.slots).toHaveLength(16);
+    expect(code(await open.get().press("prove", 1))).toBe("ok");
+    expect((await d.live(1)).status).toBe("cold");
+    expect(xlm(moneyOf([await d.live(1)]).carriers)).toBe("80");
+  });
+
+test("a pickup that the carrier's wallet declined starts no logger", async () => {
+  const d = await devices();
+  await d.lock();
+  const kept = d.store();
+  kept.saveSeed(d.id, 1, loggerSeed(d.box, 1, 0));
+  const { signer } = d.seat(2);
+  const no = async () => {
+    throw Error("declined");
+  };
+  const both = [
+    {
+      ...d.seat(2),
+      signer: { ...signer, entry: undefined, authorize: no, transaction: no, message: no },
+    },
+    d.seat(5),
+  ];
+  const play = makePlay({ ...playWorld(d.world), seats: both as Seat[], kept }, d.id);
+  await play.ready;
+  expect(code(await play.get().press("pickup", 1))).toBe("failed");
+  const wid = (await d.live(1)).waybillId as string;
+  expect(kept.run(wid)?.on ?? false).toBe(false);
+});
+
+test("a logger that runs for days keeps few readings, and still says when the seal broke", async () => {
+  const d = await devices();
+  const [day, w] = [86_400, d.world];
+  for (const n of [1, 2, 3]) {
+    const { terms } = await d.live(n);
+    await d.api.saveTrip(d.id, n, {
+      attempt: 0,
+      terms: { ...terms, pickupBy: n * day, deliverBy: (n + 3) * day, proveSecs: day },
+      newCarrier: false,
+      giver: "stop",
+    });
+  }
+  await d.lock();
+  // The shipper has signed out of this browser. What the browser kept of the order does not stop the others.
+  const both = await d.device([2, 5, 6], w.kept);
+  expect(code(await both.get().press("pickup", 1))).toBe("ok");
+  // The page stays open for a while at every hour of three days, as a page that is left open would read.
+  for (let hour = 0; hour < 72; hour++) {
+    d.wait(3570);
+    for (let beat = 0; beat < 30; beat++) {
+      d.wait(1);
+      if (beat % 10 === 0) await both.refresh();
+    }
+  }
+  const wid = (await d.live(1)).waybillId as string;
+  const size = () => JSON.stringify(w.kept.run(wid)).length;
+  expect(size()).toBeLessThan(150_000);
+  expect(code(await both.get().press("openBox", 1))).toBe("ok");
+  d.wait(20);
+  await both.refresh();
+  // An open box warms up second by second, also on the third day.
+  expect(both.get().boxes[1]?.centi).toBeGreaterThan(1000);
+  both.get().closeBox(1);
+  d.wait(600);
+  expect(code(await both.get().press("deliver", 1))).toBe("ok");
+  expect(both.get().boxes[1]?.opened).toBe(true);
+  expect(size()).toBeLessThan(150_000);
+});
+
 /** Trip 1 is picked up, and nobody signs for the box. After the deadline the money that is left goes back. */
 async function missed() {
   const d = await devices();

@@ -88,6 +88,8 @@ export type Run = Omit<Stored["runs"][string], "refusals"> & {
   cheat?: boolean;
   /** The carrier chose to file no proof. Nothing is signed for that, and a proof can still come before its deadline. */
   unsaid?: boolean;
+  /** The carrier's key signed the pickup here, so its logger is on until the stop signs, whether a page is open or not. */
+  on?: boolean;
   /** Lies whose recording was sent and got no answer: the transaction of each. */
   lost?: { [press in Lie]?: string };
 };
@@ -559,10 +561,13 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     // A carrier's own seed is compared by itself (keyOf), because a wrong one says nothing against the waybill.
     const seed = held && seedOf(t);
     // The order is this browser's own copy where it kept one. A server that leaves the order out changes nothing.
+    // Only the shipper is shown the end stops. For another company of this browser the id counts that was fixed here
+    // at the lock.
     const whole =
-      held && !solo
+      (base.role !== "shipper" && held?.sealed) ||
+      (held && !solo
         ? wholeId({ ...base, orderFile: held.order || base.orderFile }, held.key, base.shipper.address)
-        : null;
+        : null);
     return {
       // A browser that holds the key and cannot work the nonce out agrees to no waybill.
       nonce: !held
@@ -624,7 +629,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     return ok(null);
   }
 
-  /** The simulated logger. One reading a second on the ledger's clock while the box is out, and never a gap. */
+  /**
+   * The simulated logger, on the ledger's clock while the box is out. One reading a second at the start of a trip and
+   * while the box warms or cools. Later on it reads more seldom, and never less than 20 times in a slot of the record.
+   */
   function sample(trip: Trip, w: Waybill, upTo: number, opening = false) {
     if (!w.picked_at) return;
     const run = kept.run(w.id) ?? fresh();
@@ -636,9 +644,15 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     let centi = last?.centi ?? 460;
     let opened = last?.opened ?? false;
     const open = lids.has(trip.position);
-    let at = last ? (Math.floor(last.at / 1000) + 1) * 1000 : w.picked_at * 1000;
-    for (; at <= end; at += Math.max(1, Math.floor((at / 1000 - w.picked_at) / 1800)) * 1000) {
-      const rest = 460 + (calm[(at / 1000 - w.picked_at) % calm.length] ?? 0);
+    const wait = (second: number) => {
+      const still = open ? centi >= 2200 : centi <= 500;
+      return still ? Math.max(1, Math.floor((second - w.picked_at) / 300)) : 1;
+    };
+    const from = last ? Math.floor(last.at / 1000) : 0;
+    let second = last ? from + wait(from) : w.picked_at;
+    for (; second * 1000 <= end; second += wait(second)) {
+      const at = second * 1000;
+      const rest = 460 + (calm[(second - w.picked_at) % calm.length] ?? 0);
       centi = open ? Math.min(centi + 45, 2200) : centi > rest + 30 ? centi - 30 : rest;
       opened ||= open;
       readings.push({ at, centi, opened });
@@ -658,8 +672,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     for (const trip of liveTrips()) {
       const w = trip.waybillId ? waybills.get(trip.waybillId) : undefined;
       if (!w) continue;
-      // A browser that read nothing while the box was out makes up no record afterwards.
-      if (w.state === "Moving" || (w.state === "Delivered" && kept.run(w.id)?.readings.length))
+      const run = kept.run(w.id);
+      // A browser that read nothing while the box was out, and that did not turn the logger on, makes up no record.
+      if (w.state === "Moving" || (w.state === "Delivered" && (run?.on || run?.readings.length)))
         sample(trip, w, ledgerMs(), opening === trip.position);
     }
   }
@@ -1142,6 +1157,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       if (elsewhere) return says(failed("other"), elsewhere);
       const signed = await chain.half({ kind: "pickup", id: w.id }, me.signer);
       if (signed.kind !== "ok") return says(signed, answerWords(signed));
+      // The other company may send it while this page is closed.
+      if (as === "carrier") note(position, { on: true });
       const { entry, until } = signed.value;
       return says(
         ok({ hash: linkOf(entry), until: endOf(until) }),
@@ -1252,12 +1269,16 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         };
       // The carrier pays the fee, but for a carrier who signed on another device.
       const [payer, other] = takes === held ? [gives, takes] : [takes, gives];
+      // Noted before the send, because the page may be closed before Stellar answers. Taken back if nothing was signed.
+      const starts = w.state === "Open" && !!carrier && !kept.run(wid)?.on;
+      if (starts) note(position, { on: true });
       const answer = await sendOnce(
         { kind: "pickup", id: wid },
         { payer, signers: [other] },
         "Open",
         (x) => x.picked_at > 0,
       );
+      if (starts && answer.kind !== "ok" && answer.kind !== "silent") note(position, { on: false });
       // The proof files are asked for now, so they are here before the box is.
       if (answer.kind === "ok") logger.warm?.();
       return {
@@ -1507,7 +1528,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     emit();
   }
   /** Notes a choice of the visitor beside the trip's readings, so that it outlives a reload. */
-  function note(position: number, choice: Pick<Run, "byPage" | "cheat" | "unsaid">) {
+  function note(position: number, choice: Pick<Run, "byPage" | "cheat" | "unsaid" | "on">) {
     const wid = trip(position)?.waybillId;
     try {
       if (wid) kept.saveRun(wid, { ...(kept.run(wid) ?? fresh()), ...choice });

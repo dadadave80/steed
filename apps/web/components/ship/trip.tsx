@@ -99,6 +99,8 @@ export type TripWords = {
   cheat: CheatWords | null;
   /** What this trip's carrier has to know about its logger's key, when the right one is not in this browser. */
   logger: string | null;
+  /** Told to the carrier while its logger is on: nobody has to keep this page open. */
+  running: string | null;
   /** The carrier on another device to whom this browser can give the logger's key, when the slip does not offer it. */
   hand: Company | null;
   /** What nobody can undo after the pickup, for the shipper. */
@@ -185,6 +187,7 @@ function boxWords(box: LivePlay["boxes"][number] | undefined): NonNullable<TripW
   };
 }
 
+const LOGGER_RUNS = "The simulated logger runs until the stop signs, also when this page is closed.";
 /** What the shipper is told about a link that carries a logger's key. */
 const handWords = (carrier: string) =>
   `The link carries the key of this trip's logger. Send it only to ${carrier}.`;
@@ -219,6 +222,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     box: null,
     cheat: null,
     logger: null,
+    running: null,
     hand: null,
     stop: null,
     as,
@@ -463,6 +467,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       : lead,
     slip,
     logger: keyless,
+    running: status === "moving" && key === "here" && box ? LOGGER_RUNS : null,
     hand: hand && [slip.link, slip.quiet].some((way) => calls(way, hand)) ? null : hand,
     stop: as === "shipper" ? noStopWords(trip, now) || null : null,
     ...more,
@@ -885,6 +890,7 @@ export function TripView({
                 {words.logger}
               </p>
             )}
+            {words.running && <p className="logger-on">{words.running}</p>}
             {words.stop && <p className="no-stop">{words.stop}</p>}
             {words.hand && (
               <p className="logger-link">
