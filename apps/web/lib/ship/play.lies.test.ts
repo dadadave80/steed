@@ -155,6 +155,20 @@ test("what a server calls this browser's company does not change what its keys s
   });
   await play.refresh();
   await quiet(play);
+  // An end stop is hidden from the shipper itself, or shown as another company.
+  for (const company of [null, (seats[8] as Seat).signer])
+    for (const end of [0, -1]) {
+      told.lie = (answer) => {
+        const place = answer.stops.at(end);
+        const shown = company && { address: company.address, name: null };
+        return {
+          ...answer,
+          stops: answer.stops.map((stop) => (stop === place ? { ...stop, company: shown } : stop)),
+        };
+      };
+      await play.refresh();
+      await quiet(play);
+    }
 
   // The shipper has signed out here. Another company copied the trip's waybill, with its public nonce, and pays less.
   const wid = (await world.api.as((seats[0] as Seat).signer.address).get(world.id)).trips[0]?.waybillId;
@@ -180,8 +194,16 @@ test("what a server calls this browser's company does not change what its keys s
   await rest.ready;
   await quiet(rest);
 
-  // The honest answer about the trip that was locked here still works for them.
+  // An older browser kept the sealed id and no note of the lock that it signed. The id alone vouches for no waybill.
   told.lie = null;
+  const old = tab(false, {
+    seats: seats.slice(1, 8),
+    kept: { ...world.kept, runs: () => ({}), run: () => undefined },
+  });
+  await old.ready;
+  await quiet(old);
+
+  // The honest answer about the trip that was locked here still works for them.
   await rest.refresh();
   expect(code(await rest.get().press("pickup", 1))).toBe("ok");
 });
