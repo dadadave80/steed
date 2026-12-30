@@ -368,16 +368,23 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, chil
   }
   const atOnce = [...most.values()].reduce((sum, m) => sum + m, 0n);
   const again = shipment.trips.some((t) => !t.live);
+  const said =
+    live.every(unlocked) && shipper
+      ? `Order ${numberOf(shipment)} is planned. Nothing is locked.`
+      : shipmentWords(shipment, now);
+  // What came of the trips stands under the headline, as strong as the warning it can be.
+  const [, title = said, result = ""] = /^(.+ arrived\.) (.+)$/.exec(said) ?? [];
   const minutes = late?.by ? Math.max(1, Math.ceil((late.by - now) / 60)) : 0;
   return (
     <div className="journey shipment">
       <section className="say" aria-label="The shipment">
         {stale && <Stale>{stale}</Stale>}
-        <h1>
-          {live.every(unlocked) && shipper
-            ? `Order ${numberOf(shipment)} is planned. Nothing is locked.`
-            : shipmentWords(shipment, now)}
-        </h1>
+        <h1>{title}</h1>
+        {result && (
+          <p className="lead">
+            <strong>{result}</strong>
+          </p>
+        )}
         {late && (
           <p className="saved hot">
             Trip {late.position} is due in {plural(minutes, "minute")}.

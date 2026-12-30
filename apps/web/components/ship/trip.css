@@ -944,6 +944,10 @@
   & [data-hot] summary {
     color: var(--bad);
   }
+  & .say .lead strong {
+    color: var(--ink);
+    font-weight: var(--w-strong);
+  }
   & .aside {
     margin-top: var(--s3);
     color: var(--soft);
