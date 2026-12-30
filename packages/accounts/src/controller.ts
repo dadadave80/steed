@@ -1,6 +1,12 @@
 import { rpc, StrKey } from "@stellar/stellar-sdk";
 import { type AccountTransport, SessionApi, type SessionScope } from "./http";
-import { type BrowserPasskeys, browserPasskeys, type EnrollmentStep, Passkeys } from "./passkey";
+import {
+  type BrowserPasskeys,
+  browserPasskeys,
+  type EnrollmentStep,
+  Passkeys,
+  type UnsentPasskey,
+} from "./passkey";
 import {
   type Account,
   AccountError,
@@ -62,6 +68,11 @@ export type AccountOptions = {
    * "no" and "silent" both end the session, and only "silent" is worth another try.
    */
   owns?: (owner: PasskeyOwner) => Promise<"yes" | "no" | "silent">;
+  /**
+   * Holds a new passkey that Steed was too busy to use, for the next createPasskey(). Pass the same object to several
+   * instances to share it. It is kept in memory only.
+   */
+  unsent?: { passkey?: UnsentPasskey };
   /** Optional, tab-local operation markers. Never persist a session or signed request. */
   recovery?: {
     read(scope: SessionScope): string | null;
@@ -120,6 +131,7 @@ export class SteedAccounts {
   private pending?: PendingChange;
   private completed?: Pick<ConfirmedChange, "type" | "ruleId">;
   private busy = false;
+  private readonly unsent: NonNullable<AccountOptions["unsent"]>;
 
   constructor(private readonly options: AccountOptions) {
     const origin = options.origin ?? globalThis.location?.origin;
@@ -127,6 +139,7 @@ export class SteedAccounts {
     relyingParty(origin);
     this.origin = origin;
     this.core = options.core;
+    this.unsent = options.unsent ?? {};
     this.api = new SessionApi(
       origin,
       options.fetch ?? ((url, init) => fetch(url, init)),
@@ -293,9 +306,18 @@ export class SteedAccounts {
       requireAccount(!this.pending, "PENDING");
       const challenge = await this.api.challenge({ purpose: "create" });
       requireAccount(challenge.purpose === "create", "SCOPE");
-      this.options.onStep?.("enroll");
-      const { request, made } = await this.passkeys.register(challenge, this.options.onStep);
-      const result = await this.relay(request, { type: "create" });
+      const { passkey } = this.unsent;
+      // Used once. Only another "busy" keeps it, so a passkey that the device has lost is not asked for again.
+      this.unsent.passkey = undefined;
+      if (!passkey) this.options.onStep?.("enroll");
+      const { request, made } = passkey
+        ? await this.passkeys.again(challenge, passkey, this.options.onStep)
+        : await this.passkeys.register(challenge, this.options.onStep);
+      const result = await this.relay(request, { type: "create" }).catch((error) => {
+        if (error instanceof AccountError && error.code === "BUSY")
+          this.unsent.passkey = { made, payload: request.payload };
+        throw error;
+      });
       return this.login({ address: result.address, ruleId: 0 }, made);
     });
   }

@@ -41,7 +41,7 @@ test.serial(
 );
 
 test.serial(
-  "the last sponsored job cannot strand an existing account, and recovery still consumes its own quota",
+  "the last sponsored job stops neither a new account nor an existing one, and both consume the passkeys' own quota",
   async () => {
     const store = await openStore({
       sqlitePath: ":memory:",
@@ -55,25 +55,21 @@ test.serial(
       const now = Math.floor(Date.now() / 1000);
       const { profile } = authHarness({
         now: () => now,
-        canCreate: async () => !(await store.health()).paused,
+        canCreate: async () => (await store.health()).available,
         sponsor: serializedSponsor(store, "passkey-payer", rpc.sponsor),
-        limits: { globalPerDay: 4 },
+        limits: { globalPerDay: 4, createPerDay: 1 },
       });
       const browser = (keys: SyntheticAuthenticator) =>
         createSteedAccounts({ origin: ORIGIN, passkeys: keys, fetch: profile().fetch });
-      const keys = new SyntheticAuthenticator();
-      const first = browser(keys);
-      const { address } = await first.createPasskey();
-      const primary = keys.chosen;
-
       const { actor } = await store.createSession();
       const tab = profile();
-      const stale = createSteedAccounts({
+      const keys = new SyntheticAuthenticator();
+      const first = createSteedAccounts({
         origin: ORIGIN,
-        passkeys: new SyntheticAuthenticator(),
+        passkeys: keys,
         fetch: async (url, init) => {
           // The final mission is admitted between challenge issuance and submission.
-          if (url.endsWith("/auth/relay"))
+          if (url.endsWith("/auth/relay") && !rpc.txs.size)
             await store.enqueue(actor, {
               kind: "start",
               input: { kind: "mission" },
@@ -82,8 +78,8 @@ test.serial(
           return tab.fetch(url, init);
         },
       });
-      await expect(stale.createPasskey()).rejects.toThrow(PROBLEMS.DISABLED);
-      expect(stale.pendingOperationId).toBeNull();
+      const { address } = await first.createPasskey();
+      const primary = keys.chosen;
       expect(await store.health()).toEqual({ available: true, paused: true });
       const blocked = new SyntheticAuthenticator();
       await expect(browser(blocked).createPasskey()).rejects.toThrow(PROBLEMS.DISABLED);

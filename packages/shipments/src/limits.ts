@@ -54,8 +54,22 @@ export async function charge(
 }
 export const chargeName = (ctx: Context, q: Query) => count(ctx, q, "name|all", NEW_NAMES);
 
-/** The caller's network address as a keyed digest that changes every day. The address itself is never kept. */
-export function networkOf(ctx: Context, forwarded: string | undefined): string | null {
+let warned = Number.NEGATIVE_INFINITY;
+/**
+ * The caller's network address as a keyed digest that changes every day. The address itself is never kept. Without an
+ * address no limit for one network can work, so the log says so once an hour.
+ */
+export function networkOf(
+  { vault, now }: Pick<Context, "vault" | "now">,
+  forwarded: string | undefined,
+): string | null {
   const address = forwarded?.split(",")[0]?.trim();
-  return address ? ctx.vault.csrf(`network|${Math.floor(ctx.now() / 86_400)}|${address}`) : null;
+  if (address) return vault.csrf(`network|${Math.floor(now() / 86_400)}|${address}`);
+  if (Math.abs(now() - warned) >= 3_600) {
+    warned = now();
+    console.warn(
+      "Steed: a request came without a network address. Limits for one network are off for it.",
+    );
+  }
+  return null;
 }

@@ -84,10 +84,14 @@ export function TryAgain({ onPress }: { onPress(): void }) {
   );
 }
 
-export function PaperEnd({ children }: { children: ReactNode }) {
+/** The same limits under every shared page and receipt. It says nothing of who the companies are: some are real. */
+export function PaperEnd() {
   return (
     <footer className="doc-end">
-      <p>{children}</p>
+      <p>
+        Test money. Simulated trips, seals and loggers. The contract is not audited. Its proving key came
+        from a test setup with one contributor.
+      </p>
       <Link href="/" className="doc-go">
         {RELEASE === "trip" ? "Move a box" : "Ship your own order"}
         <ArrowRight aria-hidden="true" />

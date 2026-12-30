@@ -1,10 +1,11 @@
 import { createHmac } from "node:crypto";
 import { createAuthRouter, createTestnetSponsor } from "@steed/auth-service";
 import { ServiceError, type Store } from "@steed/db";
+import { vault } from "@steed/db/private";
 import { createPaidService } from "@steed/paid-service";
 import { checkScope, runAgent } from "@steed/payment-agent";
 import { RPC_URL, type TestnetRelease, testnetHealth } from "@steed/provision";
-import type { Shipments } from "@steed/shipments";
+import { networkOf, type Shipments } from "@steed/shipments";
 import { createTestnetLedger } from "@steed/testnet";
 import { createDeliveryApp } from "@steed/worker";
 import type { SQL } from "bun";
@@ -75,22 +76,18 @@ export function testnetRuntime(
     accountDb && config.writing
       ? createTestnetSponsor({ feePayer: accounts.passkeyPayer, maxFeeStroops: 1_000_000 })
       : undefined;
-  const sponsor = submit
-    ? serializedSponsor(store, accounts.passkeyPayer.publicKey(), async (intent) => {
-        await health();
-        return submit(intent);
-      })
-    : undefined;
+  // It asks Stellar for the network, the fee payer and a trial run of the very call. A new company needs nothing else,
+  // so it does not wait for the old demos' contracts, whose storage ends long before.
+  const sponsor = submit && serializedSponsor(store, accounts.passkeyPayer.publicKey(), submit);
+  const keyed = vault(config.databaseKey, `accounts|${deployment.epoch}`);
   const auth = accountDb
     ? createAuthRouter({
         origin: config.origin,
         db: accountDb,
         epoch: deployment.epoch,
         sponsor,
-        async canCreate() {
-          const status = await store.health();
-          return status.available && !status.paused;
-        },
+        canCreate: async () => (await store.health()).available,
+        network: (forwarded) => networkOf({ vault: keyed, now: store.now }, forwarded),
       })
     : undefined;
   const queue = config.workerUrl ? sendDelivery(config.workerUrl, store, config.deliveryKey) : undefined;

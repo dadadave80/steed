@@ -95,17 +95,11 @@ for (const preview of [true, false, undefined]) {
       }
       expect(queued).toHaveLength(2);
       if (!preview) {
+        // The old demos' pause is not for new companies. They have a daily limit of their own.
         await store.setPaused(true);
         const paused = await app.request(`${base}/auth/capabilities`, { headers: { cookie } });
-        expect(await paused.json()).toEqual({
-          origin,
-          passkey: true,
-          external: true,
-          sponsorship: false,
-        });
-        const create = await post("/auth/challenges", { purpose: "create" });
-        expect(create.status).toBe(503);
-        expect(await create.json()).toEqual({ code: "DISABLED" });
+        expect(await paused.json()).toMatchObject({ passkey: true, sponsorship: true });
+        expect((await post("/auth/challenges", { purpose: "create" })).status).toBe(200);
         expect((await post("/auth/challenges", { purpose: "login" })).status).toBe(200);
       }
       expect((await post("/guest-sessions/logout", {})).status).toBe(200);

@@ -346,26 +346,36 @@ test("Only one account operation may hold the payer while a sponsored call is in
   const started = Promise.withResolvers<void>(),
     done = Promise.withResolvers<void>();
   const request = {} as SponsorRequest;
-  const submit = serializedSponsor(store, "fee-payer", async () => {
-    started.resolve();
-    await done.promise;
-    return { hash: "abc" };
-  });
+  const calls: string[] = [];
+  const replica = (name: string, patience?: number) =>
+    serializedSponsor(
+      store,
+      "fee-payer",
+      async () => {
+        calls.push(name);
+        started.resolve();
+        await done.promise;
+        return { hash: "abc" };
+      },
+      patience,
+    );
   try {
-    const pending = submit(request);
+    const pending = replica("first")(request);
     await started.promise;
-    await expect(submit(request)).rejects.toMatchObject({ code: "OPERATION_PENDING" });
+    // One that has no time to wait says so, and nothing was sent for it.
+    await expect(replica("hasty", 0)(request)).rejects.toMatchObject({ code: "BUSY" });
+    const waiting = replica("second")(request);
+    await Bun.sleep(600);
+    expect(calls).toEqual(["first"]);
     done.resolve();
-    await pending;
-    await expect(submit(request)).resolves.toEqual({ hash: "abc" });
-    await store.setPaused(true);
-    await expect(submit(request)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(await Promise.all([pending, waiting])).toEqual([{ hash: "abc" }, { hash: "abc" }]);
+    expect(calls).toEqual(["first", "second"]);
   } finally {
     done.resolve();
     await store.close();
   }
 });
-test("a full job budget stops new passkeys but preserves owner changes and the shared payer lock", async () => {
+test("a full job budget stops neither new passkeys nor owner changes, and they share one payer lock", async () => {
   const store = await openStore({
     sqlitePath: ":memory:",
     network: "testnet",
@@ -391,23 +401,22 @@ test("a full job budget stops new passkeys but preserves owner changes and the s
       return { hash: "b".repeat(64) };
     };
     const submit = serializedSponsor(store, payer, send);
-    await expect(submit(create)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
-    const owner = submit(add);
+    const company = submit(create);
     await started.promise;
-    await expect(serializedSponsor(store, payer, send)(remove)).rejects.toMatchObject({
-      code: "OPERATION_PENDING",
-    });
+    await expect(serializedSponsor(store, payer, send, 0)(add)).rejects.toMatchObject({ code: "BUSY" });
     done.resolve();
-    await owner;
+    await company;
+    await submit(add);
     await submit(remove);
     const unavailable = serializedSponsor(
       { ...store, health: async () => ({ available: false, paused: true }) },
       payer,
       send,
     );
+    await expect(unavailable(create)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
     await expect(unavailable(add)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
     await expect(unavailable(remove)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
-    expect(calls).toEqual(["add", "remove"]);
+    expect(calls).toEqual(["create", "add", "remove"]);
   } finally {
     done.resolve();
     await store.close();

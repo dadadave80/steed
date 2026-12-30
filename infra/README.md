@@ -105,7 +105,27 @@ Set `STEED_SPONSORSHIP=public` for writable, stable hosted Testnet services. Mis
 
 Each accepted flight reserves 100 XLM and each payment job reserves 44 XLM. The start allowance also charges two units per admitted start, including permanently failed starts. This estimates fee exposure and does not measure actual network charges. Retries, passkey sponsorship, provisioning and any model costs have separate controls. A run that definitively failed before funding releases its principal and fee reservation. A refund after funding does not reset gross authority. An existing epoch retains the tightest limits accepted by any replica. Restarting a process cannot raise those limits.
 
-New funding pauses when the applicable limits prevent admission. Resuming an interrupted request uses its original identifier. Existing jobs can still submit evidence, correct a missing payment, claim and recover their unused balance. A job admission pause preserves sign-in and existing owner changes subject to the separate passkey quota. Disabling Testnet writes, losing database access or turning off the worker has different effects.
+New funding pauses when the applicable limits prevent admission. Resuming an interrupted request uses its original identifier. Existing jobs can still submit evidence, correct a missing payment, claim and recover their unused balance. A job admission pause preserves sign-in, new companies and owner changes. They have the separate limits below. Disabling Testnet writes, losing database access or turning off the worker has different effects.
+
+### New companies and passkeys
+
+A company made with a passkey is paid for by its own fee payer. These limits are per UTC day and are kept in the database, so all API replicas share them.
+
+| Counted                                                              | Limit |
+| -------------------------------------------------------------------- | ----: |
+| Every passkey change for everybody: new companies, backups, removals |    48 |
+| New companies for everybody, within those 48                         |    32 |
+| Passkey changes from one network address                             |    12 |
+| Passkey changes in one workspace                                     |     8 |
+| Changes that are being sent at the same time                         |     3 |
+
+At least 16 of the 48 are therefore left for the owners of companies that exist. A failed attempt stays counted. A spent demo budget, or old demo contracts that have expired, stop no new company. Setting `STEED_TESTNET_WRITES` to `disabled` and deploying again stops them all, and every other write too.
+
+One company is sent at a time. A second one waits up to 20 seconds for its turn. After that the page says that Steed is busy and that nothing was sent. The next press uses the same new passkey, within an hour and while the page stays open.
+
+The network address is the first entry of `X-Forwarded-For`, which the host must set itself and must not take from the visitor. It is stored only as a keyed digest that changes every day. When a request has no address, its limit for one network is off, and the log says so at most once an hour: `Steed: a request came without a network address`. Look for that line after every first deployment on a new host. The limits for everybody still apply. Vercel [sets this header itself](https://vercel.com/docs/headers/request-headers#x-forwarded-for) and replaces what a visitor sends. The local pages of `next start` do not set it, so the line appears in every local run.
+
+Add one firewall rule at the host: path starts with `/api/v1/`, method `POST`, more than 100 requests in 60 seconds from one address, answer 429. New sessions stop at 120 a minute for everybody, so a higher number lets one address use them all. A whole demo shipment with its eight companies, played as fast as a script can press, sends about 50 in its busiest minute.
 
 Keep the worker available for unattended close attempts. After a restart, inspect the pending operation and original transaction hash before starting another operation. A signed transaction whose outcome cannot be determined must be reconciled. If a worker cannot run, use the [direct close SDK](../packages/sdk/src/direct-close.ts) or a Testnet build’s `/recover` screen at or after the filing deadline. Use the original deployment and agreement ID. A dispatch job additionally requires the budget owner’s public address. A browser using the saved archive can only inspect the four public refunds.
 
@@ -144,11 +164,11 @@ Keep the database encryption key and worker secret stable across redeployments o
 
 Use the canonical HTTPS origin. These anonymous reads create no guest session and sign no transaction.
 
-| GET path                             | What to check                                                                                                                  |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| `/api/v1/health`                     | Expect HTTP 200, `ok: true` and `network: "testnet"`. A healthy database can still report `paused: true`.                      |
-| `/api/v1/public/deployments/current` | Compare the [deployment digest](../packages/provision/src/release.ts) to the independently saved `deployment.sha256`.          |
-| `/api/v1/network`                    | Match the core and epoch to that deployment. Check the funding route, available payment rails and admission for each scenario. |
+| GET path                             | What to check                                                                                                                                                                                                           |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/api/v1/health`                     | Expect HTTP 200, `ok: true` and `network: "testnet"`. A healthy database can still report `paused: true`. A 503 can also mean that the old demos' contracts have expired. Shipments and new companies do not need them. |
+| `/api/v1/public/deployments/current` | Compare the [deployment digest](../packages/provision/src/release.ts) to the independently saved `deployment.sha256`.                                                                                                   |
+| `/api/v1/network`                    | Match the core and epoch to that deployment. Check the funding route, available payment rails and admission for each scenario.                                                                                          |
 
 Check `passkeys` and `wallet` on the stable origin. Both stay off for a protected guest rehearsal. A working example page alone cannot establish database connectivity or live sponsorship. A full worker check requires an authorized synthetic settlement and confirmation of its transaction on Testnet.
 

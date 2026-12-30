@@ -176,8 +176,9 @@ async function make(p: Person) {
     say(`the dialog says: ${head}`);
     await p.page.waitForTimeout(4000);
     const next = await words.first().innerText();
-    // The virtual device has room for three passkeys, and one that opens nothing keeps its place.
-    if (/^(Try again|Create)/.test(next)) await p.forget();
+    // The virtual device has room for three passkeys, and one that opens nothing keeps its place. When Steed was busy
+    // the next press uses the same passkey, so it stays.
+    if (/^(Try again|Create)/.test(next) && !head.includes("Steed is busy")) await p.forget();
     await words.first().click();
   }
 }
