@@ -21,7 +21,16 @@ import {
   sealedOf,
   wholeId,
 } from "./agreed";
-import { carrierName, day, deadline, listed, plural, refundWaiting, tripTotal } from "./board";
+import {
+  carrierName,
+  day,
+  deadline,
+  listed,
+  plural,
+  refundWaiting,
+  shortAddress,
+  tripTotal,
+} from "./board";
 import { faultWords, shipApi, signedIn, signIn } from "./client";
 import type { Lock } from "./lock";
 import { storeKept } from "./play";
@@ -38,9 +47,18 @@ export type Spare = {
   name: string;
   /** Null until the company is made. */
   address: string | null;
+  /** The company that is signed in here, if any. Both would need seat 9, so the spare is not offered beside it. */
+  taken?: string | null;
   /** Makes the company when it is not there yet: its key, its account and its session. */
   ready(): Promise<Seat>;
 };
+/** The name of the person's own company that holds seat 9, or null. Seating another one there would sign it out. */
+export function seatTaken(): string | null {
+  const own = stored().wallet;
+  return own && (own.name ?? shortAddress(own.address));
+}
+export const takenWords = (own: string, spare: string) =>
+  `${own} is signed in here. To let this browser play ${spare}, sign out of ${own} first.`;
 /** Thrown before anything is signed, when an answer is not about the shipment this browser asked for or sealed. */
 export class Astray extends Error {}
 export const NOT_THE_SHIPMENT =
@@ -151,6 +169,7 @@ async function browserOffice(): Promise<Office | null> {
   const spare: Spare = {
     name: made?.name ?? (SEATS[SPARE - 1]?.name as string),
     address: made?.signer.address ?? null,
+    taken: seatTaken(),
     async ready() {
       // The key is kept before its account is paid for, so a closed tab loses nothing.
       change((store) => {
@@ -511,9 +530,16 @@ export type Again = Pick<
   /** same keeps the carrier. spare is this browser's ninth company. Anything else is a name to invite. */
   carrier: "same" | "spare" | { label: string };
 };
+/** Readies the ninth company, unless the person has signed in since this page was loaded, here or in another tab. */
+async function readySpare({ spare }: Pick<Office, "spare">) {
+  const own = seatTaken();
+  if (spare && own)
+    throw new ShipFault(409, "SEAT_TAKEN", `${takenWords(own, spare.name)} Nothing was sent.`);
+  return spare?.ready();
+}
 /** Seats this browser's ninth company as a trip's carrier, with an invitation like anyone else's. */
 export async function seatSpare(office: Pick<Office, "api" | "spare">, id: string, position: number) {
-  const seat = await office.spare?.ready();
+  const seat = await readySpare(office);
   if (!seat) return;
   const [invite] = await office.api.invite(id, [{ slot: `carrier:${position}`, label: seat.name }]);
   if (invite) await shipApi(seat).accept(invite.token);
@@ -545,7 +571,7 @@ export async function planAgain(
   if (key && id && before?.waybillId)
     office.signed.keep({ id: before.waybillId, next: tripNonce(key, id, position, attempt) });
   // A company that cannot be made must not leave the trip without a carrier.
-  if (carrier === "spare") await office.spare?.ready();
+  if (carrier === "spare") await readySpare(office);
   await office.api.saveTrip(route, trip.position, {
     attempt,
     terms,

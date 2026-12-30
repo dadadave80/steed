@@ -3,7 +3,7 @@
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { type ReactNode, useId, useState } from "react";
 import { carrierName, isClock, lockedNow, refundWaiting, tries, unlocked } from "../../lib/ship/board";
-import { type Again, EACH, type Spare } from "../../lib/ship/office";
+import { type Again, EACH, type Spare, takenWords } from "../../lib/ship/office";
 import { xlm } from "../../lib/ship/words";
 import { Field, TripForm, type TripTerms } from "./trip-form";
 
@@ -79,7 +79,9 @@ export function TakeBack(props: {
 
 /** Take a trip's money back before the pickup, then plan the trip again. In that order, and the page says why. */
 export function Replace(props: ReplaceProps) {
-  const { shipment, trip, now, spare, busy, returning, said, onTakeBack, onAgain, onSpare } = props;
+  const { shipment, trip, now, busy, returning, said, onTakeBack, onAgain, onSpare } = props;
+  const taken = props.spare?.taken;
+  const spare = taken ? null : props.spare;
   const [open, setOpen] = useState(false);
   const [who, setWho] = useState<"same" | "spare" | "other">("same");
   const [label, setLabel] = useState("");
@@ -175,6 +177,7 @@ export function Replace(props: ReplaceProps) {
           {spare && choices.some(([key]) => key === "spare") && (
             <small className="hint">{spareCost(spare)}</small>
           )}
+          {taken && props.spare && <small className="hint">{takenWords(taken, props.spare.name)}</small>}
         </fieldset>
         {chosen === "other" && (
           <Field
