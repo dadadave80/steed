@@ -14,7 +14,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type Others, SIGN_IN, type SignInStep, type Ways } from "../../lib/ship/sign-in-types";
-import { isSolo, type Store, stored, watchStore } from "../../lib/ship/store";
+import { isSolo, type Store, stored, type Unread, watchStore } from "../../lib/ship/store";
 import { TEST_MONEY, xlm } from "../../lib/ship/words";
 import { useOnline, useSetUp } from "./companies";
 import { HEADLINE, holdFocus, WHO } from "./focus";
@@ -589,6 +589,11 @@ export function OtherPasskeys({ now, onKnow }: { now: Others | null; onKnow(show
 }
 /** The faucet fills an account up to this and no further. */
 const FULL = 100_000_000_000n;
+/** none: say that the company has no test XLM. offer: the button that asks for some. stroops: Stellar's own answer. */
+export const moneyNow = (unread: Unread | null | undefined, stroops: bigint | null | undefined) => ({
+  none: unread?.late === true && stroops === 0n,
+  offer: typeof stroops === "bigint" ? stroops < FULL : unread?.late === true,
+});
 export function MineView({
   own,
   landed,
@@ -628,12 +633,12 @@ export function MineView({
     };
   }, [others, address]);
   const off = !online || undefined;
-  const late = own.unread?.late === true;
+  const money = moneyNow(own.unread, stroops);
   const { warns, unsure } = sharedNow(own, now);
   return (
     <>
       <p className="lead">Signed in with {own.passkey ? "a passkey" : "Varial"}.</p>
-      {late && (
+      {money.none && (
         <p className="note">
           <b>The Testnet faucet is not answering.</b> Your company is there, with no test XLM yet. You
           can write an order now.
@@ -680,7 +685,7 @@ export function MineView({
             Continue
           </button>
         )}
-        {own.passkey && (late || (typeof stroops === "bigint" && stroops < FULL)) && (
+        {own.passkey && money.offer && (
           <button
             type="button"
             className="press"

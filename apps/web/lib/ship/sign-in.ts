@@ -298,11 +298,15 @@ export function makeSignIn(ground: SignInGround): SignIn {
   async function money(address: string, step: (step: SignInStep) => void): Promise<SignedIn["money"]> {
     if (await ground.balanceOf(address).catch(() => 1n)) return "there";
     step("money");
-    return ground.askFaucet(address).then(
-      () => "there",
-      () => "late",
-    );
+    if (await asked(address)) return "there";
+    return (await ground.balanceOf(address).catch(() => null)) ? "there" : "late";
   }
+  /** A faucet that answers too late can have paid, so whoever gets false here reads the balance before saying so. */
+  const asked = (address: string) =>
+    ground.askFaucet(address).then(
+      () => true,
+      () => false,
+    );
   /** Keeps the company that the passkey opened as the acting one. Whose it is has been checked by now. */
   async function land(accounts: SteedAccounts, step: (step: SignInStep) => void): Promise<SignedIn> {
     const { address, credentialId, publicKey, ruleId } = accounts.owner;
@@ -534,9 +538,15 @@ export function makeSignIn(ground: SignInGround): SignIn {
     },
     async testMoney() {
       const { address } = here();
-      await ground.askFaucet(address).catch(() => {
-        throw fault("FAUCET");
-      });
+      const late = stored().wallet?.unread?.late;
+      if (!(await asked(address))) {
+        const has = await ground.balanceOf(address).catch(() => undefined);
+        const line = has
+          ? "Your company keeps the test XLM it has."
+          : "Stellar did not answer either, so Steed could not read your balance.";
+        if (!has && has !== undefined) throw fault("FAUCET");
+        if (!has || !late) throw new SignInFault("FAUCET", said.FAUCET[0], line, "fund");
+      }
       const { wallet } = stored();
       if (wallet?.address !== address || !wallet.unread) return;
       keepWallet({ ...wallet, unread: toRead({ shared: wallet.unread.shared, money: "there" }) });

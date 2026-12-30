@@ -953,6 +953,39 @@ test("money: a silent faucet is said, and a company with money is not sent to it
   expect(quiet.faucet).toEqual([stored().wallet!.address]);
 });
 
+test("money: a faucet that pays and answers too late leaves no word of missing money", async () => {
+  const slow = { address: "", has: 0n };
+  const paysLate: Partial<SignInGround> = {
+    balanceOf: async (address) => (address === slow.address ? slow.has : null),
+    askFaucet: async (address) => {
+      Object.assign(slow, { address, has: 10_000n * 10_000_000n });
+      throw Error("The page waited 20 seconds.");
+    },
+  };
+  const p = person(paysLate);
+  expect((await p.signIn.createPasskey()).money).toBe("there");
+  expect(stored().wallet).not.toHaveProperty("unread");
+
+  // It pays only when it is asked again. What was left to read is over, and the press has worked.
+  const again = person({ askFaucet: () => Promise.reject(Error("503")) });
+  expect((await again.signIn.createPasskey()).money).toBe("late");
+  await makeSignIn({ ...again.ground, ...paysLate }).testMoney();
+  expect(stored().wallet).not.toHaveProperty("unread");
+
+  // A company that has some and asks for more is not told that it has none.
+  slow.has = 5n * 10_000_000n;
+  const down = makeSignIn({
+    ...again.ground,
+    balanceOf: async () => slow.has,
+    askFaucet: () => Promise.reject(Error("503")),
+  });
+  const some = await caught(down.testMoney());
+  expect(some).toMatchObject({
+    ...{ code: "FAUCET", next: "fund" },
+    line: "Your company keeps the test XLM it has.",
+  });
+});
+
 test("Varial signs in as before, and says what stopped it", async () => {
   const p = person();
   p.names.set(p.wallet.address, "Kestrel");

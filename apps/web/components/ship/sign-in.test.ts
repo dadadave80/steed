@@ -20,6 +20,7 @@ import {
   FaultView,
   headOf,
   MineView,
+  moneyNow,
   NameView,
   OtherPasskeys,
   sharedNow,
@@ -694,6 +695,17 @@ test("the company's own view shows its whole address, and warns of another passk
   const varial = text(view({ shared: null }, { passkey: undefined }));
   expect(varial).toContain("Signed in with Varial.");
   expect(varial).not.toMatch(/Balance|another passkey|another device/);
+});
+
+test("a company is told of missing test XLM only when Stellar says that it has none", () => {
+  const late = { shared: false, late: true } as const;
+  expect(moneyNow(late, 0n)).toEqual({ none: true, offer: true });
+  expect(moneyNow(late, 10_000n * 10_000_000n)).toEqual({ none: false, offer: false });
+  // Before the answer, and without one, nobody knows. Asking the faucet does no harm.
+  for (const unknown of [undefined, null])
+    expect(moneyNow(late, unknown)).toEqual({ none: false, offer: true });
+  expect(moneyNow(null, 5n)).toEqual({ none: false, offer: true });
+  expect(moneyNow(null, undefined)).toEqual({ none: false, offer: false });
 });
 
 test("a backup says before the first prompt how many there are, on which device, and what it can do", () => {
