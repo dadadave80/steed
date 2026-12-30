@@ -224,6 +224,7 @@ test("a fault stays with its own words, and the way back asks again what can be 
       line: "Nobody was signed in.",
       next: "again",
       deed: "passkey",
+      create: true,
     },
   });
   flow.back();
@@ -235,7 +236,17 @@ test("a fault stays with its own words, and the way back asks again what can be 
     head: "This page did not load fully.",
     next: "again",
   });
-  expect(sorryFor(new SignInFault("NOT_ON_TESTNET", "a", "b", "fund"), "varial").outside).toBe(true);
+  // Whoever has no passkey, or no wallet, has the way to a passkey beside what went wrong.
+  const closed = new SignInFault("CANCELLED", "a", "b", "again");
+  expect(sorryFor(closed, "passkey").create).toBe(true);
+  expect(sorryFor(closed, "create").create).toBeUndefined();
+  expect(sorryFor(new SignInFault("NO_WALLET", "a", "b", null), "varial")).toMatchObject({
+    install: true,
+    create: true,
+  });
+  expect(sorryFor(new SignInFault("NOT_ON_TESTNET", "a", "b", "again", ADDRESS), "varial")).toEqual({
+    ...{ head: "a", line: "b", next: "again", deed: "varial", address: ADDRESS },
+  });
 });
 
 test("no passkey is made on a day when Steed can make no company", async () => {
@@ -545,7 +556,17 @@ test("a fault has one button that goes on, and a way back", () => {
   expect(at({ next: "check" })[0]).toBe("Check again");
   for (const next of ["ways", null]) expect(at({ next })).toEqual(["Other ways to sign in"]);
   expect(at({ next: "fund", deed: "money" })).toEqual(["Try the faucet again", "Back to your company"]);
-  expect(at({ next: "fund", outside: true })[0]).toBe("Get Testnet XLM (opens a new tab)");
+  expect(at({ create: true })).toEqual(["Try again", "Create a passkey", "Other ways to sign in"]);
+  expect(at({ next: null, deed: "varial", create: true, install: true })).toEqual([
+    "Get Varial (opens a new tab)",
+    "Create a passkey",
+    "Other ways to sign in",
+  ]);
+  expect(at({ deed: "varial", address: ADDRESS })).toEqual([
+    "Copy the address",
+    "Try again",
+    "Other ways to sign in",
+  ]);
 });
 
 test("the name's field has a label, and says what is wrong with it", () => {

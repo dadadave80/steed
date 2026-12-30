@@ -257,6 +257,8 @@ export function waitWords(deed: Deed, step: SignInStep): [string, string] {
     return deed === "create"
       ? ["Use your passkey once more.", "It signs you in. This is 3 of 3."]
       : ["Use your passkey.", "Your device asks now. It signs you in and moves no money."];
+  if (deed === "varial" && step === "money")
+    return ["Your wallet is new on Testnet.", "It gets test XLM. Then Varial asks you to sign in."];
   if (step === "wallet")
     return ["Look at Varial.", "It shows one message to sign. The message moves no money."];
   if (step === "money") return ["Getting test XLM.", "The Testnet faucet takes a few seconds."];
@@ -283,6 +285,27 @@ export function WaitView({ deed, step }: { deed: Deed; step: SignInStep }) {
   );
 }
 
+/** A whole address, and a way to copy it. */
+function Address({ of }: { of: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <>
+      <span className="address">{of}</span>{" "}
+      <button
+        type="button"
+        onClick={() =>
+          navigator.clipboard?.writeText(of).then(
+            () => setCopied(true),
+            () => setCopied(false),
+          )
+        }
+      >
+        {copied ? "Copied" : "Copy the address"}
+      </button>
+    </>
+  );
+}
+
 /** What went wrong, the one button that goes on, and the way back. */
 export function FaultView({
   sorry,
@@ -295,7 +318,7 @@ export function FaultView({
   onPress(deed: Deed): void;
   onBack(): void;
 }) {
-  const { line, next, deed, outside } = sorry;
+  const { line, next, deed, create, install, address } = sorry;
   const goes: Partial<Record<NonNullable<Sorry["next"]>, [string, Deed]>> = {
     again: ["Try again", deed],
     enter: ["Sign in with the passkey", "passkey"],
@@ -308,11 +331,16 @@ export function FaultView({
   return (
     <>
       {line && <p className="lead">{line}</p>}
+      {address && (
+        <p className="lead">
+          <Address of={address} />
+        </p>
+      )}
       <div className="does">
-        {next === "fund" && outside ? (
-          <a className="go" href="https://lab.stellar.org/account/fund" target="_blank" rel="noreferrer">
+        {install ? (
+          <a className="go" href="https://varialwallet.com/" target="_blank" rel="noreferrer">
             <span>
-              Get Testnet XLM<span className="vh"> (opens a new tab)</span>
+              Get Varial<span className="vh"> (opens a new tab)</span>
             </span>
             <ArrowRight aria-hidden="true" />
           </a>
@@ -328,6 +356,16 @@ export function FaultView({
               <ArrowRight aria-hidden="true" />
             </button>
           )
+        )}
+        {create && (
+          <button
+            type="button"
+            className="second"
+            aria-disabled={!online || undefined}
+            onClick={() => online && onPress("create")}
+          >
+            Create a passkey
+          </button>
         )}
         <button type="button" className="second" onClick={onBack}>
           {own ? "Back to your company" : "Other ways to sign in"}
@@ -417,7 +455,6 @@ export function MineView({
   onDone(): void;
 }) {
   const [stroops, setStroops] = useState<bigint | null>();
-  const [copied, setCopied] = useState(false);
   const [now, setNow] = useState<boolean | null>(null);
   useEffect(() => {
     let gone = false;
@@ -464,18 +501,7 @@ export function MineView({
         <div>
           <dt>Address</dt>
           <dd>
-            <span className="address">{own.address}</span>{" "}
-            <button
-              type="button"
-              onClick={() =>
-                navigator.clipboard?.writeText(own.address).then(
-                  () => setCopied(true),
-                  () => setCopied(false),
-                )
-              }
-            >
-              {copied ? "Copied" : "Copy the address"}
-            </button>
+            <Address of={own.address} />
           </dd>
         </div>
       </dl>
@@ -625,8 +651,12 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
         ) : (
           shown.at === "wait" && <WaitView deed={shown.deed} step={shown.step} />
         )}
-        {!online && <p className="note">{OFFLINE}</p>}
-        {/* The page's own live region lies under the dialog, where nothing is read aloud. */}
+        {!online && (
+          <p className="note" aria-hidden="true">
+            {OFFLINE}
+          </p>
+        )}
+        {/* The page's own live region lies under the dialog, where nothing is read aloud. This one is only read aloud. */}
         <p className="vh" role="status">
           {!online
             ? OFFLINE

@@ -139,6 +139,7 @@ function browser(
     askFaucet: faucet,
     owned: { ownsNow, rulesOf },
     wait: Bun.sleep,
+    callPasskey() {},
   });
   let seat: Seat | undefined;
   const mine = () => seat as Seat;

@@ -15,6 +15,7 @@ import { passkeyRecovery } from "../access";
 import { afterSignIn, keepActing, keepWallet } from "./acting";
 import { faultWords, shipApi, signIn, signOut } from "./client";
 import { invitation } from "./invitation";
+import { namedPasskeys } from "./passkey-name";
 import { onTestnet } from "./setup";
 import {
   type SignedIn,
@@ -49,6 +50,8 @@ export type SignInGround = {
   askFaucet(address: string): Promise<void>;
   owned: Pick<typeof import("@steed/accounts/owned"), "ownsNow" | "rulesOf">;
   wait(ms: number): Promise<void>;
+  /** Tells the device what the company of a passkey is called, for its own list of passkeys. */
+  callPasskey(credentialId: string, name: string): void;
 };
 
 type Said = readonly [head: string, line: string, next: SignInNext];
@@ -103,9 +106,14 @@ const said: Record<Exclude<SignInCode, "CANCELLED" | "VARIAL" | "SERVER">, Said>
   ],
   STILL_IN: ["Steed did not answer.", "You may still be signed in. Try to sign out again.", "again"],
   NOT_ON_TESTNET: [
-    "This address is not on Testnet yet.",
-    "An account must exist before it can be paid.",
-    "fund",
+    "Your wallet is not on Testnet yet.",
+    "The Testnet faucet is not answering. Send this address some Testnet XLM, or try again.",
+    "again",
+  ],
+  NO_WALLET: [
+    "No Varial was found in this browser.",
+    "Install the extension, then load this page again. A passkey needs no extension.",
+    null,
   ],
 };
 /** What closing the prompt leaves behind, by what the prompt was for. */
@@ -122,7 +130,8 @@ const notChosen: Said = [
   "Nobody was signed in. If you have no passkey for Steed here, create one.",
   "again",
 ];
-const fault = (code: keyof typeof said) => new SignInFault(code, ...said[code]);
+const fault = (code: keyof typeof said, address?: string) =>
+  new SignInFault(code, ...said[code], address);
 const steps: Partial<Record<AccountStep, SignInStep>> = {
   enroll: "make",
   "verify-new": "prove",
@@ -270,6 +279,7 @@ export function makeSignIn(ground: SignInGround): SignIn {
     ]);
     // With no answer the name this browser knew is still the company's.
     const name = known ? known.name || null : (stored().wallet?.name ?? null);
+    if (name) ground.callPasskey(credentialId, name);
     const shared = rules === null ? null : rules > 1;
     keepActing(NINE, { address, name, passkey, unread: toRead({ shared, money: has }) });
     return { seat: walletSeat(address, name, passkey), name, money: has, shared };
@@ -369,7 +379,14 @@ export function makeSignIn(ground: SignInGround): SignIn {
         tell("wallet");
         const address = await ground.connect();
         connecting = false;
-        if (!(await ground.onTestnet(address).catch(() => true))) throw fault("NOT_ON_TESTNET");
+        // A wallet that was never used here gets its first test XLM like every new company, and the sign-in goes on.
+        if (!(await ground.onTestnet(address).catch(() => true))) {
+          tell("money");
+          await ground.askFaucet(address).catch(() => {
+            throw fault("NOT_ON_TESTNET", address);
+          });
+          tell("wallet");
+        }
         const seat = ground.walletSeat(address, null);
         await ground.signIn(seat);
         keepActing(NINE, { address, name: null });
@@ -384,6 +401,8 @@ export function makeSignIn(ground: SignInGround): SignIn {
         if (error instanceof SignInFault) throw error;
         // A sign-in that Steed refused leaves nobody in the wallet's seat. Silence and a closed wallet change nothing.
         if (!connecting) afterSignIn(error);
+        if (error instanceof AccountError && error.code === "WALLET_UNAVAILABLE")
+          throw fault("NO_WALLET");
         const words = walletWords(error, connecting);
         if (!words) throw served(error);
         const smart = connecting && error instanceof AccountError && error.code === "ACCOUNT_CHANGED";
@@ -400,6 +419,7 @@ export function makeSignIn(ground: SignInGround): SignIn {
         throw served(error);
       }
       keepActing(NINE, { address, name, passkey });
+      if (passkey) ground.callPasskey(passkey.credentialId, name);
     },
     async testMoney() {
       const { address } = here();
@@ -435,11 +455,12 @@ export function makeSignIn(ground: SignInGround): SignIn {
 }
 
 /** Stellar Testnet, the Steed server and this browser. */
-const live = () =>
-  makeSignIn({
+const live = () => {
+  const named = namedPasskeys(browserPasskeys);
+  return makeSignIn({
     origin: () => location.origin,
     fetch: (url, init) => fetch(url, init),
-    passkeys: browserPasskeys,
+    passkeys: named.passkeys,
     recovery: passkeyRecovery({
       network: "testnet",
       epoch: "shipments",
@@ -458,7 +479,9 @@ const live = () =>
       rulesOf: async (address) => (await import("@steed/accounts/owned")).rulesOf(address),
     },
     wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+    callPasskey: (id, name) => named.call(relyingParty(location.origin).rpId, id, name),
   });
+};
 /** The fake build has no Steed and no Stellar. Every way in gives the fake world's spare company. */
 function pretend(pageWorld: () => Promise<{ seats: Seat[] }>): SignIn {
   const enter = async (): Promise<SignedIn> => {

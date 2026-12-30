@@ -28,6 +28,7 @@ export type SignInCode =
   | "FAUCET"
   | "STILL_IN"
   | "VARIAL"
+  | "NO_WALLET"
   | "NOT_ON_TESTNET"
   | "SERVER";
 /** Everything here fails with this and nothing else. head and line are ready to show; next is the one button. */
@@ -37,6 +38,8 @@ export class SignInFault extends Error {
     readonly head: string,
     readonly line: string,
     readonly next: SignInNext,
+    /** The wallet's address, when it is about that one. */
+    readonly address?: string,
   ) {
     super(head);
   }

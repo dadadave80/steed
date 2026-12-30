@@ -35,7 +35,7 @@ function signs(act: NonNullable<Asking["act"]>, trips: readonly Trip[]): string 
 }
 /** What a press of the person's own company waits for. null: nobody has been asked yet. */
 export function askedWords(asking: Asking | null, trips: readonly Trip[]): string {
-  if (!asking) return "Reading the ledger first.";
+  if (!asking) return "Reading the ledger. Nobody is asked yet.";
   const { step, act } = asking;
   if (step === "fee") return "Getting the network fee ready. You will be asked after it.";
   if (step === "signed") return "Checking what you signed.";

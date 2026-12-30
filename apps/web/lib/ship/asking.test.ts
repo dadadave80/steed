@@ -58,7 +58,7 @@ const chain = noting(
 );
 
 test("a passkey's company is told about the fee, then asked with the carrier and the money, then the ledger is waited for", async () => {
-  expect(askedWords(asking.now(), trips)).toBe("Reading the ledger first.");
+  expect(askedWords(asking.now(), trips)).toBe("Reading the ledger. Nobody is asked yet.");
   const me = passkey();
   await chain.send({ kind: "open", terms }, { payer: me, signers: [me] });
   expect([...new Set(words())]).toEqual([

@@ -20,8 +20,12 @@ export type Sorry = {
   next: SignInNext;
   /** The press that did not work. */
   deed: Deed;
-  /** Only Stellar's own page can make this account, so its button is a link. */
-  outside?: boolean;
+  /** Whoever has no passkey yet has the way to one here too. */
+  create?: boolean;
+  /** Varial is missing, so there is the way to it. */
+  install?: boolean;
+  /** The wallet's address, to send test XLM to. */
+  address?: string;
 };
 export type View =
   | { at: "ways" }
@@ -58,8 +62,15 @@ const first: Record<Deed, SignInStep> = {
 /** Anything but a SignInFault means that the code behind the button did not load. */
 export function sorryFor(error: unknown, deed: Deed): Sorry {
   if (error instanceof SignInFault) {
-    const { head, line, next, code } = error;
-    return { head, line, next, deed, ...(code === "NOT_ON_TESTNET" && { outside: true }) };
+    const { head, line, next, code, address } = error;
+    const install = code === "NO_WALLET";
+    const create = install || (code === "CANCELLED" && deed === "passkey");
+    return {
+      ...{ head, line, next, deed },
+      ...(create && { create }),
+      ...(install && { install }),
+      ...(address && { address }),
+    };
   }
   const still = deed === "money" || deed === "out" ? "Nothing was changed." : "Nobody was signed in.";
   return {

@@ -47,10 +47,12 @@ export async function issueChallenge(
       response: { ...base, purpose, authentication },
     };
   }
+  // The device lists its passkeys by this name. The company has none yet, so it says when the passkey was made.
+  const made = new Date(now * 1000).toUTCString().slice(5, 22);
   const registration = await generateRegistrationOptions({
     rpName,
     rpID: rpId,
-    userName: "Steed " + (purpose === "create" ? "owner" : purpose) + " " + base.challengeId.slice(0, 6),
+    userName: `Steed ${purpose === "create" ? "company" : purpose}, ${made} UTC`,
     supportedAlgorithmIDs: [-7],
     timeout,
     attestationType: "none",

@@ -5,6 +5,7 @@ import { signEntry } from "@steed/accounts/sign";
 import type { ChallengeResponse } from "@steed/accounts/wire";
 import { Address, nativeToScVal, StrKey, xdr } from "@stellar/stellar-sdk";
 import { computeEntryAuthDigest } from "smart-account-kit";
+import { issueChallenge } from "../src/webauthn";
 import { SyntheticAuthenticator } from "./authenticator";
 import { authHarness, ORIGIN } from "./harness";
 import { simulatedRpc } from "./simulated-rpc";
@@ -203,5 +204,17 @@ test("a challenge is bound to the site, and is never the bytes the server sent",
           .digest(),
       ),
     ),
+  );
+});
+
+test("a passkey's own label says when it was made, for a person who reads it in the device's list", async () => {
+  const label = async (ceremony: Parameters<typeof issueChallenge>[0]) => {
+    const { response } = await issueChallenge(ceremony, ORIGIN, Date.UTC(2026, 11, 30, 14, 5) / 1000);
+    if (!("registration" in response)) throw Error("no registration");
+    return response.registration.user.name;
+  };
+  expect(await label({ purpose: "create" })).toBe("Steed company, 30 Dec 2026 14:05 UTC");
+  expect(await label({ purpose: "backup", address: "C", ruleId: 0 })).toBe(
+    "Steed backup, 30 Dec 2026 14:05 UTC",
   );
 });

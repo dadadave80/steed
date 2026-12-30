@@ -144,6 +144,7 @@ function person(
     },
     owned: { ownsNow, rulesOf },
     wait: async () => {},
+    callPasskey() {},
     ...over,
   };
   const signIn = makeSignIn(ground);
@@ -697,9 +698,9 @@ test("Varial signs in as before, and says what stopped it", async () => {
     head: "This Varial account cannot sign in here.",
     next: "ways",
   });
-  expect(await caught(by({ onTestnet: async () => false }).connectVarial())).toMatchObject({
-    code: "NOT_ON_TESTNET",
-    next: "fund",
+  expect(await caught(by({ connect: no("WALLET_UNAVAILABLE") }).connectVarial())).toMatchObject({
+    code: "NO_WALLET",
+    next: null,
   });
   // A closed prompt and a silent server refuse nothing, so the wallet that acted stays.
   expect((await caught(by({ signIn: no("CANCELLED") }).connectVarial())).code).toBe("VARIAL");
@@ -716,6 +717,43 @@ test("Varial signs in as before, and says what stopped it", async () => {
     head: "Steed did not accept the signature.",
   });
   expect([stored().wallet, stored().acting]).toEqual([null, null]);
+});
+
+test("a wallet that is new on Testnet gets test XLM and signs in with the same press", async () => {
+  const p = person({ onTestnet: async () => false });
+  const { seat } = await p.signIn.connectVarial(p.tell);
+  expect(seat.signer.address).toBe(p.wallet.address);
+  expect(p.faucet).toEqual([p.wallet.address]);
+  expect(p.steps).toEqual(["wallet", "money", "wallet"]);
+  expect(stored().wallet?.address).toBe(p.wallet.address);
+  // The faucet is silent: the address is there to send some to, and nobody is signed in.
+  kept.clear();
+  let signed = 0;
+  const dry = person({
+    onTestnet: async () => false,
+    askFaucet: () => Promise.reject(Error("down")),
+    signIn: async () => void signed++,
+  });
+  expect(await caught(dry.signIn.connectVarial())).toMatchObject({
+    code: "NOT_ON_TESTNET",
+    next: "again",
+    address: dry.wallet.address,
+  });
+  expect([signed, stored().wallet]).toEqual([0, null]);
+  // Stellar is silent about the wallet. That does not make it a new one.
+  const quiet = person({ onTestnet: () => Promise.reject(Error("down")) });
+  await quiet.signIn.connectVarial();
+  expect(quiet.faucet).toEqual([]);
+});
+
+test("the device is told the company's name when it is given and at every sign-in after", async () => {
+  const called: string[][] = [];
+  const p = person({ callPasskey: (id, name) => void called.push([id, name]) });
+  await p.signIn.createPasskey();
+  expect(called).toEqual([]);
+  await p.signIn.nameCompany("Alder Vale");
+  await p.signIn.continueWithPasskey();
+  expect(called).toEqual(Array(2).fill([p.device.chosen, "Alder Vale"]));
 });
 
 test("a name that Steed does not take keeps the old one, and an ended sign-in asks to sign in again", async () => {
