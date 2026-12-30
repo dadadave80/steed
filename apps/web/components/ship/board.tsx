@@ -176,7 +176,7 @@ export function BoardView(props: BoardProps) {
         <p className="you">
           Write an order, plan its trips, and lock each trip's money with your own key. On the plan you
           make one invitation link for each carrier and each stop. Each of them opens its link and
-          accepts with its own wallet.
+          accepts as its own company.
         </p>
         <p className="ways">
           {/* One main button a screen: with a next step above, a new order is the second way. */}

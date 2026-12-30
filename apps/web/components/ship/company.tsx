@@ -11,16 +11,25 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
-import { isDemo, SIGN_IN_ENDED, screenOf as screenFor, wayBack } from "../../lib/ship/acting";
+import {
+  isDemo,
+  SIGN_IN_ENDED,
+  screenOf as screenFor,
+  signInTurn,
+  wayBack,
+} from "../../lib/ship/acting";
 import { about } from "../../lib/ship/asked";
 import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
 import { owes, type Step, stepOf } from "../../lib/ship/next";
 import type { Kind, Session } from "../../lib/ship/session";
+import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import { forget } from "../../lib/ship/store";
 import { type Seat, type ShipApi, ShipFault } from "../../lib/ship/types";
 import { clock } from "../../lib/ship/words";
 import { useShipHeader } from "./frame";
+import { WayOut } from "./sign-in";
 import { nameOf } from "./ticket";
 
 export type { Session };
@@ -41,9 +50,14 @@ export function reportQuery(search: string): { roles: Role[]; refused: boolean }
   };
 }
 
-/** undefined while it loads, null when the page could not load it. */
+/**
+ * undefined while it loads, null when the page could not load it. After a sign-in or a sign-out over the page it is
+ * opened again, and the last one stays until the new one is there.
+ */
 export function useSession(kind: Kind = "stop") {
   const [session, setSession] = useState<Session | null>();
+  const turn = useSyncExternalStore(signInTurn.watch, signInTurn.now, () => 0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the turn says that another company may hold the seat now
   useEffect(() => {
     let gone = false;
     const asked = Number(new URLSearchParams(location.search).get("seat"));
@@ -61,7 +75,7 @@ export function useSession(kind: Kind = "stop") {
     return () => {
       gone = true;
     };
-  }, [kind]);
+  }, [kind, turn]);
   return session;
 }
 
@@ -301,26 +315,27 @@ export function newestOnly() {
 export const pace = (shipments: unknown[] | undefined) =>
   Math.max(10_000, (shipments?.length ?? 0) * 1000);
 
-/** Reads from the Steed server now and then again and again. A failed read keeps what was already there. */
+/**
+ * Reads from the Steed server now and then again and again. A failed read keeps what was already there. Another read,
+ * for another company or another trip, starts with nothing: what the last one found belongs to it alone.
+ */
 export function useRead<T>(
   read: (() => Promise<T>) | null,
   every: number | ((data: T | undefined) => number),
 ) {
-  const [data, setData] = useState<T>();
-  const [fault, setFault] = useState<unknown>();
+  const [found, setFound] = useState<{ read: unknown; data?: T; fault?: unknown }>();
   const [reads] = useState(newestOnly);
   const reload = useCallback(async () => {
     if (!read) return;
     const latest = reads.ask();
     try {
-      const value = await read();
-      if (!latest()) return;
-      setData(value);
-      setFault(undefined);
-    } catch (error) {
-      if (latest()) setFault(error);
+      const data = await read();
+      if (latest()) setFound({ read, data });
+    } catch (fault) {
+      if (latest()) setFound((last) => (last?.read === read ? { ...last, fault } : { read, fault }));
     }
   }, [read, reads]);
+  const { data, fault } = found && found.read === read ? found : { data: undefined, fault: undefined };
   const wait = typeof every === "function" ? every(data) : every;
   useEffect(() => {
     reload();
@@ -364,12 +379,12 @@ function faultWords(fault: unknown, name: string): [string, string, [string, str
         ? fault.message
         : "Sign in to see this.",
       "",
-      ["Sign in", "/start"],
+      ["Sign in", SIGN_IN],
     ];
   if (status === 403) {
     // The client knows which of the causes it was: this page's web address, or a sign-in that another tab replaced.
     const [head, line] = clientWords(fault);
-    return [head, line, ["Sign in", "/start"]];
+    return [head, line, ["Sign in", SIGN_IN]];
   }
   if (status === 404)
     return [
@@ -394,9 +409,9 @@ export function Fault({ fault, name, onRetry }: { fault: unknown; name: string; 
       <h1>{head}</h1>
       {line && <p>{line}</p>}
       {link ? (
-        <Link className="go" href={link[1]}>
+        <WayOut className="go" to={link[1]}>
           {link[0]}
-        </Link>
+        </WayOut>
       ) : (
         onRetry && (
           <button type="button" className="go" onClick={onRetry}>

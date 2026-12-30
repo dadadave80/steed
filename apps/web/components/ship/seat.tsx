@@ -3,12 +3,13 @@
 import { moneyOf } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import { ChevronDown } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
 import { RELEASE } from "../../lib/ship/release";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
+import { Balance, useBalance, useOwn, useSignIn } from "./sign-in";
+import type { Opening } from "./sign-in-flow";
 import { LEAST_SECS, nameOf } from "./ticket";
 
 export type Role = "shipper" | "carrier" | "stop";
@@ -166,7 +167,19 @@ export function SeatChip(props: MenuProps) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
   const [sure, setSure] = useState(false);
+  const signIn = useSignIn();
+  const balance = useBalance();
+  const own = useOwn();
+  /** The person's own company, when it signed in and was not made in this browser. */
+  const held = own && seats.some((s) => !isDemo(s) && s.signer.address === own.address) ? own : null;
+  // The balance is read when the menu is opened, not on every page.
+  const [open, setOpen] = useState(false);
   const close = () => menu.current?.hidePopover();
+  /** The menu goes first, so that the focus comes back to the chip when the dialog closes. */
+  const goes = (at: Opening) => () => {
+    close();
+    void signIn(at);
+  };
   const rows = useCallback(
     () => [...(menu.current?.querySelectorAll<HTMLElement>("[data-seat]") ?? [])],
     [],
@@ -174,7 +187,10 @@ export function SeatChip(props: MenuProps) {
   useEffect(() => {
     // React does not pass on a popover's own toggle event.
     const box = menu.current;
-    const toggled = (event: Event) => seatsToggled(event as ToggleEvent, rows(), () => setSure(false));
+    const toggled = (event: Event) => {
+      setOpen((event as ToggleEvent).newState === "open");
+      seatsToggled(event as ToggleEvent, rows(), () => setSure(false));
+    };
     box?.addEventListener("toggle", toggled);
     return () => box?.removeEventListener("toggle", toggled);
   }, [rows]);
@@ -209,6 +225,11 @@ export function SeatChip(props: MenuProps) {
         }}
       >
         <SeatMenu {...props} close={close} />
+        {held?.passkey && open && (
+          <p className="note">
+            Your company holds <Balance read={balance} />
+          </p>
+        )}
         {mine && (
           <p className="note">
             Each company has its own key, made in this browser. Each one signs in the way a real company
@@ -239,10 +260,22 @@ export function SeatChip(props: MenuProps) {
             </>
           ) : (
             <>
-              {!seats.some((s) => !isDemo(s)) && RELEASE === "shipments" && (
-                <Link href="/start" onClick={close}>
-                  Sign in with your wallet
-                </Link>
+              {held ? (
+                <>
+                  <button type="button" onClick={goes("mine")}>
+                    {held.passkey ? "Address and balance" : "Address"}
+                  </button>
+                  <button type="button" onClick={goes("out")}>
+                    Sign out
+                  </button>
+                </>
+              ) : (
+                !seats.some((s) => !isDemo(s)) &&
+                RELEASE === "shipments" && (
+                  <button type="button" onClick={goes("ways")}>
+                    Sign in as your company
+                  </button>
+                )
               )}
               {onForget && (
                 <button type="button" onClick={() => setSure(true)}>

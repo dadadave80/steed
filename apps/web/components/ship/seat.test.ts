@@ -109,7 +109,6 @@ test("the chip opens a popover that the browser closes on Escape", () => {
   const html = render(createElement(SeatChip, { seat, seats, onLook() {} }));
   const target = html.match(/<button[^>]*popovertarget="([^"]+)"/i)?.[1];
   const menu = html.match(/<div[^>]*role="dialog"[^>]*>/)?.[0] ?? "";
-  expect(html.includes('href="/start"')).toBe(RELEASE === "shipments");
   expect(target).toBeTruthy();
   expect(menu).toContain(`id="${target}"`);
   expect(menu).toContain('popover="auto"');
@@ -144,8 +143,9 @@ test("the chip names the company, how it is played and its part", () => {
   expect(html).toContain("<span>Demo</span>");
   expect(html).toContain("The demo: eight companies, one browser");
   expect(html).not.toContain("Your wallet");
-  // The one-trip release has no page to sign in on.
-  expect(html.includes("Sign in with your wallet")).toBe(RELEASE === "shipments");
+  // The one-trip release has no company to sign in as.
+  expect(html.includes("Sign in as your company")).toBe(RELEASE === "shipments");
+  expect(html).not.toContain("Sign out");
   expect(html).toContain("You are here");
   expect(html).toContain('aria-current="true"');
   const wallet: Seat = { ...seat, n: 9, name: "", short: "", what: "" };
@@ -252,6 +252,10 @@ test("the frame has one live region and one main part", () => {
   expect(html.match(/role="status"/g)?.length).toBe(1);
   expect(html).toContain('<main id="main">words</main>');
   expect(html).toContain("Stellar Testnet");
-  // The one-trip release has no page to sign in on.
-  expect(html.includes('href="/start"')).toBe(RELEASE === "shipments");
+  // Signing in lies over the page. The one-trip release has no company to sign in as.
+  expect(/<button[^>]*aria-haspopup="dialog"[^>]*><b>Sign in<\/b>/.test(html)).toBe(
+    RELEASE === "shipments",
+  );
+  // Nothing of it is in the page until it is opened.
+  expect(html).not.toContain("<dialog");
 });

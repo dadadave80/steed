@@ -1,5 +1,5 @@
 "use client";
-// Setting up the browser's companies, as Home and Start both show it.
+// Setting up the browser's companies, as Home shows it and the sign-in starts it.
 import { useRouter } from "next/navigation";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { keepActing } from "../../lib/ship/acting";

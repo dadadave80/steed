@@ -1,4 +1,4 @@
-/* Home and Start. The look is the signed mockup's. Every name starts with home-, start- or companies. */
+/* Home. The look is the signed mockup's. Every name starts with home- or companies. */
 .ship div.home {
   font-size: var(--t-body);
   line-height: 1.45;
@@ -258,6 +258,26 @@
 .home-go[aria-disabled="true"] svg {
   visibility: hidden;
 }
+a.home-go {
+  text-decoration: none;
+}
+.home-second {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 6px 20px;
+  border: 1.5px solid var(--slip-soft);
+  border-radius: 10px;
+  color: var(--ink);
+  font-weight: 680;
+  letter-spacing: -0.012em;
+  text-decoration: none;
+}
+.home-second:hover {
+  border-color: var(--ink);
+  background: #e9ebe2;
+}
 .home-fine {
   margin-top: auto;
   padding-top: 7px;
@@ -305,7 +325,8 @@
   gap: 10px 28px;
   font-weight: 640;
 }
-.home-links a {
+.home-links :is(a, button) {
+  font-weight: inherit;
   text-decoration: underline;
 }
 .home-limits {
@@ -356,132 +377,6 @@
 }
 .companies [data-step="accepted"] p + p b {
   color: var(--lime);
-}
-
-/* Start */
-.home.start {
-  padding: clamp(16px, 4svh, 44px) var(--pad) 64px;
-}
-.start h1 {
-  font-size: var(--t-title);
-  line-height: 1.04;
-}
-.start-ways {
-  display: grid;
-  grid-template-columns: minmax(0, 560px) minmax(0, 1fr);
-  gap: 32px clamp(32px, 6vw, 96px);
-  align-items: start;
-  margin-top: clamp(18px, 4svh, 36px);
-}
-.start-ways .companies {
-  grid-template-columns: minmax(0, 1fr);
-}
-.start h2 {
-  font-size: var(--t-lead);
-  line-height: 1.15;
-}
-.start-play {
-  margin-top: 32px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
-}
-.start-play:not([data-ready]) {
-  visibility: hidden;
-}
-.start-wallet .start-demo {
-  max-width: 52ch;
-  margin-top: 0;
-  padding-top: 0;
-  color: var(--soft);
-}
-.start-wallet .start-demo b {
-  display: inline;
-}
-.start-demo button,
-.start-demo a {
-  color: var(--text);
-}
-.start-demo [aria-disabled="true"] {
-  color: var(--muted);
-  text-decoration: none;
-}
-.start-second.start-first {
-  border-color: var(--lime);
-  background: var(--lime);
-  color: var(--ink);
-}
-.start-second.start-first[aria-disabled="true"] {
-  border-color: var(--field);
-  background: none;
-  color: var(--muted);
-}
-.start-wallet {
-  padding-top: 0;
-}
-.start-wallet p {
-  max-width: 46ch;
-  margin-top: 10px;
-  color: var(--soft);
-}
-.start-wallet b {
-  display: block;
-  font-weight: 700;
-  color: var(--text);
-}
-.start-press,
-.start-name > div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 20px;
-  margin-top: 20px;
-}
-.start-second {
-  display: inline-flex;
-  align-items: center;
-  min-height: 48px;
-  padding: 8px 18px;
-  border: 1.5px solid var(--field);
-  border-radius: 9px;
-  font-weight: 660;
-}
-.start-second:hover:not([aria-disabled="true"]) {
-  border-color: var(--text);
-}
-.start-skip {
-  min-height: 48px;
-  font-weight: 640;
-  text-decoration: underline;
-}
-.start-name {
-  max-width: 480px;
-  margin-top: 24px;
-}
-.start-name label {
-  display: block;
-  font-weight: 640;
-}
-.start-name input {
-  width: 100%;
-  min-height: 52px;
-  margin-top: 8px;
-  padding: 8px 14px;
-  border: 1.5px solid var(--field);
-  border-radius: 9px;
-  background: var(--panel);
-  color: var(--text);
-}
-.start-name p {
-  margin-top: 10px;
-  color: var(--soft);
-}
-.start-name p[role="alert"] {
-  font-weight: 640;
-  color: var(--orange);
-}
-.start-address {
-  font-size: var(--t-small);
-  overflow-wrap: anywhere;
 }
 
 /* The live map stands beside the words, in the space above the tickets. The words keep to their half from the first
@@ -635,10 +530,6 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
     padding: 36px 18px 40px;
-  }
-  .start-ways {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
   }
 }
 @media (max-width: 359px) {

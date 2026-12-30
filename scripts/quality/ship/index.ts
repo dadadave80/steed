@@ -552,8 +552,8 @@ async function setUp(v: Visitor): Promise<Map<string, string>> {
       assert.equal(await v.page.locator('a[href^="/shipment/"], a[href^="/waybill/"]').count(), 0),
     );
   if (solo)
-    await v.check("nothing on home leads to a page this release does not have", async () =>
-      assert.equal(await v.page.locator('a[href="/start"]').count(), 0),
+    await v.check("home has no sign-in in this release", async () =>
+      assert.equal(await v.page.locator('[aria-haspopup="dialog"]').count(), 0),
     );
   await v.press(go);
   const made = new Map<string, string>();
@@ -1085,6 +1085,60 @@ async function noPage(v: Visitor) {
   await Bun.sleep(300);
 }
 
+/** Signing in lies over the page: it opens and closes in place, and an old link opens it over Home. */
+async function signInOver(v: Visitor) {
+  const dialog = v.page.getByRole("dialog", { name: "Sign in", exact: true });
+  const opener = v.page.locator(".chip").getByRole("button", { name: "Sign in", exact: true });
+  const shut = () => v.until("The dialog is still open", async () => !(await dialog.isVisible()));
+  const back = () =>
+    v.until("The focus is not back on the button", () =>
+      opener.evaluate((one) => one === document.activeElement),
+    );
+  // A browser with no passkeys still has a way in.
+  await v.page.addInitScript(() => Reflect.deleteProperty(window, "PublicKeyCredential"));
+  await v.page.goto("/");
+  await v.page.locator(".chip[data-ready]").waitFor();
+  const before = v.page.url();
+  await v.must("Sign in opens over the page", async () => {
+    await v.press(opener);
+    await dialog.waitFor();
+    assert.equal(v.page.url(), before);
+    assert(await dialog.evaluate((one) => one.contains(document.activeElement)), "The focus is outside");
+  });
+  await v.check("a browser without passkeys is offered Varial and the demo", async () => {
+    await dialog.getByText("This browser cannot use passkeys.").waitFor();
+    assert.equal(await dialog.getByRole("button", { name: "Continue with a passkey" }).count(), 0);
+    assert(await dialog.getByRole("button", { name: "Connect Varial" }).isVisible());
+    assert(await dialog.getByRole("button", { name: "Ship Order 204 in the demo." }).isVisible());
+  });
+  await v.check("the layout with the dialog open", () => v.layout());
+  await v.picture("sign-in");
+  await v.check("Escape closes it", async () => {
+    await v.page.keyboard.press("Escape");
+    await shut();
+    await back();
+  });
+  await v.check("its Close button closes it", async () => {
+    await v.press(opener);
+    await v.press(dialog.getByRole("button", { name: "Close" }));
+    await shut();
+    await back();
+    assert.equal(v.page.url(), before);
+  });
+  await v.check("a press outside closes it", async () => {
+    await v.press(opener);
+    await dialog.waitFor();
+    await v.page.mouse.click(8, 8);
+    await shut();
+    await back();
+  });
+  await v.check("an old link to the sign-in is Home with the dialog open", async () => {
+    await v.page.goto("/start");
+    await dialog.waitFor();
+    assert.equal(await v.headline(), "The box was opened. Whose trip was it?");
+  });
+}
+
 async function fake(site: Site) {
   const open = (name: string, way: Way) =>
     profile(site, name, way, { steed: "off", others: [], fake: true });
@@ -1141,6 +1195,8 @@ async function fake(site: Site) {
     ),
     journey(open("Steed down", {}), steedDown),
     journey(open("go on as the next company", {}), goOnAs),
+    journey(open("sign in over the page, keyboard, still", { keyboard: true, still: true }), signInOver),
+    journey(open("sign in over the page, phone", phone), signInOver),
     // The header of that page is the earlier demos' and asks Steed for its network. This run has no server.
     journey(
       profile(site, "an address that is no page", {}, { steed: "blocked", others: [], fake: true }),
@@ -1186,8 +1242,8 @@ async function receipt(v: Visitor) {
     }),
   );
   if (RELEASE === "trip")
-    await v.check("nothing on the receipt leads to a page this release does not have", async () =>
-      assert.equal(await v.page.locator('a[href="/start"]').count(), 0),
+    await v.check("the receipt has no sign-in in this release", async () =>
+      assert.equal(await v.page.locator('[aria-haspopup="dialog"]').count(), 0),
     );
   await v.check("the layout of the receipt", () => v.layout());
   await v.picture("receipt");

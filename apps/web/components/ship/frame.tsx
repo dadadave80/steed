@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -19,6 +20,7 @@ import {
   isDemo,
   keepActing,
   namedOnce,
+  pageSignedIn,
   screenOf,
   seatInAddress,
   seatShown,
@@ -29,6 +31,8 @@ import { type Store, stored, watchStore } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
 import { Mark } from "../parts";
 import { partOf, type Role, SeatChip } from "./seat";
+import { SignInContext, SignInDialog } from "./sign-in";
+import { dropSeat, type Opening, signInFlow } from "./sign-in-flow";
 import "./ship.css";
 
 /** What a screen tells the header. seat: null is nobody, and "anyone" is a public page. */
@@ -94,7 +98,7 @@ export function current(path: string, role: Role | undefined): string {
 }
 
 /**
- * The company a page names in its header when its own screen names none: Home, the sign-in page, an invitation. It is
+ * The company a page names in its header when its own screen names none: Home, an invitation. It is
  * read from this browser's store alone. null: this browser has no company, or the page says of itself that no company
  * is signed in on it.
  */
@@ -129,6 +133,29 @@ export function ShipFrame({ children }: { children: ReactNode }) {
     };
   });
   useEffect(() => setReady(true), []);
+  // The dialog is one for every screen, so a sign-in goes on while the page under it changes. Its code comes with the
+  // page, and what signs comes with the first opening.
+  const [flow] = useState(() =>
+    signInFlow({
+      load: () => import("../../lib/ship/sign-in").then(({ seatNine }) => seatNine),
+      held: () => stored().wallet,
+      changed(how) {
+        dropSeat(how, location, history);
+        pageSignedIn();
+      },
+      say: (text) => frame.say(text),
+    }),
+  );
+  const [signIn] = useState(() => ({
+    balance: flow.balance,
+    open(at?: Opening) {
+      setUsed((was) => was || 1);
+      return flow.open(at);
+    },
+  }));
+  /** 0 until the dialog is first opened. A demo that was started from it makes it anew. */
+  const [used, setUsed] = useState(0);
+  const again = useCallback(() => setUsed((was) => was + 1), []);
   // A seat in an address becomes the acting company on every screen, also on the ones that read no seat themselves.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the address is read again on every new path
   useEffect(() => {
@@ -162,65 +189,84 @@ export function ShipFrame({ children }: { children: ReactNode }) {
   ));
   return (
     <Context value={frame}>
-      <header className="top">
-        <Link className="home" href="/" aria-label="Steed, home">
-          <Mark />
-          Steed
-        </Link>
-        <nav className="bar" aria-label="Main">
-          {links}
-        </nav>
-        <div className="chip" data-ready={ready || undefined}>
-          {company ? (
-            <SeatChip
-              seat={company}
-              seats={seats ?? [company]}
-              shipment={shipment}
-              onLook={onLook ?? (() => {})}
-              onForget={onForget}
-            />
-          ) : seat === "anyone" ? (
-            <>
-              <button type="button" className="seat" popoverTarget="ship-anyone">
-                <b>Anyone with the link</b>
+      <SignInContext value={signIn}>
+        <header className="top">
+          <Link className="home" href="/" aria-label="Steed, home">
+            <Mark />
+            Steed
+          </Link>
+          <nav className="bar" aria-label="Main">
+            {links}
+          </nav>
+          <div className="chip" data-ready={ready || undefined}>
+            {company ? (
+              <SeatChip
+                seat={company}
+                seats={seats ?? [company]}
+                shipment={shipment}
+                onLook={onLook ?? (() => {})}
+                onForget={onForget}
+              />
+            ) : seat === "anyone" ? (
+              <>
+                <button type="button" className="seat" popoverTarget="ship-anyone">
+                  <b>Anyone with the link</b>
+                </button>
+                <div id="ship-anyone" popover="auto" className="pop seats">
+                  <p className="note">No company is signed in on this page.</p>
+                </div>
+              </>
+            ) : own && !isDemo(own) ? (
+              <button
+                type="button"
+                className="seat"
+                aria-haspopup="dialog"
+                aria-label={`Signed in, ${own.name}. Your company.`}
+                onClick={() => void signIn.open("mine")}
+              >
+                <span>Signed in</span>
+                <b>{own.name}</b>
               </button>
-              <div id="ship-anyone" popover="auto" className="pop seats">
-                <p className="note">No company is signed in on this page.</p>
-              </div>
-            </>
-          ) : own ? (
-            <Link
-              className="seat"
-              href={screenOf(own)}
-              aria-label={`${isDemo(own) ? "Demo" : "Signed in"}, ${own.name}. Open its ${screenOf(own).slice(1)}.`}
-            >
-              <span>{isDemo(own) ? "Demo" : "Signed in"}</span>
-              <b>{own.name}</b>
-            </Link>
-          ) : (
-            // The one-trip release has no page to sign in on.
-            RELEASE === "shipments" && (
-              <Link className="seat" href="/start">
-                <b>Sign in</b>
+            ) : own ? (
+              <Link
+                className="seat"
+                href={screenOf(own)}
+                aria-label={`Demo, ${own.name}. Open its ${screenOf(own).slice(1)}.`}
+              >
+                <span>Demo</span>
+                <b>{own.name}</b>
               </Link>
-            )
-          )}
+            ) : (
+              // The one-trip release has no company to sign in as.
+              RELEASE === "shipments" && (
+                <button
+                  type="button"
+                  className="seat"
+                  aria-haspopup="dialog"
+                  onClick={() => void signIn.open()}
+                >
+                  <b>Sign in</b>
+                </button>
+              )
+            )}
+          </div>
+          <p className="network" data-silent={silent || undefined}>
+            <i />
+            <span>{silent ? "Stellar is not answering" : "Stellar Testnet"}</span>
+          </p>
+          <button type="button" className="menu" popoverTarget="ship-menu" aria-label="Menu">
+            <Menu aria-hidden="true" />
+          </button>
+          <div id="ship-menu" ref={menu} popover="auto" className="pop">
+            <nav aria-label="Menu">{links}</nav>
+          </div>
+        </header>
+        <main id="main">{children}</main>
+        <div className="vh" role="status">
+          <span key={said.n}>{said.text}</span>
         </div>
-        <p className="network" data-silent={silent || undefined}>
-          <i />
-          <span>{silent ? "Stellar is not answering" : "Stellar Testnet"}</span>
-        </p>
-        <button type="button" className="menu" popoverTarget="ship-menu" aria-label="Menu">
-          <Menu aria-hidden="true" />
-        </button>
-        <div id="ship-menu" ref={menu} popover="auto" className="pop">
-          <nav aria-label="Menu">{links}</nav>
-        </div>
-      </header>
-      <main id="main">{children}</main>
-      <div className="vh" role="status">
-        <span key={said.n}>{said.text}</span>
-      </div>
+        {used > 0 && <SignInDialog key={used} flow={flow} onDemo={again} />}
+      </SignInContext>
     </Context>
   );
 }

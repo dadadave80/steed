@@ -52,7 +52,7 @@ test("the board says who is looking, how much there is and the ledger's own time
 
 test("an empty board says what to do first, how others are invited, and where a carrier's trips are", () => {
   expect(show([])).toContain(
-    "No shipments yet. Write an order, plan its trips, and lock each trip's money with your own key. On the plan you make one invitation link for each carrier and each stop. Each of them opens its link and accepts with its own wallet. New order or ship Order 204 in the demo",
+    "No shipments yet. Write an order, plan its trips, and lock each trip's money with your own key. On the plan you make one invitation link for each carrier and each stop. Each of them opens its link and accepts as its own company. New order or ship Order 204 in the demo",
   );
   expect(show([], { books: { shipments: [], ledger, carries: 2, next: null } })).toContain(
     "You carry 2 trips. Go to your work.",

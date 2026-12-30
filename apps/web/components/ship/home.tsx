@@ -10,6 +10,7 @@ import { clock, xlm } from "../../lib/ship/words";
 import { CompanyList, Go, PLAYED, PLAYED_SOLO, useOnline, useSetUp } from "./companies";
 import { LiveMap, useFits } from "./live-map";
 import { exampleFacts } from "./map-facts";
+import { calledOwn, useOwn, useSignIn } from "./sign-in";
 import "./tokens.css";
 import "./home.css";
 
@@ -249,7 +250,52 @@ function useBack(solo: boolean): Back | null {
   };
 }
 
-export function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof useSetUp> }) {
+/**
+ * A person's own company comes first: its next step, and the demo as the quiet way under it. Every address names the
+ * company's seat, because a company of the demo may have acted last.
+ */
+function OwnSlip({ name, demo }: { name: string; demo: { action: string; press(): void } | null }) {
+  const online = useOnline();
+  return (
+    <section className="home-slip" aria-label="Your company">
+      <p className="home-who">{name} is signed in.</p>
+      <Link className="home-go" href="/orders/new?seat=9">
+        Write an order
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 12h14M13 6l6 6-6 6" />
+        </svg>
+      </Link>
+      <Link className="home-second" href="/board?seat=9">
+        Open the board
+      </Link>
+      {demo && (
+        <p className="home-fine">
+          Or see how it works:{" "}
+          <button
+            type="button"
+            aria-disabled={!online || undefined}
+            onClick={() => online && demo.press()}
+          >
+            {demo.action}
+          </button>
+          {demo.action === SHIP ? " in the demo" : ""}.
+        </p>
+      )}
+    </section>
+  );
+}
+const SHIP = "ship Order 204";
+
+export function Slip({
+  solo,
+  setup,
+  own = null,
+}: {
+  solo: boolean;
+  setup: ReturnType<typeof useSetUp>;
+  /** The person's own company, when it is signed in. */
+  own?: { name: string | null; address: string } | null;
+}) {
   const router = useRouter();
   const online = useOnline();
   const back = useBack(solo);
@@ -281,6 +327,13 @@ export function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof 
     if (href) press = () => router.push(href);
     again = true;
   }
+  if (own && !solo && state === "idle" && !stopped)
+    return (
+      <OwnSlip
+        name={calledOwn(own)}
+        demo={{ action: back ? `carry on with Order ${back.number}` : SHIP, press }}
+      />
+    );
   return (
     <section className="home-slip" aria-label={solo ? "Start a trip" : "Start a shipment"}>
       <p className="home-who" role={stopped && state === "idle" ? "alert" : undefined}>
@@ -317,10 +370,15 @@ export function Slip({ solo, setup }: { solo: boolean; setup: ReturnType<typeof 
   );
 }
 
-export const SignInLink = ({ wallet }: { wallet: { address: string } | null }) =>
-  wallet ? null : <Link href="/start">Sign in with your wallet</Link>;
-const walletHeld = () => stored().wallet;
-const SignIn = () => <SignInLink wallet={useSyncExternalStore(watchStore, walletHeld, () => null)} />;
+/** Opens the sign-in over this page. A company that is signed in has its own slip instead. */
+export function SignInLink({ own }: { own: { address: string } | null }) {
+  const signIn = useSignIn();
+  return own ? null : (
+    <button type="button" aria-haspopup="dialog" onClick={() => void signIn()}>
+      Sign in as your company
+    </button>
+  );
+}
 
 function Below() {
   return (
@@ -382,8 +440,20 @@ function BelowOne() {
   );
 }
 
-export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
+/** signIn: the page an old link to the sign-in leads to. It is Home, with the dialog open over it. */
+export function Home({
+  solo = RELEASE === "trip",
+  signIn = false,
+}: {
+  solo?: boolean;
+  signIn?: boolean;
+}) {
   const setup = useSetUp(solo);
+  const own = useOwn();
+  const open = useSignIn();
+  useEffect(() => {
+    if (signIn) void open("mine");
+  }, [signIn, open]);
   const working = setup.state !== "idle";
   const finished = example(solo);
   // Beside the words on a large window, and a block of its own under the first screen on any other.
@@ -417,7 +487,7 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
         </div>
         {!solo && beside && <LiveMap className="home-map" {...shown} />}
         {solo ? <OneTrip /> : <Example />}
-        <Slip solo={solo} setup={setup} />
+        <Slip solo={solo} setup={setup} own={own} />
       </div>
       <p className="sr-only" role="status">
         {setup.state === "working"
@@ -441,7 +511,7 @@ export function Home({ solo = RELEASE === "trip" }: { solo?: boolean }) {
               {finished.note && <small>{finished.note}</small>}
             </span>
           )}
-          {!solo && <SignIn />}
+          {!solo && <SignInLink own={own} />}
           <Link href="/docs">How the contract works</Link>
           <Link href="/app">Earlier demos</Link>
           <a href="https://github.com/dadadave80/steed">Source on GitHub</a>

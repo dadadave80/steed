@@ -2,12 +2,12 @@
 
 import type { Shipment } from "@steed/sdk/shipment-wire";
 // The pieces the shipper's four screens share.
-import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 import { screenOf } from "../../lib/ship/acting";
 import { noOffice, type Office, type Sorry, sorryWords } from "../../lib/ship/office";
 import { ShipFault } from "../../lib/ship/types";
 import { useShipHeader } from "./frame";
+import { WayOut } from "./sign-in";
 import "./tokens.css";
 import "./shipper.css";
 
@@ -61,9 +61,9 @@ export function SorryPage({ fault, who, online, onRetry }: SorryProps) {
       <h1>{head}</h1>
       {line && <p className="you">{line}</p>}
       {go ? (
-        <Link className="btn main" href={go[1]}>
+        <WayOut className="btn main" to={go[1]}>
           {go[0]}
-        </Link>
+        </WayOut>
       ) : (
         <button type="button" className="btn main" onClick={onRetry}>
           {other ? `Load it again as ${who}` : "Try again"}
@@ -74,7 +74,7 @@ export function SorryPage({ fault, who, online, onRetry }: SorryProps) {
 }
 type SorryProps = { fault: unknown; who: string; online: boolean; onRetry(): void };
 
-/** Nobody acts on this page: nobody is signed in, a wallet's sign-in ran out, or Steed did not say who is. */
+/** Nobody acts on this page: nobody is signed in, a sign-in ran out, or Steed did not say who is. */
 export const SignedOut = () => (
   <SorryPage
     fault={noOffice() ?? new ShipFault(401, "NO_SESSION", "")}

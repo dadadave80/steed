@@ -8,9 +8,9 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { EXAMPLE_LINK, EXAMPLE_RECEIPT } from "../../lib/ship/release";
 import { SHIPMENT, START } from "../../lib/ship/sample";
+import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import { latest } from "./companies";
 import { asShipper, Home, lastHeld, SignInLink, Slip, underWay } from "./home";
-import { Demo, Press, Start } from "./start";
 
 const unexpected = () => {
   throw new Error("Unexpected navigation");
@@ -165,92 +165,53 @@ test("home goes back to the newest shipment, and never takes an older single tri
   }
 });
 
-test("home offers the sign-in only to a visitor whose wallet is not signed in", () => {
-  const link = (wallet: { address: string } | null) =>
-    text(createElement(SignInLink, { wallet })).includes("Sign in with your wallet");
-  expect([link(null), link({ address: "G" })]).toEqual([true, false]);
-  expect(text(createElement(Home, { solo: false }))).toContain("Sign in with your wallet");
+test("home offers the sign-in only to a visitor whose company is not signed in", () => {
+  const link = (own: { address: string } | null) =>
+    text(createElement(SignInLink, { own })).includes("Sign in as your company");
+  expect([link(null), link({ address: "C" })]).toEqual([true, false]);
+  expect(text(createElement(Home, { solo: false }))).toContain("Sign in as your company");
 });
 
-test("start has one job: sign in with a wallet, and it names the wallet", () => {
-  const page = text(createElement(Start));
-  for (const words of [
-    "Sign in with your wallet.",
-    "Steed works with one wallet, the Varial browser extension. Connect it and sign one message. It moves no money.",
-    "You get your own company and your own board. From there you write an order and invite your carriers and stops.",
-    "Connect Varial",
-    "No wallet? Ship Order 204 in the demo. You play all eight companies.",
-  ])
-    expect(page).toContain(words);
-  // The demo is a small line under the one button, not a second big choice.
-  expect(page.indexOf("No wallet?")).toBeGreaterThan(page.indexOf("Connect Varial"));
-  const html = renderToStaticMarkup(
-    createElement(AppRouterContext.Provider, { value: router }, createElement(Start)),
-  );
-  expect(html.match(/class="home-go"/g)).toBeNull();
-  expect(html.match(/<h1/g)?.length).toBe(1);
-  for (const gone of ["Who are you today?", "Play every company.", "Start without a wallet"])
-    expect(page).not.toContain(gone);
-  expect(page).not.toMatch(banned);
-});
-
-test("start offers a browser that already plays to carry on before it starts again", () => {
-  const words = (last: string | null) =>
+test("a person's own company gets its own next step, with the demo under it", () => {
+  const setup = {
+    state: "idle",
+    rows: [],
+    addresses: new Map(),
+    stopped: null,
+    begin: unexpected,
+  } as const;
+  const own = { address: `C${"A".repeat(51)}WXYZ`, name: "North Pier Foods" };
+  const html = (over: object = {}, solo = false) =>
     renderToStaticMarkup(
       createElement(
         AppRouterContext.Provider,
         { value: router },
-        createElement(Demo, { plays: true, last, online: true, onBegin: unexpected }),
-      ),
-    )
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ");
-  const on = words("a");
-  expect(on).toContain("The demo is under way in this browser.");
-  expect(on.indexOf("Carry on with Order 204")).toBeGreaterThan(0);
-  expect(on.indexOf("start again")).toBeGreaterThan(on.indexOf("Carry on with Order 204"));
-  expect(on).toContain(
-    "Starting again makes a new shipment with the same companies, or goes on with the last one if nothing was locked yet. Every key stays in this browser.",
-  );
-  // A set-up that stopped early left companies and no shipment.
-  expect(words(null)).toContain("Open the demo board");
-  expect(on + words(null)).not.toMatch(banned);
-  // Whoever acts now, a wallet or a carrier, both links open as the demo's shipper. With no seat in them the shipment
-  // would open as the acting company, which has no such shipment.
-  const html = (last: string | null) =>
-    renderToStaticMarkup(
-      createElement(
-        AppRouterContext.Provider,
-        { value: router },
-        createElement(Demo, { plays: true, last, online: true, onBegin: unexpected }),
+        createElement(Slip, { solo, own, setup: { ...setup, rows: [], ...over } }),
       ),
     );
-  expect(html("a b")).toContain('href="/shipments/a%20b?seat=1"');
-  expect(html(null)).toContain('href="/board?seat=1"');
+  const slip = html();
+  expect(slip).toContain("North Pier Foods is signed in.");
+  // Each address names the company's seat, so it acts even when a company of the demo did a moment ago.
+  expect(slip).toMatch(/class="home-go" href="\/orders\/new\?seat=9"[^>]*>Write an order/);
+  expect(slip).toContain('href="/board?seat=9"');
+  expect(slip.indexOf("Open the board")).toBeLessThan(slip.indexOf("ship Order 204"));
+  expect(slip).not.toMatch(banned);
+  // A demo that is starting shows how far it is, and the one-trip release has no company to sign in as.
+  expect(html({ state: "working" })).not.toContain("Write an order");
+  expect(html({}, true)).not.toContain("Write an order");
 });
 
-test("start tells a wallet that is signed in so, and its own board comes before a new sign-in", () => {
-  const address = `G${"A".repeat(51)}WXYZ`;
-  const html = (wallet: { address: string; name: string | null } | null) =>
-    renderToStaticMarkup(
-      createElement(
-        AppRouterContext.Provider,
-        { value: router },
-        createElement(Press, { wallet, off: false, online: true, faucet: false, onConnect() {} }),
-      ),
-    );
-  const named = html({ address, name: "North Pier Foods" });
-  expect(named).toContain("You are signed in as North Pier Foods.");
-  // The link names the wallet's seat, so its company acts even when the demo did a moment ago.
-  expect(named).toContain('href="/board?seat=9"');
-  expect(named.indexOf("Go to your board")).toBeLessThan(named.indexOf("Connect Varial"));
-  expect(named.match(/start-first/g)?.length).toBe(1);
-  expect(named).toMatch(/class="start-second start-first" href="\/board\?seat=9"/);
-  expect(html({ address, name: null })).toContain("You are signed in as GAAA…WXYZ.");
-  const nobody = html(null);
-  expect(nobody).not.toContain("You are signed in");
-  expect(nobody).not.toContain("Go to your board");
-  expect(nobody).toMatch(/<button[^>]*class="start-second start-first"[^>]*>Connect Varial/);
+test("no link in the app points to the old sign-in page", async () => {
+  const files = [
+    ...new Bun.Glob("{app,components,lib}/**/*.{ts,tsx}").scanSync(`${import.meta.dir}/../..`),
+  ];
+  expect(files.length).toBeGreaterThan(50);
+  for (const file of files) {
+    if (/\.test\.tsx?$/.test(file) || file.endsWith("ship-paths.ts")) continue;
+    const words = await Bun.file(`${import.meta.dir}/../../${file}`).text();
+    expect(/["'`]\/start\b/.test(words), file).toBe(false);
+  }
+  expect(SIGN_IN.startsWith("/")).toBe(false);
 });
 
 test("a shipment under way says what is locked and where the box is", () => {

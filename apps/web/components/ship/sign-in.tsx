@@ -1,0 +1,643 @@
+"use client";
+// Signing in over the page: one native dialog, held by the frame. Nothing navigates and the address stays as it is.
+import { ArrowRight, Check, X } from "lucide-react";
+import Link from "next/link";
+import {
+  createContext,
+  type FormEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { SIGN_IN, type SignedIn, type SignInStep, type Ways } from "../../lib/ship/sign-in-types";
+import { isSolo, type Store, stored, watchStore } from "../../lib/ship/store";
+import { xlm } from "../../lib/ship/words";
+import { useOnline, useSetUp } from "./companies";
+import type { Deed, Flow, Opening, Sorry, View } from "./sign-in-flow";
+import "./sign-in.css";
+
+const Context = createContext<Pick<Flow, "open" | "balance">>({
+  open: async () => false,
+  balance: async () => null,
+});
+export const SignInContext = Context.Provider;
+/** Opens the sign-in over the page. Answers true when it closes with somebody signed in. */
+export const useSignIn = (): ((at?: Opening) => Promise<boolean>) => useContext(Context).open;
+export const useBalance = () => useContext(Context).balance;
+
+/** One way out of a screen: a link, or the button that opens the sign-in over the page. */
+export function WayOut({
+  to,
+  className,
+  children,
+}: {
+  to: string;
+  className?: string;
+  children?: ReactNode;
+}) {
+  const signIn = useSignIn();
+  return to === SIGN_IN ? (
+    <button type="button" className={className} aria-haspopup="dialog" onClick={() => void signIn()}>
+      {children}
+    </button>
+  ) : (
+    <Link className={className} href={to}>
+      {children}
+    </Link>
+  );
+}
+
+const heldWallet = () => stored().wallet;
+/** The person's own company, as this browser keeps it. null while nobody is signed in, and before the page is ready. */
+export const useOwn = (): Store["wallet"] => useSyncExternalStore(watchStore, heldWallet, () => null);
+export const calledOwn = ({ name, address }: NonNullable<Store["wallet"]>) =>
+  name ?? `${address.slice(0, 4)}…${address.slice(-4)}`;
+
+/** The company's XLM, read from Stellar. No wallet app shows a passkey company's address, so Steed does. */
+export function Balance({
+  read,
+  onRead,
+}: {
+  read(): Promise<bigint | null>;
+  onRead?(stroops: bigint | null): void;
+}) {
+  const [stroops, setStroops] = useState<bigint | null>();
+  const tell = useRef(onRead);
+  tell.current = onRead;
+  useEffect(() => {
+    let gone = false;
+    read()
+      .catch(() => null)
+      .then((found) => {
+        if (gone) return;
+        setStroops(found);
+        tell.current?.(found);
+      });
+    return () => {
+      gone = true;
+    };
+  }, [read]);
+  return <BalanceWords stroops={stroops} />;
+}
+export const BalanceWords = ({ stroops }: { stroops: bigint | null | undefined }) =>
+  stroops === undefined ? (
+    "Reading it from Stellar."
+  ) : stroops === null ? (
+    "Stellar did not answer, so the balance is not shown."
+  ) : (
+    <b>{xlm(stroops)} XLM</b>
+  );
+
+const lastShipment = () =>
+  Object.keys(stored().shipments)
+    .filter((id) => !isSolo(id))
+    .at(-1) ?? null;
+const playsDemo = () => stored().companies.some((c) => c.seat !== 9);
+
+/** The quiet line that starts the demo. last: the shipment this browser started last, when it plays the companies. */
+export function Demo({
+  plays,
+  last,
+  online,
+  onBegin,
+  onGo,
+}: {
+  plays: boolean;
+  last: string | null;
+  online: boolean;
+  onBegin(): void;
+  /** A link was followed, so what lies over the page goes. */
+  onGo?(): void;
+}) {
+  const begin = (words: string) => (
+    <button type="button" aria-disabled={!online || undefined} onClick={() => online && onBegin()}>
+      {words}
+    </button>
+  );
+  if (!plays) return <>No account? {begin("Ship Order 204 in the demo.")}</>;
+  // The demo's shipper opens both, whoever acts now: another company has no such shipment.
+  const carryOn = last ? `/shipments/${encodeURIComponent(last)}?seat=1` : "/board?seat=1";
+  return (
+    <>
+      The demo is under way in this browser.{" "}
+      <Link href={carryOn} onClick={onGo}>
+        {last ? "Carry on with Order 204" : "Open the demo board"}
+      </Link>
+      , or {begin("start it again")}.
+    </>
+  );
+}
+
+/** Which button does what, and what each one needs. */
+export function WaysView({
+  ways,
+  able,
+  online,
+  onPress,
+  onAsk,
+  children,
+}: {
+  ways: Ways | null;
+  /** Whether this browser has passkeys at all. It stands until Steed has answered. */
+  able: boolean;
+  online: boolean;
+  onPress(deed: Deed): void;
+  onAsk(): void;
+  /** The demo's line. */
+  children?: ReactNode;
+}) {
+  const off = !online || undefined;
+  const press = (deed: Deed) => () => online && onPress(deed);
+  const passkey = ways ? ways.passkey : able;
+  const why = ways?.why ?? null;
+  const [head, line] = why ?? [
+    "This browser cannot use passkeys.",
+    "Connect Varial, or start the demo.",
+  ];
+  const [cannot, instead] =
+    ways && !ways.create ? (why ?? ["Steed cannot make a new company right now.", ""]) : [];
+  return (
+    <>
+      {passkey ? (
+        <>
+          <section>
+            <button type="button" className="go" aria-disabled={off} onClick={press("passkey")}>
+              Continue with a passkey
+              <ArrowRight aria-hidden="true" />
+            </button>
+            <p>Needs your fingerprint, face or PIN.</p>
+          </section>
+          <section>
+            {ways?.unfinished ? (
+              <>
+                <button type="button" className="second" aria-disabled={off} onClick={press("check")}>
+                  Check on your new company
+                </button>
+                <p>You were making a company here and the answer got lost. This sends nothing.</p>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="second"
+                  aria-disabled={off || !!cannot || undefined}
+                  onClick={() => !cannot && press("create")()}
+                >
+                  Create a passkey
+                </button>
+                {cannot ? (
+                  <p>
+                    <b>{cannot}</b> {instead}{" "}
+                    <button type="button" aria-disabled={off} onClick={() => online && onAsk()}>
+                      Ask again
+                    </button>
+                  </p>
+                ) : (
+                  <p>
+                    New here? This makes your company. Your device asks three times.{" "}
+                    <b>If you lose this passkey, nobody can open the company again, not even Steed.</b>
+                  </p>
+                )}
+              </>
+            )}
+          </section>
+        </>
+      ) : (
+        <section>
+          <p>
+            <b>{head}</b> {line}
+          </p>
+        </section>
+      )}
+      <section>
+        <button
+          type="button"
+          className={passkey ? "second" : "go"}
+          aria-disabled={off}
+          onClick={press("varial")}
+        >
+          Connect Varial
+          {!passkey && <ArrowRight aria-hidden="true" />}
+        </button>
+        <p>Needs the Varial browser extension. You sign one message. It moves no money.</p>
+      </section>
+      <p className="demo">{children}</p>
+    </>
+  );
+}
+
+const making: [SignInStep, string][] = [
+  ["make", "Make the passkey"],
+  ["prove", "Check the passkey"],
+  ["build", "Make the company on Stellar"],
+  ["enter", "Sign in with the passkey"],
+  ["money", "Get test XLM"],
+];
+/** What is going on, and whether the device or Varial is waiting for the person. */
+export function waitWords(deed: Deed, step: SignInStep): [string, string] {
+  if (deed === "out") return ["Signing out.", "One moment."];
+  if (step === "make") return ["Make your passkey.", "Your device asks now. This is 1 of 3."];
+  if (step === "prove")
+    return ["Use your new passkey.", "Your device asks again, to check that it works. This is 2 of 3."];
+  if (step === "build")
+    return [
+      "Making your company.",
+      "Stellar takes about 5 seconds. Your device asks once more after it.",
+    ];
+  if (step === "enter")
+    return deed === "create"
+      ? ["Use your passkey once more.", "It signs you in. This is 3 of 3."]
+      : ["Use your passkey.", "Your device asks now. It signs you in and moves no money."];
+  if (step === "wallet")
+    return ["Look at Varial.", "It shows one message to sign. The message moves no money."];
+  if (step === "money") return ["Getting test XLM.", "The Testnet faucet takes a few seconds."];
+  return ["One moment.", deed === "check" ? "Asking Stellar for your company." : "Asking Steed."];
+}
+export function WaitView({ deed, step }: { deed: Deed; step: SignInStep }) {
+  const [, line] = waitWords(deed, step);
+  const at = making.findIndex(([name]) => name === step);
+  return (
+    <>
+      <p className="lead">{line}</p>
+      {deed === "create" && (
+        <ol className="steps">
+          {making.map(([name, words], n) => (
+            <li key={name} data-done={n < at || undefined} aria-current={n === at ? "step" : undefined}>
+              {n < at ? <Check aria-hidden="true" /> : <i aria-hidden="true" />}
+              {words}
+              {n < at && <span className="vh">, done</span>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}
+
+/** What went wrong, the one button that goes on, and the way back. */
+export function FaultView({
+  sorry,
+  online,
+  onPress,
+  onBack,
+}: {
+  sorry: Sorry;
+  online: boolean;
+  onPress(deed: Deed): void;
+  onBack(): void;
+}) {
+  const { line, next, deed, outside } = sorry;
+  const goes: Partial<Record<NonNullable<Sorry["next"]>, [string, Deed]>> = {
+    again: ["Try again", deed],
+    enter: ["Sign in with the passkey", "passkey"],
+    create: ["Create a passkey", "create"],
+    check: ["Check again", "check"],
+    fund: ["Try the faucet again", "money"],
+  };
+  const to = next ? goes[next] : undefined;
+  const own = deed === "money" || deed === "out";
+  return (
+    <>
+      {line && <p className="lead">{line}</p>}
+      <div className="does">
+        {next === "fund" && outside ? (
+          <a className="go" href="https://lab.stellar.org/account/fund" target="_blank" rel="noreferrer">
+            <span>
+              Get Testnet XLM<span className="vh"> (opens a new tab)</span>
+            </span>
+            <ArrowRight aria-hidden="true" />
+          </a>
+        ) : (
+          to && (
+            <button
+              type="button"
+              className="go"
+              aria-disabled={!online || undefined}
+              onClick={() => online && onPress(to[1])}
+            >
+              {to[0]}
+              <ArrowRight aria-hidden="true" />
+            </button>
+          )
+        )}
+        <button type="button" className="second" onClick={onBack}>
+          {own ? "Back to your company" : "Other ways to sign in"}
+        </button>
+      </div>
+    </>
+  );
+}
+
+export function NameView({
+  address,
+  saving,
+  fault,
+  onName,
+  onSkip,
+}: {
+  address: string;
+  saving: boolean;
+  fault?: string;
+  onName(name: string): void;
+  onSkip(): void;
+}) {
+  const id = useId();
+  const save = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    onName(String(new FormData(event.currentTarget).get("name") ?? ""));
+  };
+  return (
+    <form onSubmit={save} noValidate>
+      <label htmlFor={id}>Company name</label>
+      <input
+        id={id}
+        name="name"
+        maxLength={60}
+        autoComplete="organization"
+        aria-describedby={`${id}-hint${fault ? ` ${id}-fault` : ""}`}
+        aria-invalid={fault ? true : undefined}
+      />
+      {fault && (
+        <p id={`${id}-fault`} role="alert" className="wrong">
+          {fault}
+        </p>
+      )}
+      <p id={`${id}-hint`}>Other companies see it beside your address:</p>
+      <p className="address">{address}</p>
+      <div className="does">
+        <button type="submit" className="go" aria-disabled={saving || undefined}>
+          {saving ? "Saving the name" : "Save the name"}
+          {!saving && <ArrowRight aria-hidden="true" />}
+        </button>
+        <button type="button" className="second" onClick={onSkip}>
+          Skip
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** The faucet fills an account up to this and no further. */
+const FULL = 100_000_000_000n;
+export function MineView({
+  own,
+  last,
+  landed,
+  online,
+  balance,
+  onPress,
+  onName,
+  onDone,
+}: {
+  own: NonNullable<Store["wallet"]>;
+  last: SignedIn | null;
+  landed: boolean;
+  online: boolean;
+  balance(): Promise<bigint | null>;
+  onPress(deed: Deed): void;
+  onName(): void;
+  onDone(): void;
+}) {
+  const [stroops, setStroops] = useState<bigint | null>();
+  const [copied, setCopied] = useState(false);
+  const off = !online || undefined;
+  const late = last?.money === "late";
+  return (
+    <>
+      <p className="lead">Signed in with {own.passkey ? "a passkey" : "Varial"}.</p>
+      {late && (
+        <p className="note">
+          <b>The Testnet faucet is not answering.</b> Your company is there, with no test XLM yet. You
+          can write an order now.
+        </p>
+      )}
+      {last?.shared === true && (
+        <p className="note">
+          <b>Another passkey can open this company too.</b> If you did not add it yourself, do not send
+          this company any money.
+        </p>
+      )}
+      {own.passkey && last?.shared === null && (
+        <p className="note">
+          Stellar did not answer, so Steed could not check whether another passkey opens this company.
+        </p>
+      )}
+      <dl>
+        {own.passkey && (
+          <div>
+            <dt>Balance</dt>
+            <dd>
+              <Balance read={balance} onRead={setStroops} />
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>Address</dt>
+          <dd>
+            <span className="address">{own.address}</span>{" "}
+            <button
+              type="button"
+              onClick={() =>
+                navigator.clipboard?.writeText(own.address).then(
+                  () => setCopied(true),
+                  () => setCopied(false),
+                )
+              }
+            >
+              {copied ? "Copied" : "Copy the address"}
+            </button>
+          </dd>
+        </div>
+      </dl>
+      <div className="does">
+        {landed && (
+          <button type="button" className="go" onClick={onDone}>
+            Continue
+            <ArrowRight aria-hidden="true" />
+          </button>
+        )}
+        {own.passkey && (late || (typeof stroops === "bigint" && stroops < FULL)) && (
+          <button
+            type="button"
+            className="second"
+            aria-disabled={off}
+            onClick={() => online && onPress("money")}
+          >
+            Get test XLM
+          </button>
+        )}
+        {!own.name && (
+          <button type="button" className="second" onClick={onName}>
+            Name your company
+          </button>
+        )}
+        <button
+          type="button"
+          className="second"
+          aria-disabled={off}
+          onClick={() => online && onPress("out")}
+        >
+          Sign out
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** The headline of what the dialog shows. */
+export function headOf(view: View, own: Store["wallet"]): string {
+  if (view.at === "wait") return waitWords(view.deed, view.step)[0];
+  if (view.at === "fault") return view.sorry.head;
+  if (view.at === "name") return "What is your company called?";
+  if (view.at === "mine" && own) return calledOwn(own);
+  return "Sign in";
+}
+
+const OFFLINE = "You are offline. Nothing is sent while you are.";
+const SETTING_UP =
+  "Eight new companies are being set up. This can take 10 seconds. The plan opens by itself.";
+/** onDemo: the demo's plan is open, so the dialog goes and its set-up can be used again. */
+export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
+  const { open, view, ways, last } = useSyncExternalStore(flow.watch, flow.now, flow.now);
+  const online = useOnline();
+  const own = useOwn();
+  const setup = useSetUp(false);
+  const plays = useSyncExternalStore(watchStore, playsDemo, () => false);
+  const begun = useSyncExternalStore(watchStore, lastShipment, () => null);
+  const title = useId();
+  const box = useRef<HTMLDialogElement>(null);
+  const head = useRef<HTMLHeadingElement>(null);
+  const outside = useRef(false);
+  const working = setup.state !== "idle";
+  const shown = view.at === "mine" && !own ? ({ at: "ways" } as const) : view;
+  const words = working ? "Getting Testnet XLM." : headOf(shown, own);
+
+  useEffect(() => {
+    const dialog = box.current;
+    if (!dialog || dialog.open === open) return;
+    if (open) dialog.showModal();
+    else dialog.close();
+  }, [open]);
+  /** The browser gives the focus back to what opened the dialog. That can be gone: a company took its place. */
+  function closed() {
+    flow.close();
+    requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      document.querySelector<HTMLElement>(".ship .chip :is(button, a)")?.focus({ preventScroll: true });
+    });
+  }
+  // The focused button goes with the view it was in, so the focus goes to the new headline, or into the name's field.
+  const at = `${shown.at}${shown.at === "fault" ? shown.sorry.head : ""}${working}`;
+  const before = useRef({ at, open });
+  useEffect(() => {
+    const last = before.current;
+    before.current = { at, open };
+    if (open && last.open && last.at !== at)
+      (box.current?.querySelector("input") ?? head.current)?.focus({ preventScroll: true });
+  }, [at, open]);
+  // Back on line: what can be done here is asked again.
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    if (online && !wasOnline.current && open) void flow.ask();
+    wasOnline.current = online;
+  }, [online, open, flow]);
+  const { state } = setup;
+  useEffect(() => {
+    if (state !== "done") return;
+    flow.close();
+    onDemo();
+  }, [state, flow, onDemo]);
+
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: a press outside is the pointer's way, and Escape is the keyboard's
+    <dialog
+      ref={box}
+      className="signin"
+      aria-labelledby={title}
+      onClose={closed}
+      // Only a press that starts and ends outside counts, so marking text up to the edge closes nothing.
+      onPointerDown={(event) => {
+        outside.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        if (outside.current && event.target === event.currentTarget) flow.close();
+        outside.current = false;
+      }}
+    >
+      <div className="sheet">
+        <h2 id={title} ref={head} tabIndex={-1}>
+          {words}
+        </h2>
+        {working ? (
+          <p className="lead">{SETTING_UP}</p>
+        ) : (
+          shown.at === "wait" && <WaitView deed={shown.deed} step={shown.step} />
+        )}
+        {!online && <p className="note">{OFFLINE}</p>}
+        {/* The page's own live region lies under the dialog, where nothing is read aloud. */}
+        <p className="vh" role="status">
+          {!online
+            ? OFFLINE
+            : working
+              ? SETTING_UP
+              : shown.at === "wait"
+                ? waitWords(shown.deed, shown.step).join(" ")
+                : shown.at === "fault"
+                  ? shown.sorry.line
+                  : ""}
+        </p>
+        {!working && shown.at === "ways" && (
+          <WaysView
+            ways={ways}
+            able={typeof window === "undefined" || "PublicKeyCredential" in window}
+            online={online}
+            onPress={flow.press}
+            onAsk={() => void flow.ask()}
+          >
+            {setup.stopped ? (
+              <>
+                <b>{setup.stopped[0]}</b> {setup.stopped[1]}{" "}
+                <button type="button" onClick={() => online && setup.begin()}>
+                  {setup.stopped[2]}
+                </button>
+              </>
+            ) : (
+              <Demo plays={plays} last={begun} online={online} onBegin={setup.begin} onGo={flow.close} />
+            )}
+          </WaysView>
+        )}
+        {!working && shown.at === "fault" && (
+          <FaultView sorry={shown.sorry} online={online} onPress={flow.press} onBack={flow.back} />
+        )}
+        {!working && shown.at === "name" && (
+          <NameView
+            address={own?.address ?? last?.seat.signer.address ?? ""}
+            saving={shown.saving}
+            fault={shown.fault}
+            onName={(name) => void flow.name(name)}
+            onSkip={flow.settle}
+          />
+        )}
+        {!working && shown.at === "mine" && own && (
+          <MineView
+            own={own}
+            last={last}
+            landed={shown.landed}
+            online={online}
+            balance={flow.balance}
+            onPress={flow.press}
+            onName={flow.rename}
+            onDone={flow.close}
+          />
+        )}
+        <button type="button" className="shut" aria-label="Close" onClick={flow.close}>
+          <X aria-hidden="true" />
+        </button>
+      </div>
+    </dialog>
+  );
+}
