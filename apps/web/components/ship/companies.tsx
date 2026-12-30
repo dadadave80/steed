@@ -132,15 +132,21 @@ export function CompanyList({ setup, seats }: { setup: SetUp; seats: readonly Se
 export const PLAYED: readonly Seat["n"][] = [1, 5, 2, 6, 3, 7, 4, 8];
 export const PLAYED_SOLO: readonly Seat["n"][] = [1, 5, 2, 6];
 
-/** The one button of a slip. It keeps its place and the focus while its words change. */
+/** A button of Home. It keeps its place and the focus while its words change. */
 export function Go({
   children,
+  main = false,
   off = false,
+  busy = false,
+  opens,
   onPress,
 }: {
   children: React.ReactNode;
+  main?: boolean;
   /** Pressing does nothing now, and says so to a screen reader. */
   off?: boolean;
+  busy?: boolean;
+  opens?: "dialog";
   onPress(): void;
 }) {
   // The words are there before any script runs. A press counts once the page can answer it.
@@ -148,15 +154,15 @@ export function Go({
   return (
     <button
       type="button"
-      className="home-go"
+      className={main ? "press main" : "press"}
       disabled={!ready}
       aria-disabled={off || undefined}
+      aria-busy={busy || undefined}
+      aria-haspopup={opens}
       onClick={() => !off && onPress()}
     >
+      {busy && <i className="wait" aria-hidden="true" />}
       {children}
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M5 12h14M13 6l6 6-6 6" />
-      </svg>
     </button>
   );
 }

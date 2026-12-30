@@ -6,129 +6,77 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { EXAMPLE_LINK, EXAMPLE_RECEIPT, RELEASE } from "../../lib/ship/release";
 import { isSolo, SOLO, stored, watchStore } from "../../lib/ship/store";
-import { clock, xlm } from "../../lib/ship/words";
+import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
+import type { Pose } from "./chart";
 import { CompanyList, Go, PLAYED, PLAYED_SOLO, useOnline, useSetUp } from "./companies";
-import { LiveMap, useFits } from "./live-map";
+import { LiveMap } from "./live-map";
 import { exampleFacts } from "./map-facts";
 import { calledOwn, useOwn, useSignIn } from "./sign-in";
-import "./tokens.css";
 import "./home.css";
 
-const chain = [
-  { stop: "Factory", at: "Sorrel Biologics" },
+/** The finished example of Home: what each trip paid, and what it proved. The map above it draws the same three trips. */
+const trips = [
+  { by: "Brine Line Marine", how: "Boat", way: "cold", end: STATE_WORDS.cold, paid: "Paid 80 of 80" },
   {
-    trip: "Trip 1",
-    by: "Boat · Brine Line Marine",
-    pay: ["10", "50", "20"],
-    end: "Proven sealed and cold.",
-    paid: "Paid 80 of 80.",
+    by: "Kestrel Freight",
+    how: "Truck",
+    way: "warm",
+    end: STATE_WORDS.warm,
+    paid: "Paid 85 of 115. 30 back to the shipper",
   },
-  { stop: "Port hub", at: "Pier 9 Cold Store" },
-  {
-    trip: "Trip 2",
-    by: "Truck · Kestrel Freight",
-    pay: ["15", "70", "30"],
-    back: true,
-    end: "Proven opened or out of range.",
-    paid: "Paid 85 of 115.",
-  },
-  { stop: "City depot", at: "Bayline Depot" },
-  {
-    trip: "Trip 3",
-    by: "Drone · Swift Wing Air",
-    pay: ["5", "25", "10"],
-    end: "Proven sealed and cold.",
-    paid: "Paid 40 of 40.",
-  },
-  { stop: "Clinic", at: "Harbor Street Clinic" },
-];
-
-// The map on Home draws the same finished example as the three tickets under it.
+  { by: "Swift Wing Air", how: "Drone", way: "cold", end: STATE_WORDS.cold, paid: "Paid 40 of 40" },
+] as const;
 const exampleMap = exampleFacts();
-// The same windows as home.css: wide and high enough for the map to stand beside the words.
-const MAP_BESIDE =
-  "(min-width: 1200px) and (min-height: 720px), (min-width: 1081px) and (min-height: 810px)";
+/**
+ * The example is drawn beside the words on a wide window, and between the words and the buttons on a phone. Its three
+ * vehicles stand on their lines, to show how each trip went. The page says that it is an example.
+ */
+const POSE: Pose = {
+  view: { x: 1.6, y: 1.4, around: 0.4, over: 1.02, far: 14.8, shift: [0.27, -0.34], clear: [4.3, 5.8] },
+  phone: {
+    ...{ fits: 1.5, x: 1.35, y: 1.55, around: 0.45, over: 0.98, far: 10.8, shift: [0, -0.06] },
+    ...{ scale: 0.62, track: 3.8 },
+  },
+  tall: {
+    ...{ fits: 1, x: 1.35, y: 1.45, around: 0.68, over: 0.86, far: 13.4, shift: [0, 0.01] },
+    ...{ scale: 0.72, track: 4.2 },
+  },
+  names: {
+    stops: {
+      0: { off: [0, -40], side: "mid" },
+      1: { off: [0, -40], side: "left", only: "wide" },
+      2: { off: [0, -40], only: "wide" },
+      3: { off: [0, -40], side: "left" },
+    },
+    legs: {
+      1: { off: [0, 52], side: "mid", gap: 24, only: "wide" },
+      2: { off: [0, 58], side: "mid", gap: 26 },
+      3: { off: [0, -60], side: "mid", only: "wide" },
+    },
+  },
+  crafts: { 1: 0.44, 2: 0.52, 3: 0.5 },
+  words: ".home-words > *, .home-act, .home-foot",
+  pad: 20,
+  intro: true,
+};
 
-function Example() {
-  return (
-    <>
-      <ol className="home-chain" aria-label="Order 204 as three trips between four stops">
-        {chain.map((part) =>
-          part.stop ? (
-            <li className="home-stop" key={part.stop}>
-              <p>
-                <b>{part.stop}</b>
-                <span>{part.at}</span>
-              </p>
-            </li>
-          ) : (
-            <li className="home-trip" key={part.trip}>
-              <p className="home-by">
-                <b>{part.trip}</b> · {part.by}
-              </p>
-              <ul className="home-stubs">
-                <li>
-                  <b>{part.pay?.[0]}</b>
-                  <small>at pickup</small>
-                </li>
-                <li>
-                  <b>{part.pay?.[1]}</b>
-                  <small>at delivery</small>
-                </li>
-                <li className={part.back ? "home-back" : undefined}>
-                  <b>{part.pay?.[2]}</b>
-                  <small>{part.back ? "back to the shipper" : "if it stays sealed and cold"}</small>
-                </li>
-              </ul>
-              <p className="home-end">
-                <b>{part.end}</b> <span>{part.paid}</span>
-              </p>
-            </li>
-          ),
-        )}
-      </ol>
-      <p className="home-total">
-        <b>205 XLM to three carriers + 30 back to the shipper = 235 XLM.</b> Example. Order 204, 400
-        vaccine doses, 2 to 8 °C.
-      </p>
-    </>
-  );
-}
+/** One trip's three payments. The one-trip release has them in place of the map. */
 function OneTrip() {
   return (
-    <ol className="home-chain home-one" aria-label="One trip between two stops">
-      <li className="home-stop">
-        <p>
-          <b>Factory</b>
-          <span>Sorrel Biologics</span>
-        </p>
-      </li>
-      <li className="home-trip">
-        <p className="home-by">
-          <b>One trip</b> · Boat · Brine Line Marine
-        </p>
-        <ul className="home-stubs">
-          <li>
-            <b>10</b>
-            <small>when both sign the pickup</small>
-          </li>
-          <li>
-            <b>50</b>
-            <small>when the receiver signs for the box</small>
-          </li>
-          <li>
-            <b>20</b>
-            <small>if the box stays sealed, and between 2 and 8 °C</small>
-          </li>
-        </ul>
-      </li>
-      <li className="home-stop">
-        <p>
-          <b>Port hub</b>
-          <span>Pier 9 Cold Store</span>
-        </p>
-      </li>
-    </ol>
+    <section className="home-one" aria-label="One trip between two stops">
+      <p>Boat, Brine Line Marine. From Sorrel Biologics to Pier 9 Cold Store.</p>
+      <ul>
+        <li>
+          <b>10 XLM</b> when both sign the pickup
+        </li>
+        <li>
+          <b>50 XLM</b> when the receiver signs for the box
+        </li>
+        <li>
+          <b>20 XLM</b> if the box stays sealed, and between 2 and 8 °C
+        </li>
+      </ul>
+    </section>
   );
 }
 
@@ -250,42 +198,12 @@ function useBack(solo: boolean): Back | null {
   };
 }
 
-/**
- * A person's own company comes first: its next step, and the demo as the quiet way under it. Every address names the
- * company's seat, because a company of the demo may have acted last.
- */
-function OwnSlip({ name, demo }: { name: string; demo: { action: string; press(): void } | null }) {
-  const online = useOnline();
-  return (
-    <section className="home-slip" aria-label="Your company">
-      <p className="home-who">{name} is signed in.</p>
-      <Link className="home-go" href="/orders/new?seat=9">
-        Write an order
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M5 12h14M13 6l6 6-6 6" />
-        </svg>
-      </Link>
-      <Link className="home-second" href="/board?seat=9">
-        Open the board
-      </Link>
-      {demo && (
-        <p className="home-fine">
-          Or see how it works:{" "}
-          <button
-            type="button"
-            aria-disabled={!online || undefined}
-            onClick={() => online && demo.press()}
-          >
-            {demo.action}
-          </button>
-          {demo.action === SHIP ? " in the demo" : ""}.
-        </p>
-      )}
-    </section>
-  );
-}
-const SHIP = "ship Order 204";
+const DEMO = "Try the demo";
 
+/**
+ * What to do now. A visitor makes a company or tries the demo. A person's own company comes before the demo, and a demo
+ * that is under way goes on where it was. Every address names the company's seat, because another may have acted last.
+ */
 export function Slip({
   solo,
   setup,
@@ -298,17 +216,18 @@ export function Slip({
 }) {
   const router = useRouter();
   const online = useOnline();
+  const signIn = useSignIn();
   const back = useBack(solo);
   const { state, stopped, begin } = setup;
   const finished = example(solo);
-  let who = solo ? "80 XLM to move one box" : "235 XLM for three trips";
-  let action = solo ? "Move the box" : "Ship Order 204";
+  const working = state !== "idle";
+  let who = "";
+  let action = solo ? "Move the box" : DEMO;
   let press = begin;
-  let again = false;
   let fine = solo
     ? "You play every role, including the cheat. No account, no wallet. About two minutes."
-    : "You play all eight companies, including the cheat. No account, no wallet. About four minutes.";
-  if (state !== "idle") {
+    : "The demo needs no account. Test money only.";
+  if (working) {
     who = "Getting Testnet XLM";
     action =
       state === "done" ? (solo ? "Opening the trip" : "Opening the plan") : "Setting up the companies";
@@ -325,26 +244,52 @@ export function Slip({
     fine = back.where;
     const { href } = back;
     if (href) press = () => router.push(href);
-    again = true;
   }
-  if (own && !solo && state === "idle" && !stopped)
+  const label = own ? "Your company" : solo ? "Start a trip" : "Start a shipment";
+  if (own && !solo && !working && !stopped)
     return (
-      <OwnSlip
-        name={calledOwn(own)}
-        demo={{ action: back ? `carry on with Order ${back.number}` : SHIP, press }}
-      />
+      <section className="home-act home-slip" aria-label={label}>
+        <p className="home-who">{calledOwn(own)} is signed in.</p>
+        <Link className="press main" href="/orders/new?seat=9">
+          Write an order
+        </Link>
+        <Link className="press" href="/board?seat=9">
+          Open the board
+        </Link>
+        <p className="home-fine">
+          Or{" "}
+          <button type="button" aria-disabled={!online || undefined} onClick={() => online && press()}>
+            {back && online ? `carry on with Order ${back.number}` : "try the demo"}
+          </button>
+          {back && online ? " in the demo." : ". It needs no account."}
+        </p>
+      </section>
     );
+  // A visitor's own company is the main thing to press, unless a demo is under way or cannot go on.
+  const visitor = !solo && !working && !stopped && !back && online;
   return (
-    <section className="home-slip" aria-label={solo ? "Start a trip" : "Start a shipment"}>
-      <p className="home-who" role={stopped && state === "idle" ? "alert" : undefined}>
-        {who}
-      </p>
-      <Go off={state !== "idle" || !online} onPress={press}>
+    <section className="home-act home-slip" aria-label={label}>
+      {who && (
+        <p className="home-who" role={stopped && !working ? "alert" : undefined}>
+          {who}
+        </p>
+      )}
+      {visitor && (
+        <Go main onPress={() => void signIn("new")} opens="dialog">
+          {START}
+        </Go>
+      )}
+      <Go main={!visitor} off={working || !online} busy={working} onPress={press}>
         {action}
       </Go>
+      {!solo && !working && (back || stopped) && online && (
+        <Go onPress={() => void signIn("new")} opens="dialog">
+          {START}
+        </Go>
+      )}
       <p className="home-fine">
         {fine}
-        {again && back?.href && (
+        {back?.href && !stopped && !working && online && (
           <>
             {" "}
             <button type="button" onClick={begin}>
@@ -352,7 +297,7 @@ export function Slip({
             </button>
           </>
         )}
-        {stopped && action === stopped[2] && finished && (
+        {stopped && !working && action === stopped[2] && finished && (
           <>
             {" "}
             {action === "Try the faucet again" ? (
@@ -369,44 +314,51 @@ export function Slip({
     </section>
   );
 }
-
-/** Opens the sign-in over this page. A company that is signed in has its own slip instead. */
-export function SignInLink({ own }: { own: { address: string } | null }) {
-  const signIn = useSignIn();
-  return own ? null : (
-    <button type="button" aria-haspopup="dialog" onClick={() => void signIn()}>
-      Sign in as your company
-    </button>
-  );
-}
+const START = "Get started";
 
 function Below() {
   return (
     <>
-      <section>
-        <h2>One board for every box and every XLM.</h2>
-        <p>See which trip is late, which money can come back, and which proof is due.</p>
-      </section>
-      <section>
+      <section className="home-wide">
         <h2>Each carrier is paid for its own trip.</h2>
         <p>
-          Pay at pickup. Pay again the moment the next stop signs. Nothing that happens on another trip
-          can take it back.
+          Part at pickup. Part the moment the next stop signs. The rest when the proof passes. Nothing
+          that happens on another trip can take it back.
+        </p>
+        <ol className="home-trips" aria-label="What each trip of the example paid">
+          {trips.map(({ by, how, way, end, paid }) => (
+            <li key={by}>
+              <p>
+                <b>{by}</b> {how}
+              </p>
+              <p>
+                <i className={`way ${way}`} aria-hidden="true" />
+                {end}
+              </p>
+              <p>{paid}</p>
+            </li>
+          ))}
+        </ol>
+        <p className="home-total">
+          205 XLM to three carriers + 30 back to the shipper = 235 XLM. Example. Order 204, 400 vaccine
+          doses, 2 to 8 °C.
         </p>
       </section>
       <section>
-        <h2>Three words, never two.</h2>
+        <h2>Three results, never two.</h2>
         <p>
-          Proven sealed and cold. Proven opened or out of range. No proof filed. A carrier keeps its
-          readings. You get the answer.
+          {STATE_WORDS.cold}. {STATE_WORDS.warm}. {STATE_WORDS.noProof}. A carrier keeps its readings.
+          You get the answer.
         </p>
       </section>
-      <p className="home-wide">
-        <b>What nobody can check.</b> A proof covers the record, not the box. No seal and no record
-        covers a box while it sits at a stop. Fool the sensor, or cut into the box without opening the
-        seal, and the proof still passes. A seal says the box was opened. It does not say by whom, why,
-        or what was taken.
-      </p>
+      <section>
+        <h2>What nobody can check.</h2>
+        <p>
+          A proof covers the record, not the box. No seal and no record covers a box while it sits at a
+          stop. Fool the sensor, or cut into the box without opening the seal, and the proof still
+          passes. A seal says the box was opened. It does not say by whom, why, or what was taken.
+        </p>
+      </section>
     </>
   );
 }
@@ -456,12 +408,9 @@ export function Home({
   }, [signIn, open]);
   const working = setup.state !== "idle";
   const finished = example(solo);
-  // Beside the words on a large window, and a block of its own under the first screen on any other.
-  const beside = useFits(MAP_BESIDE);
-  const shown = { facts: exampleMap, note: "Example. Order 204.", credit: true };
   return (
-    <div className="home">
-      <div className="home-hero" data-map={solo ? undefined : ""}>
+    <div className="home-page" data-solo={solo || undefined}>
+      <div className="home-hero" data-working={working || undefined}>
         <div className="home-words">
           {working ? (
             <>
@@ -473,35 +422,55 @@ export function Home({
             </>
           ) : (
             <>
-              <h1>The box was opened. Whose trip was it?</h1>
+              <h1>
+                <span>The box was opened.</span> <span>Whose trip was it?</span>
+              </h1>
               <p className="home-lead">
-                Goods pass through several companies before they arrive. When a box was opened or got
-                warm on the way, nobody can show on which trip.
+                Steed pays each carrier for its own trip. When a box arrives opened or warm, it shows
+                which trip that was.
               </p>
-              <p className="home-claim">
-                Steed is supply chain and delivery on Stellar. It pays each carrier for its own trip, and
-                shows which trip has no proof that the box stayed sealed and cold.
-              </p>
+              <p className="home-what">Supply chain and delivery on Stellar.</p>
             </>
           )}
         </div>
-        {!solo && beside && <LiveMap className="home-map" {...shown} />}
-        {solo ? <OneTrip /> : <Example />}
+        {solo && !working && <OneTrip />}
         <Slip solo={solo} setup={setup} own={own} />
+        {!solo && (
+          <>
+            <LiveMap
+              className="home-map"
+              facts={exampleMap}
+              pose={POSE}
+              full
+              caption={
+                <span className="home-foot">
+                  <span>Example: Order 204, 400 vaccine doses, 2 to 8 °C.</span>{" "}
+                  <span>Trips, seals and loggers are simulated. Map data: U.S. Geological Survey.</span>
+                </span>
+              }
+            >
+              <div className="home-still" aria-hidden="true" />
+            </LiveMap>
+            <ul className="home-key" aria-label="What the colours mean">
+              <li>
+                <i className="way cold" aria-hidden="true" />
+                {STATE_WORDS.cold}
+              </li>
+              <li>
+                <i className="way warm" aria-hidden="true" />
+                {STATE_WORDS.warm}
+              </li>
+            </ul>
+          </>
+        )}
       </div>
-      <p className="sr-only" role="status">
+      <p className="vh" role="status">
         {setup.state === "working"
           ? "Getting Testnet XLM. The companies are being set up. This can take 10 seconds."
           : setup.state === "done"
             ? `Every company is set up. Opening the ${solo ? "trip" : "plan"}.`
             : ""}
       </p>
-      {/* In the page from the first paint, with a still picture in it. The style sheet hides it on a large window. */}
-      {!solo && !beside && (
-        <LiveMap className="home-map-under" {...shown} place>
-          <img src="/ship/bay-wide.webp" alt="" loading="lazy" />
-        </LiveMap>
-      )}
       <div className="home-more">
         {solo ? <BelowOne /> : <Below />}
         <p className="home-links">
@@ -511,15 +480,13 @@ export function Home({
               {finished.note && <small>{finished.note}</small>}
             </span>
           )}
-          {!solo && <SignInLink own={own} />}
           <Link href="/docs">How the contract works</Link>
-          <Link href="/app">Earlier demos</Link>
-          <a href="https://github.com/dadadave80/steed">Source on GitHub</a>
         </p>
         <p className="home-limits">
           Stellar Testnet only, so the money is worthless. The contract is unaudited. Trips, seals and
-          loggers are simulated. The proving key came from a test setup with one contributor. No customer
-          has been interviewed.
+          loggers are simulated.
+          {!solo && " The places are invented names on a real bay. Map data: U.S. Geological Survey."}{" "}
+          The proving key came from a test setup with one contributor. No customer has been interviewed.
         </p>
       </div>
     </div>

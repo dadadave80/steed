@@ -10,7 +10,7 @@ import { EXAMPLE_LINK, EXAMPLE_RECEIPT } from "../../lib/ship/release";
 import { SHIPMENT, START } from "../../lib/ship/sample";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import { latest } from "./companies";
-import { asShipper, Home, lastHeld, SignInLink, Slip, underWay } from "./home";
+import { asShipper, Home, lastHeld, Slip, underWay } from "./home";
 
 const unexpected = () => {
   throw new Error("Unexpected navigation");
@@ -30,51 +30,57 @@ const text = (page: ReactElement) =>
     .replace(/\s+/g, " ");
 const headline = "The box was opened. Whose trip was it?";
 const under =
-  "Goods pass through several companies before they arrive. When a box was opened or got warm on the way, nobody can show on which trip.";
-const lime =
-  "Steed is supply chain and delivery on Stellar. It pays each carrier for its own trip, and shows which trip has no proof that the box stayed sealed and cold.";
+  "Steed pays each carrier for its own trip. When a box arrives opened or warm, it shows which trip that was.";
+/** What nobody may lose to a calmer page: what is an example, what is simulated, and what a proof does not cover. */
+const limits = [
+  "Trips, seals and loggers are simulated.",
+  "Stellar Testnet only, so the money is worthless. The contract is unaudited.",
+  "The proving key came from a test setup with one contributor.",
+  "No customer has been interviewed.",
+];
 const banned = /\b(first|trustless|guaranteed cold|audited|tamper-proof|sponsor)\b/i;
 
-test("home says the signed words before any script runs", () => {
+test("home says what it promises, and what it cannot, before any script runs", () => {
   const page = text(createElement(Home, { solo: false }));
   for (const words of [
     headline,
     under,
-    lime,
-    "Proven opened or out of range. Paid 85 of 115.",
-    "30 back to the shipper",
-    "205 XLM to three carriers + 30 back to the shipper = 235 XLM.",
-    "235 XLM for three trips Ship Order 204 You play all eight companies, including the cheat. No account, no wallet. About four minutes.",
-    "The contract is unaudited.",
+    "Supply chain and delivery on Stellar.",
+    "Get started Try the demo The demo needs no account. Test money only.",
+    // What the drawing is, and whose map it is
+    "Example: Order 204, 400 vaccine doses, 2 to 8 °C.",
+    "The places are invented names on a real bay. Map data: U.S. Geological Survey.",
+    "Kestrel Freight Truck Proven opened or out of range Paid 85 of 115. 30 back to the shipper",
+    "205 XLM to three carriers + 30 back to the shipper = 235 XLM. Example.",
+    "Proven sealed and cold. Proven opened or out of range. No proof filed.",
+    "A proof covers the record, not the box.",
+    "Fool the sensor, or cut into the box without opening the seal, and the proof still passes.",
+    ...limits,
   ])
     expect(page).toContain(words);
   expect(page).not.toMatch(banned);
   // The link waits for a finished shipment to exist, and it is named as ours.
   expect(page.includes("Read our own finished sample shipment")).toBe(EXAMPLE_LINK !== null);
   expect(page).not.toContain("Read a finished shipment");
-  expect(page).toContain("Trips, seals and loggers are simulated.");
 });
 
-test("the map under the first screen has its place in the page before any script runs", () => {
+test("the map has its place in the page before any script runs", () => {
   const page = (solo: boolean) =>
     renderToStaticMarkup(
       createElement(AppRouterContext.Provider, { value: router }, createElement(Home, { solo })),
     );
-  // The same box, buttons and caption that the drawn map has, so the links under it never move.
-  const [, after = ""] = page(false).split('class="live-map home-map-under"');
-  const [place = "", foot] = after.split('class="home-more"');
-  expect(foot).toBeDefined();
+  // The drawn map takes the same place, so nothing on the page moves when it comes.
+  const [, after = ""] = page(false).split('class="live-map home-map"');
+  const [place = "", key] = after.split('class="home-key"');
+  expect(key).toBeDefined();
   expect(place).toContain('data-state="still"');
-  for (const part of [
-    "live-map-scene",
-    "live-map-view",
-    "live-map-back",
-    "<figcaption>",
-    "bay-wide.webp",
-  ])
+  expect(place).toContain('data-full="true"');
+  for (const part of ["live-map-scene", "live-map-view", "live-map-back", "<figcaption>", "home-still"])
     expect(place).toContain(part);
   expect(place).toMatch(/<fieldset[^>]* disabled=""/);
   expect(place).not.toContain("<canvas");
+  // Somebody who cannot see the drawing is told the same three results.
+  expect(place).toContain("Proven opened or out of range");
   expect(page(true)).not.toContain("live-map");
 });
 
@@ -120,15 +126,16 @@ test("the single trip's home has the same promise and starts one waybill of 80",
   for (const words of [
     headline,
     under,
-    lime,
-    "80 XLM to move one box Move the box You play every role, including the cheat. No account, no wallet. About two minutes.",
+    "Move the box You play every role, including the cheat. No account, no wallet. About two minutes.",
     "if the box stays sealed, and between 2 and 8 °C",
+    "10 XLM when both sign the pickup",
+    "50 XLM when the receiver signs for the box",
     "Read our own finished sample receipt Its logger is simulated.",
+    ...limits,
   ])
     expect(page).toContain(words);
   expect(page).not.toMatch(banned);
-  for (const gone of ["Ship Order 204", "235", "Sign in as your company"])
-    expect(page).not.toContain(gone);
+  for (const gone of ["Try the demo", "Get started", "235"]) expect(page).not.toContain(gone);
 });
 
 test("the button says what set-up opens", () => {
@@ -165,13 +172,6 @@ test("home goes back to the newest shipment, and never takes an older single tri
   }
 });
 
-test("home offers the sign-in only to a visitor whose company is not signed in", () => {
-  const link = (own: { address: string } | null) =>
-    text(createElement(SignInLink, { own })).includes("Sign in as your company");
-  expect([link(null), link({ address: "C" })]).toEqual([true, false]);
-  expect(text(createElement(Home, { solo: false }))).toContain("Sign in as your company");
-});
-
 test("a person's own company gets its own next step, with the demo under it", () => {
   const setup = {
     state: "idle",
@@ -192,9 +192,10 @@ test("a person's own company gets its own next step, with the demo under it", ()
   const slip = html();
   expect(slip).toContain("North Pier Foods is signed in.");
   // Each address names the company's seat, so it acts even when a company of the demo did a moment ago.
-  expect(slip).toMatch(/class="home-go" href="\/orders\/new\?seat=9"[^>]*>Write an order/);
+  expect(slip).toMatch(/class="press main" href="\/orders\/new\?seat=9"[^>]*>Write an order/);
   expect(slip).toContain('href="/board?seat=9"');
-  expect(slip.indexOf("Open the board")).toBeLessThan(slip.indexOf("ship Order 204"));
+  expect(slip.indexOf("Open the board")).toBeLessThan(slip.indexOf("try the demo"));
+  expect(slip).not.toContain("Get started");
   expect(slip).not.toMatch(banned);
   // A demo that is starting shows how far it is, and the one-trip release has no company to sign in as.
   expect(html({ state: "working" })).not.toContain("Write an order");
