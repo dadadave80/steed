@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chromium, type Locator, type Page } from "@playwright/test";
+import { type Browser, chromium, type Locator, type Page, webkit } from "@playwright/test";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { GROUND } from "../../../apps/web/components/ship/theme";
@@ -28,7 +28,7 @@ type Way = {
 };
 
 const usage =
-  "Usage: bun --no-env-file scripts/quality/ship/index.ts --fake | --testnet [--solo] | --build [--shots <folder>]";
+  "Usage: bun --no-env-file scripts/quality/ship/index.ts --fake | --testnet [--solo] | --build [--webkit] [--shots <folder>]";
 const LIES = ["Change the answer", "Swap the readings"];
 const CHEAT = [...LIES, "Settle with the real proof"];
 const NEXT = "Go to the next step";
@@ -279,10 +279,14 @@ class Visitor {
 
   async press(target: Locator) {
     if (this.way.keyboard) {
+      const at = (one: Element, mark: string) => one === document.activeElement && one.matches(mark);
+      // Safari marks a focus that the page itself gave only after the next key.
+      const mark = engine === webkit ? ":focus-visible" : "*";
       for (let tabs = 0; ; tabs++) {
-        if (await target.evaluate((one) => one === document.activeElement)) break;
+        if (await target.evaluate(at, mark)) break;
         assert(tabs < 90, "The Tab key does not reach the button");
-        await this.page.keyboard.press("Tab");
+        // On a Mac, Safari passes over links and buttons with Tab alone.
+        await this.page.keyboard.press(engine === webkit ? "Alt+Tab" : "Tab");
       }
       assert(await target.evaluate((one) => one.matches(":focus-visible")), "The focus cannot be seen");
       await this.page.keyboard.press("Enter");
@@ -290,6 +294,13 @@ class Visitor {
     else await target.click({ timeout: this.patience });
     this.presses++;
     this.firstPress ||= Date.now();
+  }
+  /** Loads the page again. Safari gives up on it when the page goes on to its next screen at that very moment. */
+  async reload() {
+    await this.page.reload().catch((error) => {
+      if (engine !== webkit || !/interrupted/.test(String(error))) throw error;
+      return this.page.reload();
+    });
   }
   /**
    * What the shipper's own screens say of the money: one bar for what is on the ledger, and by itself what is planned.
@@ -546,13 +557,13 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
     }
     if (step.button.startsWith("or let the page")) {
       // The page goes on playing the trip after a reload in the middle of it.
-      if (v.way.reload) await page.reload();
+      if (v.way.reload) await v.reload();
       await v.pass(40);
     }
     const lie = LIES.indexOf(step.button) + 1;
     if (lie) await lieInView(v, step.button);
     if (v.way.reload) {
-      await page.reload();
+      await v.reload();
       if (v.fake && step.button !== "Open the receipt") await agrees(v, `after ${step.button}`);
     }
     if (step.button === "Open the box")
@@ -699,9 +710,17 @@ async function profile(site: Site, name: string, way: Way, { steed, others, fake
     return route.abort();
   });
   const page = await context.newPage();
-  page.on("pageerror", (error) =>
-    failures.push(`${name}: the page broke at ${new URL(page.url()).pathname}. ${reason(error)}`),
-  );
+  // Leaving a page cancels what it still loads for the next one, and Safari calls that an error of the page.
+  const dropped = new Set<string>();
+  page.on("requestfailed", (request) => {
+    if (/cancel|abort/i.test(request.failure()?.errorText ?? ""))
+      dropped.add(new URL(request.url()).pathname);
+  });
+  page.on("pageerror", (error) => {
+    const file = /^Failed to load chunk (\S+)/.exec(error.message)?.[1];
+    if (file && dropped.has(file)) return;
+    failures.push(`${name}: the page broke at ${new URL(page.url()).pathname}. ${reason(error)}`);
+  });
   const pass = async (seconds: number) => {
     if (fake) await context.clock.runFor(seconds * 1000);
   };
@@ -895,14 +914,14 @@ async function tabClosed(v: Visitor) {
   await v.must("the tab closes after one lock", async () => {
     await v.press(v.button("Lock 235 XLM"));
     await v.until("Not one lock", () => v.holds(money(80, 0, 0, 155)));
-    await page.reload();
+    await v.reload();
     await v.until("The first lock is lost", () => v.holds(money(80, 0, 0, 155)));
   });
   await agrees(v, "after one lock");
   await v.must("the next press sends the two locks that are missing", async () => {
     await v.press(v.slip().getByRole("button", { name: /^Lock / }));
     await v.until("The money line is wrong", () => v.holds(money(235, 0)));
-    await page.reload();
+    await v.reload();
   });
   await agrees(v, "after three locks");
   await lockedOnce(v, 3);
@@ -1405,7 +1424,7 @@ async function themes(v: Visitor) {
     async () => {
       await choose("Dark");
       await v.until("It stays light", async () => (await grounds()).at(-1) === dark);
-      await v.page.reload();
+      await v.reload();
       await v.page.locator(".chip[data-ready]").waitFor();
       assert.deepEqual(await grounds(), [dark]);
       assert.equal(await bar(), GROUND.dark);
@@ -1414,7 +1433,7 @@ async function themes(v: Visitor) {
   await v.check("System gives the page back to the device", async () => {
     await choose("System");
     await v.until("It stays dark", async () => (await grounds()).at(-1) === light);
-    await v.page.reload();
+    await v.reload();
     await v.page.locator(".chip[data-ready]").waitFor();
     assert.deepEqual(await grounds(), [light]);
   });
@@ -1725,8 +1744,9 @@ async function missedDelivery(v: Visitor) {
     await v.check("the layout of a trip on the road", () => v.layout());
     await v.picture("trip-moving");
     await refuses(v, trip);
-    await v.page.goto(trip);
+    // Fifteen seconds after a pickup the demo goes on to the stop's screen by itself. This trip is too late before that.
     await v.pass(1300);
+    await v.page.goto(trip);
     await says(v, "Too late to sign for");
     await v.check("the shipper reads that nobody can stop the trip, in both themes", () =>
       v.says("a trip, to its shipper"),
@@ -1763,7 +1783,7 @@ async function missedDelivery(v: Visitor) {
     await v.press(v.button("Sign the pickup"));
     await says(v, "The simulated logger runs until the stop signs, also when this page is closed.");
     await v.pass(20);
-    await v.page.goto(`${trip}/sign?seat=6`);
+    await v.until("The stop's screen did not open", async () => v.path() === `${trip}/sign`);
     await v.press(v.button("Sign for 400 doses"));
     await v.until("Trip 1 is not delivered", () => v.holds(money(175, 70, 70)));
   });
@@ -2030,8 +2050,11 @@ if (folder >= 0) {
   assert(shots, usage);
   mkdirSync(shots, { recursive: true });
 }
+const safari = args.indexOf("--webkit");
+if (safari >= 0) args.splice(safari, 1);
+const engine = safari >= 0 ? webkit : chromium;
 const mode = args.join(" ");
-let browser: Awaited<ReturnType<typeof chromium.launch>>;
+let browser: Browser;
 try {
   assert(["--fake", "--testnet", "--testnet --solo", "--build"].includes(mode), usage);
   const build = await readBuild();
@@ -2048,7 +2071,7 @@ try {
     if (files.length) failures.push(`the_real_build_has_no_fake: fakeChain is in ${files.join(", ")}`);
   }
   if (mode !== "--build") {
-    browser = await chromium.launch();
+    browser = await engine.launch();
     try {
       await withSite(!build.fake && RELEASE !== "trip", (site) =>
         build.fake ? fake(site) : testnet(site, mode.endsWith("--solo") || RELEASE === "trip"),

@@ -8,10 +8,13 @@ export async function unsaid(page: Page, sentences: readonly string[]): Promise<
   const wrong: string[] = [];
   for (const colorScheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme });
-    const found = await page.evaluate(async (sentences) => {
-      // A colour that is still on its way to the other theme is neither.
-      const changes = document.getAnimations().filter((one) => one instanceof CSSTransition);
-      await Promise.allSettled(changes.map((one) => one.finished));
+    const found = await page.evaluate((sentences) => {
+      // A colour that is still on its way to the other theme is neither. One that ends can start the next, a level down.
+      for (let level = 0; level < 60; level++) {
+        const changes = document.getAnimations().filter((one) => one instanceof CSSTransition);
+        if (!changes.length) break;
+        for (const one of changes) one.finish();
+      }
       const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext(
         "2d",
         { willReadFrequently: true },
