@@ -5,7 +5,7 @@ import type { Answer } from "@steed/sdk/waybill-types";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { notesOf, sealedOf, signedBefore } from "../../lib/ship/agreed";
-import { liveTrips, needsYou, totalOf, unlocked } from "../../lib/ship/board";
+import { liveTrips, needsYou, totalOf } from "../../lib/ship/board";
 import { fakePlay, fakeWorld, silence, type World } from "../../lib/ship/fake";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
 import { inviteLink, lockedWords, returnedWords, takeBack } from "../../lib/ship/office";
@@ -528,20 +528,19 @@ test("the plan reads again until it has every trip that was locked", async () =>
   expect(down.waits).toEqual([]);
 });
 
-test("the plan says before the lock which trips need two companies on one device", async () => {
+test("the plan says before the lock that a pickup can be signed on two devices", async () => {
   const { read, seats } = await world();
   const shipment = await read();
-  const why =
-    "the stop that hands the box over and the carrier sign the pickup together, and this browser does not hold both keys. If they cannot sign in the same browser, the trip cannot start, and you can take its money back.";
+  const apart = "Both companies sign the pickup. On two devices, one signs and sends the other a link.";
   // Every company is in this browser, as in the sample. There is nothing to say.
   expect(signTogether(shipment, seats)).toBeNull();
-  expect(page(shipment)).not.toContain("on one device");
+  expect(page(shipment)).not.toContain(apart);
   // Kestrel Freight's key is somewhere else.
   const some = signTogether(
     shipment,
     seats.filter((seat) => seat.n !== 3),
   );
-  expect(some).toBe(`In this version both companies sign on one device. On trip 2, ${why}`);
+  expect(some).toBe(apart);
   expect(page(shipment, { together: some })).toContain(some as string);
   // The stop that hands trip 2 over is somewhere else, and its carrier is here.
   expect(
@@ -553,9 +552,7 @@ test("the plan says before the lock which trips need two companies on one device
   // Only the shipper is here, and a place that nobody has taken is not here either.
   const empty = { ...shipment, trips: shipment.trips.map((t) => ({ ...t, carrier: null })) };
   for (const plan of [shipment, empty])
-    expect(signTogether(plan, plan === empty ? seats : seats.slice(0, 1))).toBe(
-      `In this version both companies sign on one device. On trips 1, 2 and 3, ${why}`,
-    );
+    expect(signTogether(plan, plan === empty ? seats : seats.slice(0, 1))).toBe(apart);
   // A trip that is over needs no pickup any more.
   const over = shipment.trips.map((t) => ({ ...t, status: "cold" as const, pickedAt: START }));
   expect(signTogether({ ...shipment, trips: over }, seats.slice(0, 1))).toBeNull();

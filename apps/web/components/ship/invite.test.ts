@@ -6,7 +6,15 @@ import { JoinFault } from "../../lib/ship/join";
 import { DRAFT } from "../../lib/ship/sample";
 import { ShipFault } from "../../lib/ship/types";
 import type { Session } from "./company";
-import { acceptInvite, InviteView, inviteFault, keepSeed, takeToken } from "./invite";
+import {
+  acceptInvite,
+  InviteView,
+  inviteFault,
+  type Joined,
+  keepSeed,
+  sentAs,
+  takeToken,
+} from "./invite";
 
 const token = "ab".repeat(32);
 const seed = "cd".repeat(32);
@@ -47,9 +55,19 @@ async function open(slot: string) {
   return { world, preview, token: invite!.token };
 }
 const bare = (html: string) => html.replace(/<\/?(b|span)>/g, "");
-const view = (preview: Parameters<typeof InviteView>[0]["preview"]) =>
+type Props = Parameters<typeof InviteView>[0];
+const view = (preview: Props["preview"], over: Partial<Props> = {}) =>
   render(
-    createElement(InviteView, { preview, busy: null, fault: null, accepted: false, onAccept() {} }),
+    createElement(InviteView, {
+      preview,
+      own: null,
+      busy: null,
+      fault: null,
+      accepted: false,
+      onAccept() {},
+      onSignIn() {},
+      ...over,
+    }),
   );
 
 test("a carrier's invitation says the three amounts, the deadlines and that nothing is locked", async () => {
@@ -66,7 +84,8 @@ test("a carrier's invitation says the three amounts, the deadlines and that noth
     "This name is what they call themselves. Check the address.",
     "Simulated logger. Alder Vale Medical made this logger’s key, so it could forge this trip’s record too.",
     preview.shipper.address,
-    "Connect a wallet and accept",
+    "Sign in and accept",
+    "With a passkey or with Varial. You stay on this page.",
     "accept with a key made in this browser",
   ])
     expect(html).toContain(words);
@@ -80,29 +99,41 @@ test("a stop's invitation says what its signature does", async () => {
   expect(html).not.toContain("XLM");
 });
 
-test("an invitation says before accepting that a pickup is signed on one device", async () => {
-  const one = "In this version both companies sign on one device.";
+test("an invitation says before accepting that two companies sign a pickup", async () => {
+  const pair = "Both companies sign the pickup. On two devices, one signs and sends the other a link.";
   const carrier = view((await open("carrier:2")).preview);
-  expect(carrier).toContain(
-    `${one} You and Pier 9 Cold Store sign the pickup in the same browser. If you cannot, the trip cannot start.`,
-  );
   // It stands before the buttons.
-  expect(carrier.indexOf(one)).toBeLessThan(carrier.indexOf("Connect a wallet and accept"));
-  for (const slot of ["stop:0", "stop:1"])
-    expect(view((await open(slot)).preview)).toContain(
-      `${one} You and the carrier sign the pickup in the same browser. If you cannot, the trip cannot start.`,
-    );
+  expect(carrier.indexOf(pair)).toBeGreaterThan(0);
+  expect(carrier.indexOf(pair)).toBeLessThan(carrier.indexOf("Sign in and accept"));
+  for (const slot of ["stop:0", "stop:1"]) expect(view((await open(slot)).preview)).toContain(pair);
   // The last stop only signs for the box, and it signs alone.
-  expect(view((await open("stop:3")).preview)).not.toContain(one);
+  expect(view((await open("stop:3")).preview)).not.toContain(pair);
+});
+
+test("the one main button signs in, or accepts as the company that is signed in", async () => {
+  const { preview } = await open("carrier:2");
+  const main = (over: Partial<Props>) =>
+    [...view(preview, over).matchAll(/<button[^>]*class="go"[^>]*>([^<]*)</g)].map((m) => m[1]);
+  const address = `C${"A".repeat(51)}WXYZ`;
+  expect(main({})).toEqual(["Sign in and accept"]);
+  expect(view(preview)).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>Sign in and accept/);
+  expect(main({ own: { name: "North Pier Foods", address } })).toEqual(["Accept as North Pier Foods"]);
+  // The name is only a name, so the whole address stands under it.
+  expect(view(preview, { own: { name: "North Pier Foods", address } })).toContain(address);
+  expect(main({ own: { name: null, address } })).toEqual(["Accept as CAAA…WXYZ"]);
+  // Once an accept was sent, no other company is offered.
+  expect(main({ own: { name: "North Pier Foods", address }, sent: "key" })).toEqual([
+    "Try again with the key made here",
+  ]);
+  expect(view(preview, { sent: "own" })).not.toContain("a key made in this browser");
 });
 
 test("an accept on its way says what the page is doing", async () => {
   const { preview } = await open("carrier:2");
-  const at = (busy: "wallet" | "key" | null) =>
-    render(createElement(InviteView, { preview, busy, fault: null, accepted: false, onAccept() {} }));
-  expect(at(null)).not.toMatch(/Setting up|Waiting for your wallet/);
+  const at = (busy: Props["busy"]) => view(preview, { busy });
+  expect(at(null)).not.toMatch(/Setting up|Accepting/);
   expect(at("key")).toContain("Setting up your company. This takes a few seconds.");
-  expect(at("wallet")).toContain("Waiting for your wallet.");
+  expect(at("own")).toContain("Accepting the invitation.");
 });
 
 test("a used invitation says so", async () => {
@@ -130,9 +161,7 @@ test("an accepted carrier goes to its work and a stop to its arrivals", async ()
     ["stop:3", "Go to your arrivals", "/arrivals"],
   ] as const) {
     const { preview } = await open(slot);
-    const html = render(
-      createElement(InviteView, { preview, busy: null, fault: null, accepted: true, onAccept() {} }),
-    );
+    const html = view(preview, { accepted: true });
     expect(html).toContain("You are in.");
     expect(html).toContain("will see your address before it locks any money.");
     expect(html).toContain(words);
@@ -195,6 +224,7 @@ async function joining(lose: unknown[]) {
   };
   return { session, invite, made: () => made };
 }
+
 const noAnswer = new ShipFault(0, "NO_ANSWER", "Steed is not answering.");
 const go = (
   w: Awaited<ReturnType<typeof joining>>,
@@ -219,6 +249,35 @@ test("an accept that lands and loses its answer is retried as the same company",
   ]);
   expect(await go(w, { joined })).toBeNull();
   expect(w.made()).toBe(1);
+});
+
+test("an accept as the signed-in company uses the one that is signed in at that press", async () => {
+  const signed = (n: number) => ({
+    ...{ n: 9 as const, name: "Own", short: "Own", what: "Company" },
+    signer: fakeSigner(`${n}`.repeat(32)),
+  });
+  const w = await joining([noAnswer]);
+  const joined: Joined = {};
+  const as = (n: number, fault?: ShipFault) =>
+    go(w, {
+      how: "own",
+      joined,
+      session: {
+        join: async () => signed(n),
+        api: (seat) =>
+          fault ? { ...w.session.api(seat), accept: () => Promise.reject(fault) } : w.session.api(seat),
+      },
+    });
+  // The sign-in ran out before the accept, so the page asks for a new one.
+  expect((await as(81, new ShipFault(401, "NO_SESSION", "")))?.[0]).toBe("Your sign-in ran out.");
+  expect(joined.out).toBe(true);
+  expect(sentAs(joined)).toBeNull();
+  // Another company signed in since. It is the one that accepts, and its lost answer is asked for again.
+  expect((await as(82))?.[0]).toBe("Steed did not answer.");
+  expect(joined).not.toHaveProperty("out");
+  expect(joined.own?.signer.address).toBe(signed(82).signer.address);
+  expect(sentAs(joined)).toBe("own");
+  expect(await as(82)).toBeNull();
 });
 
 test("a company the invitation cannot take is not asked again", async () => {
@@ -290,7 +349,7 @@ test("storage that stays broken after the accept never says nothing was accepted
     const over = { joined: {}, link: { token: w.invite, seed } };
     expect(await go(w, over)).toEqual(inWithoutKey);
     expect(await go(w, over)).toEqual(inWithoutKey);
-    expect(await go(w, { ...over, how: "wallet" })).toEqual(inWithoutKey);
+    expect(await go(w, { ...over, how: "own" })).toEqual(inWithoutKey);
     expect(w.made()).toBe(1);
   }));
 
@@ -301,7 +360,7 @@ test("after an accept with no answer, a broken browser retries it as the same co
     expect((await go(w, over))?.[0]).toBe("Steed did not answer.");
     // Storage breaks between the two presses.
     expect(() => keepSeed("fake-9", 1, seed)).toThrow();
-    expect(await go(w, { ...over, how: "wallet" })).toEqual(inWithoutKey);
+    expect(await go(w, { ...over, how: "own" })).toEqual(inWithoutKey);
     expect(w.made()).toBe(1);
   }));
 

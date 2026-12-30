@@ -42,6 +42,7 @@ import {
 import { saidNothing } from "../../lib/ship/store";
 import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
 import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
+import { promptsFor, SIGN_APART } from "./apart";
 import { Desk } from "./desk";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { orderLines } from "./order-text";
@@ -130,8 +131,8 @@ export function planHead(shipment: Shipment, locking: boolean): [string, string]
 }
 
 /**
- * What a shipper has to know before it locks: a pickup takes two signatures, and this version collects both in one
- * browser. Null when this browser holds both keys of every pickup that is still to come.
+ * What a shipper has to know before it locks: a pickup takes two signatures. Null when this browser holds both keys of
+ * every pickup that is still to come.
  */
 export function signTogether(
   shipment: Shipment,
@@ -142,8 +143,7 @@ export function signTogether(
   const apart = liveTrips(shipment.trips).filter(
     (t) => (unlocked(t) || t.status === "open") && !(here(t.giver) && here(t.carrier)),
   );
-  if (!apart.length) return null;
-  return `In this version both companies sign on one device. On trip${apart.length === 1 ? "" : "s"} ${listed(apart.map((t) => t.position))}, the stop that hands the box over and the carrier sign the pickup together, and this browser does not hold both keys. If they cannot sign in the same browser, the trip cannot start, and you can take its money back.`;
+  return apart.length ? SIGN_APART : null;
 }
 
 export type PlanState = {
@@ -162,7 +162,7 @@ type PlanSlip = Omit<SlipProps, "onPress"> & { does: "lock" | "next" | null };
  */
 export function planSlip(
   shipment: Shipment,
-  me: Pick<Seat, "name">,
+  me: Pick<Seat, "name"> & Partial<Pick<Seat, "signer">>,
   now: number,
   at: PlanState,
   signed = false,
@@ -218,16 +218,19 @@ export function planSlip(
   if (open.length === trips.length)
     return slip(
       lock,
-      `You are about to lock money for ${trips.length === 1 ? "this carrier" : `these ${number(trips.length)} carriers`}. Check the names and addresses above. You sign ${
-        trips.length === 1 ? "once" : `${times(trips.length)}, once a trip`
-      }.`,
+      `You are about to lock money for ${trips.length === 1 ? "this carrier" : `these ${number(trips.length)} carriers`}. Check the names and addresses above. ${
+        promptsFor(me, trips.length) ??
+        `You sign ${trips.length === 1 ? "once" : `${times(trips.length)}, once a trip`}.`
+      }`,
       "lock",
     );
   // Only terms this browser signed before go out as a copy. Any other press signs new terms.
   if (!signed || open.every((t) => t.attempt > 0))
     return slip(
       lock,
-      `Check the carrier's name and address above. You sign ${open.length === 1 ? "once" : times(open.length)}.`,
+      `Check the carrier's name and address above. ${
+        promptsFor(me, open.length) ?? `You sign ${open.length === 1 ? "once" : times(open.length)}.`
+      }`,
       "lock",
     );
   return slip(lock, "Sending the same terms again is safe. The contract refuses a second copy.", "lock");
@@ -235,7 +238,7 @@ export function planSlip(
 const times = (n: number) => (n === 2 ? "twice" : `${number(n)} times`);
 /** The slip of the plan's own desk. Whether a second send is a copy is read from this browser's notes. */
 export const deskSlip = (
-  office: Pick<Office, "held" | "signed"> & { me: Pick<Seat, "name"> },
+  office: Pick<Office, "held" | "signed"> & { me: Parameters<typeof planSlip>[1] },
   id: string,
   shipment: Shipment,
   now: number,
@@ -258,7 +261,7 @@ export type PlanProps = PlanActions & {
   /** What the last change that did not work said. */
   sorry?: string;
   stale?: string;
-  /** Which pickups need two companies on one device (signTogether). */
+  /** What a pickup between two devices takes (signTogether). */
   together?: string | null;
   /** What a trip that has been locked offers under its terms. */
   extra?(trip: Trip): ReactNode;
@@ -553,7 +556,7 @@ export function PlanView(props: PlanProps) {
           {trips.length >= most && (
             <p className="quiet">
               {most === 3
-                ? "This browser can play eight companies, enough for three trips. A longer shipment needs real companies with their own wallets."
+                ? "This browser can play eight companies, enough for three trips. A longer shipment needs real companies that sign in themselves."
                 : "Six trips is the most one shipment can hold."}
             </p>
           )}

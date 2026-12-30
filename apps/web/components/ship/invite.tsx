@@ -9,6 +9,7 @@ import { JoinFault } from "../../lib/ship/join";
 import { canStore, change, StoreFault } from "../../lib/ship/store";
 import { type Seat, ShipFault } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
+import { SIGN_APART } from "./apart";
 import {
   deadlines,
   Fault,
@@ -19,6 +20,7 @@ import {
   useSeatHeader,
   useSession,
 } from "./company";
+import { calledOwn, useOwn, useSignIn } from "./sign-in";
 
 type Place = { pathname: string; search: string; hash: string };
 
@@ -57,13 +59,17 @@ export function inviteFault(fault: unknown, shipper: string): [string, string] {
   return ["Steed did not answer.", "The invitation may have been accepted. Try again."];
 }
 
-type How = "wallet" | "key";
+/** own: the company that is signed in. key: one made in this browser. */
+type How = "own" | "key";
 
 /**
- * What one visit to the invitation has done: the company each way of accepting made, the company an accept was sent as,
- * and the shipment once the server said yes.
+ * What one visit to the invitation has done: the company each way of accepting brought, the company an accept was sent
+ * as, and the shipment once the server said yes. out: the server said that nobody is signed in any more.
  */
-export type Joined = Partial<Record<How, Seat>> & { sent?: Seat; id?: string };
+export type Joined = Partial<Record<How, Seat>> & { sent?: Seat; id?: string; out?: boolean };
+/** The way whose accept was sent. It may have landed, so no other company is offered after it. */
+export const sentAs = ({ sent, own }: Joined): How | null =>
+  !sent ? null : sent === own ? "own" : "key";
 
 /**
  * Accepts an invitation. Null when it worked, else what to say. The server may have accepted and lost only its answer,
@@ -84,12 +90,22 @@ export async function acceptInvite({
   position: number;
   shipper: string;
 }): Promise<[string, string] | null> {
+  delete joined.out;
   if (!joined.id) {
     // Before the invitation is used up: a browser that keeps nothing cannot make this trip's record.
     if (link.seed && !joined.sent && !canStore()) return inviteFault(new StoreFault(), shipper);
     let company: Seat;
     try {
-      company = joined.sent ?? joined[how] ?? (await session.join(how));
+      if (sentAs(joined) === "key") company = joined.sent as Seat;
+      else if (how === "own") {
+        // Whoever is signed in at this press. It can be another company than at the last one.
+        const now = await session.join("own");
+        if (joined.own?.signer.address !== now.signer.address) {
+          joined.own = now;
+          delete joined.sent;
+        }
+        company = joined.own as Seat;
+      } else company = joined.sent ?? joined.key ?? (await session.join("key"));
     } catch (error) {
       if (error instanceof StoreFault) return inviteFault(error, shipper);
       if (error instanceof JoinFault) return error.words;
@@ -105,10 +121,11 @@ export async function acceptInvite({
       // This company cannot take the invitation, so the next press may bring another.
       if (status === 400 || status === 403) {
         delete joined.sent;
-        for (const way of ["wallet", "key"] as const) if (joined[way] === company) delete joined[way];
+        for (const way of ["own", "key"] as const) if (joined[way] === company) delete joined[way];
       }
       // The server said no to the only accept there was.
       else if (!sentBefore && status >= 400 && status < 500) delete joined.sent;
+      if (status === 401) joined.out = true;
       return inviteFault(error, shipper);
     }
   }
@@ -142,26 +159,31 @@ function stopWords({ position, tripCount }: InvitePreview) {
   return `${first} A report you sign moves no money.`;
 }
 
-/** A pickup takes two signatures in one browser. Null for the last stop, which only signs for the box. */
-function together({ role, position, tripCount, from }: InvitePreview): string | null {
-  if (role === "stop" && position === tripCount) return null;
-  const other = role === "carrier" ? (from?.name ?? "the stop before") : "the carrier";
-  return `In this version both companies sign on one device. You and ${other} sign the pickup in the same browser. If you cannot, the trip cannot start.`;
-}
+/** A pickup takes two signatures. Null for the last stop, which only signs for the box. */
+const together = ({ role, position, tripCount }: InvitePreview) =>
+  role === "stop" && position === tripCount ? null : SIGN_APART;
 
 export function InviteView({
   preview,
+  own,
+  sent = null,
   busy,
   fault,
   accepted,
   onAccept,
+  onSignIn,
 }: {
   preview: InvitePreview;
+  /** The company that is signed in. null: the main button signs in first. */
+  own: { name: string | null; address: string } | null;
+  /** The way whose accept was sent, and has to be tried again (sentAs). */
+  sent?: How | null;
   /** The way of accepting that is on its way. */
   busy: How | null;
   fault: [string, string] | null;
   accepted: boolean;
   onAccept(how: How): void;
+  onSignIn(): void;
 }) {
   const shipper = nameOf(preview.shipper);
   const { from, to, terms } = preview;
@@ -218,31 +240,41 @@ export function InviteView({
       <div className="who-asks">
         <p className="address">{preview.shipper.address}</p>
         <p className="hint">This name is what they call themselves. Check the address.</p>
-        <button
-          type="button"
-          className="go"
-          aria-disabled={!!busy}
-          onClick={busy ? undefined : () => onAccept("wallet")}
-        >
-          Connect a wallet and accept
-        </button>
-        <p className="or">
-          or{" "}
+        {sent !== "key" && (
           <button
             type="button"
-            className="link"
+            className="go"
             aria-disabled={!!busy}
-            onClick={busy ? undefined : () => onAccept("key")}
+            aria-haspopup={own ? undefined : "dialog"}
+            onClick={busy ? undefined : own ? () => onAccept("own") : onSignIn}
           >
-            accept with a key made in this browser
+            {own ? `Accept as ${calledOwn(own)}` : "Sign in and accept"}
           </button>
-        </p>
+        )}
+        {sent !== "key" && (
+          <p className={own ? "address mine" : "hint"}>
+            {own ? own.address : "With a passkey or with Varial. You stay on this page."}
+          </p>
+        )}
+        {sent !== "own" && (
+          <p className="or">
+            {sent ? "" : "or "}
+            <button
+              type="button"
+              className={sent ? "go" : "link"}
+              aria-disabled={!!busy}
+              onClick={busy ? undefined : () => onAccept("key")}
+            >
+              {sent ? "Try again with the key made here" : "accept with a key made in this browser"}
+            </button>
+          </p>
+        )}
         <div role="status">
           {busy && (
             <p>
               {busy === "key"
                 ? "Setting up your company. This takes a few seconds."
-                : "Waiting for your wallet."}
+                : "Accepting the invitation."}
             </p>
           )}
           {fault && (
@@ -267,6 +299,8 @@ export const Invite = forgettable(function Invite() {
   const joined = useRef<Joined>({});
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState<How | null>(null);
+  const signIn = useSignIn();
+  const held = useOwn();
   useEffect(() => {
     if (taken.current === undefined) taken.current = takeToken(location, history);
     setLink(taken.current);
@@ -274,6 +308,7 @@ export const Invite = forgettable(function Invite() {
   // Asked without a company: a new carrier has none yet.
   useEffect(() => {
     if (!session || !link) return;
+    delete joined.current.out;
     (async () => {
       try {
         const found = await session.preview(link.token);
@@ -325,6 +360,18 @@ export const Invite = forgettable(function Invite() {
     setBusy(null);
   }
   return (
-    <InviteView preview={preview} busy={busy} fault={failed} accepted={accepted} onAccept={accept} />
+    <InviteView
+      preview={preview}
+      own={joined.current.out ? null : held}
+      sent={sentAs(joined.current)}
+      busy={busy}
+      fault={failed}
+      accepted={accepted}
+      onAccept={accept}
+      // The person asked to accept, so a sign-in that works goes on to it.
+      onSignIn={async () => {
+        if (await signIn()) await accept("own");
+      }}
+    />
   );
 });

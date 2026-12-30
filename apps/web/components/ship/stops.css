@@ -213,6 +213,9 @@
 .ship .invite .who-asks .go {
   margin-top: 16px;
 }
+.ship .invite .who-asks .mine {
+  margin-top: 8px;
+}
 .ship .stops.invite > .go {
   margin-top: 22px;
 }
