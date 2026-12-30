@@ -942,9 +942,11 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
             >
               {rail.map((tries, n) => {
                 const t = tries.at(-1) as PaperTrip;
+                // At a later try the shipper or the last carrier may hand the box over. The stop is the first try's.
+                const from = (tries[0] ?? t).waybill.terms.giver;
                 return (
                   <li key={t.index} data-way={wayOf(t.trip)}>
-                    <Stop at={t.index - 1} address={t.waybill.terms.giver} paper={paper} />
+                    <Stop at={t.index - 1} address={from} paper={paper} />
                     <Ticket t={t} earlier={tries.slice(0, -1)} paper={paper} />
                     {n === rail.length - 1 && (
                       <Stop at={t.index} address={t.waybill.terms.receiver} paper={paper} last />

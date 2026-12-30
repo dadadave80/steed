@@ -786,6 +786,15 @@ test("a company at two stops has the place of each of them", async () => {
   expect(html.split(`\n${one!.name} ${to.place}\n`)).toHaveLength(2);
 });
 
+test("a stop keeps its name when somebody else hands the box over at a second try", async () => {
+  // Trip 2 was picked up at Pier 9 and never signed for. Its carrier keeps the box, so the shipper hands over.
+  const first = trip(2, { state: "Refunded", delivered_at: 0, closed_at: START + 1300, root: null });
+  const again = trip(2, { attempt: 1, swap: { giver: address("shipper") } });
+  const html = page(await view([trip(1), first, again, trip(3)]));
+  const stop = SHIPMENT.stops[1]!;
+  expect(html).toContain(`\n${stop.company!.name} ${stop.place}\n`);
+});
+
 test("the link's receipts carry no key", async () => {
   const html = renderToStaticMarkup(createElement(ShipmentPaper, { view: await view(all) }));
   for (const w of all) expect(html).toContain(`href="/waybill/${w.id}"`);
