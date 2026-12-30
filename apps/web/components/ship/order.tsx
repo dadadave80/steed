@@ -1,11 +1,12 @@
 "use client";
 
 import { LADDER, PROVE_SECS } from "@steed/sdk/shipment";
-import type { Draft } from "@steed/sdk/shipment-wire";
+import type { Draft, Shipment } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { isDemo, sameTurn } from "../../lib/ship/acting";
-import { OWN_TIMES } from "../../lib/ship/board";
+import { ONLY_HERE, readOrder } from "../../lib/ship/agreed";
+import { isClock, liveTrips, nextDays, numberOf, OWN_TIMES } from "../../lib/ship/board";
 import { type Office, sorryWords, useOffice, useOnline } from "../../lib/ship/office";
 import { StoreFault, stored } from "../../lib/ship/store";
 import { Loading, SignedOut, useHeader } from "./office-parts";
@@ -22,17 +23,58 @@ export type TypedOrder = {
   needBy: string;
   note: string;
 };
+/** The part of a copied plan that the order page does not show: every stop but the last, and the trips. */
+export type Route = Pick<Draft, "stops" | "trips">;
+export type Copy = { typed: TypedOrder; route: Route; number: string };
+/**
+ * A new order that starts as a copy of another one. It takes the goods, the stops, the prices and the deadlines that
+ * count from a lock. It takes no company, no key, no money and no number, so nobody can mix the two up. mine: the
+ * order's text as this browser wrote it, which comes before the one a server shows.
+ */
+export function copyOf(shipment: Shipment, mine: string | undefined, today: number): Copy {
+  const order = readOrder(mine) ?? readOrder(shipment.orderFile);
+  const last = shipment.stops.at(-1);
+  const by = Date.parse(order?.needBy ?? "");
+  return {
+    number: order?.number ?? numberOf(shipment),
+    typed: {
+      number: "",
+      goods: (order?.goods ?? []).map(({ quantity, ...g }) => ({ ...g, quantity: String(quantity) })),
+      to: last?.name ?? "",
+      town: last?.place ?? "",
+      needBy: by > today ? new Date(by).toISOString().slice(0, 16) : "",
+      note: order?.note ?? "",
+    },
+    route: {
+      stops: shipment.stops.slice(0, -1).map(({ name, place }) => ({ name, place })),
+      trips: liveTrips(shipment.trips).map(({ mode, terms }) => ({ mode, ...terms })),
+    },
+  };
+}
+/** A plan that was locked holds times of the past. Its copy gets new ones for all its trips, counted from the lock. */
+function timed(trips: Draft["trips"], demo: boolean): Draft["trips"] {
+  if (!trips.some((t) => isClock(t.pickupBy) || isClock(t.deliverBy))) return trips;
+  let last: Pick<Draft["trips"][number], "pickupBy" | "deliverBy"> | undefined;
+  return trips.map((trip, n) => {
+    const rung = LADDER[n];
+    if (demo && rung) last = { pickupBy: rung[0], deliverBy: rung[1] };
+    else last = last ? nextDays(last) : OWN_TIMES;
+    return { ...trip, pickupBy: last.pickupBy, deliverBy: last.deliverBy };
+  });
+}
 export const MOST_LINES = 20;
 const MOST_BYTES = 4000;
 
 /**
  * The draft to send, or what is wrong beside each field. today is the visitor's date: an order moves no money. demo: the
- * demo's shipper writes it, so its deadlines are short enough to watch.
+ * demo's shipper writes it, so its deadlines are short enough to watch. route: the stops and the trips of the order
+ * that this one is a copy of.
  */
 export function readTyped(
   typed: TypedOrder,
   today: number,
   demo = false,
+  route?: Route,
 ): { draft: Draft } | { faults: Record<string, string> } {
   const faults: Record<string, string> = {};
   const [number, to, town] = [typed.number.trim(), typed.to.trim(), typed.town.trim()];
@@ -64,6 +106,14 @@ export function readTyped(
     return { faults: { note: "This order is too long. Shorten the note." } };
   const [pickupBy, deliverBy] = LADDER[0];
   const times = demo ? { pickupBy, deliverBy, proveSecs: PROVE_SECS } : OWN_TIMES;
+  if (route)
+    return {
+      draft: {
+        orderFile,
+        stops: [...route.stops, { name: to, place: town }],
+        trips: timed(route.trips, demo),
+      },
+    };
   return {
     draft: {
       orderFile,
@@ -85,6 +135,7 @@ export function readTyped(
   };
 }
 
+const empty = { number: "", to: "", town: "", needBy: "", note: "" };
 const blank = (id: number): Line => ({ id, name: "", quantity: "", unit: "" });
 
 export function OrderView(props: {
@@ -92,13 +143,20 @@ export function OrderView(props: {
   sorry?: string;
   /** Whether the demo's shipper writes it. */
   demo?: boolean;
+  /** The order that this one starts as a copy of. Null when it could not be read. */
+  start?: Copy | null;
   onSave(draft: Draft): void;
 }) {
-  const { saving, sorry, demo, onSave } = props;
-  const [typed, setTyped] = useState({ number: "", to: "", town: "", needBy: "", note: "" });
-  const [goods, setGoods] = useState<Line[]>([blank(0)]);
+  const { saving, sorry, demo, start, onSave } = props;
+  const [typed, setTyped] = useState(() => {
+    const { goods: _, ...rest } = start?.typed ?? { ...empty, goods: [] };
+    return rest;
+  });
+  const [goods, setGoods] = useState<Line[]>(() =>
+    start?.typed.goods.length ? start.typed.goods.map((g, id) => ({ id, ...g })) : [blank(0)],
+  );
   const [faults, setFaults] = useState<Record<string, string>>({});
-  const next = useRef(1);
+  const next = useRef(Math.max(1, goods.length));
   const note = useId();
   const set = (key: keyof typeof typed) => (value: string) =>
     setTyped((last) => ({ ...last, [key]: value }));
@@ -107,7 +165,7 @@ export function OrderView(props: {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
-    const read = readTyped({ ...typed, goods }, Date.now(), demo);
+    const read = readTyped({ ...typed, goods }, Date.now(), demo, start?.route);
     if ("draft" in read) {
       setFaults({});
       return onSave(read.draft);
@@ -119,12 +177,22 @@ export function OrderView(props: {
   return (
     <div className="office">
       <h1>New order</h1>
+      {start && (
+        <p className="you copied">
+          Copied from order {start.number}, with its goods, its stops and its prices. No company comes
+          with it, so invite each one again.
+        </p>
+      )}
+      {start === null && (
+        <p className="you copied">The other order could not be read, so this one starts empty.</p>
+      )}
       <form className="edit write" onSubmit={submit} noValidate>
         <Field
           label="Order number"
           value={typed.number}
           onChange={set("number")}
           fault={faults.number}
+          hint={start ? "The copy needs a number of its own." : undefined}
           max={20}
           focus
         />
@@ -208,6 +276,7 @@ export function OrderView(props: {
           Steed keeps this order sealed on its server. Steed can read it. The ledger never sees it. A
           fingerprint of it goes into every waybill, so nobody can swap the order later.
         </p>
+        <p className="quiet only-here">{ONLY_HERE}</p>
         {sorry && (
           <p className="fault" role="alert">
             {sorry}
@@ -258,8 +327,8 @@ export const staysWritten = (
   held?: string,
 ) => !!writer && (office ? office.me.signer.address : office === undefined ? held : null) === writer;
 
-/** Write an order. Saving it opens its plan. */
-export function OrderForm() {
+/** Write an order. Saving it opens its plan. copy: the shipment that it starts as a copy of. */
+export function OrderForm({ copy }: { copy?: string }) {
   const office = useOffice();
   useHeader(office, null);
   /** Whose order is being written. A new sign-in as the same company loses nothing of it, and no other one sees it. */
@@ -268,14 +337,29 @@ export function OrderForm() {
   if (now && now !== writer) setWriter(now);
   if (office === null) return <SignedOut />;
   if (!staysWritten(writer, office, stored().wallet?.address)) return <Loading />;
-  return <Writing key={writer} office={office} />;
+  return <Writing key={writer} office={office} copy={copy} />;
 }
-function Writing({ office }: { office: Office | null | undefined }) {
+function Writing({ office, copy }: { office: Office | null | undefined; copy?: string }) {
   const online = useOnline();
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [sorry, setSorry] = useState<string>();
   const [press] = useState(() => orderPresses());
+  /** Undefined while the other order is read. It is read once, and what is typed after that stays. */
+  const [start, setStart] = useState<Copy | null>();
+  useEffect(() => {
+    if (!copy || !office || start !== undefined) return;
+    let gone = false;
+    office.api.get(copy).then(
+      (from) =>
+        !gone &&
+        setStart(from.role === "shipper" ? copyOf(from, office.held(copy)?.order, Date.now()) : null),
+      () => !gone && setStart(null),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [copy, office, start]);
   async function save(draft: Draft) {
     if (!office) return;
     if (!online) return setSorry("You are offline. Nothing is lost. Press again when you are back.");
@@ -293,5 +377,7 @@ function Writing({ office }: { office: Office | null | undefined }) {
       setSaving(false);
     }
   }
-  return <OrderView saving={saving} sorry={sorry} demo={!!office && isDemo(office.me)} onSave={save} />;
+  if (copy && start === undefined) return <Loading />;
+  const demo = !!office && isDemo(office.me);
+  return <OrderView saving={saving} sorry={sorry} demo={demo} start={start} onSave={save} />;
 }

@@ -4,7 +4,7 @@ import { LADDER, moneyOf, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Company, Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { ELSEWHERE, seedToHand, signedBefore } from "../../lib/ship/agreed";
+import { ELSEWHERE, ONLY_HERE, seedToHand, signedBefore } from "../../lib/ship/agreed";
 import {
   capital,
   carrierName,
@@ -19,6 +19,7 @@ import {
   MODES,
   nextDays,
   noMoreTries,
+  noStopWords,
   number,
   numberOf,
   placeName,
@@ -36,6 +37,7 @@ import {
 import { type Lock, lockTrips } from "../../lib/ship/lock";
 import { inPlay } from "../../lib/ship/next";
 import {
+  deleteDraft,
   giveBack,
   inviteTo,
   lockedWords,
@@ -60,7 +62,7 @@ import { promptsFor, SIGN_APART } from "./apart";
 import { Desk } from "./desk";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { orderLines } from "./order-text";
-import { Replace } from "./replace";
+import { CopyOrder, Replace } from "./replace";
 import { Field, TripForm } from "./trip-form";
 
 const NEW_STOP = { name: "New stop", place: "Place not set" };
@@ -294,6 +296,8 @@ export type PlanActions = {
   /** Whether it was saved. The typed terms stay on the page until they are. */
   onDraft(draft: Draft): Promise<boolean>;
   onInvite(slot: string, label: string): Promise<void>;
+  /** Deletes a plan that was never sealed. */
+  onDelete?(): Promise<void>;
   /** Takes the company, or the open invitation, off a place of the plan. */
   onRemove?(slot: string): Promise<void>;
 };
@@ -453,6 +457,54 @@ function StopForm(props: {
   );
 }
 
+/** How long the server keeps what is not on the ledger. */
+export const KEEPS =
+  "Steed deletes a draft after 7 days, and a shipment 30 days after its last deadline. The ledger keeps the payments.";
+/** What ends a plan or starts it again. sure: the first of the two presses that delete has been made. */
+export function PlanEnds(props: {
+  shipment: Shipment;
+  busy: boolean;
+  sure?: boolean;
+  /** Undefined where nothing can be deleted from. */
+  onDelete?(): Promise<void>;
+}) {
+  const { shipment, busy, onDelete } = props;
+  const [sure, setSure] = useState(!!props.sure);
+  return (
+    <div className="ends">
+      {/* A sealed plan may have waybills on the ledger, so it is kept. */}
+      {onDelete && !shipment.shipmentId && !sure && (
+        <button type="button" className="link delete" onClick={() => setSure(true)}>
+          Delete this draft
+        </button>
+      )}
+      {onDelete && !shipment.shipmentId && sure && (
+        <div className="sure" role="alert">
+          <p>
+            Delete order {numberOf(shipment)}? Its invitations stop working. Nothing was locked, so no
+            money moves.
+          </p>
+          <p className="ways">
+            <button
+              type="button"
+              className="btn delete"
+              aria-disabled={busy}
+              onClick={() => !busy && void onDelete()}
+            >
+              Yes, delete it
+            </button>
+            <button type="button" className="link" onClick={() => setSure(false)}>
+              Keep it
+            </button>
+          </p>
+        </div>
+      )}
+      <CopyOrder id={shipment.id} />
+      <p className="quiet keeps">{KEEPS}</p>
+    </div>
+  );
+}
+
 /** The plan as a list: a stop, the trip that leaves it, the next stop. */
 export function PlanView(props: PlanProps) {
   const { shipment, me, now, at, links, sorry, stale, together, extra, onDraft } = props;
@@ -484,6 +536,13 @@ export function PlanView(props: PlanProps) {
     if (await onDraft(to)) setEditing(null);
   };
   const plan = draftOf(shipment);
+  // Said before the lock, because after the pickup it is too late to know it.
+  const waiting = trips.filter(unlocked);
+  const noStop =
+    waiting.length === 1
+      ? noStopWords(waiting[0] as Trip, now)
+      : waiting.length &&
+        "Nobody can stop a trip after its pickup. If its box is not signed for in time, the money for the delivery and the bonus comes back.";
   return (
     <div className="office plan" data-still={(!at.locking && !at.busy) || undefined}>
       {stale && <Stale>{stale}</Stale>}
@@ -694,6 +753,9 @@ export function PlanView(props: PlanProps) {
           cancel the next one unless it fails.
         </p>
       )}
+      {noStop && <p className="quiet no-stop">{noStop}</p>}
+      {!elsewhere && trips.some(unlocked) && <p className="quiet only-here">{ONLY_HERE}</p>}
+      <PlanEnds shipment={shipment} busy={at.busy || at.locking} onDelete={props.onDelete} />
     </div>
   );
 }
@@ -918,6 +980,19 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
         hand={hand}
         onDraft={(draft) => run(({ api }) => api.savePlan(id, shipment.revision, draft))}
         onInvite={async (slot, label) => void (await run((at) => invite(at, shipment, slot, label)))}
+        onDelete={async () => {
+          if (busy || locking) return;
+          setBusy(true);
+          setSorry(undefined);
+          try {
+            await deleteDraft(office, id);
+            router.push("/board");
+          } catch (error) {
+            const { head, line } = sorryWords(error, who, online);
+            setSorry(`${head} ${line}`.trim());
+            setBusy(false);
+          }
+        }}
         onRemove={async (slot) => {
           let words = "";
           const gone = await run(async (at) => {

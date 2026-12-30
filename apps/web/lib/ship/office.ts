@@ -657,6 +657,17 @@ export async function takeOff(
     : `The invitation for ${name} is cancelled. Its link opens nothing now.`;
 }
 
+/** Deletes a plan that was never sealed. The server refuses any other, because its waybills may be on the ledger. */
+export async function deleteDraft({ api }: Pick<Office, "api">, route: string): Promise<void> {
+  try {
+    await api.remove(route);
+  } catch (fault) {
+    if (fault instanceof ShipFault && fault.code === "ALREADY_APPLIED")
+      throw new Astray("This plan is sealed now, so it is no draft any more. Nothing was deleted.");
+    throw fault;
+  }
+}
+
 export type Sorry = { head: string; line: string; go?: [string, string] };
 const sorry = (head: string, line = "", go?: [string, string]): Sorry => ({ head, line, go });
 /** What a screen says when the server gave no shipment. None of it is a refusal by the contract. */

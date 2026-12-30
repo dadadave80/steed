@@ -3,7 +3,12 @@ import { OrderForm } from "../../../../components/ship/order";
 import { RELEASE } from "../../../../lib/ship/release";
 
 export const metadata = { title: "New order" };
-export default function Page() {
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<{ copy?: string | string[] }>;
+}) {
   if (RELEASE === "trip") notFound();
-  return <OrderForm />;
+  const { copy } = await searchParams;
+  return <OrderForm copy={typeof copy === "string" ? copy : undefined} />;
 }

@@ -33,6 +33,9 @@ export const NOT_KEPT =
 export const NO_ORDER_HERE =
   "This order was written in another browser. Lock it there. Nothing was signed and nothing was sent.";
 /** What the plan says in a browser that did not write the order, in place of every press that needs its secrets. */
+/** Said wherever an order starts: which browser can lock it, and what clearing that browser costs. */
+export const ONLY_HERE =
+  "Lock and invite from this browser. If you clear it, money still comes back, but this order cannot be locked.";
 export const ELSEWHERE =
   "This order was written in another browser. Invite and lock from there. Here you can watch, take money back and share.";
 /** What the trip screen says when a company on a waiting trip is not one this browser holds. It shows names only. */
