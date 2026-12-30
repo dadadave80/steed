@@ -250,6 +250,16 @@ class Visitor {
       /[^\w.-]+/g,
       "-",
     );
+    // A window that still slides in is not yet where a person reads it.
+    const still = this.page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((one) => Number.isFinite(one.effect?.getComputedTiming().endTime))
+          .map((one) => one.finished.catch(() => {})),
+      ).then(() => {}),
+    );
+    await Promise.race([still, Bun.sleep(1000)]).catch(() => {});
     await this.page.screenshot({ path: join(shots, file) }).catch(() => {});
   }
   async until(what: string, holds: () => Promise<unknown>, patience = this.patience) {
@@ -1659,6 +1669,12 @@ async function ownCompany(v: Visitor) {
     await v.press(v.button("Lock 135 XLM"));
     await v.until("No approval", () => dialog.getByText("Trip 1 of 2. Lock 80 XLM?").isVisible());
     await seen("one approval", "own-approval-1");
+    // What the button does not say stands under it, on the screen and not below its edge.
+    const back = dialog.getByText("Until the pickup you can take it back.");
+    await v.until("The last words are below the edge", async () => {
+      const { y, height } = (await back.boundingBox())!;
+      return y + height <= page.viewportSize()!.height;
+    });
     await page.keyboard.press("Escape");
     await v.until("The window stays", async () => !(await dialog.isVisible()));
     await says(v, "You closed the approval. Nothing was signed.");
