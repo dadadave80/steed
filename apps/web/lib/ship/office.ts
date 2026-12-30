@@ -23,7 +23,18 @@ import {
   sealedOf,
   wholeId,
 } from "./agreed";
-import { carrierName, deadline, holderOf, listed, plural, refundWaiting, tripTotal } from "./board";
+import {
+  carrierName,
+  deadline,
+  holderOf,
+  inPlace,
+  listed,
+  placeName,
+  plural,
+  refundWaiting,
+  shortAddress,
+  tripTotal,
+} from "./board";
 import { faultWords, shipApi, signedIn, signIn } from "./client";
 import type { Lock } from "./lock";
 import { storeKept } from "./play";
@@ -617,6 +628,33 @@ export async function inviteTo(
   return Object.fromEntries(
     made.map((one) => [one.slot, inviteLink(origin, one.token, one.slot, shipment, kept.box)]),
   );
+}
+
+/**
+ * Takes a company, or an invitation nobody has answered, off a place of the plan, and answers with what the page says.
+ * The server decides whether it is too late, because a lock may have been sent since the page was read.
+ */
+export async function takeOff(
+  { api }: Pick<Office, "api">,
+  route: string,
+  shipment: Shipment,
+  slot: string,
+): Promise<string> {
+  const company = inPlace(shipment, slot);
+  const label = shipment.invites?.find((invite) => invite.slot === slot)?.label ?? "this company";
+  const name = company ? (company.name ?? shortAddress(company.address)) : label;
+  try {
+    await api.removeInvite(route, slot);
+  } catch (fault) {
+    if (fault instanceof ShipFault && fault.code === "ALREADY_APPLIED")
+      throw new Astray(
+        `It is too late to remove ${name}. Its trip is locked, or its lock is on its way. Nothing changed.`,
+      );
+    throw fault;
+  }
+  return company
+    ? `${name} is off this plan. Invite a company for ${placeName(slot)}.`
+    : `The invitation for ${name} is cancelled. Its link opens nothing now.`;
 }
 
 export type Sorry = { head: string; line: string; go?: [string, string] };

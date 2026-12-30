@@ -258,6 +258,44 @@ export function gaps(shipment: Shipment, now: number): Gap[] {
   ];
 }
 
+/** What a place is called on the plan: "trip 2" for its carrier, or "stop 1". Stops count from 1, as on the page. */
+export function placeName(slot: string): string {
+  const [kind, n] = slot.split(":");
+  return kind === "stop" ? `stop ${Number(n) + 1}` : `trip ${n}`;
+}
+/** The company in a place of the plan, if one has accepted. */
+export function inPlace(
+  { stops, trips }: Pick<Shipment, "stops" | "trips">,
+  slot: string,
+): Company | null {
+  const [kind, n] = [slot.split(":")[0], Number(slot.split(":")[1])];
+  return kind === "stop"
+    ? (stops.find((stop) => stop.position === n)?.company ?? null)
+    : (liveTrips(trips).find((trip) => trip.position === n)?.carrier ?? null);
+}
+/**
+ * Whether the company in a place can still be taken off the plan, by the server's own rule. It cannot while a waybill
+ * that is locked, or on its way to the ledger, names it. A sealed plan keeps its two ends, because they are part of
+ * the shipment's id. The carrier of a trip whose money came back is changed where that trip is planned again.
+ */
+export function removable(shipment: Pick<Shipment, "stops" | "trips" | "shipmentId">, slot: string) {
+  const company = inPlace(shipment, slot);
+  if (!company) return false;
+  const [kind, n] = [slot.split(":")[0], Number(slot.split(":")[1])];
+  const trips = liveTrips(shipment.trips);
+  const named = trips.some(
+    (trip) =>
+      trip.waybillId &&
+      trip.status !== "refunded" &&
+      [trip.carrier, trip.giver, trip.receiver].some((one) => one?.address === company.address),
+  );
+  const fixed =
+    kind === "stop"
+      ? shipment.shipmentId && (n === 0 || n === trips.length)
+      : trips.some((trip) => trip.position === n && trip.waybillId);
+  return !named && !fixed;
+}
+
 /** A trip whose money went back before the box arrived. Nothing moves until it is planned again. */
 export const stranded = (trip: Trip) =>
   trip.live && trip.status === "refunded" && trip.deliveredAt === null;

@@ -10,6 +10,7 @@ import {
   carrierName,
   gaps,
   holderOf,
+  inPlace,
   isClock,
   listed,
   liveTrips,
@@ -20,8 +21,10 @@ import {
   noMoreTries,
   number,
   numberOf,
+  placeName,
   planFault,
   planFirst,
+  removable,
   shortAddress,
   span,
   stranded,
@@ -44,6 +47,7 @@ import {
   seatSpare,
   sorryWords,
   staleWords,
+  takeOff,
   useOffice,
   useOnline,
   usePolled,
@@ -290,6 +294,8 @@ export type PlanActions = {
   /** Whether it was saved. The typed terms stay on the page until they are. */
   onDraft(draft: Draft): Promise<boolean>;
   onInvite(slot: string, label: string): Promise<void>;
+  /** Takes the company, or the open invitation, off a place of the plan. */
+  onRemove?(slot: string): Promise<void>;
 };
 export type PlanProps = PlanActions & {
   shipment: Shipment;
@@ -356,13 +362,31 @@ function Place(props: {
   busy: boolean;
   /** Undefined in a browser that cannot invite. */
   onInvite?: PlanActions["onInvite"];
+  /** Undefined where it is too late to take the company off the plan. */
+  onRemove?: PlanActions["onRemove"];
 }) {
-  const { slot, company, here, what, invite, link, now, fallback, busy, onInvite } = props;
+  const { slot, company, here, what, invite, link, now, fallback, busy, onInvite, onRemove } = props;
+  const off = (label: "Remove" | "Cancel", what: string) =>
+    onRemove && (
+      <button
+        type="button"
+        className="link off"
+        aria-label={what}
+        aria-disabled={busy}
+        onClick={() => !busy && onRemove(slot)}
+      >
+        {label}
+      </button>
+    );
   const [label, setLabel] = useState(invite?.label ?? fallback);
   if (company)
     return (
       <p className="holder">
-        <Who company={company} here={here} /> <span className="yes">Accepted</span>
+        <Who company={company} here={here} /> <span className="yes">Accepted</span>{" "}
+        {off(
+          "Remove",
+          `Remove ${company.name ?? shortAddress(company.address)} from ${placeName(slot)}`,
+        )}
       </p>
     );
   const over = !!invite && invite.expiresAt <= now;
@@ -376,7 +400,8 @@ function Place(props: {
         {invite ? (
           <>
             <b>{invite.label}</b>{" "}
-            <span className="no">{over ? "The invitation ran out" : "Invited, not accepted yet"}</span>
+            <span className="no">{over ? "The invitation ran out" : "Invited, not accepted yet"}</span>{" "}
+            {!over && off("Cancel", `Cancel the invitation for ${invite.label}`)}
           </>
         ) : (
           <span className="no">{what}</span>
@@ -433,6 +458,11 @@ export function PlanView(props: PlanProps) {
   const { shipment, me, now, at, links, sorry, stale, together, extra, onDraft } = props;
   const { elsewhere, hand } = props;
   const onInvite = elsewhere ? undefined : props.onInvite;
+  /** For a place whose company can still be taken off, or whose invitation nobody has answered yet. */
+  const remover = (slot: string) =>
+    elsewhere || at.locking || (inPlace(shipment, slot) && !removable(shipment, slot))
+      ? undefined
+      : props.onRemove;
   const [editing, setEditing] = useState<string | null>(null);
   const trips = liveTrips(shipment.trips);
   const [head, line] = planHead(shipment, at.locking);
@@ -444,6 +474,10 @@ export function PlanView(props: PlanProps) {
     trips.every((t) => t.status === "planned" && t.attempt === 0) &&
     !at.locking;
   const asked = !!shipment.invites?.length || shipment.stops.some((s) => s.company);
+  const accepted = [...shipment.stops.map((s) => s.company), ...trips.map((t) => t.carrier)].some(
+    Boolean,
+  );
+  const unsent = trips.every((t) => t.status === "planned") && !at.locking;
   const most = mostTrips(me);
   const invite = (slot: string) => shipment.invites?.find((i) => i.slot === slot && !i.acceptedBy);
   const change = async (to: Draft) => {
@@ -465,6 +499,18 @@ export function PlanView(props: PlanProps) {
       {sorry && (
         <p className="fault" role="alert">
           {sorry}
+        </p>
+      )}
+      {!elsewhere && unsent && accepted && (
+        <p className="you wrong-one">
+          Is one of them wrong? Remove it now and invite again. After the lock you cannot.
+          {shipment.shipmentId && " The first and the last stop are fixed since you pressed Lock."}
+        </p>
+      )}
+      {!elsewhere && trips.some((t) => t.status === "open" || t.status === "waiting") && (
+        <p className="you too-late">
+          It is too late to remove a company from a locked trip. Take back the trip's money before the
+          pickup to change its carrier.
         </p>
       )}
       <ol className="route" aria-label="Stops and trips, in order">
@@ -499,6 +545,7 @@ export function PlanView(props: PlanProps) {
                     fallback={stop.name === NEW_STOP.name ? "" : stop.name}
                     busy={at.busy}
                     onInvite={onInvite}
+                    onRemove={remover(here)}
                   />
                   {draft && !stop.company && (
                     <button type="button" className="link" onClick={() => setEditing(here)}>
@@ -552,6 +599,7 @@ export function PlanView(props: PlanProps) {
                       fallback=""
                       busy={at.busy}
                       onInvite={onInvite}
+                      onRemove={remover(there)}
                     />
                     {trip.giver && trip.giver.address !== stop.company?.address && (
                       <p className="holder">
@@ -870,6 +918,17 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
         hand={hand}
         onDraft={(draft) => run(({ api }) => api.savePlan(id, shipment.revision, draft))}
         onInvite={async (slot, label) => void (await run((at) => invite(at, shipment, slot, label)))}
+        onRemove={async (slot) => {
+          let words = "";
+          const gone = await run(async (at) => {
+            words = await takeOff(at, id, shipment, slot);
+            // Its link opens nothing any more, so the page does not offer it.
+            setLinks(({ [slot]: _, ...rest }) => rest);
+          });
+          if (!gone) return;
+          setWrong(false);
+          setDone(words);
+        }}
         extra={(trip) =>
           shipment.shipmentId && (
             <Replace

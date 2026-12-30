@@ -683,11 +683,15 @@ export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}): FakeApi {
       },
     };
   }
+  /** Whether a waybill that is locked, or on its way to the ledger, names this company. */
   const onLedger = (row: Row, address: string) =>
-    row.tries.some((t) => {
-      const w = t.waybillId ? seen.get(t.waybillId) : undefined;
-      return w && [w.terms.carrier, w.terms.giver, w.terms.receiver].includes(address);
-    });
+    row.tries.some(
+      (t) =>
+        t.live &&
+        t.waybillId &&
+        seen.get(t.waybillId)?.state !== "Refunded" &&
+        [t.carrier, giver(row, t), receiver(row, t)].includes(address),
+    );
 
   /** Every route tells the keeper afterwards, whether it changed anything or not. */
   function as(me: string): ShipApi {
