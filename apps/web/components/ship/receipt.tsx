@@ -633,11 +633,7 @@ export function ReceiptPaper({ view, again }: { view: ReceiptView; again?: () =>
           <Finder />
         </div>
       )}
-      <PaperEnd>
-        Stellar Testnet only, so the money is worthless. The contract is unaudited, and its proving key
-        came from a test setup with one contributor. On waybills made on this site the trip, the seal and
-        the logger are simulated, and one person plays every role.
-      </PaperEnd>
+      <PaperEnd />
     </div>
   );
 }

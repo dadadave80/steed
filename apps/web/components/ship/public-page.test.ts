@@ -247,7 +247,7 @@ test("the sample answers its ten questions in the plan's words", async () => {
   // The page only says "opened" of a box beside the other half of the answer.
   expect(html).not.toMatch(/ledger (shows|says|proves)/i);
   for (const word of ["trustless", "guaranteed", "audited.", "tamper"])
-    expect(html.replace("unaudited", "").toLowerCase()).not.toContain(word);
+    expect(html.replace("not audited", "").toLowerCase()).not.toContain(word);
 });
 
 test("a_link_without_its_key_says_what_is_missing", () => {
@@ -523,6 +523,9 @@ test("the page says what it does not check, and whose names these are", async ()
   expect(page(await view([started(1)]))).not.toContain("accepted a proof");
 });
 
+const END =
+  "\nTest money. Simulated trips, seals and loggers. The contract is not audited. Its proving key came from a test setup with one contributor.\n";
+
 test("our own sample says that it is ours, with simulated loggers", async () => {
   const ours =
     "This is Steed's own sample shipment. One script of ours held every company's key. The money is test money, and the trips, seals and loggers are simulated.";
@@ -533,13 +536,14 @@ test("our own sample says that it is ours, with simulated loggers", async () => 
   for (const sent of ["waiting", "down", "none"] as const) {
     const html = page({ shipmentId: id, link, found: null, sent });
     expect(html).toContain(`\n${ours}\n`);
-    expect(html).toContain("In this sample one script of ours played every company.");
-    expect(html).not.toContain("one person played every company");
+    expect(html).toContain(END);
   }
   // Any other shipment is not called ours.
   const other = page(await view(all, { sent: "down" }));
   expect(other).not.toContain("Steed's own sample");
-  expect(other).toContain("In this demo one person played every company.");
+  // Real companies ship here too, so the page never says that one person played them all.
+  expect(other).toContain(END);
+  expect(other).not.toMatch(/one (person|script)/);
   // Our id with a link that does not open it is not our sample.
   for (const broken of ["", fragment.slice(0, -4), fragment.replace("s1.", "s2.")])
     expect(
