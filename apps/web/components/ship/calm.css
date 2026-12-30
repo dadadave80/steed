@@ -341,11 +341,13 @@
       left: auto;
     }
   }
+  /* Over the line a trip's words grow to the left, away from the stop it goes to. Under it they grow to the right. */
   & .tag.leg {
-    translate: -40px calc(-100% - 28px);
+    translate: calc(-100% + 40px) calc(-100% - 28px);
 
     &::after {
-      left: 40px;
+      right: 40px;
+      left: auto;
       height: 20px;
     }
     &[data-under] {
@@ -353,6 +355,7 @@
     }
     &[data-under]::after {
       top: -20px;
+      right: auto;
       left: 14px;
       height: 16px;
     }

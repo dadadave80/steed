@@ -149,11 +149,14 @@ export const byWords = (mode: Mode) => (mode === "other" ? "" : ` by ${MODES[mod
 
 /** What a shipment's trips look like in the drawing: who carries each, how, and for how much. */
 export const legsOf = (trips: readonly Trip[], now: number): RouteLeg[] =>
-  liveTrips(trips).map((trip) => ({
-    who: trip.carrier ? nameOf(trip.carrier) : `Trip ${trip.position}`,
-    what: `${trip.carrier ? `Trip ${trip.position}` : "Not taken yet"}${byWords(trip.mode)}, ${xlm(tripTotal(trip))} XLM`,
-    way: wayOf(trip, now),
-  }));
+  liveTrips(trips).map((trip) => {
+    const name = `Trip ${trip.position}${byWords(trip.mode)}`;
+    return {
+      who: trip.carrier ? nameOf(trip.carrier) : name,
+      what: `${trip.carrier ? name : "Not taken yet"}, ${xlm(tripTotal(trip))} XLM`,
+      way: wayOf(trip, now),
+    };
+  });
 
 /** The drawing beside a shipper's screen: the bay for the demo's four places, and the written route for any other. */
 export function ShipmentArt({ shipment, now }: { shipment: Shipment; now: number }) {
