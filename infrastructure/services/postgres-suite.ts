@@ -2,6 +2,8 @@
 // Paths accepted by bun test. CI uses the same list to select the socket-backed suite.
 export const postgresSuite = [
   "packages/db",
+  "packages/auth-service/test/busy.test.ts",
+  "packages/auth-service/test/quota.test.ts",
   "packages/auth-service/test/startup.test.ts",
   "packages/auth-service/test/unsubmitted.test.ts",
   "apps/api/test/api.test.ts",

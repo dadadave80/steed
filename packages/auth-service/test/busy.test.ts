@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createSteedAccounts, PROBLEMS } from "@steed/accounts";
 import { AccountError } from "@steed/accounts/protocol";
 import { SQL } from "bun";
+import { testDatabase } from "../../db/test/database";
 import { type AuthOptions, prepareAccountSchema, type Sponsor } from "../src";
 import { SyntheticAuthenticator } from "./authenticator";
 import { authHarness, ORIGIN } from "./harness";
@@ -13,14 +14,14 @@ const prompts = (device: SyntheticAuthenticator) =>
 /** A Steed whose sender can be out of turn. */
 async function steed(options: Omit<AuthOptions, "origin"> = {}) {
   const rpc = simulatedRpc();
-  const db = new SQL("sqlite://:memory:");
+  const db = new SQL(testDatabase().postgresUrl ?? "sqlite://:memory:");
   await prepareAccountSchema(db);
   const world = { refuse: null as Error | null, bodies: [] as Record<string, unknown>[] };
   const sponsor: Sponsor = async (request) => {
     if (world.refuse) throw world.refuse;
     return rpc.sponsor(request);
   };
-  const { profile } = authHarness({ db, sponsor, ...options });
+  const { profile } = authHarness({ db, epoch: crypto.randomUUID(), sponsor, ...options });
   function person() {
     const device = new SyntheticAuthenticator();
     const tab = profile();
