@@ -3,9 +3,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createApi } from "@steed/api";
-import { createAuthRouter, prepareAccountSchema } from "@steed/auth-service";
+import {
+  createAuthRouter,
+  createTestnetSponsor,
+  prepareAccountSchema,
+  type Sponsor,
+} from "@steed/auth-service";
 import { openStore } from "@steed/db";
+import { Keypair } from "@stellar/stellar-sdk";
 import { SQL } from "bun";
+import { askFaucet } from "../../../apps/web/lib/ship/testnet";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
 import { openShipments } from "../../../packages/shipments/src/index";
 import { apiPort, web } from "../browser/host";
@@ -35,8 +42,18 @@ export async function filesWith(words: string): Promise<string[]> {
   return found;
 }
 
-/** The Steed server on loopback: v1's API, the sign-in router and shipments, on a database that goes with the run. */
-async function steed(origin: string, port: number) {
+/** Pays for the accounts of new companies with a passkey, from a key that is gone when the run ends. */
+export async function throwawaySponsor(): Promise<Sponsor> {
+  const feePayer = Keypair.random();
+  await askFaucet(feePayer.publicKey());
+  return createTestnetSponsor({ feePayer, maxFeeStroops: 1_000_000 });
+}
+
+/**
+ * The Steed server on loopback: v1's API, the sign-in router and shipments, on a database that goes with the run.
+ * port 0 takes a free one. Without a sponsor nobody can make a company with a passkey.
+ */
+export async function steed(origin: string, port: number, sponsor?: Sponsor) {
   const folder = mkdtempSync(join(tmpdir(), "steed-ship-run-"));
   const sqlitePath = join(folder, "steed.sqlite");
   const encryptionKey = crypto.getRandomValues(new Uint8Array(32));
@@ -49,7 +66,7 @@ async function steed(origin: string, port: number) {
   const app = createApi({
     store,
     origins: [origin],
-    auth: createAuthRouter({ origin, db: accounts, epoch }),
+    auth: createAuthRouter({ origin, db: accounts, epoch, sponsor }),
     mount: ships.mount,
     shared: ships.shared,
   });
@@ -59,23 +76,28 @@ async function steed(origin: string, port: number) {
     idleTimeout: 60,
     fetch: (request) => app.fetch(request),
   });
-  return async () => {
+  const close = async () => {
     await server.stop(true);
     await accounts.close();
     await ships.close();
     await store.close();
     rmSync(folder, { recursive: true, force: true });
   };
+  return { api: `http://127.0.0.1:${server.port}`, close };
 }
 
 /** Serves the built pages on a free port, with the Steed server behind them when api is set. */
-export async function withSite<T>(api: boolean, run: (site: Site) => Promise<T>): Promise<T> {
+export async function withSite<T>(
+  api: boolean,
+  run: (site: Site) => Promise<T>,
+  sponsor?: Sponsor,
+): Promise<T> {
   const { port } = await readBuild();
   const reserve = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const webPort = reserve.port;
   await reserve.stop(true);
   const origin = `http://localhost:${webPort}`;
-  const close = api ? await steed(origin, port) : async () => {};
+  const close = api ? (await steed(origin, port, sponsor)).close : async () => {};
   const next = Bun.spawn(
     [
       ...[process.execPath, "--no-env-file", "--no-install", "--bun", "next", "start"],

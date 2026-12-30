@@ -1,0 +1,557 @@
+// Companies with a passkey in every role, on Stellar Testnet. It runs the app's own code: the sign-in, the lock, the
+// trip's engine and the reports. A software authenticator stands in for each person's device, and nothing else is made
+// up: the accounts, the money and the proofs are real Testnet ones. Every key is gone when the run ends.
+import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { proofRequest, type Raw, sealRecord, toFiling } from "@steed/mission/waybill";
+import { type ProvingAssets, prove } from "@steed/prover/engine";
+import { loggerSeed } from "@steed/sdk/shipment";
+import { reportSigner } from "@steed/sdk/statement";
+import { heldHalf, keySigner, readHalf, waybillChain, waybillId } from "@steed/sdk/waybill";
+import type { Act, Chain, Filing, Signer, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
+import { passkeyRecovery } from "../../../apps/web/lib/access";
+import { shipClient } from "../../../apps/web/lib/ship/client";
+import { lock } from "../../../apps/web/lib/ship/lock";
+import { keep, storeNotes, storeSealed, takeBack } from "../../../apps/web/lib/ship/office";
+import { type PasskeyGround, passkeySigner } from "../../../apps/web/lib/ship/passkey";
+import { makePlay, storeKept, type Trace } from "../../../apps/web/lib/ship/play";
+import { invented, readings } from "../../../apps/web/lib/ship/prove";
+import { draftReport } from "../../../apps/web/lib/ship/report";
+import { DRAFT } from "../../../apps/web/lib/ship/sample";
+import { makeSignIn } from "../../../apps/web/lib/ship/sign-in";
+import { type SignedIn, SignInFault } from "../../../apps/web/lib/ship/sign-in-types";
+import { change, type Passkey, passkeyFor, stored } from "../../../apps/web/lib/ship/store";
+import { askFaucet, balanceOf } from "../../../apps/web/lib/ship/testnet";
+import type { Seat } from "../../../apps/web/lib/ship/types";
+import { walletSeat } from "../../../apps/web/lib/ship/wallet";
+import { ownsNow, rulesOf } from "../../../packages/accounts/src/owned";
+import { deploymentFor } from "../../../packages/accounts/src/owner";
+import { TESTNET } from "../../../packages/accounts/src/protocol";
+import { SyntheticAuthenticator } from "../../../packages/auth-service/test/authenticator";
+import { ORIGIN } from "../../../packages/auth-service/test/harness";
+import { loadProver } from "../../waybill-finish";
+import { steed, throwawaySponsor } from "./serve";
+
+const usage =
+  "Usage: bun --no-env-file scripts/quality/ship/passkey.ts --testnet [roles | mixed | back]";
+const XLM = 10_000_000n;
+const started = Date.now();
+const hex = (bytes = 32) => Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
+
+/** Each device has its own store. The app reads the one of the device whose turn it is. */
+const turn = new AsyncLocalStorage<Map<string, string>>();
+const shelf = (map: Map<string, string>) => ({
+  getItem: (key: string) => map.get(key) ?? null,
+  setItem: (key: string, value: string) => void map.set(key, value),
+  removeItem: (key: string) => void map.delete(key),
+});
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  get: () => shelf(turn.getStore() as Map<string, string>),
+});
+
+/** The faucet pays one address at a time for a run, and now and then it is busy. */
+async function faucet(address: string) {
+  for (let left = 4; ; left--)
+    try {
+      return await askFaucet(address);
+    } catch (error) {
+      if (!left) throw error;
+      await Bun.sleep(1500);
+    }
+}
+const money = async (address: string) => (await balanceOf(address)) ?? 0n;
+
+type Part = { say(words: string): void; chain: Chain; sent: string[] };
+/** The chain of one part of the run. Every transaction that lands is told with its hash. */
+function part(name: string): Part {
+  const sent: string[] = [];
+  const say = (words: string) =>
+    console.info(`${((Date.now() - started) / 1000).toFixed(1).padStart(6)} s  ${name}  ${words}`);
+  const chain = waybillChain(TESTNET.rpcUrl);
+  return {
+    say,
+    sent,
+    chain: {
+      ...chain,
+      async send(act, by) {
+        const answer = await chain.send(act, by);
+        if (answer.kind === "ok") {
+          sent.push(answer.value.hash);
+          const kinds = [by.payer, ...by.signers].map((s) =>
+            s.address.startsWith("C") ? "passkey" : "key",
+          );
+          say(`${act.kind} by ${kinds.join(" and ")}  ${answer.value.hash}`);
+        } else say(`${act.kind}: ${JSON.stringify(answer)}`);
+        return answer;
+      },
+    },
+  };
+}
+
+/** One person's browser. The passkeys are the device's, and outlive a store that was cleared. */
+function browser(
+  api: string,
+  { chain, say }: Part,
+  assets: ProvingAssets,
+  passkeys = new SyntheticAuthenticator(),
+) {
+  const kept = new Map<string, string>();
+  const jar = new Map<string, string>();
+  const as = <T>(run: () => Promise<T>) => turn.run(kept, run);
+  async function ask(url: string, init: RequestInit) {
+    const headers = new Headers(init.headers);
+    headers.set("Origin", ORIGIN);
+    if (jar.size) headers.set("Cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "));
+    const response = await fetch(url.replace(ORIGIN, api), { ...init, headers });
+    for (const line of response.headers.getSetCookie()) {
+      const [name = "", value = ""] = (line.split(";")[0] ?? "").split("=");
+      if (value) jar.set(name, value);
+      else jar.delete(name);
+    }
+    return response;
+  }
+  const client = shipClient({
+    fetch: ask,
+    origin: () => ORIGIN,
+    wait: Bun.sleep,
+    own: () => false,
+  });
+  const ground: PasskeyGround = {
+    origin: () => ORIGIN,
+    balanceOf,
+    askFaucet: faucet,
+    wait: Bun.sleep,
+    passkeys,
+  };
+  const signIn = makeSignIn({
+    origin: ground.origin,
+    fetch: ask,
+    passkeys,
+    recovery: passkeyRecovery({ network: "testnet", epoch: "run", core: "run" }, () => shelf(kept)),
+    api: client.shipApi,
+    signIn: client.signIn,
+    signOut: client.signOut,
+    connect: () => Promise.reject(Error("There is no wallet here.")),
+    walletSeat,
+    onTestnet: async () => true,
+    balanceOf,
+    askFaucet: faucet,
+    owned: { ownsNow, rulesOf },
+  });
+  let seat: Seat | undefined;
+  const mine = () => seat as Seat;
+  const enter = async (made: SignedIn) => {
+    const { address } = made.seat.signer;
+    const passkey = passkeyFor(address);
+    assert(passkey && deploymentFor(passkey).address === address, "The passkey makes this address");
+    assert.equal(made.money, "there");
+    seat = { ...made.seat, signer: passkeySigner(address, passkey, ground) };
+    return address;
+  };
+  /** Testnet is busy at times. This person then presses what the words on the screen lead to. */
+  async function follow(press: typeof signIn.createPasskey): Promise<SignedIn> {
+    for (let left = 8; ; left--)
+      try {
+        return await press(() => {});
+      } catch (error) {
+        if (!(error instanceof SignInFault) || !left) throw error;
+        say(`${error.head} ${error.line}`);
+        if (error.next === "enter") press = signIn.continueWithPasskey;
+        else if (error.next === "check") press = signIn.checkCreation;
+        else if (error.next === "create") press = signIn.createPasskey;
+        else assert.equal(error.next, "again", error.head);
+        await Bun.sleep(4000);
+      }
+  }
+  return {
+    as,
+    passkeys,
+    seat: mine,
+    signer: () => mine().signer,
+    /** Signs for any account with this person's passkey. Only the account itself can say that it is not its own. */
+    posingAs: (address: string) =>
+      passkeySigner(address, passkeyFor(mine().signer.address) as Passkey, ground),
+    address: () => mine().signer.address,
+    api: () => client.shipApi(mine()),
+    create: () => as(async () => enter(await follow(signIn.createPasskey))),
+    comeBack: () => as(async () => enter(await follow(signIn.continueWithPasskey))),
+    feeAccount: () => as(async () => keySigner(stored().feeKey as string).address),
+    /** How often the device has asked its person. */
+    prompts: () => [...passkeys.keys.values()].reduce((sum, key) => sum + key.counter, 0),
+    play: (id: string) =>
+      as(async () => {
+        const play = makePlay(
+          {
+            chain,
+            half: { read: readHalf, held: heldHalf },
+            seats: [mine()],
+            api: client.shipApi,
+            kept: storeKept,
+            logger: {
+              ...readings,
+              file: (trace) => filed(trace, trace.readings, assets),
+              forge: (trace, cold) => filed(trace, invented(trace, cold), assets),
+            },
+            waybillId,
+            clock: Date.now,
+            wait: Bun.sleep,
+            alone: (_, work) => work(),
+          },
+          id,
+        );
+        await play.ready;
+        return play;
+      }),
+  };
+}
+type Browser = ReturnType<typeof browser>;
+
+async function filed(
+  trace: Omit<Trace, "readings">,
+  raw: readonly Raw[],
+  assets: ProvingAssets,
+): Promise<Filing> {
+  const { id, seed: loggerSeed, pickedAt, deliveredAt, salt } = trace;
+  const record = sealRecord({ id, loggerSeed, raw, pickedAt, deliveredAt, salt });
+  return toFiling(record, await prove(proofRequest(record), assets));
+}
+
+type Run = { api: string; part: Part; assets: ProvingAssets };
+
+/**
+ * Four people on four devices, each with a passkey. One press locks two trips. The first goes from the order to the
+ * stop's report, and the money of the second goes back.
+ */
+async function roles({ api, part, assets }: Run) {
+  const { say, chain, sent } = part;
+  const people = Array.from({ length: 4 }, () => browser(api, part, assets));
+  const [shipper, giver, carrier, receiver] = people as [Browser, Browser, Browser, Browser];
+  // The server makes three companies at a time and tells a fourth to wait.
+  await Promise.all(people.slice(0, 3).map((p) => p.create()));
+  await receiver.create();
+  for (const [n, p] of people.entries())
+    say(`${["shipper", "giver", "carrier", "receiver"][n]} is ${p.address()}`);
+  const { id, token, box } = await shipper.as(async () => {
+    const api = shipper.api();
+    await api.nameCompany("Passkey shipper");
+    const draft = { ...DRAFT, stops: DRAFT.stops.slice(0, 3), trips: DRAFT.trips.slice(0, 2) };
+    const made = await api.create(draft, hex());
+    const { box } = keep(made.id, made, draft.orderFile);
+    const slots = ["stop:0", "carrier:1", "stop:1", "carrier:2", "stop:2"];
+    const invites = await api.invite(
+      made.id,
+      slots.map((slot) => ({ slot, label: slot })),
+    );
+    const token = (slot: string) => invites.find((i) => i.slot === slot)?.token as string;
+    return { id: made.id, token, box };
+  });
+  await giver.as(() => giver.api().accept(token("stop:0")));
+  await receiver.as(() => receiver.api().accept(token("stop:1")));
+  await shipper.as(() => shipper.api().accept(token("stop:2")));
+  await carrier.as(async () => {
+    await carrier.api().accept(token("carrier:1"));
+    await carrier.api().accept(token("carrier:2"));
+    change((store) => {
+      store.loggers[`${id}/1`] = loggerSeed(box, 1, 0);
+    });
+  });
+
+  // The lock takes exactly the two trips' money, 80 and 115 XLM, from the smart account. The fees come from the
+  // browser's other account.
+  let before = await money(shipper.address());
+  let asked = shipper.prompts();
+  await shipper.as(async () => {
+    const me = shipper.seat();
+    const api = shipper.api();
+    const desk = {
+      me,
+      api,
+      chain,
+      held: (at: string) => stored().shipments[at],
+      signed: storeNotes,
+      sealed: storeSealed,
+    };
+    const done = await lock(desk, id, await api.get(id));
+    assert.deepEqual([done.answer.kind, done.locked], ["ok", [1, 2]], JSON.stringify(done));
+  });
+  assert.equal(before - (await money(shipper.address())), 195n * XLM);
+  assert.equal(shipper.prompts() - asked, 2, "One prompt for each trip");
+
+  // The carrier signs its half on its own device, and the giver's device sends the pickup.
+  const [drives, gives] = [await carrier.play(id), await giver.play(id)];
+  before = await money(carrier.address());
+  let count = sent.length;
+  const half = await carrier.as(() => drives.get().half.sign(1));
+  assert(half.kind === "ok", drives.get().done ?? "No half");
+  assert.equal(sent.length, count);
+  const link = `#${half.value.hash}`;
+  asked = giver.prompts();
+  const finished = await giver.as(() => gives.get().half.finish(1, link));
+  assert.equal(finished.kind, "ok", gives.get().done ?? "");
+  assert.equal(giver.prompts() - asked, 1);
+  assert.equal((await money(carrier.address())) - before, 10n * XLM);
+  count = sent.length;
+  assert.equal((await giver.as(() => gives.get().half.finish(1, link))).kind, "failed");
+  assert.equal(sent.length, count, "A used link sends nothing");
+  say("the pickup link is used up, and a second press sent nothing");
+
+  // The logger needs a few seconds for its readings.
+  await carrier.as(() => drives.get().refresh());
+  await Bun.sleep(16_000);
+  const signs = await receiver.play(id);
+  const delivered = await receiver.as(() => signs.get().press("deliver", 1));
+  assert.equal(delivered.kind, "ok", signs.get().done ?? "");
+  assert.equal((await money(carrier.address())) - before, 60n * XLM);
+  await carrier.as(() => drives.get().refresh());
+  asked = carrier.prompts();
+  const proved = await carrier.as(() => drives.get().press("prove", 1));
+  assert.equal(proved.kind, "ok", drives.get().done ?? "");
+  assert.equal(carrier.prompts(), asked, "A proof asks nobody");
+  assert.equal((await money(carrier.address())) - before, 80n * XLM);
+
+  // The giver's report: the server takes it, and a reader checks it alone.
+  const { goods, trips } = await giver.as(() => giver.api().get(id));
+  const trip = trips[0];
+  assert(trip?.waybillId && trip.receiver);
+  assert.equal((await waybill(part, trip.waybillId)).state, "Cold");
+  const expected = goods.reduce((sum, { quantity }) => sum + quantity, 0);
+  const text = draftReport({
+    trip,
+    stop: giver.address(),
+    expected,
+    entry: { how: "intact", counted: expected, note: "" },
+    time: Math.floor(Date.now() / 1000),
+  });
+  const signature = await giver.as(() => giver.signer().message(text));
+  const saved = await giver.as(() => giver.api().report(id, { text, signature, note: "" }));
+  assert.equal(saved.signer.address, giver.address());
+  const by = await reportSigner(text, signature);
+  assert(by && by !== "key");
+  assert.equal(await ownsNow({ address: giver.address(), ...by }), "yes");
+  assert.equal(await ownsNow({ address: carrier.address(), ...by }), "no");
+  const whole = await shipper.as(() => shipper.api().get(id));
+  const second = whole.trips.find((t) => t.position === 2);
+  assert(second);
+  before = await money(shipper.address());
+  const returned = await shipper.as(() =>
+    takeBack({ me: shipper.seat(), chain, held: (at) => stored().shipments[at] }, id, whole, second),
+  );
+  assert.equal(returned.answer.kind, "ok", returned.answer.kind);
+  assert.equal((await money(shipper.address())) - before, 115n * XLM);
+  say("the giver's report checks, and its passkey owns the giver's company and not the carrier's");
+}
+
+const TRIP = { pickup_fee: 10n * XLM, delivery_fee: 50n * XLM, bonus: 20n * XLM };
+type Four = Record<"sponsor" | "giver" | "carrier" | "receiver", string>;
+/** The contract takes no delivery in the first 15 seconds of a trip, one for each reading after the first. */
+async function longEnough(part: Part, id: string) {
+  const { picked_at } = await waybill(part, id);
+  await ledgerAt(part, picked_at + 15);
+}
+/** Waits until the ledger's own clock has reached a time. */
+async function ledgerAt({ chain }: Part, at: number) {
+  for (;;) {
+    const time = await chain.time();
+    if (time.kind === "ok" && time.value.at >= at) return;
+    await Bun.sleep(1000);
+  }
+}
+type Times = { pickup: number; trip?: number; prove?: number };
+async function open(part: Part, shipper: Signer, who: Four, times: Times) {
+  const time = await part.chain.time();
+  assert(time.kind === "ok");
+  const seed = hex();
+  const pickup_by = time.value.at + times.pickup;
+  const terms: WaybillTerms = {
+    ...TRIP,
+    ...who,
+    logger: readings.key(seed),
+    pickup_by: BigInt(pickup_by),
+    deliver_by: BigInt(pickup_by + (times.trip ?? 600)),
+    prove_secs: times.prove ?? 600,
+    nonce: hex(),
+  };
+  await send(part, { kind: "open", terms }, shipper);
+  return { id: waybillId(terms), seed, terms };
+}
+/** Sends one call. A call that a busy node left open is sent again: the contract takes each step once. */
+async function send(part: Part, act: Act, payer: Signer, ...signers: Signer[]) {
+  for (let left = 4, open = false; ; left--) {
+    const answer = await part.chain.send(act, { payer, signers });
+    if (answer.kind === "ok") return;
+    if (open && answer.kind === "refused" && (answer.code === 302 || answer.code === 304)) return;
+    assert(answer.kind === "silent" && left, `${act.kind}: ${JSON.stringify(answer)}`);
+    open = true;
+    await Bun.sleep(5000);
+  }
+}
+async function waybill({ chain }: Part, id: string): Promise<Waybill> {
+  const read = await chain.read([id]);
+  assert(read.kind === "ok" && read.value[0]);
+  return read.value[0];
+}
+/** A company with an ordinary key, as the demo makes them. */
+async function ordinary() {
+  const signer = keySigner(hex());
+  await faucet(signer.address);
+  return signer;
+}
+
+/** Companies with a passkey and with ordinary keys on the same trip, both ways round. */
+async function mixed({ api, part, assets }: Run) {
+  const { chain } = part;
+  const [one, two] = [browser(api, part, assets), browser(api, part, assets)];
+  const [driver, stop] = await Promise.all([ordinary(), ordinary(), one.create(), two.create()]);
+
+  // The shipper and the giver have a passkey. The carrier and the receiver have keys, and the carrier pays the fees.
+  const here = {
+    sponsor: one.address(),
+    giver: one.address(),
+    carrier: driver.address,
+    receiver: stop.address,
+  };
+  const a = await one.as(() => open(part, one.signer(), here, { pickup: 600 }));
+  const before = await money(driver.address);
+  await one.as(() => send(part, { kind: "pickup", id: a.id }, driver, one.signer()));
+  const first = await waybill(part, a.id);
+  assert.equal(first.state, "Moving");
+
+  // The other way round: the shipper and the giver have keys, and the carrier and the receiver a passkey each.
+  const there = {
+    sponsor: stop.address,
+    giver: driver.address,
+    carrier: two.address(),
+    receiver: one.address(),
+  };
+  const b = await open(part, stop, there, { pickup: 600 });
+  // The giver's half is signed with a key, and the passkey's device sends the pickup.
+  const act = { kind: "pickup", id: b.id } as const;
+  const half = await chain.half(act, driver);
+  assert(half.kind === "ok");
+  assert.equal(readHalf(half.value.entry)?.address, driver.address);
+  const held = heldHalf(half.value.entry);
+  const mineBefore = await money(two.address());
+  await two.as(() => send(part, act, two.signer(), held));
+  assert.equal((await money(two.address())) - mineBefore, 10n * XLM);
+
+  await longEnough(part, b.id);
+  await send(part, { kind: "deliver", id: a.id }, stop);
+  await one.as(() => send(part, { kind: "deliver", id: b.id }, one.signer()));
+  const proof = async (at: typeof a, cold: boolean) => {
+    const { picked_at: pickedAt, delivered_at: deliveredAt } = await waybill(part, at.id);
+    const trace = { id: at.id, seed: at.seed, pickedAt, deliveredAt, salt: hex(31).padStart(64, "0") };
+    return filed(trace, invented(trace, cold), assets);
+  };
+  await send(part, { kind: "prove", id: a.id, ...(await proof(a, true)) }, driver);
+  assert.equal((await waybill(part, a.id)).state, "Cold");
+  // The box was opened on the second trip, so its last money goes back to the shipper and not to the passkey.
+  const answer = await proof(b, false);
+  await two.as(() => send(part, { kind: "prove", id: b.id, ...answer }, two.signer()));
+  assert.equal((await waybill(part, b.id)).state, "Warm");
+  assert.equal((await money(two.address())) - mineBefore, 60n * XLM);
+  // An ordinary account also pays its own fees, so its part is a little under 80 XLM.
+  const got = (await money(driver.address)) - before;
+  assert(got > 78n * XLM && got <= 80n * XLM, String(got));
+
+  // Another person's passkey signs for the giver. The giver's own account refuses it, and nothing is sent.
+  const c = await one.as(() => open(part, one.signer(), here, { pickup: 600 }));
+  const [count, asked] = [part.sent.length, two.prompts()];
+  const refused = await two.as(() =>
+    chain.send({ kind: "pickup", id: c.id }, { payer: driver, signers: [two.posingAs(one.address())] }),
+  );
+  assert.deepEqual(refused, { kind: "failed", why: "signature" });
+  assert.deepEqual([part.sent.length - count, two.prompts() - asked], [0, 1]);
+  assert.equal((await waybill(part, c.id)).state, "Open");
+  await one.as(() => send(part, { kind: "refund", id: c.id }, one.signer()));
+}
+
+/** Every way that a shipper with a passkey gets its money back, also from a browser that was cleared. */
+async function back({ api, part, assets }: Run) {
+  const { say } = part;
+  const old = browser(api, part, assets);
+  const [driver] = await Promise.all([ordinary(), old.create()]);
+  const address = old.address();
+  const who = { sponsor: address, giver: address, carrier: driver.address, receiver: address };
+  const start = await money(address);
+  const [early, late, lost, silent] = await old.as(async () => {
+    const lost = await open(part, old.signer(), who, { pickup: 30, trip: 60 });
+    await send(part, { kind: "pickup", id: lost.id }, driver, old.signer());
+    const late = await open(part, old.signer(), who, { pickup: 15 });
+    const silent = await open(part, old.signer(), who, { pickup: 600, prove: 60 });
+    await send(part, { kind: "pickup", id: silent.id }, driver, old.signer());
+    const early = await open(part, old.signer(), who, { pickup: 600 });
+    assert.equal(start - (await money(address)), 320n * XLM);
+    await longEnough(part, silent.id);
+    await send(part, { kind: "deliver", id: silent.id }, old.signer());
+    return [early, late, lost, silent] as const;
+  });
+
+  // The browser's store is cleared. The same passkey comes back to the same company, with a new account for the fees.
+  const spent = await old.feeAccount();
+  const now = browser(api, part, assets, old.passkeys);
+  assert.equal(await now.comeBack(), address);
+  let before = await money(address);
+  let asked = now.prompts();
+  await now.as(() => send(part, { kind: "refund", id: early.id }, now.signer()));
+  assert.notEqual(await now.feeAccount(), spent);
+  assert.equal((await money(address)) - before, 80n * XLM);
+  assert.equal(now.prompts() - asked, 1, "Taking the money back before the pickup time is signed for");
+  say("a cleared browser came back to the same company and took 80 XLM back");
+
+  // After a deadline nobody has to sign, and the money still goes to the shipper.
+  asked = now.prompts();
+  for (const [{ id, terms }, due] of [
+    [late, 80n],
+    [lost, 70n],
+    [silent, 20n],
+  ] as const) {
+    const w = await waybill(part, id);
+    const until =
+      w.state === "Open"
+        ? terms.pickup_by
+        : w.state === "Moving"
+          ? terms.deliver_by
+          : w.delivered_at + terms.prove_secs;
+    await ledgerAt(part, Number(until));
+    before = await money(address);
+    await now.as(() => send(part, { kind: "refund", id }, now.signer()));
+    assert.equal((await money(address)) - before, due * XLM);
+    assert.equal((await waybill(part, id)).state, "Refunded");
+  }
+  assert.equal(now.prompts(), asked, "After a deadline nobody is asked");
+  // The carrier kept what it had earned: two pickups and one delivery.
+  assert.equal(start - (await money(address)), 70n * XLM);
+}
+
+const parts = { roles, mixed, back };
+const [flag, ...asked] = process.argv.slice(2);
+const names = (asked.length ? asked : Object.keys(parts)) as (keyof typeof parts)[];
+if (flag !== "--testnet" || names.some((name) => !(name in parts))) {
+  console.error(usage);
+  process.exit(2);
+}
+const assets = await loadProver();
+const ends = await Promise.allSettled(
+  names.map(async (name) => {
+    const run = part(name.padEnd(5));
+    const pay = await throwawaySponsor();
+    const { api, close } = await steed(ORIGIN, 0, async (request) => {
+      const made = await pay(request);
+      run.say(`account made  ${made.hash}`);
+      return made;
+    });
+    try {
+      await parts[name]({ api, part: run, assets });
+      run.say("done");
+    } finally {
+      await close();
+    }
+  }),
+);
+for (const [n, end] of ends.entries())
+  if (end.status === "rejected") {
+    process.exitCode = 1;
+    console.error(`${names[n]} FAILED`, end.reason);
+  }
+process.exit();

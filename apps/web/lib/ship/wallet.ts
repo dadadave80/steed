@@ -10,8 +10,9 @@ import {
   type TransactionExtension,
   varial,
 } from "../../../../packages/accounts/src/wallet";
+import { passkeySigner } from "./passkey";
 import { SEATS } from "./sample";
-import { stored } from "./store";
+import { type Passkey, stored } from "./store";
 import type { Seat } from "./types";
 
 type Wallet = StellarWallet & TransactionExtension;
@@ -80,16 +81,28 @@ export const browserSeats = (sign: (secret: string) => Signer): Seat[] =>
   stored()
     .companies.map((c) => seatOf(c.seat, sign(c.secret)))
     .sort((a, b) => a.n - b.n);
-/** A connected wallet's seat. The name is what the company calls itself, or its short address. */
-export function walletSeat(address: string, name: string | null): Seat {
+/** The seat of a company that signed in. The name is what the company calls itself, or its short address. */
+export function walletSeat(address: string, name: string | null, passkey?: Passkey): Seat {
   const short = shortAddress(address);
   return {
     n: 9,
     name: name ?? short,
     short: name ?? short,
-    what: "Connected wallet",
-    signer: walletSigner(address),
+    what: passkey ? "Company with a passkey" : "Connected wallet",
+    signer: passkey ? passkeySigner(address, passkey) : walletSigner(address),
   };
+}
+/**
+ * Every company this browser can sign as now: the ones it made, and the one that signed in. Seat 9 is one session, so
+ * the company that signed in to it holds it. sign turns a stored secret into a signer.
+ */
+export function signingSeats(sign: (secret: string) => Signer): Seat[] {
+  const { wallet } = stored();
+  const made = browserSeats(sign);
+  // A smart account whose passkey this browser does not know can sign nothing here.
+  if (!wallet || (!wallet.passkey && !wallet.address.startsWith("G"))) return made;
+  const own = walletSeat(wallet.address, wallet.name, wallet.passkey);
+  return [...made.filter((seat) => seat.n !== own.n), own];
 }
 export const shortAddress = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`;
 /** The addresses of the companies this browser made, by seat. */
@@ -101,7 +114,7 @@ export const browserAddresses = (): Map<Seat["n"], string> =>
 export const madeHere = (seat: Seat): boolean => browserAddresses().get(seat.n) === seat.signer.address;
 
 const walletSaid: Record<string, readonly [string, string]> = {
-  CANCELLED: ["You closed the wallet.", "Nothing was signed."],
+  CANCELLED: ["The signing prompt was closed.", "Nothing was signed."],
   WALLET_UNAVAILABLE: [
     "No Stellar wallet was found in this browser.",
     "Install one, or start without a wallet.",
@@ -115,10 +128,10 @@ const walletSaid: Record<string, readonly [string, string]> = {
     "Switch it to Stellar Testnet. Nothing was sent.",
   ],
 };
-// A wallet's address starts with G. An account of the earlier demos starts with C.
-const passkeySaid = [
-  "Passkey accounts from the earlier demos cannot act as a company this time.",
-  "Use a wallet with an address that starts with G.",
+/** Varial also holds smart accounts of its own, which start with C. It cannot sign a pickup or a lock with one. */
+const SMART = [
+  "This Varial account cannot sign in here.",
+  "Choose one that starts with G, or continue with a passkey.",
 ] as const;
 /**
  * The headline and the line under it when a wallet did not sign, or null when the wallet is not the cause.
@@ -126,6 +139,6 @@ const passkeySaid = [
  */
 export function walletWords(error: unknown, connecting = false): readonly [string, string] | null {
   if (!(error instanceof AccountError)) return null;
-  if (connecting && error.code === "ACCOUNT_CHANGED") return passkeySaid;
+  if (connecting && error.code === "ACCOUNT_CHANGED") return SMART;
   return walletSaid[error.code] ?? null;
 }

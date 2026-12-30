@@ -307,7 +307,7 @@ const said: Record<string, readonly [string, string]> = {
   OTHER_COMPANY: ["This answer was for another company. Nothing is shown.", ""],
   WRONG_SITE: atWrongSite,
   ORIGIN: atWrongSite,
-  // A seat only ever signs in with a G address, so what is left is a session that another tab replaced.
+  // Every kind of company may use every route, so what is left is a session that another tab replaced.
   NOT_AUTHORIZED: ["This sign-in was replaced or has ended.", "Load the page again, then sign in."],
   SIGN_IN: ["Steed did not accept the signature.", "Nobody was signed in. Try again."],
   STALE_REVISION: ["This plan changed somewhere else. Load it again.", ""],

@@ -90,6 +90,7 @@ export function simulatedRpc() {
     }
     if (func.type !== "hostFunctionTypeInvokeContract") throw Error("Unexpected call");
     const { args, functionName } = func.invokeContract;
+    if (functionName.toString() === "get_context_rules_count") return xdr.ScVal.scvU32(rules.size);
     if (functionName.toString() === "add_context_rule") {
       const keys = args[3];
       if (keys?.type !== "scvVec" || !keys.vec?.[0]) throw Error("Missing backup");
@@ -151,10 +152,10 @@ export function simulatedRpc() {
       const { func, auth } = operation;
       const retval = execute(func, false);
       const base = { _parsed: true, events: [], latestLedger: state.ledger, id: "test" };
-      if (!retval) return { ...base, error: "ContextRuleNotFound" };
+      if (!retval) return { ...base, error: "HostError: Error(Contract, #3000)" };
       const read =
         func.type === "hostFunctionTypeInvokeContract" &&
-        func.invokeContract.functionName.toString() === "get_context_rule";
+        func.invokeContract.functionName.toString().startsWith("get_context_rule");
       if (mode === "enforce" && auth?.length !== 1) throw Error("Unsigned operation");
       return {
         ...base,

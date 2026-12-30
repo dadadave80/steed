@@ -202,6 +202,21 @@ export class AccountStore {
     }
   }
 
+  /** Whether today still has room for one more account. It counts nothing: reserve() does, and has the last word. */
+  async room(workspaceId: string, limits: Limits, now: number): Promise<boolean> {
+    await prepareAccountSchema(this.db);
+    const day = Math.floor(now / 86400);
+    for (const [bucket, cap] of [
+      ["global", limits.globalPerDay],
+      [`workspace-${workspaceId}`, limits.perWorkspacePerDay],
+    ] as const) {
+      const [row] = await this.db`SELECT spent FROM steed_auth_limits
+        WHERE scope=${this.scope} AND bucket=${bucket} AND day=${day}`;
+      if (Number(row?.spent ?? 0) >= cap) return false;
+    }
+    return true;
+  }
+
   async reserve(action: PendingAction, limits: Limits, now: number, sessionId?: string) {
     await prepareAccountSchema(this.db);
     await this.retirePreparations(now);

@@ -58,6 +58,23 @@ export function requireAccount(value: unknown, code: AccountErrorCode = "INVALID
   if (!value) throw new AccountError(code);
 }
 
+/** What went wrong while a device or a wallet was asked, as one of Steed's own codes. */
+export function accountError(error: unknown): AccountError {
+  if (error instanceof AccountError) return error;
+  if (error instanceof Error && error.cause instanceof DOMException) return accountError(error.cause);
+  if (
+    error instanceof Error &&
+    (error.name === "NotAllowedError" ||
+      error.name === "AbortError" ||
+      (error instanceof DOMException && error.name === "TimeoutError") ||
+      ("code" in error && String(error.code) === "ERROR_CEREMONY_ABORTED"))
+  )
+    return new AccountError("CANCELLED");
+  if (error instanceof Error && error.name === "InvalidStateError") return new AccountError("DUPLICATE");
+  if (error instanceof Error && error.name === "SecurityError") return new AccountError("ORIGIN");
+  return new AccountError("UNAVAILABLE");
+}
+
 /** Configure a single RP host per deployment. The origin is never derived from request headers. */
 export function relyingParty(origin: string) {
   const parsed = new URL(origin);
@@ -94,7 +111,9 @@ export type Birth = {
   creationLedger: number;
   birthConstructorArgsHash: string;
 };
-export type VerifiedOwner = Enrollment & Birth & { address: string; ruleId: number };
+/** The passkey that signs for an account, and the account's own rule for it. All of it is public. */
+export type PasskeyOwner = Enrollment & { address: string; ruleId: number };
+export type VerifiedOwner = PasskeyOwner & Birth;
 export type AccountResult = {
   account: Account;
   session: Session;
@@ -114,6 +133,19 @@ export function walletMessage(origin: string, address: string, challenge: string
     "Challenge " + challenge,
     "Expires " + new Date(expires * 1000).toISOString(),
   ].join("\n");
+}
+
+/**
+ * What a passkey signs to sign in, in place of the challenge the server sent. The account's money is moved by a
+ * signature over a hash too, so a server that sent the hash of a transfer as its challenge would have got that
+ * transfer signed. No hash of a transfer starts from these words.
+ */
+export function loginChallenge(origin: string, challenge: string) {
+  const bytes = hash(new TextEncoder().encode(`steed/passkey/login/1\n${origin}\n${challenge}`));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
 }
 
 export function hostInvocation(address: string, method: string, args: xdr.ScVal[]) {

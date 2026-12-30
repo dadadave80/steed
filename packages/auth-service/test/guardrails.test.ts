@@ -121,6 +121,49 @@ test.serial(
   },
 );
 
+test.serial(
+  "a used-up day says no before the device makes a passkey, and the next day opens again",
+  async () => {
+    const rpc = simulatedRpc();
+    try {
+      let days = 0;
+      const { profile } = authHarness({
+        sponsor: rpc.sponsor,
+        limits: { globalPerDay: 2, perWorkspacePerDay: 1 },
+        now: () => Math.floor(Date.now() / 1000) - days * 86400,
+      });
+      const visitor = () => {
+        const passkeys = new SyntheticAuthenticator();
+        const { fetch } = profile();
+        return { passkeys, accounts: createSteedAccounts({ origin: ORIGIN, passkeys, fetch }) };
+      };
+      const open = async (who: ReturnType<typeof visitor>) =>
+        (await who.accounts.capabilities()).sponsorship;
+      const refused = async (who: ReturnType<typeof visitor>, made: number) => {
+        expect(await open(who)).toBe(false);
+        await expect(who.accounts.createPasskey()).rejects.toThrow(PROBLEMS.DISABLED);
+        expect(who.passkeys.keys.size).toBe(made);
+      };
+      const [one, two, three] = [visitor(), visitor(), visitor()];
+      expect(await open(one)).toBe(true);
+      await one.accounts.createPasskey();
+      // This visitor's one is used. The site has one more, for somebody else.
+      await refused(one, 1);
+      expect(await open(two)).toBe(true);
+      await two.accounts.createPasskey();
+      await refused(three, 0);
+      expect(rpc.txs.size).toBe(2);
+      // Somebody who has a company still signs in.
+      expect((await two.accounts.signIn()).address).toBe(two.accounts.owner.address);
+      // Another day has its own count. The clock goes back, so that no session ends.
+      days = 1;
+      expect(await open(three)).toBe(true);
+    } finally {
+      rpc.stop();
+    }
+  },
+);
+
 test.serial("tampered host function and exhausted daily grant both stop before submission", async () => {
   const rpc = simulatedRpc();
   try {

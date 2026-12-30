@@ -7,7 +7,13 @@ import {
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
 import { convertCOSEtoPKCS } from "@simplewebauthn/server/helpers";
-import { AccountError, type OwnerRole, relyingParty, requireAccount } from "@steed/accounts/protocol";
+import {
+  AccountError,
+  loginChallenge,
+  type OwnerRole,
+  relyingParty,
+  requireAccount,
+} from "@steed/accounts/protocol";
 import type { Ceremony, ChallengeResponse } from "@steed/accounts/wire";
 import type { Candidate, Challenge } from "./store";
 
@@ -92,7 +98,7 @@ export async function authenticate(
     requireAccount(response.id === candidate.credentialId, "SIGN_IN");
     const result = await verifyAuthenticationResponse({
       response,
-      expectedChallenge: nonce,
+      expectedChallenge: loginChallenge(origin, nonce),
       expectedOrigin: origin,
       expectedRPID: relyingParty(origin).rpId,
       requireUserVerification: true,

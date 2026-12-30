@@ -4,7 +4,9 @@ import { expect, test } from "bun:test";
 import { rawDigest } from "@steed/schema";
 import {
   grid,
+  heldHalf,
   keySigner,
+  readHalf,
   recordContext,
   recordMessage,
   waybillChain,
@@ -24,6 +26,7 @@ import {
   Keypair,
   nativeToScVal,
   SorobanDataBuilder,
+  StrKey,
   scValToNative,
   type Transaction,
   TransactionBuilder,
@@ -176,18 +179,26 @@ const transfer = (
     ]),
     children,
   );
-const permission = (address: string, root: xdr.SorobanAuthorizedInvocation, nonce = 1n) =>
-  new xdr.SorobanAuthorizationEntry({
-    rootInvocation: root,
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
-      new xdr.SorobanAddressCredentials({
-        address: new Address(address).toScAddress(),
-        nonce,
-        signatureExpirationLedger: 0,
-        signature: xdr.ScVal.scvVoid(),
-      }),
-    ),
+/** named: the newer kind of permission, which names its signer inside what is signed. A C address only has that one. */
+const permission = (
+  address: string,
+  root: xdr.SorobanAuthorizedInvocation,
+  nonce = 1n,
+  named = address.startsWith("C"),
+) => {
+  const credentials = new xdr.SorobanAddressCredentials({
+    address: new Address(address).toScAddress(),
+    nonce,
+    signatureExpirationLedger: 0,
+    signature: xdr.ScVal.scvVoid(),
   });
+  return new xdr.SorobanAuthorizationEntry({
+    rootInvocation: root,
+    credentials: named
+      ? xdr.SorobanCredentials.sorobanCredentialsAddressV2(credentials)
+      : xdr.SorobanCredentials.sorobanCredentialsAddress(credentials),
+  });
+};
 type Forge = (
   entries: xdr.SorobanAuthorizationEntry[],
   call: xdr.InvokeContractArgs,
@@ -208,6 +219,8 @@ function world(script: Script = {}, contract: string = WAYBILL_PIN.contract) {
     needs: [] as string[],
     /** A node that answers with other permissions than the contract asks for. */
     forge: undefined as Forge | undefined,
+    /** Every permission is of the newer kind, as Testnet answers. */
+    named: false,
     resourceFee: 617_480n,
     lands: "SUCCESS" as "SUCCESS" | "FAILED" | "NOT_FOUND",
     events: undefined as string[] | undefined,
@@ -278,7 +291,7 @@ function world(script: Script = {}, contract: string = WAYBILL_PIN.contract) {
               rootInvocation,
               credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
             })
-          : permission(address, rootInvocation, BigInt(n + 1)),
+          : permission(address, rootInvocation, BigInt(n + 1), state.named || address.startsWith("C")),
       );
       const auth = (state.forge?.(recorded, call) ?? recorded).map((entry) => entry.toXdr("base64"));
       return {
@@ -1750,4 +1763,395 @@ test("accounts are created in one transaction", async () => {
   expect(w.sent.length).toBe(1);
   w.state.lands = "FAILED";
   expect(await w.chain.createAccounts(payer, fresh, XLM)).toEqual({ kind: "failed", why: "other" });
+});
+
+// A company that cannot pay network fees, as a passkey's. Its fees come from another account, and it signs whole
+// authorization entries.
+const seeded = (w: ReturnType<typeof world>, n: number) => {
+  const signer = keySigner(fill(n));
+  w.sequences.set(signer.address, 700n);
+  return signer;
+};
+const digestOf = (tx: Transaction) => hex(hash(Buffer.from(tx.toXDR(), "base64")));
+
+test("a call that an ordinary company pays for is the same to the byte as it always was", async () => {
+  const w = world();
+  const [carrier, giver, sponsor] = [seeded(w, 0x31), seeded(w, 0x32), seeded(w, 0x33)];
+  w.state.needs = [giver.address, carrier.address];
+  expect((await w.chain.send(pickup(), { payer: carrier, signers: [giver] })).kind).toBe("ok");
+  w.state.needs = [sponsor.address];
+  const terms = someTerms(sponsor.address, carrier.address, giver.address, giver.address);
+  expect((await w.chain.send({ kind: "open", terms }, { payer: sponsor, signers: [] })).kind).toBe("ok");
+  w.state.needs = [];
+  const prove: Act = { kind: "prove", id: fill(3), ...filing };
+  expect((await w.chain.send(prove, { payer: carrier, signers: [] })).kind).toBe("ok");
+  // Taken from the code as it was before a company could have another account pay its fees.
+  expect(w.sent.map(digestOf)).toEqual([
+    "514b1fa7286c903747c7c02826ccdd4263508fc1554ab862ded3bb466fa17e02",
+    "5fe53310c425a63e923fada113c34a8ed37953a5312c80f4c18939ccd4f9a7fe",
+    "6eb1a2dfcd869b172cca3b8a42dfb80608014e259b0fb67e51a0bf14a30a758a",
+  ]);
+});
+
+type Sealed = {
+  until?: number;
+  address?: string;
+  root?: xdr.SorobanAuthorizedInvocation;
+  empty?: boolean;
+};
+/** An entry as a passkey's account gives it back: signed, until a ledger. change makes it another one. */
+function sealed(text: string, until: number, change: Sealed = {}) {
+  const entry = xdr.SorobanAuthorizationEntry.fromXdr(text, "base64");
+  if (entry.credentials.type !== "sorobanCredentialsAddressV2") throw Error("not a named entry");
+  const { address, nonce } = entry.credentials.addressV2;
+  return new xdr.SorobanAuthorizationEntry({
+    rootInvocation: change.root ?? entry.rootInvocation,
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
+      new xdr.SorobanAddressCredentials({
+        address: change.address ? new Address(change.address).toScAddress() : address,
+        nonce,
+        signatureExpirationLedger: change.until ?? until,
+        signature: change.empty ? xdr.ScVal.scvVoid() : xdr.ScVal.scvMap([]),
+      }),
+    ),
+  }).toXdr("base64");
+}
+const never = () => Promise.reject(Error("this company has no such key"));
+/** A company with a C address, and the small account that pays its fees. */
+function smart(w: ReturnType<typeof world>, n: number) {
+  const fees = seeded(w, 0x50 + n);
+  const asked = { entries: [] as string[], fees: 0, transactions: 0 };
+  const how = { change: undefined as Sealed | undefined, gives: undefined as string | undefined };
+  const signer: Signer = {
+    address: StrKey.encodeContract(Buffer.alloc(32, 0xc0 + n)),
+    message: never,
+    authorize: never,
+    async feePayer() {
+      asked.fees += 1;
+      return fees.address;
+    },
+    async entry(text, until) {
+      asked.entries.push(text);
+      return how.gives ?? sealed(text, until, how.change);
+    },
+    transaction(envelope) {
+      asked.transactions += 1;
+      return fees.transaction(envelope);
+    },
+  };
+  return { signer, asked, how, fees };
+}
+
+test("a company with a C address signs its own call, and its fee account pays for it", async () => {
+  const w = world();
+  const [shipper, carrier] = [smart(w, 1), smart(w, 2)];
+  const giver = w.account();
+  const terms = someTerms(shipper.signer.address, carrier.signer.address, giver.address, giver.address);
+  w.state.needs = [shipper.signer.address];
+  const open: Act = { kind: "open", terms };
+  expect((await w.chain.send(open, { payer: shipper.signer, signers: [] })).kind).toBe("ok");
+  // The money is the company's: the one transfer inside the call is from its own address.
+  const locked = invoked(w.sent[0]!);
+  expect(w.sent[0]!.source).toBe(shipper.fees.address);
+  expect(w.sent[0]!.sequence).toBe("701");
+  expect(locked.auth).toHaveLength(1);
+  expect(locked.auth[0]!.rootInvocation.toXdr("base64")).toBe(
+    invocation(locked.call, [transfer(shipper.signer.address, w.contract, 80n * XLM)]).toXdr("base64"),
+  );
+  const credentials = locked.auth[0]!.credentials;
+  expect(
+    credentials.type === "sorobanCredentialsAddressV2" &&
+      credentials.addressV2.signatureExpirationLedger,
+  ).toBe(6_500_100);
+
+  // A pickup of two companies: an ordinary giver, and the carrier with a C address, which pays.
+  w.state.needs = [carrier.signer.address, giver.address];
+  expect((await w.chain.send(pickup(), { payer: carrier.signer, signers: [giver] })).kind).toBe("ok");
+  // The other way round, and then both with a C address.
+  expect((await w.chain.send(pickup(), { payer: giver, signers: [carrier.signer] })).kind).toBe("ok");
+  w.state.needs = [carrier.signer.address, shipper.signer.address];
+  expect((await w.chain.send(pickup(), { payer: shipper.signer, signers: [carrier.signer] })).kind).toBe(
+    "ok",
+  );
+  expect(w.sent.map((tx) => tx.source)).toEqual([
+    shipper.fees.address,
+    carrier.fees.address,
+    giver.address,
+    shipper.fees.address,
+  ]);
+  // A proof asks nobody to sign, so its fee account is all it needs. So does a refused lie.
+  w.state.needs = [];
+  const prove = { kind: "prove", id: fill(3), ...filing } as const;
+  const { value } = (await w.chain.ask(prove)) as { value: { limits: string } };
+  expect((await w.chain.send(prove, { payer: carrier.signer, signers: [], ...value })).kind).toBe("ok");
+  w.state.lands = "FAILED";
+  w.state.events = [REAL_307];
+  expect((await w.chain.recordRefusal(prove, { payer: carrier.signer, ...value })).kind).toBe("ok");
+  expect(w.sent.slice(4).map((tx) => [tx.source, invoked(tx).auth.length])).toEqual([
+    [carrier.fees.address, 0],
+    [carrier.fees.address, 0],
+  ]);
+  // Each pickup and the lock asked for one approval. A proof asked for none.
+  expect([shipper.asked.entries.length, carrier.asked.entries.length]).toEqual([2, 3]);
+});
+
+test("the fee account is never a company in the call, and is always an ordinary account", async () => {
+  const w = world();
+  const [carrier, giver] = [smart(w, 1), w.account()];
+  w.state.needs = [carrier.signer.address, giver.address];
+  const send = (payer: Signer, signers: Signer[] = [giver]) =>
+    w.chain.send(pickup(), { payer, signers });
+  const paidBy = (address: string): Signer => ({ ...carrier.signer, feePayer: async () => address });
+  const no = { kind: "failed", why: "other" } as const;
+  expect(await send(paidBy(giver.address))).toEqual(no);
+  expect(await send(paidBy(carrier.signer.address))).toEqual(no);
+  expect(await send({ ...giver, feePayer: async () => giver.address }, [])).toEqual(no);
+  for (const wrong of ["", "G", StrKey.encodeContract(Buffer.alloc(32, 9))])
+    expect(await send(paidBy(wrong))).toEqual(no);
+  // Without a fee account a C address cannot pay at all.
+  const { feePayer: _, ...bare } = carrier.signer;
+  expect(await send(bare)).toEqual(no);
+  expect(w.calls).toEqual([]);
+  expect(carrier.asked.entries).toEqual([]);
+
+  // A node that says the payer's own signature covers the company is not believed.
+  w.state.forge = (entries) =>
+    entries.map(
+      (entry) =>
+        new xdr.SorobanAuthorizationEntry({
+          rootInvocation: entry.rootInvocation,
+          credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+        }),
+    );
+  w.state.needs = [carrier.signer.address];
+  expect(await send(carrier.signer, [])).toEqual({ kind: "failed", why: "signature" });
+  expect([carrier.asked.entries.length, carrier.asked.transactions, w.sent.length]).toEqual([0, 0, 0]);
+});
+
+test("an empty fee account is not called the company's empty money", async () => {
+  const w = world();
+  const carrier = smart(w, 1);
+  w.state.needs = [carrier.signer.address];
+  const send = (payer: Signer) => w.chain.send(pickup(), { payer, signers: [] });
+  const fee = { kind: "failed", why: "fee" } as const;
+  // The faucet did not fill it.
+  expect(await send({ ...carrier.signer, feePayer: () => Promise.reject(Error("faucet")) })).toEqual(
+    fee,
+  );
+  expect(w.calls).toEqual([]);
+  // The ledger does not have it.
+  w.sequences.delete(carrier.fees.address);
+  expect(await send(carrier.signer)).toEqual(fee);
+  expect(carrier.asked.entries).toEqual([]);
+  // The network turned its fee away.
+  for (const type of ["txInsufficientBalance", "txNoAccount"] as const) {
+    const turned = world({
+      sendTransaction: () => ({
+        status: "ERROR",
+        errorResultXdr: new xdr.TransactionResult({
+          feeCharged: 0n,
+          result: xdr.TransactionResultResult[type](),
+          ext: xdr.TransactionResultExt.v0(),
+        }).toXdr("base64"),
+      }),
+    });
+    const payer = smart(turned, 1);
+    turned.state.needs = [payer.signer.address];
+    expect(await turned.chain.send(pickup(), { payer: payer.signer, signers: [] })).toEqual(fee);
+    // An ordinary company pays for itself, and there it is its own money.
+    const own = turned.account();
+    turned.state.needs = [own.address];
+    expect(await turned.chain.send(pickup(), { payer: own, signers: [] })).toEqual({
+      kind: "failed",
+      why: "funds",
+    });
+  }
+  // The company does not hold what it wants to lock: that is the company's money.
+  const poor = world({
+    simulateTransaction: () => ({ error: "HostError: Error(Contract, #10)", latestLedger: 6_500_000 }),
+  });
+  const payer = smart(poor, 1);
+  expect(await poor.chain.send(pickup(), { payer: payer.signer, signers: [] })).toEqual({
+    kind: "failed",
+    why: "funds",
+  });
+});
+
+test("what a passkey gives back is checked before it is used", async () => {
+  const stranger = StrKey.encodeContract(Buffer.alloc(32, 7));
+  const other = invocation(
+    calling(WAYBILL_PIN.contract, "refund", [xdr.ScVal.scvBytes(rawDigest(fill(3)))]),
+  );
+  const nested = invocation(
+    calling(WAYBILL_PIN.contract, "pickup", [xdr.ScVal.scvBytes(rawDigest(fill(3)))]),
+    [transfer(stranger, stranger, XLM)],
+  );
+  const ordinary = permission(Keypair.random().publicKey(), other).toXdr("base64");
+  const cases: [string, Sealed | string][] = [
+    ["another call", { root: other }],
+    ["something inside the call", { root: nested }],
+    ["another company", { address: stranger }],
+    ["no signature", { empty: true }],
+    ["a signature that has run out", { until: 6_500_000 }],
+    ["a signature that is good for longer than asked", { until: 6_500_101 }],
+    ["an entry of the older kind", ordinary],
+    ["no entry at all", "AAAA"],
+  ];
+  for (const [what, given] of cases) {
+    const w = world();
+    const carrier = smart(w, 1);
+    w.state.needs = [carrier.signer.address];
+    if (typeof given === "string") carrier.how.gives = given;
+    else carrier.how.change = given;
+    const sent = await w.chain.send(pickup(), { payer: carrier.signer, signers: [] });
+    expect(sent, what).toEqual({ kind: "failed", why: "signature" });
+    expect([carrier.asked.transactions, w.sent.length], what).toEqual([0, 0]);
+    // The network was not even asked to check it.
+    expect(w.count("simulateTransaction"), what).toBe(1);
+  }
+  // A closed prompt is a closed prompt.
+  const w = world();
+  const carrier = smart(w, 1);
+  w.state.needs = [carrier.signer.address];
+  const closed = { ...carrier.signer, entry: () => Promise.reject(Error("closed")) };
+  expect(await w.chain.send(pickup(), { payer: closed, signers: [] })).toEqual({
+    kind: "failed",
+    why: "wallet",
+  });
+  expect(w.sent).toEqual([]);
+});
+
+test("one company signs its half of a pickup, and the other one finishes it", async () => {
+  for (const first of ["smart", "ordinary"] as const) {
+    const w = world();
+    w.state.named = true;
+    const ordinary = w.account();
+    const passkey = smart(w, 1);
+    const [a, b] = first === "smart" ? [passkey.signer, ordinary] : [ordinary, passkey.signer];
+    w.state.needs = [a.address, b.address];
+    const half = await w.chain.half(pickup(), a);
+    if (half.kind !== "ok") throw Error(`no half: ${JSON.stringify(half)}`);
+    expect(half.value.until).toBe(6_500_100);
+    // It costs nothing and sends nothing, and the other company was not asked.
+    expect([w.sent.length, passkey.asked.fees, passkey.asked.transactions]).toEqual([0, 0, 0]);
+    expect(passkey.asked.entries).toHaveLength(first === "smart" ? 1 : 0);
+    expect(readHalf(half.value.entry)).toEqual({ address: a.address, id: fill(3), until: 6_500_100 });
+
+    // On the other company's device, a minute later. The node names its own number for each permission.
+    w.state.ledger += 12;
+    const held = heldHalf(half.value.entry);
+    expect(held.address).toBe(a.address);
+    const sent = await w.chain.send(pickup(), { payer: b, signers: [held] });
+    expect(sent.kind).toBe("ok");
+    const { auth } = invoked(w.sent[0]!);
+    expect(auth.map((entry) => entry.toXdr("base64"))).toContain(half.value.entry);
+    expect(w.sent[0]!.source).toBe(first === "smart" ? ordinary.address : passkey.fees.address);
+
+    // For another waybill it is worth nothing, and nothing is sent.
+    expect(await w.chain.send(pickup(fill(4)), { payer: b, signers: [held] })).toEqual({
+      kind: "failed",
+      why: "signature",
+    });
+    // Nor for a stranger, who is not the other company of this pickup.
+    const stranger = w.account();
+    expect(await w.chain.send(pickup(), { payer: stranger, signers: [held] })).toEqual({
+      kind: "failed",
+      why: "signature",
+    });
+    // Nor once it has run out.
+    w.state.ledger = half.value.until;
+    expect(await w.chain.send(pickup(), { payer: b, signers: [held] })).toEqual({
+      kind: "failed",
+      why: "signature",
+    });
+    expect(w.sent).toHaveLength(1);
+    for (const ask of [held.message(""), held.authorize(""), held.transaction("")])
+      await expect(ask).rejects.toThrow();
+  }
+});
+
+test("half of a pickup is all that is ever signed without a transaction", async () => {
+  const w = world();
+  w.state.named = true;
+  const [giver, stranger] = [w.account(), w.account()];
+  let asked = 0;
+  const watched: Signer = { ...giver, authorize: (preimage) => (asked++, giver.authorize(preimage)) };
+  w.state.needs = [giver.address];
+  const terms = someTerms(giver.address, stranger.address, giver.address, giver.address);
+  const acts: Act[] = [
+    { kind: "open", terms },
+    { kind: "deliver", id: fill(3) },
+    { kind: "refund", id: fill(3) },
+    { kind: "prove", id: fill(3), ...filing },
+  ];
+  for (const act of acts)
+    expect(await w.chain.half(act, watched)).toEqual({ kind: "failed", why: "other" });
+  expect(w.calls).toEqual([]);
+  // A company that this pickup does not need.
+  expect(await w.chain.half(pickup(), stranger)).toEqual({ kind: "failed", why: "signature" });
+  // A node that asks the company for something else beside it.
+  w.state.forge = (entries, call) =>
+    entries.map(
+      (entry) =>
+        new xdr.SorobanAuthorizationEntry({
+          credentials: entry.credentials,
+          rootInvocation: invocation(call, [transfer(giver.address, stranger.address, LOOT)]),
+        }),
+    );
+  expect(await w.chain.half(pickup(), watched)).toEqual({ kind: "failed", why: "signature" });
+  // The older kind of permission does not name who signed it, so it is not handed on.
+  w.state.forge = undefined;
+  w.state.named = false;
+  expect(await w.chain.half(pickup(), watched)).toEqual({ kind: "failed", why: "signature" });
+  expect(w.sent).toEqual([]);
+  expect(asked).toBeLessThanOrEqual(1);
+  // A silent node is no refusal.
+  const quiet = world({ getHealth: () => rpcError(-1) });
+  expect(await quiet.chain.half(pickup(), giver)).toEqual({ kind: "silent", why: "down" });
+});
+
+test("a link's half is read only when it is one whole pickup on this contract", () => {
+  const address = StrKey.encodeContract(Buffer.alloc(32, 0xc1));
+  const id = xdr.ScVal.scvBytes(rawDigest(fill(3)));
+  const take = (to: string = WAYBILL_PIN.contract, name = "pickup", args: xdr.ScVal[] = [id]) =>
+    invocation(calling(to, name, args));
+  const make = (root: xdr.SorobanAuthorizedInvocation, change: Sealed = {}) =>
+    sealed(permission(address, root).toXdr("base64"), 6_500_100, change);
+  const good = make(take());
+  expect(readHalf(good)).toEqual({ address, id: fill(3), until: 6_500_100 });
+  const older = permission(Keypair.random().publicKey(), take()).toXdr("base64");
+  for (const [what, bad] of [
+    ["nothing", ""],
+    ["text", "hello"],
+    ["more after it", `${good}AAAA`],
+    ["another contract", make(take(WAYBILL_PIN.asset))],
+    ["another call", make(take(WAYBILL_PIN.contract, "deliver"))],
+    ["more arguments", make(take(WAYBILL_PIN.contract, "pickup", [id, id]))],
+    ["no waybill", make(take(WAYBILL_PIN.contract, "pickup", []))],
+    ["a short id", make(take(WAYBILL_PIN.contract, "pickup", [xdr.ScVal.scvBytes(Buffer.alloc(31))]))],
+    ["another kind of id", make(take(WAYBILL_PIN.contract, "pickup", [xdr.ScVal.scvU32(3)]))],
+    ["a payment inside", make(invocation(calling(WAYBILL_PIN.contract, "pickup", [id]), [take()]))],
+    ["no signature", make(take(), { empty: true })],
+    ["the older kind", older],
+  ] as const) {
+    expect(readHalf(bad), what).toBeNull();
+    expect(() => heldHalf(bad), what).toThrow();
+  }
+});
+
+test("a C address can be asked what it opened", async () => {
+  const w = world();
+  const address = StrKey.encodeContract(Buffer.alloc(32, 0xc1));
+  expect(await w.chain.opened(address)).toEqual({ kind: "ok", value: { ids: [], complete: true } });
+  const asked = w.calls.find((call) => call.method === "getEvents")!.params as {
+    filters: { topics: string[][] }[];
+  };
+  expect(asked.filters[0]!.topics[0]![2]).toBe(new Address(address).toScVal().toXdr("base64"));
+  for (const wrong of ["", "C", `${address.slice(0, -1)}A`])
+    expect(await w.chain.opened(wrong)).toEqual({ kind: "failed", why: "other" });
+  // Demo accounts are made with a payment that only an ordinary address can take.
+  expect(await w.chain.createAccounts(w.account(), [address], XLM)).toEqual({
+    kind: "failed",
+    why: "other",
+  });
 });

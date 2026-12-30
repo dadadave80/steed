@@ -107,9 +107,86 @@ test("digests and keys must be 64 lower-case hex digits", () => {
   expect(() =>
     shipmentId({ key, sponsor: "GABC", origin, destination, orderHash: order_hash }),
   ).toThrow();
-  expect(() =>
-    shipmentId({ key, sponsor: link.contract, origin, destination, orderHash: order_hash }),
-  ).toThrow();
+  for (const bad of [link.contract.slice(1), `${link.contract.slice(0, -1)}A`, "", "C", link.key])
+    expect(() =>
+      shipmentId({ key, sponsor, origin: bad, destination, orderHash: order_hash }),
+    ).toThrow();
+});
+
+/** Each way a shipper, a first stop and a last stop can be passkey companies. kinds: 1, 2 and 4, added up. */
+const mixes = Array.from({ length: 7 }, (_, n) => {
+  const kinds = n + 1;
+  const raw = (bit: number, g: string) =>
+    kinds & bit ? Buffer.alloc(32, 0xc0 + bit) : Buffer.from(StrKey.decodeEd25519PublicKey(g));
+  const raws = [raw(1, sponsor), raw(2, origin), raw(4, destination)];
+  const [from, first, last] = raws.map((bytes, at) =>
+    kinds & (1 << at) ? StrKey.encodeContract(bytes) : StrKey.encodeEd25519PublicKey(bytes),
+  ) as [string, string, string];
+  return { kinds, raws, parties: { sponsor: from, origin: first, destination: last } };
+});
+
+test("a shipment with a passkey company has an id of the second kind, one for each mix", () => {
+  const ids = mixes.map(({ kinds, raws, parties }) => {
+    const whole = shipmentId({ key, ...parties, orderHash: order_hash });
+    const bytes = Buffer.concat([
+      Buffer.from("steed/shipment/id/2"),
+      Buffer.of(kinds),
+      Buffer.from(key, "hex"),
+      ...raws,
+      Buffer.from(order_hash, "hex"),
+    ]);
+    expect(whole).toBe(new Bun.CryptoHasher("sha256").update(bytes).digest("hex"));
+    // The same 32 bytes as another kind of address are another shipment.
+    const [as] = [StrKey.encodeEd25519PublicKey(raws[0]!), StrKey.encodeContract(raws[0]!)].filter(
+      (address) => address !== parties.sponsor,
+    );
+    expect(shipmentId({ key, ...parties, sponsor: as!, orderHash: order_hash })).not.toBe(whole);
+    return whole;
+  });
+  expect(new Set([...ids, id]).size).toBe(8);
+  // Pinned, so a later change cannot move a shipment that is on the ledger.
+  expect([ids[0], ids[6]]).toEqual([
+    "14b1e8ebf0e7d3b4b66810ee4d84f2a812aa30ed19784faa817381a7a91d7683",
+    "86a82def878ca985e4901ffc813e94482d485d84633ceb6bf4fa08cad12e624e",
+  ]);
+});
+
+test("a link that names a passkey company comes back whole, and old links stay as they were", () => {
+  for (const { kinds, raws, parties } of mixes) {
+    const mixed: ShipmentLink = { ...link, ...parties };
+    const text = encodeLink(mixed);
+    expect(text.startsWith("s2.")).toBe(true);
+    const bytes = Buffer.from(text.slice(3), "base64url");
+    expect(bytes).toHaveLength(195 + 32 * link.waybillIds.length);
+    expect([...bytes.subarray(0, 2)]).toEqual([2, kinds]);
+    expect(bytes.subarray(66, 162).equals(Buffer.concat(raws))).toBe(true);
+    expect(decodeLink(`#${text}`, link.contract)).toEqual(mixed);
+    expect(decodeLink(text)).toEqual({ fault: "contract" });
+    const with_ = (at: number, value: number) => {
+      const changed = Buffer.from(bytes);
+      changed[at] = value;
+      return decodeLink(`s2.${changed.toString("base64url")}`, link.contract);
+    };
+    for (const kind of [0, 8, 255]) expect(with_(1, kind)).toEqual({ fault: "damaged" });
+    for (const version of [0, 1, 3]) expect(with_(0, version)).toEqual({ fault: "version" });
+    expect(with_(194, 0)).toEqual({ fault: "damaged" });
+    expect(with_(194, 65)).toEqual({ fault: "damaged" });
+    for (const cut of [bytes.subarray(0, 195), bytes.subarray(0, -1), Buffer.concat([bytes, bytes])])
+      expect(decodeLink(`s2.${cut.toString("base64url")}`, link.contract)).toEqual({ fault: "damaged" });
+    // A page from before this version reads the number in front and says that it cannot read this one.
+    expect(decodeLink(`s1.${text.slice(3)}`, link.contract)).toEqual({ fault: "version" });
+    expect(decodeLink(`s3.${text.slice(3)}`, link.contract)).toEqual({ fault: "version" });
+  }
+  // With ordinary accounts alone a link is what it always was.
+  expect(encodeLink(link)).toBe(v.link.fragment);
+});
+
+test("a stop report can name a passkey company", () => {
+  const stop = mixes[6]!.parties.destination;
+  const said = { ...fields, stop };
+  expect(parseReport(reportText(said))).toEqual(said);
+  for (const broken of [`${stop.slice(0, -1)}A`, stop.slice(1), `M${stop.slice(1)}`, stop.toLowerCase()])
+    expect(parseReport(reportText({ ...fields, stop: broken }))).toBeNull();
 });
 
 test("a link carries the vectors' bytes and comes back whole", () => {
@@ -245,7 +322,6 @@ test("a report is null unless it rebuilds to the same bytes", () => {
     text.replace("T08:28:20Z", "T08:28:20.000Z"),
     text.replace("T08:28:20Z", "T08:28:20+00:00"),
     text.replace("2027-01-15", "2027-02-30"),
-    text.replace(fields.stop, link.contract),
     text.replace(fields.stop, `${fields.stop.slice(0, -1)}A`),
     text.split("\n").slice(0, 9).join("\n"),
     `${text}\nNote ${"0".repeat(64)}`,

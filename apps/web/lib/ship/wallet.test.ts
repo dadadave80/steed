@@ -87,7 +87,7 @@ test("a wallet that says no, or signs as somebody else, or is on another network
 test("each way a wallet does not sign has its own words", () => {
   const words = (code: AccountError["code"], connecting?: boolean) =>
     walletWords(new AccountError(code), connecting);
-  expect(words("CANCELLED")).toEqual(["You closed the wallet.", "Nothing was signed."]);
+  expect(words("CANCELLED")).toEqual(["The signing prompt was closed.", "Nothing was signed."]);
   expect(words("WALLET_UNAVAILABLE")).toEqual([
     "No Stellar wallet was found in this browser.",
     "Install one, or start without a wallet.",
@@ -101,10 +101,8 @@ test("each way a wallet does not sign has its own words", () => {
     "Choose the account you connected, or connect again. Nothing was sent.",
   ]);
   // Only an address the wallet gives while it connects can be an account of the earlier demos.
-  expect(words("ACCOUNT_CHANGED", true)?.[0]).toBe(
-    "Passkey accounts from the earlier demos cannot act as a company this time.",
-  );
-  expect(words("CANCELLED", true)?.[0]).toBe("You closed the wallet.");
+  expect(words("ACCOUNT_CHANGED", true)?.[0]).toBe("This Varial account cannot sign in here.");
+  expect(words("CANCELLED", true)?.[0]).toBe("The signing prompt was closed.");
   expect(walletWords(Error("other"))).toBeNull();
 });
 
