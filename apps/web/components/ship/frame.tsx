@@ -41,7 +41,7 @@ import { partOf, type Role, SeatChip } from "./seat";
 import { SignInContext, SignInDialog } from "./sign-in";
 import { dropSeat, type Opening, signInFlow } from "./sign-in-flow";
 import { keepTheme } from "./theme";
-import { ThemeChip, ThemeChoice } from "./theme-choice";
+import { OneLook, ThemeChip, ThemeChoice } from "./theme-choice";
 import "./ship.css";
 
 /** What a screen tells the header. seat: null is nobody, and "anyone" is a public page. */
@@ -232,9 +232,13 @@ const useEarly = typeof window === "undefined" ? useEffect : useLayoutEffect;
 /**
  * apart: the page has the look of the earlier demos. It gets the same header and sign-in, and keeps its look. It names
  * the class that makes the shipments' fonts known, because no layout around it does.
+ * lost: the page for an address that is no page. It is built once for all of them, so its header never follows the
+ * address, which only the browser knows.
  */
-export function ShipFrame({ children, apart }: { children?: ReactNode; apart?: string }) {
-  const path = usePathname() ?? "/";
+export function ShipFrame(props: { children?: ReactNode; apart?: string; lost?: boolean }) {
+  const { children, apart, lost } = props;
+  const address = usePathname() ?? "/";
+  const path = lost ? "/" : address;
   const [header, setHeader] = useState<Header>(nobody);
   const [said, setSaid] = useState({ n: 0, text: "" });
   // The server does not know the seat, so the chip stays out of sight until the page does.
@@ -398,29 +402,31 @@ export function ShipFrame({ children, apart }: { children?: ReactNode; apart?: s
   return (
     <Context value={frame}>
       <SignInContext value={signIn}>
-        {apart === undefined ? top : <div className={`ship over ${apart}`}>{top}</div>}
-        <main id="main">{children}</main>
-        {apart === undefined && (
-          <footer className="ship-foot">
-            <div>
-              <p>{TEST_MONEY}</p>
-              <p>{NOT_AUDITED}</p>
-              <nav aria-label="More">
-                <Link className="link" href="/verify">
-                  Check a link
-                </Link>
-                <Link className="link" href="/docs">
-                  Docs
-                </Link>
-                <a className="link" href={SOURCE}>
-                  Source on GitHub
-                </a>
-              </nav>
-            </div>
-            <ThemeChoice />
-          </footer>
-        )}
-        {apart === undefined ? over : <div className={`ship over ${apart}`}>{over}</div>}
+        <OneLook value={apart !== undefined}>
+          {apart === undefined ? top : <div className={`ship over ${apart}`}>{top}</div>}
+          <main id="main">{children}</main>
+          {apart === undefined && (
+            <footer className="ship-foot">
+              <div>
+                <p>{TEST_MONEY}</p>
+                <p>{NOT_AUDITED}</p>
+                <nav aria-label="More">
+                  <Link className="link" href="/verify">
+                    Check a link
+                  </Link>
+                  <Link className="link" href="/docs">
+                    Docs
+                  </Link>
+                  <a className="link" href={SOURCE}>
+                    Source on GitHub
+                  </a>
+                </nav>
+              </div>
+              <ThemeChoice />
+            </footer>
+          )}
+          {apart === undefined ? over : <div className={`ship over ${apart}`}>{over}</div>}
+        </OneLook>
       </SignInContext>
     </Context>
   );

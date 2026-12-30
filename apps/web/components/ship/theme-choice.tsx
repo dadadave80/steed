@@ -1,10 +1,13 @@
 "use client";
-import { useId, useSyncExternalStore } from "react";
+import { createContext, use, useId, useSyncExternalStore } from "react";
 import { chooseTheme, THEME_SCRIPT, type Theme, themeNow, watchTheme } from "./theme";
 
 const names: Record<Theme, string> = { light: "Light", dark: "Dark", system: "System" };
 const system = (): Theme => "system";
 const useTheme = () => useSyncExternalStore(watchTheme, themeNow, system);
+
+/** Whether the page has one look only, as the docs and the link check do. There a choice would change nothing. */
+export const OneLook = createContext(false);
 
 /**
  * Puts the kept theme on before the first paint. In a page the browser builds by itself it does nothing: see keepTheme.
@@ -23,6 +26,7 @@ export const ThemeScript = () => (
 export function ThemeChoice() {
   const now = useTheme();
   const name = useId();
+  if (use(OneLook)) return null;
   return (
     <fieldset className="choose">
       <legend>Theme</legend>
@@ -46,6 +50,7 @@ export function ThemeChoice() {
 export function ThemeChip() {
   const now = useTheme();
   const id = useId();
+  if (use(OneLook)) return null;
   return (
     <>
       <button

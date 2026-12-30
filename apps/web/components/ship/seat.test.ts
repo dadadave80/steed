@@ -284,6 +284,9 @@ test("a page with a look of its own gets the header and the sign-in around it", 
   const html = render(createElement(ShipFrame, { apart: "own" }, "words"));
   expect(html).toContain('</div><main id="main">words</main><div class="ship over own">');
   expect(html).toContain("Sign in");
+  // That page is light whatever the visitor chose, so its header offers no choice that would change nothing.
+  expect(html).not.toMatch(/Theme|type="radio"/);
+  expect(render(createElement(ShipFrame, null, "words"))).toContain("Theme");
 });
 
 test("the frame has one live region and one main part", () => {

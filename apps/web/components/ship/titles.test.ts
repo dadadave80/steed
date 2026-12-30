@@ -1,7 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { join } from "node:path";
 import type { Metadata } from "next";
 
+// Next makes the font's class while it builds.
+mock.module("next/font/local", () => ({ default: () => ({ variable: "" }) }));
 const folder = join(import.meta.dir, "../../app/(ship)");
 
 test("every shipment page has a tab title of its own", async () => {

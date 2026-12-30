@@ -1,7 +1,7 @@
 /*
  * Steed, calm. Every colour, size and space of the shipment screens is named here and nowhere else.
  * The names hold on pages that have .ship in them, so no page of the earlier demos changes. Around a page with a look of
- * its own (.over) they hold in the header and the windows only.
+ * its own (.over) they hold in the header and the windows only. Such a page is light, so what lies over it is too.
  * The device decides between light and dark until the person chooses. A choice is data-theme on <html>: see theme.tsx.
  * Each colour is given twice, for light and then for dark. The build writes both out for a browser with no light-dark().
  */
@@ -93,11 +93,10 @@
   background: var(--ground);
 }
 html[data-theme="light"]:has(.ship:not(.over)),
-html[data-theme="light"] .ship.over {
+html .ship.over {
   color-scheme: light;
 }
-html[data-theme="dark"]:has(.ship:not(.over)),
-html[data-theme="dark"] .ship.over {
+html[data-theme="dark"]:has(.ship:not(.over)) {
   color-scheme: dark;
 }
 /* Paper is white, whatever the screen was. */

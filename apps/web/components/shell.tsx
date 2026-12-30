@@ -7,14 +7,14 @@ import { Navigation, useLost } from "./navigation";
 import { Workspace } from "./workspace";
 export function Shell({ children, after }: { children: ReactNode; after?: ReactNode }) {
   const path = usePathname();
-  // The page for an address that is no page has one header, also when the address is under a shipment screen.
+  // The page for an address that is no page brings its own header. The archive's has the earlier demos' one.
   const lost = useLost();
   const skip = (
     <a className="skip" href="#main">
       Skip to content
     </a>
   );
-  if (!lost && shipPath(path, archiveOnly))
+  if ((lost && !archiveOnly) || (!lost && shipPath(path, archiveOnly)))
     return (
       <>
         {skip}
