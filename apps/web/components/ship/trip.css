@@ -239,7 +239,6 @@
       font-size: var(--t-figure);
       font-weight: var(--w-large);
       font-stretch: var(--wide);
-      font-variant-numeric: tabular-nums;
       line-height: 1.1;
       letter-spacing: -0.032em;
       white-space: nowrap;

@@ -21,6 +21,7 @@ import { HEADLINE, holdFocus, WHO } from "./focus";
 import { type Deed, type Flow, type Opening, ofOwn, type Sorry, type View } from "./sign-in-flow";
 import { ThemeChoice } from "./theme-choice";
 import { nameOf } from "./ticket";
+import { Whole } from "./whole";
 import "./sign-in.css";
 
 const Context = createContext<Pick<Flow, "open" | "balance" | "justClosed">>({
@@ -347,7 +348,7 @@ function Address({ of }: { of: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <>
-      <span className="address">{of}</span>{" "}
+      <Whole address={of} />{" "}
       <button
         type="button"
         onClick={() =>

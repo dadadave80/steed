@@ -73,7 +73,8 @@ import { CopyOrder, Replace } from "./replace";
 import { BESIDE, byWords, Disc, piece, ShipmentArt } from "./route-art";
 import { useSignIn } from "./sign-in";
 import { Field, TripForm } from "./trip-form";
-import { ApprovalWindow, BackupWindow, CONTRACT_KEEPS, TermLines, useApprovals, Whole } from "./windows";
+import { Whole } from "./whole";
+import { ApprovalWindow, BackupWindow, CONTRACT_KEEPS, TermLines, useApprovals } from "./windows";
 
 export const NEW_STOP = { name: "New stop", place: "Place not set" };
 /** A browser's own eight companies are enough for three trips. Real companies may plan six. */

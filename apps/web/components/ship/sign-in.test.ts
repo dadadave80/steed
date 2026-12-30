@@ -673,7 +673,8 @@ test("the company's own view shows its whole address, and warns of another passk
       ...{ online: true, balance: async () => 1n, others: async () => null, onKnow: nothing },
       ...{ onPress: nothing, onName: nothing, onDone: nothing, onBackup: nothing },
     });
-  expect(text(view(null))).toContain(ADDRESS);
+  // In groups of four, as everywhere, and all of it.
+  expect(text(view(null))).toContain(ADDRESS.match(/.{4}/g)?.join(" ") ?? "none");
   expect(controls(view(null))).toEqual([
     "Copy the address",
     "Add a passkey on another device",

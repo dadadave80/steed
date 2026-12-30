@@ -138,11 +138,6 @@
   & .entry {
     margin-top: 28px;
   }
-  & .address {
-    display: block;
-    overflow-wrap: anywhere;
-    font-variant-numeric: tabular-nums;
-  }
   & dl {
     margin-top: var(--s5);
     border-top: 1px solid var(--line);

@@ -920,20 +920,6 @@
     overflow-wrap: anywhere;
   }
 }
-/* An address in groups of four, so that two people can read it to each other. */
-.ship .whole {
-  display: block;
-  color: var(--soft);
-  font-size: var(--t-tag);
-  line-height: 1.5;
-  text-wrap: balance;
-
-  & span {
-    display: inline-block;
-    margin-right: 0.45em;
-  }
-}
-
 .ship .window.wide {
   width: min(500px, calc(100vw - 32px));
   padding: 0;

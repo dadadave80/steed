@@ -16,6 +16,7 @@ import {
 import type { Approval, Ask } from "../../lib/ship/lock";
 import { day, hours, xlm } from "../../lib/ship/words";
 import { nameOf } from "./ticket";
+import { Whole } from "./whole";
 
 /** A window over the page with something to read, and one button under it. It says when there is more to read. */
 export function Window({
@@ -85,15 +86,6 @@ export function Window({
   );
 }
 
-/** An address in groups of four, all of it. The gaps are drawn, so a copy of it has none. */
-export const Whole = ({ address }: { address: string }) => (
-  <span className="whole">
-    {address.match(/.{1,4}/g)?.map((four, n) => (
-      // biome-ignore lint/suspicious/noArrayIndexKey: an address never changes its order
-      <span key={n}>{four}</span>
-    ))}
-  </span>
-);
 const when = (secs: number) => `${day(secs)}, ${hours(secs)} UTC`;
 
 /** Every line that a lock signs for one trip. terms: what is about to be signed, when it is made already. */

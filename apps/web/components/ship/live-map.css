@@ -75,8 +75,17 @@
     font-size: var(--t-tag);
     line-height: 1.35;
     white-space: nowrap;
-    /* The words sit on the drawing itself. A soft edge of ground keeps every contour off them. */
+    /* The words sit on the drawing itself. An edge of ground cuts a route's line where it passes, and a soft one round it
+       keeps every contour off them. */
     text-shadow:
+      2px 0 var(--ground),
+      -2px 0 var(--ground),
+      0 2px var(--ground),
+      0 -2px var(--ground),
+      1.5px 1.5px var(--ground),
+      -1.5px 1.5px var(--ground),
+      1.5px -1.5px var(--ground),
+      -1.5px -1.5px var(--ground),
       0 0 2px var(--ground),
       0 0 2px var(--ground),
       0 0 3px var(--ground),

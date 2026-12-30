@@ -665,6 +665,19 @@
     }
   }
 
+  /* An address in groups of four, so that two people can read it to each other. */
+  & .whole {
+    display: block;
+    color: var(--soft);
+    font-size: var(--t-tag);
+    line-height: 1.5;
+    text-wrap: balance;
+
+    & span {
+      display: inline-block;
+      margin-right: 0.45em;
+    }
+  }
   /* The foot of every screen: the theme, and what this place is. */
   & .ship-foot {
     display: grid;

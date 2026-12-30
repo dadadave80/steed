@@ -27,7 +27,7 @@ import { HEADLINE, holdFocus } from "./focus";
 import { useFits } from "./live-map";
 import { BESIDE, RouteArt } from "./route-art";
 import { calledOwn, useJustClosed, useOwn, useSignIn } from "./sign-in";
-import { Whole } from "./windows";
+import { Whole } from "./whole";
 
 type Place = { pathname: string; search: string; hash: string };
 

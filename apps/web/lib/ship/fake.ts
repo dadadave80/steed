@@ -1249,7 +1249,8 @@ export function withCompanies(world: World): World {
   // Read twice, a seat is the same one, as in a real build.
   let called: Seat | undefined;
   const call = (seat: Seat, name: string) => {
-    if (called?.signer !== seat.signer || called.name !== name) called = { ...seat, name, short: name };
+    if (called?.signer !== seat.signer || called.name !== name)
+      called = { ...seat, name, short: name, what: "" };
     return called;
   };
   return {
