@@ -142,7 +142,7 @@ export function WaysView({
   children,
 }: {
   ways: Ways | null;
-  /** Whether this browser has passkeys at all. It stands until Steed has answered. */
+  /** Whether this browser has passkeys at all. */
   able: boolean;
   online: boolean;
   onPress(deed: Deed): void;
@@ -152,9 +152,10 @@ export function WaysView({
 }) {
   const off = !online || undefined;
   const press = (deed: Deed) => () => online && onPress(deed);
-  const passkey = ways ? ways.passkey : able;
+  const passkey = able && (ways?.passkey ?? true);
   const why = ways?.why ?? null;
-  const [head, line] = why ?? [
+  // What the browser itself cannot do stays the reason, whatever Steed says besides.
+  const [head, line] = (able && why) || [
     "This browser cannot use passkeys.",
     "Connect Varial, or start the demo.",
   ];
@@ -512,6 +513,8 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
   const box = useRef<HTMLDialogElement>(null);
   const head = useRef<HTMLHeadingElement>(null);
   const outside = useRef(false);
+  /** The dialog was closed from here, and not by Escape. */
+  const ours = useRef(false);
   const working = setup.state !== "idle";
   const shown = view.at === "mine" && !own ? ({ at: "ways" } as const) : view;
   const words = working ? "Getting Testnet XLM." : headOf(shown, own);
@@ -520,11 +523,16 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
     const dialog = box.current;
     if (!dialog || dialog.open === open) return;
     if (open) dialog.showModal();
-    else dialog.close();
+    else {
+      ours.current = true;
+      dialog.close();
+    }
   }, [open]);
   /** The browser gives the focus back to what opened the dialog. That can be gone: a company took its place. */
   function closed() {
-    flow.close();
+    // The browser tells of a close a moment later. By then the dialog can be open again, and must stay so.
+    if (ours.current) ours.current = false;
+    else flow.close();
     requestAnimationFrame(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
       document.querySelector<HTMLElement>(".ship .chip :is(button, a)")?.focus({ preventScroll: true });

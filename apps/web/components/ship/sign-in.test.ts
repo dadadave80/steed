@@ -313,6 +313,10 @@ test("a browser without passkeys, a full day and a lost answer each have their o
   expect(text(without)).toContain("This browser cannot use passkeys.");
   expect(controls(ways({ ways: null, able: false }))).toEqual(["Connect Varial"]);
   const why: [string, string] = ["Steed made its last new company for today.", "Connect Varial."];
+  // Steed being away as well does not hide why there is no passkey button here.
+  expect(text(ways({ able: false, ways: { ...can, passkey: false, create: false, why } }))).toContain(
+    "This browser cannot use passkeys.",
+  );
   const full = ways({ ways: { ...can, create: false, why } });
   expect(text(full)).toContain(why.join(" "));
   expect(text(full)).not.toContain(lost);
