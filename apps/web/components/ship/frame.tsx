@@ -19,6 +19,7 @@ import {
   heldSeats,
   isDemo,
   keepActing,
+  keepRead,
   namedOnce,
   pageSignedIn,
   screenOf,
@@ -149,6 +150,7 @@ export function ShipFrame({ children }: { children: ReactNode }) {
         dropSeat(how, location, history);
         pageSignedIn();
       },
+      read: keepRead,
       say: (text) => frame.say(text),
     }),
   );
@@ -166,6 +168,10 @@ export function ShipFrame({ children }: { children: ReactNode }) {
   /** 0 until the dialog is first opened. A demo that was started from it makes it anew. */
   const [used, setUsed] = useState(0);
   const again = useCallback(() => setUsed((was) => was + 1), []);
+  // What the last sign-in said and nobody has read yet opens again, also after a reload.
+  useEffect(() => {
+    if (stored().wallet?.unread) void signIn.open("mine");
+  }, [signIn]);
   // A seat in an address becomes the acting company on every screen, also on the ones that read no seat themselves.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the address is read again on every new path
   useEffect(() => {

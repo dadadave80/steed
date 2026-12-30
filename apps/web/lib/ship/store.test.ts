@@ -173,3 +173,16 @@ test("a passkey is kept only beside its own C address, and only whole", () => {
   ])
     expect(read({ address, name: null, passkey: broken })).toStrictEqual({ address, name: null });
 });
+
+test("what has still to be read about a company is kept, and an unclear note counts as not checked", () => {
+  const address = `C${"A".repeat(55)}`;
+  const read = (unread: unknown) => {
+    localStorage.setItem(STORE_KEY, JSON.stringify({ wallet: { address, name: null, unread } }));
+    return stored().wallet?.unread;
+  };
+  expect(read({ shared: true, more: 1 })).toStrictEqual({ shared: true });
+  expect(read({ shared: false, late: true })).toStrictEqual({ shared: false, late: true });
+  for (const odd of [{}, { shared: "no" }, "yes", 7, true, { shared: null, late: 1 }])
+    expect([odd, read(odd)]).toStrictEqual([odd, { shared: null }]);
+  for (const none of [undefined, null, false]) expect(read(none)).toBeUndefined();
+});

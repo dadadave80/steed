@@ -40,17 +40,24 @@ export function whyNobody(fault?: unknown, asked = 0): unknown {
   return undefined;
 }
 
-/** Whoever tells the company's name does not know its passkey, so the one this browser has for the same company stays. */
-const withPasskey = (now: Store["wallet"], given: Store["wallet"]): Store["wallet"] =>
-  given && !given.passkey && now?.passkey && now.address === given.address
-    ? { ...given, passkey: now.passkey }
-    : given;
+/**
+ * Whoever tells the company's name does not know its passkey, nor what has still to be read about it. So what this
+ * browser has for the same company stays. unread: null takes it away.
+ */
+const withKnown = (now: Store["wallet"], given: Store["wallet"]): Store["wallet"] => {
+  if (!given) return null;
+  const known = now?.address === given.address ? now : null;
+  const { address, name, passkey = known?.passkey, unread = known?.unread } = given;
+  return { address, name, ...(passkey && { passkey }), ...(unread && { unread }) };
+};
 const sameWallet = (a: Store["wallet"], b: Store["wallet"]) =>
   a?.address === b?.address &&
   a?.name === b?.name &&
   a?.passkey?.credentialId === b?.passkey?.credentialId &&
   a?.passkey?.publicKey === b?.passkey?.publicKey &&
-  a?.passkey?.ruleId === b?.passkey?.ruleId;
+  a?.passkey?.ruleId === b?.passkey?.ruleId &&
+  a?.unread?.shared === b?.unread?.shared &&
+  a?.unread?.late === b?.unread?.late;
 /**
  * Remembers the acting seat for every screen and tab. null forgets it. A browser that keeps nothing is left alone.
  * wallet: the wallet that signed in, or null when none is. A name of null is a name not known yet, so the name this
@@ -60,7 +67,7 @@ export function keepActing(n: Seat["n"] | null, given?: Store["wallet"]) {
   const now = stored();
   const known = given && given.name === null && now.wallet?.address === given.address;
   const wallet =
-    given && withPasskey(now.wallet, known ? { ...given, name: now.wallet?.name ?? null } : given);
+    given && withKnown(now.wallet, known ? { ...given, name: now.wallet?.name ?? null } : given);
   if (now.acting === n && (wallet === undefined || sameWallet(now.wallet, wallet))) return;
   try {
     change((store) => {
@@ -72,13 +79,19 @@ export function keepActing(n: Seat["n"] | null, given?: Store["wallet"]) {
 /** Keeps what the server said of the wallet in seat 9: its address and name, or that none is signed in. */
 export function keepWallet(given: Store["wallet"]) {
   const now = stored().wallet;
-  const wallet = withPasskey(now, given);
+  const wallet = withKnown(now, given);
   if (sameWallet(now, wallet)) return;
   try {
     change((store) => {
       store.wallet = wallet;
     });
   } catch {}
+}
+
+/** Continue was pressed under what the last sign-in said of the company. Nothing else marks it as read. */
+export function keepRead() {
+  const { wallet } = stored();
+  if (wallet?.unread) keepWallet({ ...wallet, unread: null });
 }
 
 /**

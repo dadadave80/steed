@@ -1,4 +1,5 @@
 // The sign-in over the page: its shapes and one word. It loads nothing heavy.
+import type { Unread } from "./store";
 import type { Seat } from "./types";
 
 /** In place of a page's address: a button with this target opens the sign-in over the page. */
@@ -49,6 +50,14 @@ export type SignedIn = {
   /** Whether another passkey opens this company too, as Stellar says. null: Stellar did not answer. */
   shared: boolean | null;
 };
+/**
+ * What has to be read once, and stays until Continue: that another passkey opens the company, or that nobody could check
+ * it, and test money that is late. null: there is nothing to read. Varial says false of itself, so it is quiet.
+ */
+export const toRead = ({ shared, money }: Pick<SignedIn, "shared" | "money">): Unread | null =>
+  shared !== false || money === "late"
+    ? { shared, ...(money === "late" && { late: true as const }) }
+    : null;
 export type Ways = {
   passkey: boolean;
   /** Whether a new company can be made now. why says it when not. */
@@ -67,8 +76,10 @@ export interface SignIn {
   checkCreation(tell?: Tell): Promise<SignedIn>;
   connectVarial(tell?: Tell): Promise<SignedIn>;
   nameCompany(name: string): Promise<void>;
-  /** Asks the faucet for the signed-in passkey company. */
+  /** Asks the faucet for the signed-in passkey company. Then its late test money needs no reading any more. */
   testMoney(): Promise<void>;
+  /** Asks Stellar again whether another passkey opens the signed-in company. null: it did not answer. */
+  shared(): Promise<boolean | null>;
   /** The signed-in passkey company's XLM in stroops. null: Stellar did not answer. */
   balance(): Promise<bigint | null>;
   signOut(): Promise<void>;

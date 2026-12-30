@@ -12,7 +12,7 @@ import { AccountError, type Session as Guest, relyingParty } from "@steed/accoun
 import { browserPasskeys } from "@steed/accounts/sign";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { passkeyRecovery } from "../access";
-import { afterSignIn, keepActing } from "./acting";
+import { afterSignIn, keepActing, keepWallet } from "./acting";
 import { faultWords, shipApi, signIn, signOut } from "./client";
 import { onTestnet } from "./setup";
 import {
@@ -22,6 +22,7 @@ import {
   SignInFault,
   type SignInNext,
   type SignInStep,
+  toRead,
 } from "./sign-in-types";
 import { canStore, type Passkey, passkeyFor, stored } from "./store";
 import { askFaucet, balanceOf } from "./testnet";
@@ -246,7 +247,8 @@ export function makeSignIn(ground: SignInGround): SignIn {
   async function land(accounts: SteedAccounts, step: (step: SignInStep) => void): Promise<SignedIn> {
     const { address, credentialId, publicKey, ruleId } = accounts.owner;
     const passkey: Passkey = { credentialId, publicKey, ruleId };
-    keepActing(NINE, { address, name: null, passkey });
+    // Until Stellar has said how many passkeys open it, nobody has checked. A page that closes now loses nothing.
+    keepActing(NINE, { address, name: null, passkey, unread: { shared: null } });
     if (passkeyFor(address)?.credentialId !== credentialId) {
       await accounts.disconnect().catch(() => {});
       throw fault("STORAGE");
@@ -261,13 +263,9 @@ export function makeSignIn(ground: SignInGround): SignIn {
     ]);
     // With no answer the name this browser knew is still the company's.
     const name = known ? known.name || null : (stored().wallet?.name ?? null);
-    keepActing(NINE, { address, name, passkey });
-    return {
-      seat: walletSeat(address, name, passkey),
-      name,
-      money: has,
-      shared: rules === null ? null : rules > 1,
-    };
+    const shared = rules === null ? null : rules > 1;
+    keepActing(NINE, { address, name, passkey, unread: toRead({ shared, money: has }) });
+    return { seat: walletSeat(address, name, passkey), name, money: has, shared };
   }
   const ready = () => {
     if (!ground.passkeys.supported()) throw fault("UNSUPPORTED");
@@ -401,6 +399,15 @@ export function makeSignIn(ground: SignInGround): SignIn {
       await ground.askFaucet(address).catch(() => {
         throw fault("FAUCET");
       });
+      const { wallet } = stored();
+      if (wallet?.address !== address || !wallet.unread) return;
+      keepWallet({ ...wallet, unread: toRead({ shared: wallet.unread.shared, money: "there" }) });
+    },
+    async shared() {
+      const { wallet } = stored();
+      if (!wallet?.passkey) return false;
+      const rules = await ground.owned.rulesOf(wallet.address).catch(() => null);
+      return rules === null ? null : rules > 1;
     },
     async balance() {
       const { wallet } = stored();
@@ -467,6 +474,7 @@ function pretend(pageWorld: () => Promise<{ seats: Seat[] }>): SignIn {
       keepActing(NINE, { address: seat.signer.address, name });
     },
     testMoney: async () => {},
+    shared: async () => false,
     balance: async () => 10_000n * 10_000_000n,
     signOut: async () => keepActing(null, null),
   };

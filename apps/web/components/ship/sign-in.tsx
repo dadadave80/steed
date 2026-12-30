@@ -13,7 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { SIGN_IN, type SignedIn, type SignInStep, type Ways } from "../../lib/ship/sign-in-types";
+import { SIGN_IN, type SignInStep, type Ways } from "../../lib/ship/sign-in-types";
 import { isSolo, type Store, stored, watchStore } from "../../lib/ship/store";
 import { xlm } from "../../lib/ship/words";
 import { useOnline, useSetUp } from "./companies";
@@ -382,31 +382,52 @@ export function NameView({
   );
 }
 
+/**
+ * What the company's own view says of other passkeys. now: Stellar's answer to this view, null while there is none. A
+ * warning that was not read yet stays whatever Stellar says later.
+ */
+export function sharedNow({ passkey, unread }: NonNullable<Store["wallet"]>, now: boolean | null) {
+  const warns = !!passkey && (now === true || unread?.shared === true);
+  return { warns, unsure: !!passkey && !warns && now === null && unread?.shared === null };
+}
 /** The faucet fills an account up to this and no further. */
 const FULL = 100_000_000_000n;
 export function MineView({
   own,
-  last,
   landed,
   online,
   balance,
+  shared,
   onPress,
   onName,
   onDone,
 }: {
   own: NonNullable<Store["wallet"]>;
-  last: SignedIn | null;
   landed: boolean;
   online: boolean;
   balance(): Promise<bigint | null>;
+  /** Whether another passkey opens the company now: one can have been added since the sign-in. */
+  shared(): Promise<boolean | null>;
   onPress(deed: Deed): void;
   onName(): void;
   onDone(): void;
 }) {
   const [stroops, setStroops] = useState<bigint | null>();
   const [copied, setCopied] = useState(false);
+  const [now, setNow] = useState<boolean | null>(null);
+  useEffect(() => {
+    let gone = false;
+    shared().then(
+      (found) => gone || setNow(found),
+      () => {},
+    );
+    return () => {
+      gone = true;
+    };
+  }, [shared]);
   const off = !online || undefined;
-  const late = last?.money === "late";
+  const late = own.unread?.late === true;
+  const { warns, unsure } = sharedNow(own, now);
   return (
     <>
       <p className="lead">Signed in with {own.passkey ? "a passkey" : "Varial"}.</p>
@@ -416,13 +437,13 @@ export function MineView({
           can write an order now.
         </p>
       )}
-      {last?.shared === true && (
+      {warns && (
         <p className="note">
           <b>Another passkey can open this company too.</b> If you did not add it yourself, do not send
           this company any money.
         </p>
       )}
-      {own.passkey && last?.shared === null && (
+      {unsure && (
         <p className="note">
           Stellar did not answer, so Steed could not check whether another passkey opens this company.
         </p>
@@ -639,11 +660,12 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
         )}
         {!working && shown.at === "mine" && own && (
           <MineView
+            key={own.address}
             own={own}
-            last={last}
             landed={shown.landed}
             online={online}
             balance={flow.balance}
+            shared={flow.shared}
             onPress={flow.press}
             onName={flow.rename}
             onDone={flow.done}

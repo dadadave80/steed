@@ -5,7 +5,7 @@ import { deploymentFor } from "@steed/accounts/owner";
 import { AccountError, type AccountErrorCode, type PasskeyOwner } from "@steed/accounts/protocol";
 import { rpc, StrKey } from "@stellar/stellar-sdk";
 import { passkeyRecovery } from "../access";
-import { keepActing } from "./acting";
+import { keepActing, keepRead, keepWallet } from "./acting";
 import { fakeSigner } from "./fake";
 import { makeSignIn, type SignInGround, seatNine } from "./sign-in";
 import {
@@ -454,14 +454,49 @@ test("a company that another passkey opens too says so, and silence says that no
         rulesOf: async (address) => (rules === 2 ? rulesOf(address) : rules),
       },
     });
-  const seen = async (answer: "yes" | "no" | "silent", rules: number | null) =>
-    (await owned(answer, rules).continueWithPasskey()).shared;
-  expect(await seen("yes", 2)).toBe(true);
+  const seen = async (answer: "yes" | "no" | "silent", rules: number | null) => {
+    const { shared } = await owned(answer, rules).continueWithPasskey();
+    // It is kept beside the company, so a reload or another tab says it too.
+    expect(stored().wallet?.unread).toEqual({ shared });
+    return shared;
+  };
   expect(await seen("yes", null)).toBeNull();
+  expect(await seen("yes", 2)).toBe(true);
+  // A name, or what a page says of the company, marks nothing as read. Only Continue does.
+  await p.signIn.nameCompany("Alder Vale");
+  keepWallet({ address: stored().wallet!.address, name: "Alder Vale" });
+  expect(stored().wallet?.unread).toEqual({ shared: true });
+  keepRead();
+  expect(stored().wallet).not.toHaveProperty("unread");
+  // Stellar can be asked again at any time, and by then somebody may have added a passkey.
+  expect(await Promise.all([2, 1, null].map((rules) => owned("yes", rules).shared()))).toEqual([
+    true,
+    false,
+    null,
+  ]);
+  expect(stored().wallet).not.toHaveProperty("unread");
   expect(asked).toEqual([p.device.chosen, p.device.chosen]);
   expect(passkeyFor(stored().wallet!.address)?.ruleId).toBe(1);
   expect(await caught(owned("no", 2).continueWithPasskey())).toMatchObject({ code: "WRONG_COMPANY" });
   expect(await caught(owned("silent", 2).continueWithPasskey())).toMatchObject({ code: "UNAVAILABLE" });
+});
+
+test("a page that goes away before Stellar has said whose the company is loses no warning", async () => {
+  const p = person();
+  const seen: unknown[] = [];
+  const signIn = makeSignIn({
+    ...p.ground,
+    owned: {
+      ownsNow,
+      async rulesOf(address) {
+        seen.push(stored().wallet?.unread);
+        return rulesOf(address);
+      },
+    },
+  });
+  await signIn.createPasskey();
+  expect(seen).toEqual([{ shared: null }]);
+  expect(stored().wallet).not.toHaveProperty("unread");
 });
 
 test("a passkey that Steed never saw, one that was removed, and one from the wrong place", async () => {
@@ -593,6 +628,10 @@ test("a wallet that is signed in leaves before a new company is made", async () 
   const { seat } = await p.signIn.createPasskey();
   expect(seat.signer.address).not.toBe(first);
   expect(stellar.txs.size).toBe(2);
+  // The first company has left, and the new one is not made. No page may go on as the company that left.
+  p.device.cancel = true;
+  expect(await caught(p.signIn.createPasskey())).toMatchObject({ code: "CANCELLED" });
+  expect([stored().acting, stored().wallet]).toEqual([null, null]);
 });
 
 test("money: a silent faucet is said, and a company with money is not sent to it", async () => {
@@ -601,6 +640,10 @@ test("money: a silent faucet is said, and a company with money is not sent to it
   expect(made.money).toBe("late");
   expect(await caught(p.signIn.testMoney())).toMatchObject({ code: "FAUCET", next: "fund" });
   expect(await p.signIn.balance()).toBe(0n);
+  expect(stored().wallet?.unread).toEqual({ shared: false, late: true });
+  // Once the money is there, nothing is left to read.
+  await makeSignIn({ ...p.ground, askFaucet: async () => {} }).testMoney();
+  expect(stored().wallet).not.toHaveProperty("unread");
   // Stellar is silent about the balance. That is not an empty company.
   const quiet = person({ balanceOf: () => Promise.reject(Error("down")) });
   expect((await quiet.signIn.createPasskey()).money).toBe("there");
@@ -691,6 +734,7 @@ test("the page's own sign-in loads and asks nothing of anybody by itself", async
     "continueWithPasskey",
     "createPasskey",
     "nameCompany",
+    "shared",
     "signOut",
     "testMoney",
     "ways",
