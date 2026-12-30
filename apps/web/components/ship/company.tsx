@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { isDemo, SIGN_IN_ENDED, screenOf as screenFor, wayBack } from "../../lib/ship/acting";
+import { isDemo, SIGN_IN_ENDED, screenOf as screenFor, signInTo, wayBack } from "../../lib/ship/acting";
 import { about } from "../../lib/ship/asked";
 import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
 import { owes, type Step, stepOf } from "../../lib/ship/next";
@@ -368,9 +368,7 @@ function faultWords(fault: unknown, name: string): [string, string, [string, str
   const status = fault instanceof ShipFault ? fault.status : 0;
   if (status === 401)
     return [
-      fault instanceof ShipFault && fault.code === SIGN_IN_ENDED
-        ? fault.message
-        : "Sign in to see this.",
+      fault instanceof ShipFault && fault.code === SIGN_IN_ENDED ? fault.message : signInTo(),
       "",
       ["Sign in", SIGN_IN],
     ];

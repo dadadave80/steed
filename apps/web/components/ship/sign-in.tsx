@@ -17,17 +17,21 @@ import { SIGN_IN, type SignInStep, type Ways } from "../../lib/ship/sign-in-type
 import { isSolo, type Store, stored, watchStore } from "../../lib/ship/store";
 import { xlm } from "../../lib/ship/words";
 import { useOnline, useSetUp } from "./companies";
+import { HEADLINE, holdFocus, WHO } from "./focus";
 import type { Deed, Flow, Opening, Sorry, View } from "./sign-in-flow";
 import "./sign-in.css";
 
-const Context = createContext<Pick<Flow, "open" | "balance">>({
+const Context = createContext<Pick<Flow, "open" | "balance" | "justClosed">>({
   open: async () => false,
   balance: async () => null,
+  justClosed: () => false,
 });
 export const SignInContext = Context.Provider;
 /** Opens the sign-in over the page. Answers true when it closes with somebody signed in. */
 export const useSignIn = (): ((at?: Opening) => Promise<boolean>) => useContext(Context).open;
 export const useBalance = () => useContext(Context).balance;
+/** Whether the dialog closed a moment ago, so that a press can still have been meant for it. */
+export const useJustClosed = () => useContext(Context).justClosed;
 
 /** One way out of a screen: a link, or the button that opens the sign-in over the page. */
 export function WayOut({
@@ -534,6 +538,8 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
   const box = useRef<HTMLDialogElement>(null);
   const head = useRef<HTMLHeadingElement>(null);
   const outside = useRef(false);
+  /** Who was signed in when the dialog opened, and whether a button of the page, and not of the header, opened it. */
+  const came = useRef<{ who?: string; page: boolean }>({ page: false });
   /** The dialog was closed from here, and not by Escape. */
   const ours = useRef(false);
   const working = setup.state !== "idle";
@@ -543,13 +549,21 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
   useEffect(() => {
     const dialog = box.current;
     if (!dialog || dialog.open === open) return;
-    if (open) dialog.showModal();
-    else {
+    if (open) {
+      came.current = {
+        who: stored().wallet?.address,
+        page: !!document.activeElement?.closest("main"),
+      };
+      dialog.showModal();
+    } else {
       ours.current = true;
       dialog.close();
     }
   }, [open]);
-  /** The browser gives the focus back to what opened the dialog. That can be gone: a company took its place. */
+  /**
+   * The browser gives the focus back to what opened the dialog. That can be gone: a company took its place, or the page
+   * starts anew. After a sign-in from the page the headline has it, and never the button that now does something else.
+   */
   function closed() {
     // The browser tells of a close a moment later. By then the dialog can be open again, and must stay so.
     if (ours.current) ours.current = false;
@@ -559,12 +573,10 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
       if (!box.current?.open) box.current?.showModal();
       return;
     }
-    requestAnimationFrame(() => {
-      const now = document.activeElement;
-      // Safari still names what had the focus inside the closed dialog.
-      if (now && now !== document.body && !box.current?.contains(now)) return;
-      document.querySelector<HTMLElement>(".ship .chip :is(button, a)")?.focus({ preventScroll: true });
-    });
+    const { who, page } = came.current;
+    const now = stored().wallet?.address;
+    const landed = page && !!now && now !== who;
+    requestAnimationFrame(() => holdFocus(landed ? HEADLINE : WHO, landed));
   }
   // The focused button goes with the view it was in, so the focus goes to the new headline, or into the name's field.
   const at = `${shown.at}${shown.at === "fault" ? shown.sorry.head : ""}${working}`;

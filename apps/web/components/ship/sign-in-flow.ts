@@ -95,6 +95,7 @@ export function signInFlow({
   };
   const show = (view: View) => set({ view });
   let busy = false;
+  let closedAt = 0;
   /** Signed in since the dialog opened, and the page does not know it yet. */
   let fresh = false;
   /** What a sign-in said is worth reading, and nobody has pressed Continue under it yet, on this page or another. */
@@ -134,6 +135,7 @@ export function signInFlow({
     // Leaving the name does not skip what has to be read after it.
     if (unread() && state.view.at === "name") return message();
     set({ open: false });
+    closedAt = Date.now();
     const signedIn = fresh;
     if (fresh) tellPage();
     const all = waiting;
@@ -221,6 +223,11 @@ export function signInFlow({
       return new Promise((done) => waiting.push(done));
     },
     close,
+    /**
+     * For a second after the dialog has closed. The second press of a double press, or a key that is still held down,
+     * was meant for the dialog. A button that agrees to something does nothing with it.
+     */
+    justClosed: () => Date.now() - closedAt < 1000,
     /** Continue: what the sign-in said has been read. */
     done() {
       read();

@@ -13,6 +13,7 @@ import {
   seatedNow,
   seatInAddress,
   seatShown,
+  signInTo,
   signInTurn,
   whoActs,
   whyNobody,
@@ -349,4 +350,19 @@ test("the passkey of the company in the seat stays when only its name is told, a
   expect(stored().wallet).toEqual({ address: other, name: null });
   keepWallet(null);
   expect(stored().wallet).toBeNull();
+});
+
+test("a page with nobody signed in says what signing in is for", () => {
+  const said = ["/board", "/orders/new", "/work", "/arrivals", "/shipments/a/plan", "/", ""].map(
+    (path) => signInTo(path),
+  );
+  expect(said).toEqual([
+    "Sign in to see your shipments.",
+    "Sign in to write an order.",
+    "Sign in to see the trips you carry.",
+    "Sign in to see what is on its way to you.",
+    "Sign in to see this shipment.",
+    "Sign in to see this.",
+    "Sign in to see this.",
+  ]);
 });

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { shipPath } from "./ship-paths";
+import { sharedPath, shipPath } from "./ship-paths";
 
 const ship = [
   "/",
@@ -43,4 +43,15 @@ test("every page file is on the side its folder says", async () => {
   const inside = pages.filter((file) => file.startsWith("(ship)/"));
   expect(inside.map(route).sort()).toEqual([...ship].sort());
   for (const file of pages) expect(shipPath(route(file), false), file).toBe(file.startsWith("(ship)/"));
+});
+
+test("the docs and the link check have the shipments' header, and in the archive the earlier demos'", async () => {
+  for (const path of ["/docs", "/verify"]) {
+    expect([sharedPath(path, false), sharedPath(path, true)]).toEqual([true, false]);
+    // The header comes from the page's own layout.
+    const layout = await Bun.file(resolve(import.meta.dir, `../app${path}/layout.tsx`)).text();
+    expect(layout).toContain("ship/product-frame");
+  }
+  for (const path of [...ship, "/app", "/receipts", "/r/x"])
+    expect(sharedPath(path, false), path).toBe(false);
 });

@@ -21,15 +21,36 @@ import {
   useSeatHeader,
   useSession,
 } from "./company";
-import { calledOwn, useOwn, useSignIn } from "./sign-in";
+import { HEADLINE, holdFocus } from "./focus";
+import { calledOwn, useJustClosed, useOwn, useSignIn } from "./sign-in";
 
 type Place = { pathname: string; search: string; hash: string };
 
-/** Takes the invitation out of the address bar. What stands after a dot is the trip's simulated logger seed. */
-export function takeToken(place: Place, history: Pick<History, "state" | "replaceState">) {
-  const [, token, seed = null] = /^#([a-f0-9]{64})(?:\.([a-f0-9]{64}))?$/.exec(place.hash) ?? [];
+/** The invitation this tab has open. It goes with the tab, and once it is accepted. */
+const OPENED = "steed.invitation";
+const tab = (): Storage | undefined => {
+  // Reading it throws where the browser keeps nothing.
+  try {
+    return sessionStorage;
+  } catch {}
+};
+/**
+ * Takes the invitation out of the address bar. What stands after a dot is the trip's simulated logger seed. This tab
+ * keeps it, so the page can be loaded again. broken: something of the link is missing. none: there is no invitation.
+ */
+export function takeToken(
+  place: Place,
+  history: Pick<History, "state" | "replaceState">,
+  kept: Pick<Storage, "getItem" | "setItem"> | undefined = tab(),
+) {
+  const at = place.hash || kept?.getItem(OPENED) || "";
+  const [, token, seed = null] = /^#([a-f0-9]{64})(?:\.([a-f0-9]{64}))?$/.exec(at) ?? [];
   if (place.hash) history.replaceState(history.state, "", place.pathname + place.search);
-  return token ? { token, seed } : null;
+  if (!token) return place.hash ? "broken" : "none";
+  try {
+    kept?.setItem(OPENED, at);
+  } catch {}
+  return { token, seed };
 }
 
 /** Keeps a trip's simulated logger seed in this browser, for the record made on that trip. */
@@ -263,6 +284,8 @@ export function InviteView({
             className="go"
             aria-disabled={still}
             aria-haspopup={own ? undefined : "dialog"}
+            // A key held down from what came before presses nothing here.
+            onKeyDown={(event) => event.repeat && event.preventDefault()}
             onClick={still ? undefined : own ? () => onAccept("own") : onSignIn}
           >
             {own ? `Accept as ${calledOwn(own)}` : "Sign in to accept"}
@@ -274,7 +297,7 @@ export function InviteView({
           </p>
         )}
         {sent !== "own" && (
-          <p className="or">
+          <div className="or">
             {sent ? "" : "or "}
             <button
               type="button"
@@ -284,7 +307,8 @@ export function InviteView({
             >
               {sent ? "Try again with the key made here" : "accept with a key made in this browser"}
             </button>
-          </p>
+            {own && !sent && <p className="hint">Then {calledOwn(own)} is signed out here.</p>}
+          </div>
         )}
         <div role="status">
           {busy && (
@@ -305,13 +329,34 @@ export function InviteView({
   );
 }
 
-type Opened = NonNullable<ReturnType<typeof takeToken>>;
+type Opened = Exclude<ReturnType<typeof takeToken>, string>;
+
+/** Where no invitation is open. It may have been accepted here, so the way to it stands beside. */
+export function NoInvitation({ broken }: { broken: boolean }) {
+  if (broken)
+    return (
+      <div className="stops invite">
+        <h1>This link is not complete.</h1>
+        <p className="lead">Ask for it again, and copy all of it.</p>
+      </div>
+    );
+  return (
+    <div className="stops invite">
+      <h1>No invitation is open here.</h1>
+      <p className="lead">Open the link you were sent again. It works until somebody accepts it.</p>
+      <p>
+        If you accepted it, find it under <Link href="/work">your work</Link> or{" "}
+        <Link href="/arrivals">your arrivals</Link>.
+      </p>
+    </div>
+  );
+}
 
 export const Invite = forgettable(function Invite() {
   const session = useSession();
   useSeatHeader(session, session?.me);
-  const taken = useRef<Opened | null | undefined>(undefined);
-  const [link, setLink] = useState<Opened | null>();
+  const taken = useRef<ReturnType<typeof takeToken> | undefined>(undefined);
+  const [link, setLink] = useState<ReturnType<typeof takeToken>>();
   useEffect(() => {
     const take = () => {
       taken.current = takeToken(location, history);
@@ -326,13 +371,7 @@ export const Invite = forgettable(function Invite() {
     window.addEventListener("hashchange", opened);
     return () => window.removeEventListener("hashchange", opened);
   }, []);
-  if (link === null)
-    return (
-      <div className="stops invite">
-        <h1>This link is not complete.</h1>
-        <p className="lead">Ask for it again, and copy all of it.</p>
-      </div>
-    );
+  if (typeof link === "string") return <NoInvitation broken={link === "broken"} />;
   if (session === null) return <NoCompany session={session} />;
   return link ? <Invitation key={link.token} link={link} session={session} /> : <Loading />;
 }, true);
@@ -349,6 +388,7 @@ function Invitation({ link, session }: { link: Opened; session: Session | undefi
   if (visit.current.turn !== turn) visit.current = { turn, joined: {} };
   const { joined } = visit.current;
   const signIn = useSignIn();
+  const justClosed = useJustClosed();
   const held = useOwn();
   // Asked without a company: a new carrier has none yet.
   useEffect(() => {
@@ -380,7 +420,7 @@ function Invitation({ link, session }: { link: Opened; session: Session | undefi
   }
   if (!preview) return <Loading />;
   async function accept(how: How) {
-    if (!session || !preview) return;
+    if (!session || !preview || justClosed()) return;
     setBusy(how);
     setFailed(null);
     const said = await acceptInvite({
@@ -395,6 +435,12 @@ function Invitation({ link, session }: { link: Opened; session: Session | undefi
     setFailed(said);
     setAccepted(!said);
     setBusy(null);
+    if (said) return;
+    try {
+      tab()?.removeItem(OPENED);
+    } catch {}
+    // The button goes with the invitation.
+    holdFocus(HEADLINE);
   }
   return (
     <InviteView

@@ -1,6 +1,9 @@
 /* The header, the seat menu, the desk, the ticket and the strip map. Every rule sits inside .ship. */
 .ship {
-  min-height: 100svh;
+  /* Around a page with a look of its own, only the header and what lies over the page are the shipments'. */
+  &:not(.over) {
+    min-height: 100svh;
+  }
   background: var(--night);
   color: var(--text);
   font:
@@ -20,6 +23,10 @@
   & h2,
   & h3 {
     font-size: var(--t-lead);
+  }
+  /* It takes the focus when the button that had it is gone. It is no control, so nothing marks it. */
+  & h1:focus {
+    outline: none;
   }
   & .vh {
     position: absolute;
@@ -100,6 +107,8 @@
     position: static;
   }
   & .chip {
+    display: flex;
+    gap: 10px;
     margin-left: auto;
     min-width: 0;
 
@@ -196,6 +205,12 @@
     }
     & nav a:last-child {
       border-bottom: 0;
+    }
+    & .into {
+      width: 100%;
+      min-height: 48px;
+      border-top: 1px solid var(--slip-line);
+      text-align: left;
     }
     & nav a[aria-current] {
       font-weight: 780;
@@ -941,6 +956,9 @@ body:has(.ship .on-paper) {
     }
     & .seat {
       padding: 4px 10px 4px 12px;
+    }
+    & .beside {
+      display: none;
     }
     /* The words take a line of their own under the header. */
     & .top:has([data-silent]) {

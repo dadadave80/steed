@@ -24,7 +24,7 @@ import type {
   WaybillTerms,
 } from "@steed/sdk/waybill-types";
 import { useEffect, useState } from "react";
-import { isDemo, signInTurn } from "./acting";
+import { isDemo, signInTo, signInTurn } from "./acting";
 import {
   agreed,
   isOffset,
@@ -660,7 +660,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
    */
   async function fromServer(): Promise<Shipment> {
     const acting = world.seats.find((s) => s.n === stored().acting);
-    let fault: unknown = new ShipFault(401, "NO_SESSION", "Sign in to see this.");
+    let fault: unknown = new ShipFault(401, "NO_SESSION", signInTo());
     for (const seat of new Set([reader, shipperSeat(), acting, ...world.seats])) {
       if (!seat || !world.seats.includes(seat)) continue;
       try {

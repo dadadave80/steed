@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import {
@@ -302,6 +302,26 @@ test("a reload or another tab still shows what has to be read, until Continue", 
     const after = d.page();
     void after.open("mine");
     expect(after.now().view).toEqual({ at: "mine", landed: false });
+  }
+});
+
+test("a press that lands just after the dialog has closed can still have been meant for it", async () => {
+  const { flow } = desk();
+  jest.useFakeTimers({ now: 1_800_000_000_000 });
+  try {
+    expect(flow.justClosed()).toBe(false);
+    void flow.open();
+    await flow.press("create");
+    expect(flow.justClosed()).toBe(false);
+    // Skip, pressed twice.
+    flow.settle();
+    expect([flow.now().open, flow.justClosed()]).toEqual([false, true]);
+    jest.setSystemTime(1_800_000_000_999);
+    expect(flow.justClosed()).toBe(true);
+    jest.setSystemTime(1_800_000_001_000);
+    expect(flow.justClosed()).toBe(false);
+  } finally {
+    jest.useRealTimers();
   }
 });
 

@@ -12,6 +12,7 @@ import {
   inviteFault,
   type Joined,
   keepSeed,
+  NoInvitation,
   sentAs,
   takeToken,
 } from "./invite";
@@ -34,8 +35,8 @@ test("the invite page reads the token from after the # and never puts it in a UR
     const place = { pathname: "/invite", search: "", hash: `#${token}.${seed}` };
     expect(takeToken(place, history)).toEqual({ token, seed });
     expect(takeToken({ ...place, hash: `#${token}` }, history)).toEqual({ token, seed: null });
-    expect(takeToken({ ...place, hash: "" }, history)).toBeNull();
-    expect(takeToken({ ...place, hash: "#abc" }, history)).toBeNull();
+    expect(takeToken({ ...place, hash: "" }, history)).toBe("none");
+    expect(takeToken({ ...place, hash: "#abc" }, history)).toBe("broken");
   } finally {
     Object.assign(console, { log, info, warn, error, debug });
   }
@@ -43,6 +44,39 @@ test("the invite page reads the token from after the # and never puts it in a UR
   expect(replaced[0]).toEqual([{ a: 1 }, "", "/invite"]);
   expect(JSON.stringify(replaced)).not.toContain(token);
   expect(JSON.stringify(replaced)).not.toContain(seed);
+});
+
+test("a page that is loaded again still has its invitation, and a new link takes its place", () => {
+  const kept = new Map<string, string>();
+  const tab = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+  };
+  const history = { state: null, replaceState() {} };
+  const at = (hash: string) => takeToken({ pathname: "/invite", search: "", hash }, history, tab);
+  expect(at("")).toBe("none");
+  expect(at(`#${token}.${seed}`)).toEqual({ token, seed });
+  expect(at("")).toEqual({ token, seed });
+  // Half a link says so, and does not open the last one in its place.
+  expect(at("#abc")).toBe("broken");
+  expect(at(`#${seed}`)).toEqual({ token: seed, seed: null });
+  expect(at("")).toEqual({ token: seed, seed: null });
+  // A browser that keeps nothing still opens the link.
+  const full = {
+    getItem: () => null,
+    setItem() {
+      throw Error("full");
+    },
+  };
+  expect(takeToken({ pathname: "/invite", search: "", hash: `#${token}` }, history, full)).toEqual({
+    token,
+    seed: null,
+  });
+  const none = render(createElement(NoInvitation, { broken: false }));
+  expect(none).toContain("It works until somebody accepts it.");
+  expect(none).toContain('href="/work"');
+  expect(none).toContain('href="/arrivals"');
+  expect(render(createElement(NoInvitation, { broken: true }))).toContain("This link is not complete.");
 });
 
 /** A second shipment with nobody in it yet, so there is an invitation to open. */
@@ -121,6 +155,10 @@ test("the one main button signs in, or accepts as the company that is signed in"
   // The name is only a name, so the whole address stands under it.
   expect(view(preview, { own: { name: "North Pier Foods", address } })).toContain(address);
   expect(main({ own: { name: null, address } })).toEqual(["Accept as CAAA…WXYZ"]);
+  // The key made here takes the place of the company that is signed in.
+  const leaves = "Then North Pier Foods is signed out here.";
+  expect(view(preview, { own: { name: "North Pier Foods", address } })).toContain(leaves);
+  expect(view(preview)).not.toContain("is signed out here");
   // Once an accept was sent, no other company is offered.
   expect(main({ own: { name: "North Pier Foods", address }, sent: "key" })).toEqual([
     "Try again with the key made here",

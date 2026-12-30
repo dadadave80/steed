@@ -252,6 +252,18 @@ export function heldSeats({ companies, wallet }: Pick<Store, "companies" | "wall
   return wallet ? [...made, { n: 9, name: wallet.name ?? (short as string) }] : made;
 }
 
+/** What a page with nobody signed in offers, by the page it is. */
+export function signInTo(path = typeof location === "undefined" ? "" : location.pathname): string {
+  const [, root] = path.split("/");
+  const what: Record<string, string> = {
+    board: "see your shipments",
+    orders: "write an order",
+    work: "see the trips you carry",
+    arrivals: "see what is on its way to you",
+    shipments: "see this shipment",
+  };
+  return `Sign in to ${what[root ?? ""] ?? "see this"}.`;
+}
 /**
  * The way back from a page that has nothing to show: the acting company's own list. With no company in this browser
  * it is the carrier's list, which says how a trip gets there.
