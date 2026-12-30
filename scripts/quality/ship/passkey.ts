@@ -353,7 +353,12 @@ async function roles({ api, part, assets }: Run) {
   assert(second);
   before = await money(shipper.address());
   const returned = await shipper.as(() =>
-    takeBack({ me: shipper.seat(), chain, held: (at) => stored().shipments[at] }, id, whole, second),
+    takeBack(
+      { me: shipper.seat(), chain, held: (at) => stored().shipments[at], signed: storeNotes },
+      id,
+      whole,
+      second,
+    ),
   );
   assert.equal(returned.answer.kind, "ok", returned.answer.kind);
   assert.equal((await money(shipper.address())) - before, 115n * XLM);

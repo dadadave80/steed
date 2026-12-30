@@ -19,6 +19,7 @@ import {
   NOT_THE_SEALED,
   type Notes,
   notesOf,
+  ownId,
   type Sealed,
   sealedOf,
   wholeId,
@@ -343,22 +344,32 @@ export type Returned = {
   early?: number;
 };
 /**
- * Whether a waybill read from the ledger is the trip on the page. signer is who is about to sign. held is what this
- * browser keeps for the shipment, if anything: then the nonce and the logger must be this trip's too.
+ * Whether a waybill read from the ledger is the trip on the page. signer is who is about to sign. kept is what this
+ * browser keeps for the shipment, if anything: then the nonce and the logger must be this trip's too. signedHere:
+ * this browser signed the waybill's lock.
  */
-function isThisTrip(w: Waybill, shipment: Shipment, trip: Trip, signer: string, kept?: Held): boolean {
+function isThisTrip(
+  w: Waybill,
+  shipment: Shipment,
+  trip: Trip,
+  signer: string,
+  kept: Held | undefined,
+  signedHere: boolean,
+): boolean {
   try {
+    // The id that was sealed here counts also where the order beside it is lost.
+    if (kept?.sealed && kept.sealed !== shipment.shipmentId) return false;
     // Secrets with no order beside them are not the ones this shipment was locked with.
     const held = kept?.order ? kept : undefined;
     const shipper = shipment.role === "shipper";
     // A member's view lacks the order and most stops, so only the shipper can work the id out again.
     const id =
       shipper && held ? wholeId(shipment, held.key, shipment.shipper.address) : shipment.shipmentId;
-    if (held && (!id || id !== shipment.shipmentId)) return false;
-    // An answer about another shipper names another id than the one that was sealed here.
-    if (held?.sealed && held.sealed !== id) return false;
+    if (held && id !== shipment.shipmentId) return false;
+    const mine = held && ownId(held, id, signedHere);
+    if (held && !mine) return false;
     const own = held && {
-      nonce: tripNonce(held.key, id as string, trip.position, trip.attempt),
+      nonce: tripNonce(held.key, mine as string, trip.position, trip.attempt),
       logger: loggerKey(loggerSeed(held.box, trip.position, trip.attempt)),
     };
     return (
@@ -381,7 +392,7 @@ function isThisTrip(w: Waybill, shipment: Shipment, trip: Trip, signer: string, 
  * waybill first, so a call that landed unheard is never sent a second time, and signs only for the trip on the page.
  */
 export async function takeBack(
-  { chain, me, held }: Pick<Office, "chain" | "me" | "held">,
+  { chain, me, held, signed }: Pick<Office, "chain" | "me" | "held" | "signed">,
   route: string,
   shipment: Shipment,
   trip: Trip,
@@ -392,7 +403,8 @@ export async function takeBack(
   const read = await chain.read([id]);
   if (read.kind !== "ok") return { answer: read, money: 0n };
   const w = read.value[0];
-  if (!w || !isThisTrip(w, shipment, trip, me.signer.address, held(route)))
+  const signedHere = signed.all().some((note) => note.id === id && note.terms);
+  if (!w || !isThisTrip(w, shipment, trip, me.signer.address, held(route), signedHere))
     return { answer: { kind: "unmatched" }, money: 0n };
   if (ended(w.state)) return { answer: { kind: "over", state: w.state }, money: 0n };
   const { pickup_fee, delivery_fee, bonus } = w.terms;
@@ -440,7 +452,7 @@ export type Said = { words: string; back: boolean; over: boolean };
 const returning = new Set<string>();
 /** One press of a return button. Null when this page is already returning that money: one press sends once. */
 export function giveBack(
-  office: Pick<Office, "chain" | "me" | "held">,
+  office: Pick<Office, "chain" | "me" | "held" | "signed">,
   route: string,
   shipment: Shipment,
   trip: Trip,

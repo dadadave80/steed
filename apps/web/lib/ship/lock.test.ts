@@ -403,6 +403,38 @@ test("a return signs only for the trip on the page", async () => {
   expect((await giveBack({ ...office, held: () => undefined }, shown, two))?.back).toBe(true);
 });
 
+test("a return signs only for a shipment that this browser sealed or locked, and an honest one still goes", async () => {
+  const { w, api, office, signed } = await ground();
+  await lockTrips(office, await api.get(w.id));
+  const shown = await api.get(w.id);
+  const sealed = shown.shipmentId as string;
+  const whole = { key: w.key, box: w.box, order: DRAFT.orderFile };
+  const bare = { ...whole, order: "" };
+  const sent = w.chain.sent.length;
+  const stops = async (at: Partial<typeof office>) => {
+    const before = signed();
+    expect(await giveBack({ ...office, ...at }, shown, first(shown))).toEqual({
+      words: NOT_THE_LEDGER,
+      back: false,
+      over: false,
+    });
+    expect(signed()).toBe(before);
+    expect(w.chain.sent).toHaveLength(sent);
+  };
+  // An old record with no sealed id, and no lock of this waybill signed here.
+  await stops({ held: () => whole, signed: notes() });
+  // A record without its order still names the shipment that was sealed here.
+  await stops({ held: () => ({ ...bare, sealed: "11".repeat(32) }) });
+
+  const goes = async (at: Partial<typeof office>, trip: Trip) =>
+    expect((await giveBack({ ...office, ...at }, shown, trip))?.back).toBe(true);
+  // The same old record, where the lock was signed here.
+  await goes({ held: () => whole }, first(shown));
+  await goes({ held: () => ({ ...bare, sealed }), signed: notes() }, second(shown));
+  // Another company or a new device keeps no record at all.
+  await goes({ held: () => undefined, signed: notes() }, shown.trips[2] as Trip);
+});
+
 const NOT_THE_LEDGER =
   "The server's answer does not match the ledger. Nothing was signed and nothing was sent. Load the page again.";
 test("a waybill that does not hash to its own id stops the lock", async () => {
