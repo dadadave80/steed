@@ -139,7 +139,13 @@ test("the form says that it is a copy, and what it left behind", () => {
     "Copied from order 204, with its goods, its stops and its prices. No company comes with it, so invite each one again.",
   );
   expect(text(html)).toContain("The copy needs a number of its own.");
-  expect(text(html)).toContain(
+  // The second step has the copied stops and prices, and says from where the order can be locked.
+  const route = renderToStaticMarkup(
+    createElement(OrderView, { saving: false, start, at: 2, onSave: () => {} }),
+  );
+  expect(route).toContain('value="Pier 9 Cold Store"');
+  expect(text(route)).toContain("Trip 2 by truck, 115 XLM");
+  expect(text(route)).toContain(
     "Lock and invite from this browser. If you clear it, money still comes back, but this order cannot be locked.",
   );
 });

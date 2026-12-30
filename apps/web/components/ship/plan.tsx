@@ -2,6 +2,8 @@
 
 import { LADDER, moneyOf, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Company, Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
+import { Check } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { ELSEWHERE, ONLY_HERE, seedToHand, signedBefore } from "../../lib/ship/agreed";
@@ -54,18 +56,23 @@ import {
   useOnline,
   usePolled,
 } from "../../lib/ship/office";
-import { saidNothing } from "../../lib/ship/store";
+import { askedForBackup, knownPasskeys, saidNothing } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
 import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { promptsFor, SIGN_APART } from "./apart";
-import { Desk } from "./desk";
+import { MoneyBar } from "./board";
+import { useFits } from "./live-map";
+import { wayOf } from "./map-facts";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { orderLines } from "./order-text";
 import { CopyOrder, Replace } from "./replace";
+import { BESIDE, Disc, piece, ShipmentArt } from "./route-art";
+import { useSignIn } from "./sign-in";
 import { Field, TripForm } from "./trip-form";
+import { ApprovalWindow, BackupWindow, CONTRACT_KEEPS, TermLines, useApprovals, Whole } from "./windows";
 
-const NEW_STOP = { name: "New stop", place: "Place not set" };
+export const NEW_STOP = { name: "New stop", place: "Place not set" };
 /** A browser's own eight companies are enough for three trips. Real companies may plan six. */
 export const mostTrips = (me: Pick<Seat, "n">) => (me.n === 9 ? 6 : 3);
 
@@ -114,10 +121,16 @@ export function deadlineWords({ terms }: Pick<Trip, "terms">, now: number): stri
 export function planHead(shipment: Shipment, locking: boolean): [string, string] {
   const trips = liveTrips(shipment.trips);
   const open = trips.filter(unlocked);
-  const plan: [string, string] = [
-    `Order ${numberOf(shipment)}. ${capital(number(trips.length))} ${trips.length === 1 ? "trip, one price" : `trips, ${number(trips.length)} prices`}.`,
-    "Each trip is its own waybill with its own money. A trip that goes wrong cannot touch the others.",
-  ];
+  const plan: [string, string] =
+    trips.some((t) => !t.carrier) || shipment.stops.some((s) => !s.company)
+      ? [
+          "Invite the companies.",
+          "Send each company its own link. Every company must accept before you can lock.",
+        ]
+      : [
+          "Check it, then lock it.",
+          "Each trip is its own waybill with its own money. A trip that goes wrong cannot touch the others.",
+        ];
   if (open.length === trips.length || locking) return plan;
   const fixed = "Locked terms cannot be edited. To change a trip that has not started, replace it.";
   const gone = trips.filter(stranded);
@@ -148,8 +161,13 @@ export function planHead(shipment: Shipment, locking: boolean): [string, string]
       `${xlm(moneyOf(trips).locked)} XLM is locked in ${number(trips.length)} ${trips.length === 1 ? "waybill" : "waybills"}.`,
       fixed,
     ];
-  return [plan[0], fixed];
+  return ["Every trip is locked.", fixed];
 }
+/** Which order this is, above the headline: its number, and how many trips it has. */
+export const orderName = (shipment: Shipment) => {
+  const n = liveTrips(shipment.trips).length;
+  return `Order ${numberOf(shipment)}. ${capital(number(n))} ${n === 1 ? "trip, one price" : `trips, ${number(n)} prices`}.`;
+};
 
 /**
  * What a shipper has to know before it locks: a pickup takes two signatures. Null when this browser holds both keys of
@@ -319,16 +337,20 @@ export type PlanProps = PlanActions & {
   hand?(trip: Trip): string | null;
   /** What a trip that has been locked offers under its terms. */
   extra?(trip: Trip): ReactNode;
+  /** The next press, and what the last one did. */
+  desk?: ReactNode;
 };
 
 const Who = ({ company, here }: { company: Company; here?: string }) => (
   <>
     {/* A stop named after its company says the name once. */}
-    {company.name !== here && <b>{company.name ?? "No name given"}</b>}{" "}
-    <span className="address" title={company.address}>
-      {shortAddress(company.address)}
-    </span>
+    {company.name !== here && <b>{company.name ?? "No name given"}</b>}
   </>
+);
+const Address = ({ company }: { company: Company }) => (
+  <span className="address" title={company.address}>
+    {shortAddress(company.address)}
+  </span>
 );
 
 /** A link that has to reach somebody else: its text, and a button that copies it. */
@@ -339,7 +361,7 @@ export function CopyLink({ link, name, label }: { link: string; name: string; la
       <input readOnly value={link} aria-label={name} onFocus={(e) => e.target.select()} />
       <button
         type="button"
-        className="btn"
+        className="press short"
         onClick={() =>
           navigator.clipboard.writeText(link).then(
             () => setCopied(true),
@@ -374,7 +396,7 @@ function Place(props: {
     onRemove && (
       <button
         type="button"
-        className="link off"
+        className="link"
         aria-label={what}
         aria-disabled={busy}
         onClick={() => !busy && onRemove(slot)}
@@ -386,11 +408,16 @@ function Place(props: {
   if (company)
     return (
       <p className="holder">
-        <Who company={company} here={here} /> <span className="yes">Accepted</span>{" "}
+        <Who company={company} here={here} />{" "}
+        <span className="yes">
+          <Check aria-hidden="true" />
+          Accepted
+        </span>{" "}
         {off(
           "Remove",
           `Remove ${company.name ?? shortAddress(company.address)} from ${placeName(slot)}`,
         )}
+        <Address company={company} />
       </p>
     );
   const over = !!invite && invite.expiresAt <= now;
@@ -416,10 +443,14 @@ function Place(props: {
       ) : (
         <form className="asks" onSubmit={submit}>
           <Field label="Company" value={label} onChange={setLabel} max={60} />
-          <button type="submit" className="btn" aria-disabled={busy || !label.trim()}>
+          <button
+            type="submit"
+            className="press short"
+            aria-disabled={busy || !label.trim() || undefined}
+          >
             {invite ? "Make a new invitation link" : "Make an invitation link"}
           </button>
-          {invite && !over && <small className="hint">The old link stops working.</small>}
+          {invite && !over && <small className="fine">The old link stops working.</small>}
         </form>
       )}
     </div>
@@ -437,22 +468,23 @@ function StopForm(props: {
   const ready = !!name.trim() && !!place.trim();
   return (
     <form
-      className="edit"
       onSubmit={(event) => {
         event.preventDefault();
         if (ready && !props.busy) props.onSave({ name: name.trim(), place: place.trim() });
       }}
     >
-      <Field label="Stop" value={name} onChange={setName} max={60} focus />
-      <Field label="Place" value={place} onChange={setPlace} max={80} />
-      <p className="ways">
-        <button type="submit" className="btn main" aria-disabled={props.busy || !ready}>
+      <div className="duo">
+        <Field label="Stop" value={name} onChange={setName} max={60} focus />
+        <Field label="Place" value={place} onChange={setPlace} max={80} />
+      </div>
+      <div className="act">
+        <button type="submit" className="press short" aria-disabled={props.busy || !ready || undefined}>
           {props.busy ? "Saving" : "Save this stop"}
         </button>
         <button type="button" className="link" onClick={props.onCancel}>
           Cancel
         </button>
-      </p>
+      </div>
     </form>
   );
 }
@@ -474,7 +506,7 @@ export function PlanEnds(props: {
     <div className="ends">
       {/* A sealed plan may have waybills on the ledger, so it is kept. */}
       {onDelete && !shipment.shipmentId && !sure && (
-        <button type="button" className="link delete" onClick={() => setSure(true)}>
+        <button type="button" className="link" onClick={() => setSure(true)}>
           Delete this draft
         </button>
       )}
@@ -484,11 +516,11 @@ export function PlanEnds(props: {
             Delete order {numberOf(shipment)}? Its invitations stop working. Nothing was locked, so no
             money moves.
           </p>
-          <p className="ways">
+          <div className="act">
             <button
               type="button"
-              className="btn delete"
-              aria-disabled={busy}
+              className="press short"
+              aria-disabled={busy || undefined}
               onClick={() => !busy && void onDelete()}
             >
               Yes, delete it
@@ -496,18 +528,92 @@ export function PlanEnds(props: {
             <button type="button" className="link" onClick={() => setSure(false)}>
               Keep it
             </button>
-          </p>
+          </div>
         </div>
       )}
       <CopyOrder id={shipment.id} />
-      <p className="quiet keeps">{KEEPS}</p>
+      <p className="fine keeps">{KEEPS}</p>
     </div>
   );
 }
 
-/** The plan as a list: a stop, the trip that leaves it, the next stop. */
+/** What a lock would sign: each carrier with its whole address, its three amounts and its times. */
+function Terms({ trips, now, locking }: { trips: Trip[]; now: number; locking: boolean }) {
+  const sum = (key: "pickupFee" | "deliveryFee" | "bonus") =>
+    xlm(trips.reduce((all, trip) => all + BigInt(trip.terms[key]), 0n));
+  /** Short enough for a narrow column: "10 min", "3 days", "12:00, 16 Jan". */
+  const short = (secs: number) =>
+    span(secs)
+      .replace(/minutes?/, "min")
+      .replace(/hours?/, "h");
+  const time = (by: number) =>
+    isClock(by) ? clock(by, now).replace(/ on (\d+ \w{3})\w*/, ", $1") : short(by);
+  return (
+    <>
+      <table className="terms">
+        <thead>
+          <tr>
+            <th scope="col">Carrier and address</th>
+            <th scope="col">At pickup</th>
+            <th scope="col">At delivery</th>
+            <th scope="col">Sealed and cold</th>
+          </tr>
+        </thead>
+        <tbody>
+          {trips.map(({ position, carrier, status, terms }) => [
+            <tr key={position}>
+              <th scope="row">
+                <b>{carrier?.name ?? "No name given"}</b>
+                <small>
+                  Trip {position}
+                  {locking && `. ${status === "open" ? "Locked." : "Not locked yet."}`}
+                </small>
+              </th>
+              <td>
+                {xlm(BigInt(terms.pickupFee))}
+                <small>{time(terms.pickupBy)}</small>
+              </td>
+              <td>
+                {xlm(BigInt(terms.deliveryFee))}
+                <small>{time(terms.deliverBy)}</small>
+              </td>
+              <td>
+                {xlm(BigInt(terms.bonus))}
+                <small>+{short(terms.proveSecs)}</small>
+              </td>
+            </tr>,
+            carrier && (
+              <tr key={`${position}.to`} className="to">
+                <td colSpan={4}>
+                  <Whole address={carrier.address} />
+                </td>
+              </tr>
+            ),
+          ])}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row">
+              You lock <b>{xlm(trips.reduce((all, trip) => all + tripTotal(trip), 0n))} XLM</b>
+            </th>
+            <td>{sum("pickupFee")}</td>
+            <td>{sum("deliveryFee")}</td>
+            <td>{sum("bonus")}</td>
+          </tr>
+        </tfoot>
+      </table>
+      <p className="fine">
+        {trips.some((trip) => !isClock(trip.terms.pickupBy))
+          ? "Times run from the lock, the last from the delivery."
+          : "The last time runs from the delivery."}
+      </p>
+    </>
+  );
+}
+
+/** The plan: who carries what, for how much and by when, then the lock, then every place with its company. */
 export function PlanView(props: PlanProps) {
-  const { shipment, me, now, at, links, sorry, stale, together, extra, onDraft } = props;
+  const { shipment, me, now, at, links, sorry, stale, together, extra, desk, onDraft } = props;
   const { elsewhere, hand } = props;
   const onInvite = elsewhere ? undefined : props.onInvite;
   /** For a place whose company can still be taken off, or whose invitation nobody has answered yet. */
@@ -516,6 +622,7 @@ export function PlanView(props: PlanProps) {
       ? undefined
       : props.onRemove;
   const [editing, setEditing] = useState<string | null>(null);
+  const beside = useFits(BESIDE);
   const trips = liveTrips(shipment.trips);
   const [head, line] = planHead(shipment, at.locking);
   const order = orderLines(shipment);
@@ -543,34 +650,18 @@ export function PlanView(props: PlanProps) {
       ? noStopWords(waiting[0] as Trip, now)
       : waiting.length > 1 &&
         "Nobody can stop a trip after its pickup. If its box is not signed for in time, the money for the delivery and the bonus comes back.";
-  return (
-    <div className="office plan" data-still={(!at.locking && !at.busy) || undefined}>
-      {stale && <Stale>{stale}</Stale>}
-      <h1>{head}</h1>
-      <p className="you">{line}</p>
-      <div className="order">
-        {order.map((words) => (
-          <p key={words}>{words}</p>
-        ))}
-      </div>
-      {elsewhere && <p className="you elsewhere">{ELSEWHERE}</p>}
-      {together && <p className="you">{together}</p>}
-      {sorry && (
-        <p className="fault" role="alert">
-          {sorry}
-        </p>
-      )}
+  const full = trips.every((t) => t.carrier) && shipment.stops.every((s) => s.company);
+  /** Everybody accepted, so what is about to be signed comes first and the places are folded away. */
+  const ready = full && waiting.length > 0;
+  const folded = ready && (at.locking || waiting.length === trips.length);
+  const locked = moneyOf(trips).locked + moneyOf(trips).carriers + moneyOf(shipment.trips).back > 0n;
+  const list = (
+    <>
       {!elsewhere && unsent && accepted && (
-        <p className="you wrong-one">
+        <p className="fine wrong-one">
           Is one of them wrong? Remove it now and invite again. After the lock you cannot.
           {shipment.shipmentId &&
             " The first and the last stop cannot change, because the plan is sealed."}
-        </p>
-      )}
-      {!elsewhere && trips.some((t) => t.status === "open" || t.status === "waiting") && (
-        <p className="you too-late">
-          It is too late to remove a company from a locked trip. Take back the trip's money before the
-          pickup to change its carrier.
         </p>
       )}
       <ol className="route" aria-label="Stops and trips, in order">
@@ -579,6 +670,7 @@ export function PlanView(props: PlanProps) {
           const [here, there] = [`stop:${stop.position}`, `carrier:${stop.position + 1}`];
           return [
             <li key={here} className="halt">
+              <Disc />
               <div className="name">
                 <h2>{stop.name}</h2>
                 <p>{stop.place}</p>
@@ -628,6 +720,7 @@ export function PlanView(props: PlanProps) {
                     {MODES[trip.mode]}
                     {trip.attempt > 0 && `, ${tries(trip.attempt)} try`}
                   </p>
+                  <i className={piece[wayOf(trip, now)]} aria-hidden="true" />
                 </div>
                 {editing === there ? (
                   <TripForm
@@ -662,9 +755,9 @@ export function PlanView(props: PlanProps) {
                       onRemove={remover(there)}
                     />
                     {trip.giver && trip.giver.address !== stop.company?.address && (
-                      <p className="holder">
-                        <Who company={trip.giver} /> hands the box over for trip {trip.position}, not{" "}
-                        {stop.name}.
+                      <p>
+                        <b>{trip.giver.name ?? "No name given"}</b> <Address company={trip.giver} />{" "}
+                        hands the box over for trip {trip.position}, not {stop.name}.
                       </p>
                     )}
                     <p className="price">
@@ -694,7 +787,7 @@ export function PlanView(props: PlanProps) {
                           name={`The link for ${carrierName(trip)}`}
                           label={`Copy the link for ${carrierName(trip)}`}
                         />
-                        <small>
+                        <small className="fine">
                           The link carries the key of this trip's logger. Send it only to{" "}
                           {carrierName(trip)}.
                         </small>
@@ -709,16 +802,16 @@ export function PlanView(props: PlanProps) {
         })}
       </ol>
       {draft && (
-        <div className="ways">
+        <div className="act">
           {asked ? (
-            <p className="quiet">Trips can be added or removed until the first company is invited.</p>
+            <p className="fine">Trips can be added or removed until the first company is invited.</p>
           ) : (
             <>
               {trips.length < most && (
                 <button
                   type="button"
-                  className="btn"
-                  aria-disabled={at.busy}
+                  className="press short"
+                  aria-disabled={at.busy || undefined}
                   onClick={() => !at.busy && change(addTrip(plan))}
                 >
                   Add a trip
@@ -735,31 +828,118 @@ export function PlanView(props: PlanProps) {
               )}
             </>
           )}
-          {trips.length >= most && (
-            <p className="quiet">
-              {most === 3
-                ? "This browser can play eight companies, enough for three trips. A longer shipment needs real companies that sign in themselves."
-                : "Six trips is the most one shipment can hold."}
-            </p>
-          )}
+          {trips.length >= most && <p className="fine">{mostWords(most)}</p>}
         </div>
       )}
-      <p className="add">
-        {trips.map((t) => xlm(tripTotal(t))).join(" + ")}
-        {trips.length > 1 && ` = ${xlm(trips.reduce((sum, t) => sum + tripTotal(t), 0n))}`} XLM.
-      </p>
       {trips.length > 1 && (
-        <p className="quiet">
+        <p className="fine">
           Each pickup window stays open until the trip before it must have arrived. A late trip does not
           cancel the next one unless it fails.
         </p>
       )}
-      {noStop && <p className="quiet no-stop">{noStop}</p>}
-      {!elsewhere && trips.some(unlocked) && <p className="quiet only-here">{ONLY_HERE}</p>}
-      <PlanEnds shipment={shipment} busy={at.busy || at.locking} onDelete={props.onDelete} />
+    </>
+  );
+  return (
+    <div className="calm plan" data-still={(!at.locking && !at.busy) || undefined}>
+      <div className="words">
+        {stale && <Stale>{stale}</Stale>}
+        <p className="role">
+          {draft && !full && "New order, step 3 of 3. "}
+          {orderName(shipment)} You are <b>{me.name}</b>, the shipper.
+        </p>
+        <h1>{head}</h1>
+        <p className="lead order">{order.join(" ")}</p>
+        {!ready && <p className="fine under">{line}</p>}
+        {elsewhere && <p className="note elsewhere">{ELSEWHERE}</p>}
+        {sorry && (
+          <p className="note" role="alert">
+            {sorry}
+          </p>
+        )}
+        {!elsewhere && trips.some((t) => t.status === "open" || t.status === "waiting") && (
+          <p className="fine too-late">
+            It is too late to remove a company from a locked trip. Take back the trip's money before the
+            pickup to change its carrier.
+          </p>
+        )}
+        {ready ? (
+          <>
+            {locked && <MoneyBar shipments={[shipment]} now={now} />}
+            <Terms trips={at.locking ? trips : waiting} now={now} locking={at.locking} />
+            {waiting.map((trip) => {
+              const words = lockedNowWords(trip.terms, now);
+              return (
+                words && (
+                  <p key={trip.position} className="fine lock-times">
+                    {waiting.length > 1 && `Trip ${trip.position}. `}
+                    {words}
+                  </p>
+                )
+              );
+            })}
+            <section className="signs" aria-label="What you sign">
+              <h2>What you sign</h2>
+              <p>
+                {waiting.length === 1
+                  ? "One signature, for one trip."
+                  : `${capital(number(waiting.length))} signatures, one for each trip.`}{" "}
+                No price, company or deadline can change after that.{" "}
+                <b>Until its pickup you can take a trip's money back.</b>{" "}
+                <span className="no-stop">{noStop}</span>
+              </p>
+              <p>{line}</p>
+              {together && <p>{together}</p>}
+              <details>
+                <summary className="link">Read every line you sign</summary>
+                {waiting.map((trip) => (
+                  <section key={trip.position} aria-label={`Trip ${trip.position}`}>
+                    {waiting.length > 1 && <h2>Trip {trip.position}</h2>}
+                    <TermLines trip={trip} shipper={shipment.shipper} />
+                  </section>
+                ))}
+                <p className="fine">{CONTRACT_KEEPS}</p>
+              </details>
+            </section>
+          </>
+        ) : (
+          <>
+            {locked && <MoneyBar shipments={[shipment]} now={now} />}
+            {list}
+            {!full && (
+              <p className="fine">
+                {trips.map((t) => xlm(tripTotal(t))).join(" + ")}
+                {trips.length > 1 && ` = ${xlm(trips.reduce((sum, t) => sum + tripTotal(t), 0n))}`} XLM.
+                An invitation link works once, for 72 hours. Whoever opens it first gets the place.
+              </p>
+            )}
+            {together && <p className="fine">{together}</p>}
+            {noStop && <p className="fine no-stop">{noStop}</p>}
+          </>
+        )}
+        {!elsewhere && trips.some(unlocked) && <p className="fine only-here">{ONLY_HERE}</p>}
+        {desk}
+        {folded && (
+          <details className="places">
+            <summary className="link">Change a company or the route</summary>
+            {list}
+          </details>
+        )}
+        {ready && !folded && list}
+        <PlanEnds shipment={shipment} busy={at.busy || at.locking} onDelete={props.onDelete} />
+      </div>
+      {beside !== false && (
+        <div className="art">
+          <ShipmentArt shipment={shipment} now={now} />
+        </div>
+      )}
     </div>
   );
 }
+/** Why a plan can take no further trip. */
+export const mostWords = (most: number) =>
+  most === 3
+    ? "This browser can play eight companies, enough for three trips. A longer shipment needs real companies that sign in themselves."
+    : "Six trips is the most one shipment can hold.";
 
 const second = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 /**
@@ -841,11 +1021,36 @@ type PlanDeskProps = {
   onLocked(lock: Lock, trips: Trip[]): Promise<void>;
   onFault(fault: unknown): void;
 };
-/** The desk under the plan. A press locks what this page shows at that moment, and nothing else. */
+/**
+ * The one press of the plan. It locks what this page shows at that moment, and nothing else. A company that is asked
+ * for every signature reads each trip by itself before its device asks, and is asked once for a backup before that.
+ */
 function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault }: PlanDeskProps) {
   const router = useRouter();
+  const signIn = useSignIn();
   const { does, ...slip } = deskSlip(office, id, shipment, now, at);
-  async function press() {
+  const { address } = office.me.signer;
+  /** The demo's companies sign by themselves in this browser. Nobody is asked, so there is nothing to approve. */
+  const asks = office.me.n === 9;
+  const passkey = address.startsWith("C");
+  const { asked, ask, reply, done } = useApprovals();
+  const [backup, setBackup] = useState(false);
+  async function lockNow() {
+    const lock = lockTrips(office, id, shipment, asks ? ask : undefined);
+    if (!lock) return;
+    onLocking(true);
+    try {
+      const said = await lock;
+      done();
+      await onLocked(said, liveTrips(shipment.trips).filter(unlocked));
+    } catch (fault) {
+      done();
+      onFault(fault);
+    } finally {
+      onLocking(false);
+    }
+  }
+  function press() {
     if (does === "next") {
       const next = inPlay(shipment.trips);
       // A trip whose carrier said nothing is nobody's next step.
@@ -853,24 +1058,64 @@ function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault 
         `/shipments/${id}${next && !saidNothing(next) ? `/trips/${next.position}` : ""}`,
       );
     }
-    const lock = does === "lock" ? lockTrips(office, id, shipment) : null;
-    if (!lock) return;
-    onLocking(true);
-    try {
-      await onLocked(await lock, liveTrips(shipment.trips).filter(unlocked));
-    } catch (fault) {
-      onFault(fault);
-    } finally {
-      onLocking(false);
-    }
+    if (does !== "lock") return;
+    if (passkey && knownPasskeys(address).length < 2 && !askedForBackup(address)) return setBackup(true);
+    void lockNow();
   }
   return (
-    <Desk
-      money={moneyOf(shipment.trips)}
-      trips={liveTrips(shipment.trips)}
-      as="shipper"
-      slip={{ ...slip, onPress: press }}
-    />
+    <section className="act bar" aria-label="What you can do" data-busy={slip.busy || undefined}>
+      <p className="said done" role="status">
+        {slip.done && (
+          <>
+            {!slip.wrong && <Check aria-hidden="true" />}
+            <span>{slip.done}</span>
+          </>
+        )}
+      </p>
+      {slip.action && (
+        <button
+          type="button"
+          className="press main"
+          aria-disabled={(slip.busy && !at.locking) || undefined}
+          aria-busy={at.locking || undefined}
+          onClick={slip.busy ? undefined : press}
+        >
+          {at.locking && <i className="wait" aria-hidden="true" />}
+          {slip.action}
+        </button>
+      )}
+      {!does && !at.locking && gaps(shipment, now).length > 0 && (
+        <Link className="link" href="/board">
+          Done for now
+        </Link>
+      )}
+      {slip.small && <p className="fine">{slip.small}</p>}
+      {backup && (
+        <BackupWindow
+          money={xlm(moneyOf(liveTrips(shipment.trips).filter(unlocked)).toLock)}
+          onClose={() => setBackup(false)}
+          onSkip={() => {
+            askedForBackup(address, true);
+            setBackup(false);
+            void lockNow();
+          }}
+          onAdd={async () => {
+            setBackup(false);
+            await signIn("backup");
+          }}
+        />
+      )}
+      {asked && (
+        <ApprovalWindow
+          approval={asked.approval}
+          of={liveTrips(shipment.trips).length}
+          shipper={shipment.shipper}
+          how={passkey ? "passkey" : "wallet"}
+          going={!asked.answer}
+          onAnswer={reply}
+        />
+      )}
+    </section>
   );
 }
 
@@ -966,9 +1211,39 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
     setReturning(null);
   }
   const at = { locking, busy: busy || returning !== null, online, done, wrong };
+  const desk = (
+    <PlanDesk
+      office={office}
+      id={id}
+      shipment={shipment}
+      now={now}
+      at={at}
+      onLocking={(on) => {
+        setLocking(on);
+        if (!on) return;
+        setDone(null);
+        setSorry(undefined);
+      }}
+      onFault={(error) => setSorry(sorryWords(error, who, online).head)}
+      onLocked={async (lock, trips) => {
+        const all = lock.answer.kind === "ok";
+        // Locks that all landed are there for sure, so an old copy is waited for longer.
+        const read = await locksSeen(() => office.api.get(id), lock.locked, all ? 20 : undefined);
+        const { words, wrong, sorry } = afterLock(lock, trips, who, read);
+        setWrong(wrong);
+        if (sorry) setSorry(words);
+        else setDone(words);
+        await reload();
+        // On the guided path the seat moves on by itself. A wallet stays on its own screen.
+        const first = trips.length === liveTrips(shipment.trips).length;
+        if (all && read && first && office.me.n !== 9) setMoveOn(true);
+      }}
+    />
+  );
   return (
     <>
       <PlanView
+        desk={desk}
         shipment={shipment}
         me={office.me}
         now={now}
@@ -1017,6 +1292,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
               returning={returning === trip.position}
               said={said[trip.position]}
               elsewhere={elsewhere}
+              passkey={office.me.signer.address.startsWith("C")}
               onTakeBack={back}
               onAgain={(from, to) =>
                 run(async (at) => {
@@ -1032,33 +1308,6 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
             />
           )
         }
-      />
-      <PlanDesk
-        office={office}
-        id={id}
-        shipment={shipment}
-        now={now}
-        at={at}
-        onLocking={(on) => {
-          setLocking(on);
-          if (!on) return;
-          setDone(null);
-          setSorry(undefined);
-        }}
-        onFault={(error) => setSorry(sorryWords(error, who, online).head)}
-        onLocked={async (lock, trips) => {
-          const all = lock.answer.kind === "ok";
-          // Locks that all landed are there for sure, so an old copy is waited for longer.
-          const read = await locksSeen(() => office.api.get(id), lock.locked, all ? 20 : undefined);
-          const { words, wrong, sorry } = afterLock(lock, trips, who, read);
-          setWrong(wrong);
-          if (sorry) setSorry(words);
-          else setDone(words);
-          await reload();
-          // On the guided path the seat moves on by itself. A wallet stays on its own screen.
-          const first = trips.length === liveTrips(shipment.trips).length;
-          if (all && read && first && office.me.n !== 9) setMoveOn(true);
-        }}
       />
     </>
   );

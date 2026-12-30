@@ -23,6 +23,7 @@ import {
   dropTrip,
   locksSeen,
   mostTrips,
+  orderName,
   type PlanProps,
   PlanView,
   planHead,
@@ -53,6 +54,18 @@ const page = (shipment: Shipment, more: Partial<PlanProps> = {}) =>
         ...more,
       }),
     ),
+  );
+const plain = (shipment: Shipment) =>
+  renderToStaticMarkup(
+    createElement(PlanView, {
+      shipment,
+      me,
+      now: START,
+      at: still,
+      links: {},
+      onDraft: async () => true,
+      onInvite: async () => {},
+    }),
   );
 async function world() {
   let now = START;
@@ -89,7 +102,10 @@ test("235 is on screen before any signature", async () => {
   const { w, read } = await world();
   const shipment = await read();
   expect(page(shipment)).toContain("Order 204. Three trips, three prices.");
-  expect(page(shipment)).toContain("80 + 115 + 40 = 235 XLM.");
+  expect(page(shipment)).toContain("You lock 235 XLM 30 145 60");
+  // Before the button stands the whole address of every carrier, not a part of it.
+  const shown = plain(shipment).replace(/<[^>]+>/g, "");
+  for (const trip of shipment.trips) expect(shown).toContain(trip.carrier?.address as string);
   expect(page(shipment)).toContain(
     "15 at pickup + 70 at delivery + 30 if it stays sealed and cold = 115 XLM",
   );
@@ -227,12 +243,10 @@ test("the plan names the order by the number in its own text", async () => {
   const { read } = await world();
   const shipment = await read();
   // Only the text is hashed into the shipment's id. A number that a server gives beside it is not shown.
-  expect(planHead({ ...shipment, number: "999" }, false)[0]).toBe(
-    "Order 204. Three trips, three prices.",
-  );
+  expect(orderName({ ...shipment, number: "999" })).toBe("Order 204. Three trips, three prices.");
   expect(page({ ...shipment, number: "999" })).not.toContain("999");
   // A carrier or a stop gets no text, and reads the number the server lists.
-  expect(planHead({ ...shipment, orderFile: undefined, number: "999" }, false)[0]).toBe(
+  expect(orderName({ ...shipment, orderFile: undefined, number: "999" })).toBe(
     "Order 999. Three trips, three prices.",
   );
 });
@@ -282,7 +296,9 @@ test("a lock on its way counts down and never says a trip failed", async () => {
     trips: shipment.trips.map((t) => (t.position === 1 ? { ...t, status: "open" } : t)),
   };
   const locking = { ...still, locking: true };
-  expect(planHead(some, true)[0]).toBe("Order 204. Three trips, three prices.");
+  expect(planHead(some, true)[0]).toBe("Check it, then lock it.");
+  expect(page(some, { at: locking })).toContain("Trip 1. Locked.");
+  expect(page(some, { at: locking })).toContain("Trip 2. Not locked yet.");
   expect(planSlip(shipment, me, START, locking)).toMatchObject({
     action: "Locking 235 XLM",
     small: "Three waybills, one after another. About 15 seconds.",
@@ -453,9 +469,9 @@ test("the board shows the sums of what is on the ledger, and a returned refund l
       ),
     );
   const before = await read();
-  expect(board(before)).toContain("One thing needs you.");
-  expect(board(before)).toContain("Order 204. Nobody picked up trip 1.");
-  expect(board(before)).toContain("80 XLM can come back now.");
+  expect(board(before)).toContain("Nobody picked up trip 1. Order 204.");
+  expect(board(before)).toContain("Return 80 XLM");
+  expect(board(before)).toContain("80 XLM of it can come back now.");
   const trip = before.trips[0];
   if (!trip) throw Error("no trip 1");
   const back = await takeBack(office, w.id, before, trip);
@@ -465,9 +481,8 @@ test("the board shows the sums of what is on the ledger, and a returned refund l
   const after = await read();
   expect(board(after)).not.toContain("can come back now");
   // What is left to do is the trip itself.
-  expect(board(after)).toContain("One thing needs you.");
   expect(board(after)).toContain(
-    "Trip 1 has to be planned again. Its money came back before the box arrived. The box is still at Sorrel Biologics.",
+    "Trip 1 has to be planned again. Order 204. Its money came back before the box arrived. The box is still at Sorrel Biologics.",
   );
   expect(xlm(totalOf(moneyOf(after.trips)))).toBe("235");
   // Somebody pressing a page from before sends nothing at all.

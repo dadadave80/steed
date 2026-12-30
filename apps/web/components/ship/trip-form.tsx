@@ -66,29 +66,41 @@ export function Field(props: {
   type?: string;
   numeric?: boolean;
   focus?: boolean;
+  /** The label is only read aloud, because the words over the field say the same. What it is for stands in it. */
+  inside?: string;
 }) {
   const id = useId();
   const { label, value, onChange, fault, hint, unit, max, type = "text", numeric, focus } = props;
   const under = [hint && `${id}-hint`, fault && `${id}-fault`].filter(Boolean).join(" ");
+  const input = (
+    <input
+      id={id}
+      type={type}
+      value={value}
+      maxLength={max}
+      inputMode={numeric ? "decimal" : undefined}
+      autoComplete="off"
+      placeholder={props.inside}
+      // biome-ignore lint/a11y/noAutofocus: the order form opens with the cursor in its first field
+      autoFocus={focus}
+      aria-invalid={fault ? true : undefined}
+      aria-describedby={under || undefined}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
   return (
-    <div className="field" data-short={numeric || undefined}>
-      <label htmlFor={id}>{label}</label>
-      <span className="box">
-        <input
-          id={id}
-          type={type}
-          value={value}
-          maxLength={max}
-          inputMode={numeric ? "decimal" : undefined}
-          autoComplete="off"
-          // biome-ignore lint/a11y/noAutofocus: the order form opens with the cursor in its first field
-          autoFocus={focus}
-          aria-invalid={fault ? true : undefined}
-          aria-describedby={under || undefined}
-          onChange={(event) => onChange(event.target.value)}
-        />
-        {unit && <span>{unit}</span>}
-      </span>
+    <div className="entry">
+      <label className={props.inside && "vh"} htmlFor={id}>
+        {label}
+      </label>
+      {unit ? (
+        <span className="with">
+          {input}
+          <span>{unit}</span>
+        </span>
+      ) : (
+        input
+      )}
       {hint && (
         <small id={`${id}-hint`} className="hint">
           {hint}
@@ -158,35 +170,43 @@ export function TripForm(props: {
     if ("terms" in read) onSave(read.terms, way);
   }
   return (
-    <form className="edit" onSubmit={submit} noValidate>
+    <form onSubmit={submit} noValidate>
       {children}
       {mode && (
-        <div className="field">
-          <label htmlFor={id}>How it travels</label>
-          <select id={id} value={way} onChange={(event) => setWay(event.target.value as Mode)}>
-            {Object.entries(MODES).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <fieldset className="choose">
+          <legend>How it travels</legend>
+          {Object.entries(MODES).map(([key, label]) => (
+            <label key={key}>
+              <input
+                type="radio"
+                name={id}
+                value={key}
+                checked={way === key}
+                onChange={() => setWay(key as Mode)}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
       )}
-      <fieldset>
-        <legend>Price</legend>
+      <fieldset className="thirds">
+        <legend className="vh">Price</legend>
         {field("pickupFee", "At pickup", "XLM")}
         {field("deliveryFee", "At delivery", "XLM")}
-        {field("bonus", "If it stays sealed and cold", "XLM")}
+        {field("bonus", "Sealed and cold", "XLM")}
       </fieldset>
-      <fieldset>
-        <legend>Deadlines, counted from the lock</legend>
+      <fieldset className="thirds times">
+        <legend className="vh">Deadlines, counted from the lock</legend>
         {time("pickup", "Pick up within")}
         {time("deliver", "Deliver within")}
         {time("prove", "Time to prove")}
-        {when && <p className="quiet lock-times">{when} The time to prove runs from the delivery.</p>}
       </fieldset>
-      <p className="ways">
-        <button type="submit" className="btn main" aria-disabled={busy}>
+      <p className="fine lock-times">
+        {when} The time to prove runs from the delivery. The last price is paid only if the box is proven
+        sealed, at 2 to 8 °C.
+      </p>
+      <div className="act">
+        <button type="submit" className="press short" aria-disabled={busy || undefined}>
           {busy ? "Saving" : save}
         </button>
         {onCancel && (
@@ -194,7 +214,7 @@ export function TripForm(props: {
             Cancel
           </button>
         )}
-      </p>
+      </div>
     </form>
   );
 }

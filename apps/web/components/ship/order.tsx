@@ -6,12 +6,24 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { isDemo, sameTurn } from "../../lib/ship/acting";
 import { ONLY_HERE, readOrder } from "../../lib/ship/agreed";
-import { isClock, liveTrips, nextDays, numberOf, OWN_TIMES } from "../../lib/ship/board";
+import {
+  isClock,
+  liveTrips,
+  MODES,
+  nextDays,
+  numberOf,
+  OWN_TIMES,
+  tripTotal,
+} from "../../lib/ship/board";
 import { type Office, sorryWords, useOffice, useOnline } from "../../lib/ship/office";
 import { StoreFault, stored } from "../../lib/ship/store";
+import { xlm } from "../../lib/ship/words";
+import { useFits } from "./live-map";
 import { Loading, SignedOut, useHeader } from "./office-parts";
 import { writeOrder } from "./order-text";
-import { Field } from "./trip-form";
+import { addTrip, deadlineWords, mostTrips, mostWords, NEW_STOP } from "./plan";
+import { BESIDE, byWords, Disc, RouteArt } from "./route-art";
+import { Field, TripForm } from "./trip-form";
 
 type Line = { id: number; name: string; quantity: string; unit: string };
 export type TypedOrder = {
@@ -65,22 +77,32 @@ function timed(trips: Draft["trips"], demo: boolean): Draft["trips"] {
 export const MOST_LINES = 20;
 const MOST_BYTES = 4000;
 
+/** A new route: one stop with no name yet, and one trip from it. Its price is a start that the shipper changes. */
+export function routeOf(demo: boolean): Route {
+  const [pickupBy, deliverBy] = LADDER[0];
+  const times = demo ? { pickupBy, deliverBy, proveSecs: PROVE_SECS } : OWN_TIMES;
+  const price = { pickupFee: "100000000", deliveryFee: "500000000", bonus: "200000000" };
+  return { stops: [{ name: "", place: "" }], trips: [{ ...price, ...times, mode: "other" }] };
+}
 /**
  * The draft to send, or what is wrong beside each field. today is the visitor's date: an order moves no money. demo: the
- * demo's shipper writes it, so its deadlines are short enough to watch. route: the stops and the trips of the order
- * that this one is a copy of.
+ * demo's shipper writes it, so its deadlines are short enough to watch. route: every stop but the last, and the trips.
  */
 export function readTyped(
   typed: TypedOrder,
   today: number,
   demo = false,
-  route?: Route,
+  route: Route = routeOf(demo),
 ): { draft: Draft } | { faults: Record<string, string> } {
   const faults: Record<string, string> = {};
   const [number, to, town] = [typed.number.trim(), typed.to.trim(), typed.town.trim()];
   if (!number) faults.number = "Give the order a number.";
   if (!to) faults.to = "Say who it is for.";
   if (!town) faults.town = "Say where it goes.";
+  for (const [n, stop] of route.stops.entries()) {
+    if (!stop.name.trim()) faults[`stop${n}`] = "Name this stop.";
+    if (!stop.place.trim()) faults[`place${n}`] = "Say where it is.";
+  }
   for (const [n, line] of typed.goods.entries()) {
     if (!line.name.trim()) faults[`name${n}`] = "Say what it is.";
     if (!/^[1-9]\d{0,8}$/.test(line.quantity.trim()))
@@ -104,39 +126,21 @@ export function readTyped(
   });
   if (new TextEncoder().encode(orderFile).length > MOST_BYTES)
     return { faults: { note: "This order is too long. Shorten the note." } };
-  const [pickupBy, deliverBy] = LADDER[0];
-  const times = demo ? { pickupBy, deliverBy, proveSecs: PROVE_SECS } : OWN_TIMES;
-  if (route)
-    return {
-      draft: {
-        orderFile,
-        stops: [...route.stops, { name: to, place: town }],
-        trips: timed(route.trips, demo),
-      },
-    };
+  const stops = route.stops.map((stop) => ({ name: stop.name.trim(), place: stop.place.trim() }));
   return {
-    draft: {
-      orderFile,
-      // The plan starts as one trip. The next page changes its stops, its prices and its deadlines.
-      stops: [
-        { name: "First stop", place: "Place not set" },
-        { name: to, place: town },
-      ],
-      trips: [
-        {
-          pickupFee: "100000000",
-          deliveryFee: "500000000",
-          bonus: "200000000",
-          ...times,
-          mode: "other",
-        },
-      ],
-    },
+    draft: { orderFile, stops: [...stops, { name: to, place: town }], trips: timed(route.trips, demo) },
   };
 }
+/** What the first step has nothing to say about: the stops of the second one. */
+const ofRoute = (fault: string) => /^(stop|place)\d+$/.test(fault);
 
 const empty = { number: "", to: "", town: "", needBy: "", note: "" };
 const blank = (id: number): Line => ({ id, name: "", quantity: "", unit: "" });
+/** The second step's place in the browser's history, so that its Back button leads to the first one. */
+const ROUTE = "#route";
+/** Said before anything is typed that others could read. */
+export const WHO_READS =
+  "Addresses, amounts and times are public on Stellar. The goods and names are not. Steed's server can read the order.";
 
 export function OrderView(props: {
   saving: boolean;
@@ -145,9 +149,14 @@ export function OrderView(props: {
   demo?: boolean;
   /** The order that this one starts as a copy of. Null when it could not be read. */
   start?: Copy | null;
+  /** How many trips its shipment can have. */
+  most?: number;
+  /** The step it opens at. */
+  at?: 1 | 2;
   onSave(draft: Draft): void;
 }) {
-  const { saving, sorry, demo, start, onSave } = props;
+  const { saving, sorry, demo = false, start, most = 6, onSave } = props;
+  const [step, setStep] = useState<1 | 2>(props.at ?? 1);
   const [typed, setTyped] = useState(() => {
     const { goods: _, ...rest } = start?.typed ?? { ...empty, goods: [] };
     return rest;
@@ -155,137 +164,401 @@ export function OrderView(props: {
   const [goods, setGoods] = useState<Line[]>(() =>
     start?.typed.goods.length ? start.typed.goods.map((g, id) => ({ id, ...g })) : [blank(0)],
   );
+  const [route, setRoute] = useState<Route>(() => start?.route ?? routeOf(demo));
+  const [noted, setNoted] = useState(!!typed.note);
+  /** The trip whose form is open, counted from 0. */
+  const [open, setOpen] = useState<number>();
   const [faults, setFaults] = useState<Record<string, string>>({});
   const next = useRef(Math.max(1, goods.length));
+  const page = useRef<HTMLDivElement>(null);
   const note = useId();
-  const set = (key: keyof typeof typed) => (value: string) =>
+  const beside = useFits(BESIDE);
+  /** What was wrong with a field is not said of what is typed into it now. */
+  const mended = (fault: string) => setFaults(({ [fault]: _, ...rest }) => rest);
+  const set = (key: keyof typeof typed) => (value: string) => {
+    mended(key);
     setTyped((last) => ({ ...last, [key]: value }));
-  const line = (id: number, key: keyof Omit<Line, "id">) => (value: string) =>
+  };
+  const line = (id: number, key: keyof Omit<Line, "id">) => (value: string) => {
+    mended(`${key}${goods.findIndex((g) => g.id === id)}`);
     setGoods((last) => last.map((g) => (g.id === id ? { ...g, [key]: value } : g)));
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) return;
-    const read = readTyped({ ...typed, goods }, Date.now(), demo, start?.route);
-    if ("draft" in read) {
-      setFaults({});
-      return onSave(read.draft);
+  };
+
+  // The browser's own Back and Forward move between the two steps, so a swipe on a phone loses nothing.
+  useEffect(() => {
+    const moved = () => setStep(location.hash === ROUTE ? 2 : 1);
+    addEventListener("popstate", moved);
+    return () => removeEventListener("popstate", moved);
+  }, []);
+  const first = useRef(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each step starts at its own headline
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
     }
-    setFaults(read.faults);
-    const form = event.currentTarget;
-    requestAnimationFrame(() => form.querySelector<HTMLElement>("[aria-invalid]")?.focus());
+    scrollTo(0, 0);
+    page.current?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+  }, [step]);
+
+  const read = () => readTyped({ ...typed, goods }, Date.now(), demo, route);
+  /** Shows what is wrong and puts the cursor in the first field of it. */
+  function wrong(found: Record<string, string>) {
+    setFaults(found);
+    requestAnimationFrame(() => page.current?.querySelector<HTMLElement>("[aria-invalid]")?.focus());
   }
+  function toRoute(event: FormEvent) {
+    event.preventDefault();
+    const now = read();
+    const found = Object.entries("faults" in now ? now.faults : {}).filter(([key]) => !ofRoute(key));
+    if (found.length) return wrong(Object.fromEntries(found));
+    setFaults({});
+    history.pushState(history.state, "", ROUTE);
+    setStep(2);
+  }
+  function save() {
+    if (saving || open !== undefined) return;
+    const now = read();
+    if ("draft" in now) {
+      setFaults({});
+      return onSave(now.draft);
+    }
+    // A date can run out while the route is written.
+    if (Object.keys(now.faults).some((key) => !ofRoute(key))) setStep(1);
+    wrong(now.faults);
+  }
+  /** One more stop before the destination, with nothing in it yet. */
+  function addStop() {
+    const added = addTrip({ orderFile: "", stops: [...route.stops, NEW_STOP], trips: route.trips });
+    setRoute({ stops: [...route.stops, { name: "", place: "" }], trips: added.trips });
+  }
+  /** Takes a stop off the route, and the trip that leaves it. */
+  function dropStop(n: number) {
+    // What was wrong is said by a place's number, and the places after it get new ones.
+    setFaults({});
+    setOpen(undefined);
+    setRoute(({ stops, trips }) => ({
+      stops: stops.filter((_, i) => i !== n),
+      trips: trips.filter((_, i) => i !== n),
+    }));
+  }
+  const stopTo = (n: number, key: "name" | "place") => (value: string) => {
+    mended(`${key === "name" ? "stop" : "place"}${n}`);
+    setRoute((last) => ({
+      ...last,
+      stops: last.stops.map((stop, i) => (i === n ? { ...stop, [key]: value } : stop)),
+    }));
+  };
+
+  const copied = start ? (
+    <p className="note copied">
+      Copied from order {start.number}, with its goods, its stops and its prices. No company comes with
+      it, so invite each one again.
+    </p>
+  ) : (
+    start === null && (
+      <p className="note copied">The other order could not be read, so this one starts empty.</p>
+    )
+  );
+  const stopFields = (n: number) => (
+    <fieldset className="duo">
+      <legend>{n ? "Then to" : "From"}</legend>
+      <Field
+        label={`Stop ${n + 1}, company`}
+        inside="Company"
+        value={route.stops[n]?.name ?? ""}
+        onChange={stopTo(n, "name")}
+        fault={faults[`stop${n}`]}
+        max={60}
+      />
+      <Field
+        label={`Stop ${n + 1}, town or place`}
+        inside="Town or place"
+        value={route.stops[n]?.place ?? ""}
+        onChange={stopTo(n, "place")}
+        fault={faults[`place${n}`]}
+        max={80}
+      />
+    </fieldset>
+  );
   return (
-    <div className="office">
-      <h1>New order</h1>
-      {start && (
-        <p className="you copied">
-          Copied from order {start.number}, with its goods, its stops and its prices. No company comes
-          with it, so invite each one again.
-        </p>
-      )}
-      {start === null && (
-        <p className="you copied">The other order could not be read, so this one starts empty.</p>
-      )}
-      <form className="edit write" onSubmit={submit} noValidate>
-        <Field
-          label="Order number"
-          value={typed.number}
-          onChange={set("number")}
-          fault={faults.number}
-          hint={start ? "The copy needs a number of its own." : undefined}
-          max={20}
-          focus
-        />
-        <fieldset className="goods">
-          <legend>Goods</legend>
-          {goods.map((g, n) => (
-            <div className="line" key={g.id}>
-              <Field
-                label="What"
-                value={g.name}
-                onChange={line(g.id, "name")}
-                fault={faults[`name${n}`]}
-                max={60}
-              />
-              <Field
-                label="How many"
-                value={g.quantity}
-                onChange={line(g.id, "quantity")}
-                fault={faults[`quantity${n}`]}
-                max={9}
-                numeric
-              />
-              <Field
-                label="Unit"
-                value={g.unit}
-                onChange={line(g.id, "unit")}
-                fault={faults[`unit${n}`]}
-                max={20}
-              />
-              {goods.length > 1 && (
-                <button
-                  type="button"
-                  className="link"
-                  aria-label={`Remove line ${n + 1}`}
-                  onClick={() => setGoods((last) => last.filter((x) => x.id !== g.id))}
-                >
-                  Remove
+    <div className="calm">
+      <div className="words" ref={page}>
+        <p className="role">New order, step {step} of 3</p>
+        {step === 1 ? (
+          <>
+            <h1 tabIndex={-1}>What are you sending?</h1>
+            <p className="lead">
+              It travels sealed, at 2 to 8 °C. Each carrier proves that for its own trip.
+            </p>
+            {copied}
+            <form className="steps" onSubmit={toRoute} noValidate>
+              <fieldset className="goods">
+                <legend className="vh">Goods</legend>
+                {goods.map((g, n) => (
+                  <div className="trio" key={g.id}>
+                    <Field
+                      label="What"
+                      value={g.name}
+                      onChange={line(g.id, "name")}
+                      fault={faults[`name${n}`]}
+                      max={60}
+                      focus={n === 0}
+                    />
+                    <Field
+                      label="How many"
+                      value={g.quantity}
+                      onChange={line(g.id, "quantity")}
+                      fault={faults[`quantity${n}`]}
+                      max={9}
+                      numeric
+                    />
+                    <Field
+                      label="Unit"
+                      value={g.unit}
+                      onChange={line(g.id, "unit")}
+                      fault={faults[`unit${n}`]}
+                      max={20}
+                    />
+                    {goods.length > 1 && (
+                      <button
+                        type="button"
+                        className="link"
+                        aria-label={`Remove line ${n + 1}`}
+                        onClick={() => {
+                          setFaults({});
+                          setGoods((last) => last.filter((x) => x.id !== g.id));
+                        }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {goods.length < MOST_LINES ? (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => setGoods((last) => [...last, blank(next.current++)])}
+                  >
+                    Add another item
+                  </button>
+                ) : (
+                  <small className="fine">20 lines is the most one order can hold.</small>
+                )}
+              </fieldset>
+              <div className="duo">
+                <Field
+                  label="Deliver to"
+                  value={typed.to}
+                  onChange={set("to")}
+                  fault={faults.to}
+                  max={60}
+                />
+                <Field
+                  label="Town or place"
+                  value={typed.town}
+                  onChange={set("town")}
+                  fault={faults.town}
+                  max={80}
+                />
+              </div>
+              <div className="duo dated">
+                <Field
+                  label="Needed by, in UTC"
+                  type="datetime-local"
+                  value={typed.needBy}
+                  onChange={set("needBy")}
+                  fault={faults.needBy}
+                />
+                <Field
+                  label="Order number"
+                  value={typed.number}
+                  onChange={set("number")}
+                  fault={faults.number}
+                  hint={start ? "The copy needs a number of its own." : undefined}
+                  max={20}
+                />
+              </div>
+              {noted ? (
+                <div className="entry">
+                  <label htmlFor={note}>
+                    Note. Only you, Steed and anyone with the shipment link can read it.
+                  </label>
+                  <textarea
+                    id={note}
+                    rows={3}
+                    value={typed.note}
+                    aria-invalid={faults.note ? true : undefined}
+                    aria-describedby={faults.note ? `${note}-fault` : undefined}
+                    onChange={(event) => set("note")(event.target.value)}
+                  />
+                  {faults.note && (
+                    <small id={`${note}-fault`} className="fault">
+                      {faults.note}
+                    </small>
+                  )}
+                </div>
+              ) : (
+                <button type="button" className="link start" onClick={() => setNoted(true)}>
+                  Add a note
                 </button>
               )}
+              <p className="fine">
+                {WHO_READS} Anyone with the shipment link can read it too. A fingerprint of it goes into
+                every waybill, so nobody can swap the order later.
+              </p>
+              <div className="act bar">
+                <button type="submit" className="press main">
+                  Next: the route
+                </button>
+              </div>
+            </form>
+          </>
+        ) : (
+          <>
+            <h1 tabIndex={-1}>Which way does it go?</h1>
+            <p className="lead">
+              Every stop signs for the box. Every trip has its own price. Times run from the lock.
+            </p>
+            {copied}
+            <ol className="route" aria-label="Stops and trips, in order">
+              {route.stops.map((_, n) => {
+                const trip = route.trips[n];
+                const { mode, ...terms } = trip ?? (route.trips[0] as Route["trips"][number]);
+                return [
+                  // biome-ignore lint/suspicious/noArrayIndexKey: a stop is its place in the route
+                  <li key={`stop${n}`} className="halt">
+                    <Disc />
+                    {stopFields(n)}
+                    {n > 0 && (
+                      <button
+                        type="button"
+                        className="link corner"
+                        aria-label={`Remove stop ${n + 1}`}
+                        onClick={() => dropStop(n)}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </li>,
+                  trip && (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: a trip is its place in the route
+                    <li key={`trip${n}`} className="ride" id={`trip-${n + 1}`}>
+                      <div className="name">
+                        <h2>
+                          Trip {n + 1}
+                          {byWords(mode)}, {xlm(tripTotal({ terms }))} XLM
+                        </h2>
+                        {open === undefined && (
+                          <button
+                            type="button"
+                            className="link"
+                            aria-label={`Change trip ${n + 1}`}
+                            onClick={() => setOpen(n)}
+                          >
+                            Change
+                          </button>
+                        )}
+                      </div>
+                      {open === n ? (
+                        <TripForm
+                          terms={terms}
+                          mode={mode}
+                          now={Math.floor(Date.now() / 1000)}
+                          save={`Save trip ${n + 1}`}
+                          busy={false}
+                          onCancel={() => setOpen(undefined)}
+                          onSave={(to, way) => {
+                            setRoute((last) => ({
+                              ...last,
+                              trips: last.trips.map((t, i) => (i === n ? { ...to, mode: way } : t)),
+                            }));
+                            setOpen(undefined);
+                          }}
+                        />
+                      ) : (
+                        <div className="holds">
+                          <p className="price">
+                            {xlm(BigInt(terms.pickupFee))} at pickup, {xlm(BigInt(terms.deliveryFee))} at
+                            delivery, {xlm(BigInt(terms.bonus))} if sealed and cold.
+                          </p>
+                          <p className="dues">{deadlineWords({ terms }, 0)}</p>
+                        </div>
+                      )}
+                    </li>
+                  ),
+                ];
+              })}
+              <li className="halt">
+                <Disc />
+                <div className="name">
+                  <h2>To {typed.to}</h2>
+                  <p>{typed.town}</p>
+                </div>
+              </li>
+            </ol>
+            {route.trips.length < most ? (
+              <button type="button" className="link" onClick={addStop}>
+                Add a stop before the last
+              </button>
+            ) : (
+              <p className="fine">{mostWords(most)}</p>
+            )}
+            <p className="fine under">
+              The first prices and times are only a start. Change them before you invite anybody.
+            </p>
+            <p className="fine only-here">{ONLY_HERE}</p>
+            {sorry && (
+              <p className="note" role="alert">
+                {sorry}
+              </p>
+            )}
+            <div className="act bar">
+              <button
+                type="button"
+                className="press main"
+                aria-disabled={open !== undefined || undefined}
+                aria-busy={saving || undefined}
+                onClick={save}
+              >
+                {saving && <i className="wait" aria-hidden="true" />}
+                {saving ? "Saving the order" : "Next: the companies"}
+              </button>
+              <button type="button" className="link" onClick={() => history.back()}>
+                Back
+              </button>
+              <p className="fine" role="status">
+                {open === undefined
+                  ? "Nothing is locked and nobody is asked yet."
+                  : `Save trip ${open + 1} or cancel it first.`}
+              </p>
             </div>
-          ))}
-          {goods.length < MOST_LINES ? (
-            <button
-              type="button"
-              className="link"
-              onClick={() => setGoods((last) => [...last, blank(next.current++)])}
-            >
-              Add a line
-            </button>
-          ) : (
-            <small className="hint">20 lines is the most one order can hold.</small>
-          )}
-        </fieldset>
-        <Field label="Deliver to" value={typed.to} onChange={set("to")} fault={faults.to} max={60} />
-        <Field label="Town" value={typed.town} onChange={set("town")} fault={faults.town} max={80} />
-        <Field
-          label="Needed by"
-          type="datetime-local"
-          value={typed.needBy}
-          onChange={set("needBy")}
-          fault={faults.needBy}
-          hint="In UTC, like every time on Steed."
-        />
-        <div className="field">
-          <label htmlFor={note}>Note. Only you and anyone with the shipment link can read it.</label>
-          <textarea
-            id={note}
-            rows={3}
-            value={typed.note}
-            aria-invalid={faults.note ? true : undefined}
-            aria-describedby={faults.note ? `${note}-fault` : undefined}
-            onChange={(event) => set("note")(event.target.value)}
-          />
-          {faults.note && (
-            <small id={`${note}-fault`} className="fault">
-              {faults.note}
-            </small>
-          )}
-        </div>
-        <p className="quiet">
-          Steed keeps this order sealed on its server. Steed can read it. The ledger never sees it. A
-          fingerprint of it goes into every waybill, so nobody can swap the order later.
-        </p>
-        <p className="quiet only-here">{ONLY_HERE}</p>
-        {sorry && (
-          <p className="fault" role="alert">
-            {sorry}
-          </p>
+          </>
         )}
-        <button type="submit" className="btn main" aria-disabled={saving}>
-          {saving ? "Saving the order" : "Plan the trips"}
-        </button>
-      </form>
+      </div>
+      {beside !== false && (
+        <div className="art">
+          <RouteArt
+            stops={[
+              ...route.stops.map((stop, n) => ({
+                name: stop.name || (n ? `Stop ${n + 1}` : "Where it starts"),
+                place: stop.place,
+              })),
+              { name: typed.to || "Where it goes", place: typed.town },
+            ]}
+            legs={route.trips.map(({ mode, ...terms }, n) => ({
+              who: `Trip ${n + 1}`,
+              what: [mode !== "other" && MODES[mode], `${xlm(tripTotal({ terms }))} XLM`]
+                .filter(Boolean)
+                .join(", "),
+              way: "plan",
+            }))}
+            box={{ stop: 0 }}
+            caption="The route as you write it. Not a map."
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -379,5 +652,6 @@ function Writing({ office, copy }: { office: Office | null | undefined; copy?: s
   }
   if (copy && start === undefined) return <Loading />;
   const demo = !!office && isDemo(office.me);
-  return <OrderView saving={saving} sorry={sorry} demo={demo} start={start} onSave={save} />;
+  const most = office ? mostTrips(office.me) : undefined;
+  return <OrderView {...{ saving, sorry, demo, start, most }} onSave={save} />;
 }

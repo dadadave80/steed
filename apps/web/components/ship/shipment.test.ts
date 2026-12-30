@@ -12,8 +12,9 @@ import { SHIPMENT, START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { planHead, planSlip } from "./plan";
-import { Replace, spareCost, TakeBack, termsAgain } from "./replace";
+import { Replace, spareCost, termsAgain } from "./replace";
 import { activity, type ShipmentProps, ShipmentView, shareLink, shipmentSlip } from "./shipment";
+import { TakeBackWindow } from "./windows";
 
 const words = (html: string) =>
   html
@@ -221,17 +222,37 @@ test("a trip is withdrawn before it is planned again, and the page says why", as
       ),
     );
   expect(await ask()).toContain("Replace this trip");
-  const first = (late: boolean, returning = false) =>
-    words(
+  // The first press opens a window that says how much, from which trip and for whom, before anything is signed.
+  const first = async (more: Partial<Parameters<typeof TakeBackWindow>[0]> = {}) => {
+    const shipment = await read();
+    const [only] = shipment.trips.filter((t) => t.position === 2);
+    return words(
       renderToStaticMarkup(
-        createElement(TakeBack, { late, money: "115 XLM", busy: false, returning, onPress: () => {} }),
+        createElement(TakeBackWindow, {
+          trip: only as Trip,
+          trips: shipment.trips,
+          now: time(),
+          busy: false,
+          passkey: false,
+          onPress: () => {},
+          onClose: () => {},
+          ...more,
+        }),
       ),
-    ).trim();
-  expect(first(false)).toBe(
-    "Withdraw first. If the new waybill were opened first, two carriers would hold a funded offer for one trip. Take back 115 XLM",
+    );
+  };
+  expect(await first()).toContain("Take back 115 XLM?");
+  expect(await first()).toContain("Trip 2 is locked for Kestrel Freight.");
+  expect(await first()).toContain(
+    "Withdraw first. If the new waybill were opened first, two carriers would hold a funded offer for one trip.",
   );
-  expect(first(false, true)).toContain("Taking back 115 XLM");
-  expect(first(true)).toBe("Return 115 XLM");
+  expect(await first({ passkey: true })).toContain(
+    "Your device does not show the amount. It is here: 115 XLM, back to you.",
+  );
+  expect(await first({ only: true })).not.toContain("Withdraw first.");
+  expect(await ask({ returning: true })).toContain("Taking back 115 XLM");
+  const due = ((await trip(2)) as Trip).terms.pickupBy;
+  expect((await ask({ now: due + 60 })).trim()).toBe("Return 115 XLM");
   await back(2);
   const form = await ask();
   expect(form).toContain("Plan trip 2, second try");

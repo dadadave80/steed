@@ -11,7 +11,7 @@ import { answerWords, clock, statusWords } from "../../lib/ship/words";
 import { ArrivalsView } from "./arrivals";
 import { BoardView } from "./board";
 import { allShipments } from "./company";
-import { readTyped } from "./order";
+import { readTyped, routeOf } from "./order";
 import { addTrip, deadlineWords, PlanView } from "./plan";
 import { termsAgain } from "./replace";
 import { ShipmentView } from "./shipment";
@@ -39,6 +39,8 @@ const own = (): Draft => {
       note: "",
     },
     START * 1000,
+    false,
+    { ...routeOf(false), stops: [{ name: "Sorrel Biologics", place: "West pier" }] },
   );
   if ("faults" in read) throw Error("faults");
   return read.draft;

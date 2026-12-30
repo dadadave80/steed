@@ -12,6 +12,7 @@ import {
   OrderView,
   orderPresses,
   readTyped,
+  routeOf,
   saveOrder,
   staysWritten,
   type TypedOrder,
@@ -28,13 +29,15 @@ const typed: TypedOrder = {
   note: "Keep between 2 and 8 °C.",
 };
 const today = (START - 86_400) * 1000;
+/** What the second step of the form makes: the first stop has a name, and one trip leaves it. */
+const route = { ...routeOf(false), stops: [{ name: "Sorrel Biologics", place: "West pier" }] };
 const draft = (over: Partial<TypedOrder> = {}) => {
-  const read = readTyped({ ...typed, ...over }, today);
+  const read = readTyped({ ...typed, ...over }, today, false, route);
   if ("faults" in read) throw Error(JSON.stringify(read.faults));
   return read.draft;
 };
 const faults = (over: Partial<TypedOrder>) => {
-  const read = readTyped({ ...typed, ...over }, today);
+  const read = readTyped({ ...typed, ...over }, today, false, route);
   return "faults" in read ? read.faults : {};
 };
 const id = (file: string) =>
@@ -90,7 +93,7 @@ test("a new order is a draft of one trip that the server takes", async () => {
   const shipper = world.seats[0]?.signer.address as string;
   const made = await world.api.as(shipper).create(draft({ number: "205" }), "one");
   expect(made).toMatchObject({ number: "205", tripCount: 1, shipmentId: null, goods: SHIPMENT.goods });
-  expect(made.stops.map((s) => s.name)).toEqual(["First stop", "Harbor Street Clinic"]);
+  expect(made.stops.map((s) => s.name)).toEqual(["Sorrel Biologics", "Harbor Street Clinic"]);
   expect((await world.api.as(shipper).create(draft({ number: "205" }), "one")).id).toBe(made.id);
 });
 
@@ -122,10 +125,51 @@ test("a half-written order stays for the company that writes it, and nobody else
   expect(staysWritten("GA", null, "GA")).toBe(false);
 });
 
+const words = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, " ")
+    .replace(/ ([.,:])/g, "$1");
+const form = (over: Partial<Parameters<typeof OrderView>[0]> = {}) =>
+  words(renderToStaticMarkup(createElement(OrderView, { saving: false, onSave: () => {}, ...over })));
+
 test("the form says who can read the order", () => {
-  const html = renderToStaticMarkup(createElement(OrderView, { saving: false, onSave: () => {} }));
-  expect(html).toContain("Only you and anyone with the shipment link can read it.");
-  expect(html).toContain("Steed can read it. The ledger never sees it.");
+  expect(form()).toContain(
+    "Addresses, amounts and times are public on Stellar. The goods and names are not. Steed's server can read the order. Anyone with the shipment link can read it too.",
+  );
+});
+
+test("the second step has the route, a price that is only a start, and says that nothing is locked", () => {
+  const route = form({ at: 2 });
+  expect(route).toContain("New order, step 2 of 3 Which way does it go?");
+  expect(route).toContain("Trip 1, 80 XLM");
+  expect(route).toContain("10 at pickup, 50 at delivery, 20 if sealed and cold.");
+  expect(route).toContain(
+    "The first prices and times are only a start. Change them before you invite anybody.",
+  );
+  expect(route).toContain("Nothing is locked and nobody is asked yet.");
+  expect(route).toContain("The route as you write it. Not a map.");
+  // A demo browser plays eight companies, so its order takes no fourth trip.
+  const long = {
+    typed,
+    number: "204",
+    route: {
+      stops: ["A", "B", "C"].map((name) => ({ name, place: name })),
+      trips: Array(3).fill(routeOf(true).trips[0]),
+    },
+  };
+  expect(form({ at: 2, start: long, most: 3 })).toContain("enough for three trips");
+  expect(form({ at: 2, start: long, most: 3 })).not.toContain("Add a stop before the last");
+  expect(form({ at: 2, start: long, most: 6 })).toContain("Add a stop before the last");
+});
+
+test("a stop without a name or a place is no order", () => {
+  const read = readTyped(typed, today, false, routeOf(false));
+  expect("faults" in read && read.faults).toEqual({
+    stop0: "Name this stop.",
+    place0: "Say where it is.",
+  });
 });
 
 test("an order is planned only when this browser kept its key and its text", async () => {

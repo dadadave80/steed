@@ -2,7 +2,7 @@
 
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
-import { type ReactNode, useId, useState } from "react";
+import { useId, useState } from "react";
 import {
   carrierName,
   holderOf,
@@ -19,6 +19,7 @@ import {
 import { type Again, EACH, type Spare } from "../../lib/ship/office";
 import { clock, xlm } from "../../lib/ship/words";
 import { Field, TripForm, type TripTerms } from "./trip-form";
+import { TakeBackWindow } from "./windows";
 
 /** A lock that was sent can still land for a while. Until then its terms stay as they are. */
 const LANDS_WITHIN = 120;
@@ -65,50 +66,17 @@ export type ReplaceProps = {
   said?: string;
   /** This browser did not write the order, so only the money can come back here. */
   elsewhere?: boolean;
+  /** The shipper signs with a passkey, and its device does not say how much. */
+  passkey?: boolean;
   onTakeBack(trip: Trip): void;
   /** Whether it was saved. */
   onAgain(trip: Trip, to: Again): Promise<boolean>;
   onSpare(trip: Trip): void;
 };
 
-/** The first of the two presses: the old offer's money comes back before a new one is made. */
-export function TakeBack(props: {
-  late: boolean;
-  money: string;
-  busy: boolean;
-  returning: boolean;
-  /** Nothing is planned after it from this browser. */
-  only?: boolean;
-  words?: ReactNode;
-  onPress(): void;
-}) {
-  const { late, money, busy, returning, only, words, onPress } = props;
-  return (
-    <div className="again">
-      {!late && !only && (
-        <p>
-          Withdraw first. If the new waybill were opened first, two carriers would hold a funded offer
-          for one trip.
-        </p>
-      )}
-      <button
-        type="button"
-        className="btn main"
-        aria-disabled={busy || returning}
-        onClick={busy || returning ? undefined : onPress}
-      >
-        {returning
-          ? `${late ? "Returning" : "Taking back"} ${money}`
-          : `${late ? "Return" : "Take back"} ${money}`}
-      </button>
-      {words}
-    </div>
-  );
-}
-
 /** Take a trip's money back, then plan the trip again. In that order, and the page says why. */
 export function Replace(props: ReplaceProps) {
-  const { shipment, trip, now, spare, busy, returning, said, elsewhere } = props;
+  const { shipment, trip, now, spare, busy, returning, said, elsewhere, passkey = false } = props;
   const { onTakeBack, onAgain, onSpare } = props;
   // The carrier that still has the box after a delivery that nobody signed for.
   const holder = holderOf(shipment.trips, trip);
@@ -123,7 +91,7 @@ export function Replace(props: ReplaceProps) {
   const name = useId();
   const { position } = trip;
   const words = said && (
-    <p className="said" role="status">
+    <p className="fine hot said" role="status">
       {said}
     </p>
   );
@@ -131,20 +99,41 @@ export function Replace(props: ReplaceProps) {
   const late = refundWaiting(trip, now);
   if (trip.status === "open" || late) {
     const money = `${xlm(lockedNow(trip))} XLM`;
-    if (!late && !open)
+    if (late || returning)
       return (
-        <>
-          {words}
-          <button type="button" className="link" onClick={() => setOpen(true)}>
-            {elsewhere ? "Take this trip's money back" : "Replace this trip"}
+        <div className="again">
+          <button
+            type="button"
+            className="press short"
+            aria-disabled={busy || undefined}
+            aria-busy={returning || undefined}
+            onClick={busy || returning ? undefined : () => onTakeBack(trip)}
+          >
+            {returning && <i className="wait" aria-hidden="true" />}
+            {`${late ? (returning ? "Returning" : "Return") : "Taking back"} ${money}`}
           </button>
-        </>
+          {words}
+        </div>
       );
     return (
-      <TakeBack
-        {...{ late, money, busy, returning, words, only: elsewhere }}
-        onPress={() => onTakeBack(trip)}
-      />
+      <>
+        {words}
+        <button type="button" className="link" onClick={() => setOpen(true)}>
+          {elsewhere ? "Take this trip's money back" : "Replace this trip"}
+        </button>
+        {open && (
+          <TakeBackWindow
+            {...{ trip, now, busy, passkey }}
+            trips={shipment.trips}
+            only={elsewhere}
+            onClose={() => setOpen(false)}
+            onPress={() => {
+              setOpen(false);
+              onTakeBack(trip);
+            }}
+          />
+        )}
+      </>
     );
   }
 
@@ -155,7 +144,7 @@ export function Replace(props: ReplaceProps) {
   const full = gone ? noMoreTries(shipment, trip) : null;
   if (full)
     return (
-      <p className="quiet">
+      <p className="fine">
         {full} <CopyOrder id={shipment.id} />
       </p>
     );
@@ -166,15 +155,15 @@ export function Replace(props: ReplaceProps) {
         {!trip.carrier && spare && trip.attempt > 0 && spare.address !== holder?.address && (
           <button
             type="button"
-            className="btn"
-            aria-disabled={busy}
+            className="press short"
+            aria-disabled={busy || undefined}
             onClick={() => !busy && onSpare(trip)}
           >
             Let this browser play {spare.name}
           </button>
         )}
         {!trip.carrier && spare && trip.attempt > 0 && spare.address !== holder?.address && (
-          <small className="hint">{spareCost(spare)}</small>
+          <small className="fine">{spareCost(spare)}</small>
         )}
         <button type="button" className="link" onClick={() => setOpen(true)}>
           Change this trip
@@ -233,12 +222,12 @@ export function Replace(props: ReplaceProps) {
                 {text}
               </label>
             ))}
-            <small className="hint">
+            <small className="fine">
               {box === "keeps"
                 ? `You hand it over this time, so you and ${keeper} sign the pickup.`
                 : `${keeper} must sign the pickup too, because it hands the box over.`}
             </small>
-            <small className="hint">
+            <small className="fine">
               Is neither true? {WENT_BACK} <CopyOrder id={shipment.id} />
             </small>
           </fieldset>
@@ -259,7 +248,7 @@ export function Replace(props: ReplaceProps) {
               </label>
             ))}
             {spare && choices.some(([key]) => key === "spare") && (
-              <small className="hint">{spareCost(spare)}</small>
+              <small className="fine">{spareCost(spare)}</small>
             )}
           </fieldset>
         )}
@@ -273,7 +262,7 @@ export function Replace(props: ReplaceProps) {
           />
         )}
         {tight && (
-          <p className="hint">
+          <p className="note">
             {`Trip ${tight.position} stays locked and has to be picked up by ${clock(tight.terms.pickupBy, now)}. If this try takes longer, take its money back too and plan it again.`}
           </p>
         )}
