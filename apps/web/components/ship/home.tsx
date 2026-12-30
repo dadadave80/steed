@@ -4,6 +4,7 @@ import type { Shipment } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { boxAt } from "../../lib/ship/board";
 import { EXAMPLE_LINK, EXAMPLE_RECEIPT, RELEASE } from "../../lib/ship/release";
 import { isSolo, SOLO, stored, watchStore } from "../../lib/ship/store";
 import { clock, xlm } from "../../lib/ship/words";
@@ -151,7 +152,8 @@ export function underWay(s: Shipment): { who: string; where: string; href: strin
     !trips.some((t) => t.pickedAt !== null)
       ? `${at}/plan`
       : `${at}/trips/${open.position}`;
-  const last = trips.filter((t) => t.pickedAt !== null).at(-1);
+  // Also from a try that is over: a carrier that missed its delivery still has the box.
+  const last = boxAt(s)?.trip;
   const stop = s.stops.find((x) => x.position === last?.position)?.name ?? "the next stop";
   const carrier = last?.carrier?.name ?? "the carrier";
   const where = !last
