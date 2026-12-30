@@ -319,6 +319,7 @@ export async function previewView(
     from: row.order.stops[position - 1] ?? null,
     to: row.order.stops[carrier ? position : position + 1] ?? null,
     terms: carrier && trip ? trip.box.plan : null,
+    shipperSigns: carrier && trip?.receiver ? trip.receiver === row.shipper : null,
     expiresAt: invite.expiresAt,
   };
 }

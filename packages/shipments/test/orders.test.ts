@@ -254,6 +254,7 @@ test("32 · an invitation shows the shipper, the place and a carrier's pay, and 
     from: DRAFT.stops[1] ?? null,
     to: DRAFT.stops[2] ?? null,
     terms,
+    shipperSigns: null,
     expiresAt: w.now() + 72 * 3600,
   } satisfies InvitePreview);
   const s = await w.read("invite", { "steed-invite": stop ?? "" });
@@ -268,6 +269,24 @@ test("32 · an invitation shows the shipper, the place and a carrier's pay, and 
     for (const text of [r.text, s.text]) expect(text).not.toContain(secret);
   for (const token of ["", "x", "0".repeat(64)])
     expect(code(await w.read("invite", { "steed-invite": token }))).toEqual([404, "NOT_FOUND"]);
+});
+
+test("a carrier reads before it accepts whether the shipper signs for its delivery", async () => {
+  await using w = await world();
+  const { id } = await create(w);
+  const [first, second, stop] = await invite(w, id, [
+    ["carrier:1", "carrier1"],
+    ["carrier:2", "carrier2"],
+    ["stop:0", "factory"],
+  ]);
+  const says = async (token = "") =>
+    (await w.read("invite", { "steed-invite": token })).data.shipperSigns;
+  expect([await says(first), await says(second), await says(stop)]).toEqual([null, null, null]);
+  await fill(w, id, [
+    ["stop:1", "hub"],
+    ["stop:2", "shipper"],
+  ]);
+  expect([await says(first), await says(second), await says(stop)]).toEqual([false, true, null]);
 });
 
 test("a body over 16,384 bytes is refused", async () => {

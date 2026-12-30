@@ -106,5 +106,7 @@ export type InvitePreview = {
   to: { name: string; place: string } | null;
   /** Carriers only. */
   terms: Terms | null;
+  /** Carriers only. Whether the shipper itself signs at the end of the trip. Null while nobody has that stop. */
+  shipperSigns?: boolean | null;
   expiresAt: number;
 };
