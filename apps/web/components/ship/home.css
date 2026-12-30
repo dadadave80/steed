@@ -385,10 +385,11 @@ html[data-theme="dark"] {
   .home-who {
     font-size: 1rem;
   }
-  .ship .home-map {
+  /* The words move with the map, though nobody sees them: it measures where they stand. */
+  .home-hero:has(> .home-map) {
     transition: translate 520ms var(--ease);
   }
-  .ship:has(.home-page):has(.window[open]) .home-map {
+  .ship:has(.window[open]) .home-hero:has(> .home-map) {
     translate: 0 -160px;
   }
   .home-one {

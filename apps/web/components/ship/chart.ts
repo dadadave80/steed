@@ -892,7 +892,8 @@ export async function start(stage: Stage): Promise<Handle> {
         { stop: position },
         narrow && !given ? short : name,
         position === box && !pose?.intro ? "The box is here" : "",
-        given ? [given, ...around] : around,
+        // On a low map a shorter post keeps the name at its place.
+        given ? [given, { ...given, off: [given.off[0], given.off[1] / 3] }, ...around] : around,
         position === box && !pose?.intro ? "stop box" : "stop",
       );
     }
