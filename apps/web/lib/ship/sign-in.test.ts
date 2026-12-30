@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { type AccountOptions, createSteedAccounts, type Session, SteedAccounts } from "@steed/accounts";
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
+import { type AccountOptions, createSteedAccounts, type Session } from "@steed/accounts";
 import { ownsNow, rulesOf } from "@steed/accounts/owned";
 import { deploymentFor } from "@steed/accounts/owner";
-import { AccountError, type AccountErrorCode } from "@steed/accounts/protocol";
-import { StrKey } from "@stellar/stellar-sdk";
+import { AccountError, type AccountErrorCode, type PasskeyOwner } from "@steed/accounts/protocol";
+import { rpc, StrKey } from "@stellar/stellar-sdk";
 import { passkeyRecovery } from "../access";
 import { keepActing } from "./acting";
 import { fakeSigner } from "./fake";
@@ -142,6 +142,7 @@ function person(
       money.set(address, 10_000n * 10_000_000n);
     },
     owned: { ownsNow, rulesOf },
+    wait: async () => {},
     ...over,
   };
   const signIn = makeSignIn(ground);
@@ -279,29 +280,151 @@ test("a check that finds the company signs in to it with one approval", async ()
   expect(await caught(p.signIn.checkCreation())).toMatchObject({ code: "EXPIRED", next: "enter" });
 });
 
-test("a company that this passkey did not make is refused, and its session ends", async () => {
+/** A Steed that answers every sign-in with this binding, whatever the device proved. It says nothing false of itself. */
+function lies(p: Person, binding: () => Partial<PasskeyOwner>) {
+  const { early } = p.world;
+  let session: Session | null = null;
+  p.world.early = (path, body) => {
+    if (path === "auth/verify") {
+      const { assertion } = JSON.parse(body) as { assertion: { id: string } };
+      const own = { credentialId: assertion.id, ruleId: 0, creationLedger: 1, ...binding() };
+      session = {
+        workspaceId: "w",
+        principalId: own.address as string,
+        csrfToken: "c",
+        expiresAt: Date.now() / 1000 + 3600,
+      };
+      const account = { mode: "passkey", address: own.address, ruleId: own.ruleId, owners: [] };
+      return Response.json({ account, session, binding: own });
+    }
+    if (path === "guest-sessions/logout") session = null;
+    if (path.startsWith("guest-sessions") && session) return Response.json(session);
+    return early(path, body);
+  };
+  return { ended: () => session === null };
+}
+const keyOf = ({ device }: Person, id = device.chosen) => {
+  const { x, y } = device.keys.get(id)!;
+  return Buffer.concat([Buffer.of(4), x, y]).toString("base64url");
+};
+
+test("a Steed that names another key, another passkey or another address signs nobody in and moves no money", async () => {
   const [other, victim] = [person(), person()];
   const theirs = (await other.signIn.createPasskey()).seat.signer.address;
-  await victim.signIn.createPasskey();
+  const address = (await victim.signIn.createPasskey()).seat.signer.address;
   await victim.signIn.signOut();
-  // The account code refuses an account that was born with another key. It does not refuse one that somebody else opened
-  // with this very key at another address, and then gave a second owner. This is what it would hand over.
-  const own = Object.getOwnPropertyDescriptor(SteedAccounts.prototype, "owner")!;
-  Object.defineProperty(SteedAccounts.prototype, "owner", {
-    configurable: true,
-    get(this: SteedAccounts) {
-      return { ...own.get?.call(this), address: theirs };
-    },
-  });
-  try {
-    expect(await caught(victim.signIn.continueWithPasskey())).toMatchObject({
-      code: "WRONG_COMPANY",
-      next: null,
-    });
-  } finally {
-    Object.defineProperty(SteedAccounts.prototype, "owner", own);
+  victim.money.clear();
+  victim.faucet.length = 0;
+  const { chosen: credentialId } = victim.device;
+  // The address is made from the passkey's id alone, so an account with somebody else's key can stand at it. Stellar
+  // then says yes to that key, and only the passkey's own answer tells that it is another one.
+  expect(deploymentFor({ credentialId, publicKey: keyOf(other) }).address).toBe(address);
+  const signIn = makeSignIn({ ...victim.ground, owned: { rulesOf, ownsNow: async () => "yes" } });
+  const wrong: Record<string, Partial<PasskeyOwner>> = {
+    key: { address, publicKey: keyOf(other) },
+    passkey: { address: theirs, credentialId: other.device.chosen, publicKey: keyOf(victim) },
+    address: { address: theirs, publicKey: keyOf(victim) },
+  };
+  for (const [what, binding] of Object.entries(wrong)) {
+    const steed = lies(victim, () => binding);
+    expect([what, await caught(signIn.continueWithPasskey())]).toMatchObject([
+      what,
+      { code: "WRONG_COMPANY", next: null },
+    ]);
+    expect([steed.ended(), stored().wallet, stored().acting, victim.faucet]).toEqual([
+      true,
+      null,
+      null,
+      [],
+    ]);
   }
-  expect([stored().wallet, stored().acting, victim.profile.session()]).toEqual([null, null, undefined]);
+});
+
+test("an account at this passkey's own address that another key opens is refused, by the first rule and by a later one", async () => {
+  const [other, victim] = [person(), person()];
+  const { address } = (await victim.signIn.createPasskey()).seat.signer;
+  await victim.signIn.signOut();
+  victim.faucet.length = 0;
+  await other.signIn.createPasskey();
+  // Now Stellar says that the other person's key signs for the account. Steed names the right key all the same.
+  for (const ruleId of [0, 1]) {
+    stellar.rules.set(ruleId, stellar.rules.get(0));
+    lies(victim, () => ({ address, ruleId, publicKey: keyOf(victim) }));
+    expect((await caught(victim.signIn.continueWithPasskey())).code).toBe("WRONG_COMPANY");
+    expect([stored().wallet, victim.faucet]).toEqual([null, []]);
+  }
+});
+
+test("a new company's key is the one that this browser made, whatever Steed and the device say after it", async () => {
+  // Stellar says yes: the account that Steed names was made for that other key.
+  const p = person({ owned: { rulesOf, ownsNow: async () => "yes" } });
+  const swapped = person();
+  await swapped.device.register({ challenge: "AAAA" } as Parameters<Device["register"]>[0]);
+  // After the account is made, something else answers under the passkey's id, and Steed names its key.
+  p.world.late = (path, answer) => {
+    if (path === "auth/relay") {
+      const { address } = answer as { address: string };
+      p.device.keys.set(p.device.chosen, swapped.device.keys.get(swapped.device.chosen)!);
+      lies(p, () => ({ address, publicKey: keyOf(swapped) }));
+    }
+    return answer;
+  };
+  expect((await caught(p.signIn.createPasskey())).code).toBe("WRONG_COMPANY");
+  expect([stored().wallet, p.faucet]).toEqual([null, []]);
+});
+
+test("while Stellar does not say whose the account is nobody is signed in, and the next try can work", async () => {
+  const p = person();
+  const { address } = (await p.signIn.createPasskey()).seat.signer;
+  await p.signIn.signOut();
+  p.money.clear();
+  p.faucet.length = 0;
+  let down = false;
+  const node = spyOn(rpc.Server.prototype, "simulateTransaction");
+  const answers = node.getMockImplementation()!;
+  node.mockImplementation(async (...asked) => {
+    if (down) throw Error("down");
+    return answers(...asked);
+  });
+  // Steed still reaches Stellar. This browser does not.
+  const cut: Person["world"]["late"] = (path, answer) => {
+    if (path === "auth/verify") down = true;
+    return answer;
+  };
+  p.world.late = cut;
+  expect(await caught(p.signIn.continueWithPasskey())).toMatchObject({
+    code: "UNAVAILABLE",
+    line: expect.stringContaining("Nobody was signed in."),
+    next: "again",
+  });
+  expect([stored().wallet, p.profile.session(), p.faucet]).toEqual([null, undefined, []]);
+  // A company that has just been made is there all the same. Trying again signs in to it, and makes no second one.
+  down = false;
+  const fresh = person();
+  fresh.world.late = cut;
+  expect(await caught(fresh.signIn.createPasskey())).toMatchObject({ code: "CREATED", next: "enter" });
+  expect([stored().wallet, fresh.profile.session(), fresh.faucet]).toEqual([null, undefined, []]);
+  down = false;
+  fresh.world.late = (_path, answer) => answer;
+  await fresh.signIn.continueWithPasskey();
+  expect(stellar.txs.size).toBe(2);
+  expect(stored().wallet?.address).not.toBe(address);
+});
+
+test("a node that has not seen the new account yet is asked again, and a returning company is not", async () => {
+  const waits: number[] = [];
+  let blind = 2;
+  const p = person({
+    owned: { rulesOf, ownsNow: async (owner) => (blind-- > 0 ? "no" : ownsNow(owner)) },
+    wait: async (ms) => void waits.push(ms),
+  });
+  await p.signIn.createPasskey();
+  expect(waits).toEqual([2000, 2000]);
+  blind = 1;
+  expect((await caught(p.signIn.continueWithPasskey())).code).toBe("WRONG_COMPANY");
+  expect(waits).toHaveLength(2);
+  // Steed took that sign-in and it was ended, so the company from before is not shown as signed in.
+  expect([stored().wallet, stored().acting]).toEqual([null, null]);
 });
 
 test("a company that another passkey opens too says so, and silence says that nobody looked", async () => {
@@ -334,10 +457,11 @@ test("a company that another passkey opens too says so, and silence says that no
   const seen = async (answer: "yes" | "no" | "silent", rules: number | null) =>
     (await owned(answer, rules).continueWithPasskey()).shared;
   expect(await seen("yes", 2)).toBe(true);
-  expect(await seen("silent", null)).toBeNull();
+  expect(await seen("yes", null)).toBeNull();
   expect(asked).toEqual([p.device.chosen, p.device.chosen]);
   expect(passkeyFor(stored().wallet!.address)?.ruleId).toBe(1);
   expect(await caught(owned("no", 2).continueWithPasskey())).toMatchObject({ code: "WRONG_COMPANY" });
+  expect(await caught(owned("silent", 2).continueWithPasskey())).toMatchObject({ code: "UNAVAILABLE" });
 });
 
 test("a passkey that Steed never saw, one that was removed, and one from the wrong place", async () => {

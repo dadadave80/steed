@@ -32,6 +32,7 @@ export const PROBLEMS = {
   WRONG_NETWORK: "Switch your wallet to Stellar Testnet and try again.",
   ACCOUNT_CHANGED: "The active wallet changed. Reconnect before approving anything.",
   SIGN_IN: "Sign in again with an active owner credential.",
+  WRONG_OWNER: "Steed answered with an account that this passkey does not own. Do not send it anything.",
   SCOPE: "The request differs from the approved Testnet action.",
   EXPIRED: "This request expired. Start a fresh request.",
   REVOKED: "That owner credential is no longer active.",

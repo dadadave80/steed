@@ -84,6 +84,75 @@ export function rulesFor({ rootInvocation }: xdr.SorobanAuthorizationEntry, rule
   return Array(calls(rootInvocation)).fill(ruleId);
 }
 
+const ORDER = BigInt("0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+
+/** A device's DER signature as the 64 bytes Stellar takes: r and s, with s in the lower half. */
+export function compact(der: Uint8Array): Uint8Array {
+  requireAccount(der[0] === 0x30 && der[1] === der.length - 2, "INVALID");
+  let at = 2;
+  const number = () => {
+    const size = der[at + 1] ?? 0;
+    requireAccount(der[at] === 2 && size > 0 && at + 2 + size <= der.length, "INVALID");
+    const hex = Buffer.from(der.subarray(at + 2, at + 2 + size)).toString("hex");
+    at += 2 + size;
+    return BigInt(`0x${hex}`);
+  };
+  const [r, s] = [number(), number()];
+  requireAccount(at === der.length && r > 0n && r < ORDER && s > 0n && s < ORDER, "INVALID");
+  const low = s > ORDER / 2n ? ORDER - s : s;
+  return Uint8Array.from(
+    Buffer.from([r, low].map((n) => n.toString(16).padStart(64, "0")).join(""), "hex"),
+  );
+}
+
+/** What a device answered, as bytes. The signature is r and s, 64 bytes. */
+type Assertion = { authData: Uint8Array; clientData: Uint8Array; signature: Uint8Array };
+/**
+ * Whether this key signed exactly this challenge at this site, on a device that checked its person. Throws when not.
+ * It asks nobody, so neither a server nor a node can say otherwise.
+ */
+export async function verifyAssertion(
+  { authData, clientData, signature }: Assertion,
+  challenge: string,
+  publicKey: string,
+  origin: string,
+) {
+  const rpHash = hash(new TextEncoder().encode(relyingParty(origin).rpId));
+  const flags = authData[32] ?? 0;
+  requireAccount(
+    authData.length >= 37 && (flags & 5) === 5 && rpHash.every((b, i) => b === authData[i]),
+    "ORIGIN",
+  );
+  const decoded = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(clientData));
+  requireAccount(
+    decoded?.type === "webauthn.get" &&
+      decoded.origin === origin &&
+      (decoded.crossOrigin === false || decoded.crossOrigin === undefined),
+    "ORIGIN",
+  );
+  requireAccount(decoded.challenge === challenge, "SCOPE");
+  const key = await crypto.subtle.importKey(
+    "raw",
+    Uint8Array.from(decode(publicKey)),
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["verify"],
+  );
+  const data = new Uint8Array(authData.length + 32);
+  data.set(authData);
+  data.set(hash(clientData), authData.length);
+  requireAccount(
+    signature.length === 64 &&
+      (await crypto.subtle.verify(
+        { name: "ECDSA", hash: "SHA-256" },
+        key,
+        Uint8Array.from(signature),
+        data,
+      )),
+    "INVALID",
+  );
+}
+
 /**
  * Bind the compact Smart Account Kit signature to Steed's RP and chosen owner.
  * The contract verifier authenticates the transaction, while the server also
@@ -122,22 +191,6 @@ export async function verifyOwnerAuthorization(
   );
   const proof = xdr.ScVal.fromXdr(signed.val.bytes.toBytes());
   requireAccount(proof.type === "scvMap" && proof.map?.length === 3, "SCOPE");
-  const authData = bytes(proof.map[0], "authenticator_data");
-  const clientData = bytes(proof.map[1], "client_data");
-  const compactSignature = bytes(proof.map[2], "signature");
-  const rpHash = hash(new TextEncoder().encode(relyingParty(origin).rpId));
-  const flags = authData[32] ?? 0;
-  requireAccount(
-    authData.length >= 37 && (flags & 5) === 5 && rpHash.every((b, i) => b === authData[i]),
-    "ORIGIN",
-  );
-  const decoded = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(clientData));
-  requireAccount(
-    decoded?.type === "webauthn.get" &&
-      decoded.origin === origin &&
-      (decoded.crossOrigin === false || decoded.crossOrigin === undefined),
-    "ORIGIN",
-  );
   const { authDigest } = computeEntryAuthDigest(
     TESTNET.networkPassphrase,
     entry,
@@ -145,20 +198,10 @@ export async function verifyOwnerAuthorization(
     wanted,
     "preimage-v1",
   );
-  requireAccount(decoded.challenge === url64(authDigest), "SCOPE");
-  const key = await crypto.subtle.importKey(
-    "raw",
-    Uint8Array.from(decode(owner.publicKey)),
-    { name: "ECDSA", namedCurve: "P-256" },
-    false,
-    ["verify"],
-  );
-  const data = new Uint8Array(authData.length + 32);
-  data.set(authData);
-  data.set(hash(clientData), authData.length);
-  requireAccount(
-    compactSignature.length === 64 &&
-      (await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, compactSignature, data)),
-    "INVALID",
-  );
+  const said = {
+    authData: bytes(proof.map[0], "authenticator_data"),
+    clientData: bytes(proof.map[1], "client_data"),
+    signature: bytes(proof.map[2], "signature"),
+  };
+  await verifyAssertion(said, url64(authDigest), owner.publicKey, origin);
 }

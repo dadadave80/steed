@@ -2,7 +2,7 @@ import type { AuthenticationResponseJSON } from "@simplewebauthn/browser";
 import { Address, xdr } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
 import { signAuthEntryWithSigners } from "smart-account-kit";
-import { ownerSigner, rulesFor, verifyOwnerAuthorization } from "./owner";
+import { compact, ownerSigner, rulesFor, verifyOwnerAuthorization } from "./owner";
 import { type BrowserPasskeys, browserPasskeys } from "./passkey";
 import {
   AccountError,
@@ -14,28 +14,7 @@ import {
   TESTNET,
 } from "./protocol";
 
-export { type BrowserPasskeys, browserPasskeys };
-
-const ORDER = BigInt("0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
-
-/** A device's DER signature as the 64 bytes Stellar takes: r and s, with s in the lower half. */
-export function compact(der: Uint8Array): Uint8Array {
-  requireAccount(der[0] === 0x30 && der[1] === der.length - 2, "INVALID");
-  let at = 2;
-  const number = () => {
-    const size = der[at + 1] ?? 0;
-    requireAccount(der[at] === 2 && size > 0 && at + 2 + size <= der.length, "INVALID");
-    const hex = Buffer.from(der.subarray(at + 2, at + 2 + size)).toString("hex");
-    at += 2 + size;
-    return BigInt(`0x${hex}`);
-  };
-  const [r, s] = [number(), number()];
-  requireAccount(at === der.length && r > 0n && r < ORDER && s > 0n && s < ORDER, "INVALID");
-  const low = s > ORDER / 2n ? ORDER - s : s;
-  return Uint8Array.from(
-    Buffer.from([r, low].map((n) => n.toString(16).padStart(64, "0")).join(""), "hex"),
-  );
-}
+export { type BrowserPasskeys, browserPasskeys, compact };
 
 /** What the account's own verifier reads: the device's answer as a map of three byte strings. */
 export function packed({

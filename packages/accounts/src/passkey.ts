@@ -15,9 +15,11 @@ import {
   MemoryStorage,
   SmartAccountKit,
 } from "smart-account-kit";
-import { deploymentFor, verifyOwnerAuthorization } from "./owner";
+import { compact, deploymentFor, verifyAssertion, verifyOwnerAuthorization } from "./owner";
 import {
+  AccountError,
   assertAuthorizedCall,
+  type Enrollment,
   loginChallenge,
   MAX_AUTH_LEDGERS,
   OWNER_RULE_NAME,
@@ -103,6 +105,32 @@ export class Passkeys {
     return this.authenticate({ ...options, challenge }, id);
   }
 
+  /**
+   * Checks here that the key a server names for an account is the one that has just answered. The account's address says
+   * nothing of the key, so without this a server could name an account that somebody else's key opens. made: the
+   * passkey as this browser's own registration returned it.
+   */
+  async verify(
+    options: PublicKeyCredentialRequestOptionsJSON,
+    { id, response }: AuthenticationResponseJSON,
+    owner: Enrollment,
+    made?: Enrollment,
+  ) {
+    const from = (text: string) => Uint8Array.from(Buffer.from(text, "base64"));
+    const said = {
+      authData: from(response.authenticatorData),
+      clientData: from(response.clientDataJSON),
+      signature: compact(from(response.signature)),
+    };
+    const challenge = loginChallenge(this.origin, options.challenge);
+    try {
+      requireAccount(owner.credentialId === id && (!made || owner.publicKey === made.publicKey));
+      await verifyAssertion(said, challenge, owner.publicKey, this.origin);
+    } catch {
+      throw new AccountError("WRONG_OWNER");
+    }
+  }
+
   async connect(owner: VerifiedOwner) {
     // Only the signed-in credential is hydrated, after server verification.
     // The Kit independently checks immutable birth and the active signer on Stellar.
@@ -147,7 +175,7 @@ export class Passkeys {
   async register(
     challenge: EnrollmentChallenge,
     onStep?: (step: EnrollmentStep) => void,
-  ): Promise<RelayRequest> {
+  ): Promise<{ request: RelayRequest; made: Enrollment }> {
     requireAccount(this.browser.supported(), "UNSUPPORTED");
     const { registration: options } = challenge;
     requireAccount(
@@ -172,7 +200,8 @@ export class Passkeys {
         authenticatorSelection: { residentKey: "required" },
       });
       const { relayerPayload, credentialId } = wallet;
-      const { address, func } = deploymentFor({ credentialId, publicKey: url64(wallet.publicKey) });
+      const made = { credentialId, publicKey: url64(wallet.publicKey) };
+      const { address, func } = deploymentFor(made);
       requireAccount(
         wallet.contractId === address &&
           relayerPayload?.func === func.toXdr("base64") &&
@@ -181,10 +210,13 @@ export class Passkeys {
         "SCOPE",
       );
       return {
-        challengeId,
-        registration: wallet.rawResponse,
-        possession: await this.prove(challenge.possession, credentialId),
-        payload: { func: relayerPayload.func, auth: [relayerPayload.auth[0]] },
+        request: {
+          challengeId,
+          registration: wallet.rawResponse,
+          possession: await this.prove(challenge.possession, credentialId),
+          payload: { func: relayerPayload.func, auth: [relayerPayload.auth[0]] },
+        },
+        made,
       };
     }
     const { owner, kit } = this.active;
@@ -206,7 +238,10 @@ export class Passkeys {
       key.credentialId,
     );
     const tx = await kit.rules.add(createDefaultContext(), OWNER_RULE_NAME, [signer], new Map());
-    return { challengeId, registration, possession, payload: await this.admin(tx) };
+    return {
+      request: { challengeId, registration, possession, payload: await this.admin(tx) },
+      made: { credentialId: key.credentialId, publicKey: url64(key.publicKey) },
+    };
   }
 
   async remove(targetRuleId: number) {

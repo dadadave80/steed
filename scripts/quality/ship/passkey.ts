@@ -138,6 +138,7 @@ function browser(
     balanceOf,
     askFaucet: faucet,
     owned: { ownsNow, rulesOf },
+    wait: Bun.sleep,
   });
   let seat: Seat | undefined;
   const mine = () => seat as Seat;

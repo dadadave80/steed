@@ -1,5 +1,6 @@
 // Seat 9's sign-in, for the dialog over the page: with a passkey, or with the Varial wallet. A company with a passkey is
-// a smart account on Stellar. Steed's server only says which account a passkey opens, and that is checked here.
+// a smart account on Stellar. Steed's server only says which account a passkey opens. This browser checks the passkey's
+// answer itself and asks Stellar whose the account is, before the company is kept or given any money.
 import {
   type AccountOptions,
   type AccountStep,
@@ -45,6 +46,7 @@ export type SignInGround = {
   balanceOf(address: string): Promise<bigint | null>;
   askFaucet(address: string): Promise<void>;
   owned: Pick<typeof import("@steed/accounts/owned"), "ownsNow" | "rulesOf">;
+  wait(ms: number): Promise<void>;
 };
 
 type Said = readonly [head: string, line: string, next: SignInNext];
@@ -138,6 +140,8 @@ export function makeSignIn(ground: SignInGround): SignIn {
       /** The path of the last request, when Steed refused it. */
       refused: "",
       made: false,
+      /** Steed took this sign-in, so whoever held the seat before is signed in no longer. */
+      taken: false,
       session: null as Guest | null,
     };
     const step = (next: SignInStep) => {
@@ -148,7 +152,9 @@ export function makeSignIn(ground: SignInGround): SignIn {
       const headers = new Headers(init.headers);
       headers.set("Steed-Seat", String(NINE));
       const response = await ground.fetch(path, { ...init, headers });
-      now.refused = response.ok ? "" : new URL(path).pathname.replace("/api/v1/", "");
+      const asked = new URL(path).pathname.replace("/api/v1/", "");
+      now.refused = response.ok ? "" : asked;
+      if (response.ok && asked === "auth/verify") now.taken = true;
       return response;
     };
     const accounts = createSteedAccounts({
@@ -156,6 +162,16 @@ export function makeSignIn(ground: SignInGround): SignIn {
       fetch: seated,
       passkeys: ground.passkeys,
       recovery: ground.recovery,
+      async owns(owner) {
+        // The first passkey's id makes the account's address. It says nothing of the key, which only Stellar knows.
+        if (owner.ruleId === 0 && deploymentFor(owner).address !== owner.address) return "no";
+        for (let left = 3; ; left--) {
+          const said = await ground.owned.ownsNow(owner);
+          // The node that is asked can be some seconds behind the one that has just made the account.
+          if (said !== "no" || !left || accounts.confirmedChange?.type !== "create") return said;
+          await ground.wait(2000);
+        }
+      },
       onSession: (session) => {
         now.session = session;
       },
@@ -178,7 +194,9 @@ export function makeSignIn(ground: SignInGround): SignIn {
     }
     /** Why it did not work, in the words the dialog shows. making: a new company was asked for. */
     function why(error: unknown, making: boolean): SignInFault {
+      if (now.taken) keepActing(stored().acting === NINE ? null : stored().acting, null);
       if (error instanceof SignInFault) return error;
+      if (error instanceof AccountError && error.code === "WRONG_OWNER") return fault("WRONG_COMPANY");
       // Whatever happened after the company was made, it is there, and its passkey signs in to it.
       if (now.made || accounts.confirmedChange?.type === "create") return fault("CREATED");
       if (!(error instanceof AccountError)) return served(error);
@@ -220,22 +238,15 @@ export function makeSignIn(ground: SignInGround): SignIn {
       () => "late",
     );
   }
-  /** Keeps the company that the passkey opened as the acting one. Steed's word for which one it is does not count alone. */
+  /** Keeps the company that the passkey opened as the acting one. Whose it is has been checked by now. */
   async function land(accounts: SteedAccounts, step: (step: SignInStep) => void): Promise<SignedIn> {
     const { address, credentialId, publicKey, ruleId } = accounts.owner;
     const passkey: Passkey = { credentialId, publicKey, ruleId };
-    // The first passkey's own bytes make the account's address. Of a later one only Stellar knows whose it is.
-    const own =
-      ruleId === 0
-        ? deploymentFor(passkey).address === address
-        : (await ground.owned.ownsNow({ address, ...passkey })) !== "no";
-    const leave = async (code: "WRONG_COMPANY" | "STORAGE") => {
-      await accounts.disconnect().catch(() => {});
-      return fault(code);
-    };
-    if (!own) throw await leave("WRONG_COMPANY");
     keepActing(NINE, { address, name: null, passkey });
-    if (passkeyFor(address)?.credentialId !== credentialId) throw await leave("STORAGE");
+    if (passkeyFor(address)?.credentialId !== credentialId) {
+      await accounts.disconnect().catch(() => {});
+      throw fault("STORAGE");
+    }
     const [known, has, rules] = await Promise.all([
       ground
         .api(walletSeat(address, null, passkey))
@@ -428,6 +439,7 @@ const live = () =>
       ownsNow: async (owner) => (await import("@steed/accounts/owned")).ownsNow(owner),
       rulesOf: async (address) => (await import("@steed/accounts/owned")).rulesOf(address),
     },
+    wait: (ms) => new Promise((done) => setTimeout(done, ms)),
   });
 /** The fake build has no Steed and no Stellar. Every way in gives the fake world's spare company. */
 function pretend(pageWorld: () => Promise<{ seats: Seat[] }>): SignIn {
