@@ -1,14 +1,13 @@
 /* The two paper pages: the receipt of one trip and the shipment page. Dark is for what is happening, paper is for
    what is final. Names come from tokens.css. Every rule holds inside .ship .doc only. */
 .ship .doc {
-  --pale: #dfe1d6;
-  --unread: #e3e4db;
-  --band: #ecebe2;
+  --pale: var(--hush-lift);
+  --unread: var(--hush);
+  --band: var(--hush);
   min-height: 100svh;
   padding: clamp(10px, 2.4svh, 24px) var(--pad) 48px;
-  background: var(--paper);
+  background: var(--ground);
   color: var(--ink);
-  color-scheme: light;
   accent-color: var(--ink);
   font-size: var(--t-body);
   line-height: 1.45;
@@ -40,7 +39,7 @@
   }
   ::selection {
     background: var(--ink);
-    color: var(--paper);
+    color: var(--ground);
   }
 }
 
@@ -120,7 +119,7 @@
   min-width: 0;
   padding: clamp(13px, 2svh, 18px) 22px;
   background: var(--unread);
-  color: #50554a;
+  color: var(--soft);
 }
 .ship .doc-torn > li:first-child {
   flex: 10 1 0;
@@ -146,11 +145,11 @@
 }
 .ship .doc-torn .is-carrier {
   background: var(--lime);
-  color: var(--ink);
+  color: var(--on-lime);
 }
 .ship .doc-torn .is-shipper {
   background: var(--orange);
-  color: var(--orange-ink);
+  color: var(--on-lime);
 }
 .ship .doc-torn .is-held {
   background: var(--pale);
@@ -179,7 +178,8 @@
   width: min(54%, 440px);
   padding: 0 16px 9px;
   border-radius: 4px;
-  background: #e9ffa6;
+  background: color-mix(in srgb, var(--lime) 55%, white);
+  color: var(--on-lime);
   font-size: var(--t-tag);
 }
 .ship .doc-signed svg {
@@ -214,7 +214,7 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding-left: var(--edge);
+  padding-left: var(--side);
   font-size: var(--t-small);
   line-height: 1.25;
 }
@@ -236,7 +236,7 @@
 .ship .doc-stop.is-last {
   grid-area: to;
   flex-direction: row-reverse;
-  padding: 0 var(--edge) 0 0;
+  padding: 0 var(--side) 0 0;
   text-align: right;
 }
 .ship .doc-ticket {
@@ -245,8 +245,9 @@
   flex-direction: column;
   gap: 9px;
   min-width: 0;
-  padding: 13px var(--edge) 12px;
+  padding: 13px var(--side) 12px;
   background: var(--lime);
+  color: var(--on-lime);
   font-size: var(--t-small);
   font-weight: 560;
   line-height: 1.25;
@@ -263,19 +264,20 @@
 .ship .doc-ticket.is-unread {
   min-height: 150px;
   background: var(--unread);
-  color: #50554a;
+  color: var(--soft);
 }
 .ship .doc-ticket.is-held {
   background: var(--pale);
+  color: var(--ink);
 }
 .ship .doc-ticket.is-shipper {
   background: var(--orange);
-  color: var(--orange-ink);
+  color: var(--on-lime);
 }
 .ship .doc-parts {
   flex: 1;
   display: flex;
-  margin: 0 calc(var(--edge) * -1);
+  margin: 0 calc(var(--side) * -1);
 }
 .ship .doc-parts > li {
   flex: 1 1 0;
@@ -289,7 +291,7 @@
   line-height: 1.22;
 }
 .ship .doc-parts > li:first-child {
-  padding-left: var(--edge);
+  padding-left: var(--side);
 }
 .ship .doc-parts > li + li {
   border-left: 2px dotted color-mix(in srgb, currentColor 55%, #0000);
@@ -303,10 +305,11 @@
 .ship .doc-parts > .is-shipper {
   border-color: var(--orange);
   background: var(--orange);
-  color: var(--orange-ink);
+  color: var(--on-lime);
 }
 .ship .doc-parts > .is-held {
   background: var(--pale);
+  color: var(--ink);
 }
 .ship .doc-ticket a,
 .ship .doc-whole {
@@ -359,7 +362,7 @@
   width: 22px;
   height: 22px;
   margin-top: 1px;
-  color: #5d6256;
+  color: var(--quiet);
   stroke-width: 3;
 }
 .ship .doc-claims dt {
@@ -368,7 +371,7 @@
   letter-spacing: -0.014em;
 }
 .ship .doc-verdict {
-  color: #5d6256;
+  color: var(--quiet);
   font-size: var(--t-small);
   font-weight: 700;
   line-height: 1.5;
@@ -434,18 +437,18 @@
   --when: 68px;
 }
 .ship .doc-list > .is-refused {
-  --focus: var(--lime);
+  --focus: var(--on-stub);
   margin: 0 -14px;
   padding: 12px 14px;
-  border-color: #3d4333;
-  background: var(--ink);
-  color: #fff;
+  border-color: transparent;
+  background: var(--stub);
+  color: var(--on-stub);
 }
 .ship .is-refused time {
-  color: #c6cbbb;
+  color: var(--on-stub-soft);
 }
 .ship .is-refused strong {
-  color: var(--orange);
+  color: var(--on-stub-bad);
 }
 .ship .doc-tags {
   display: flex;
@@ -458,7 +461,7 @@
   padding: 1px 7px;
   border: 1px solid var(--border);
   border-radius: 4px;
-  color: #41463a;
+  color: var(--soft);
   font-size: var(--t-tag);
   font-weight: 620;
   line-height: 1.4;
@@ -493,7 +496,7 @@
   padding: 8px 12px;
   border: 1.5px solid var(--field);
   border-radius: 9px;
-  background: #fff;
+  background: var(--paper);
   color: var(--ink);
 }
 .ship .doc-find p {
@@ -528,7 +531,7 @@
   padding: 8px 20px;
   border-radius: 10px;
   background: var(--ink);
-  color: #fff;
+  color: var(--ground);
   font-size: 1.125rem;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -537,10 +540,10 @@
 @media (hover: hover) {
   .ship .doc-button:hover {
     background: var(--ink);
-    color: #fff;
+    color: var(--ground);
   }
   .ship .doc-go:hover {
-    background: #2a3016;
+    background: var(--ink-lift);
   }
 }
 
@@ -557,7 +560,7 @@
   }
   .ship .doc-stop.is-last {
     flex-direction: row;
-    padding: 0 0 0 var(--edge);
+    padding: 0 0 0 var(--side);
     text-align: left;
   }
   .ship .doc-stop :is(b, span) {

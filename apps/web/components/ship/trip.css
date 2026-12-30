@@ -9,7 +9,6 @@
     gap: 0 clamp(28px, 4vw, 64px);
     align-items: start;
     padding: clamp(10px, 2.4svh, 26px) var(--pad) 12px;
-    background: linear-gradient(color-mix(in srgb, var(--panel), #1a3a40 34%), var(--night) 70%);
   }
   & .say {
     grid-area: say;
@@ -125,13 +124,14 @@
       opacity: 0.16;
     }
     & .limit {
-      stroke: var(--lime);
+      stroke: var(--good);
       stroke-width: 1;
       stroke-dasharray: 3 5;
       vector-effect: non-scaling-stroke;
     }
     & circle {
       fill: var(--lime);
+      stroke: var(--rim);
     }
     & circle.bad {
       fill: var(--orange);
@@ -240,7 +240,7 @@
       left: 0;
       top: 20px;
       background: var(--lime);
-      color: var(--ink);
+      color: var(--on-lime);
       font-weight: 720;
     }
     & .rider[data-end] .plate {
@@ -272,7 +272,6 @@
   /* The cheat */
   & .stage.lies {
     display: flex;
-    background: color-mix(in srgb, var(--night), #06141a 50%);
     /* The stamp lands from above its own size. It must not widen the page while it does. */
     overflow-x: clip;
   }
@@ -286,8 +285,8 @@
       grid-column: 1 / -1;
     }
     & h1 {
-      font-size: var(--t-head);
-      letter-spacing: -0.04em;
+      font-size: var(--t-title);
+      letter-spacing: -0.032em;
     }
     & h1 span {
       display: inline-block;
@@ -341,7 +340,7 @@
   }
   /* The forged slip. It comes back from the contract stamped. */
   & .forged {
-    --stamp: #b93600;
+    --stamp: var(--bad);
     position: relative;
     justify-self: end;
     display: flex;

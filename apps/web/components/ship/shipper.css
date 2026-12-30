@@ -50,7 +50,7 @@
     color: var(--muted);
   }
   .hot {
-    color: var(--orange);
+    color: var(--bad);
   }
   .did,
   .said {
@@ -59,14 +59,14 @@
   }
   .did:not(:empty) {
     margin-top: 12px;
-    color: var(--lime);
+    color: var(--good);
   }
   .said:not(:empty) {
     margin-top: 6px;
-    color: var(--orange);
+    color: var(--bad);
   }
   .fault {
-    color: var(--orange);
+    color: var(--bad);
     font-weight: 620;
   }
   p.fault {
@@ -76,7 +76,7 @@
     margin-bottom: 18px;
     padding: 10px 14px;
     border: 1px solid var(--orange);
-    border-radius: 9px;
+    border-radius: var(--r-chip);
     font-size: var(--t-small);
     font-weight: 600;
   }
@@ -88,7 +88,7 @@
     min-height: 48px;
     padding: 8px 18px;
     border: 1.5px solid currentColor;
-    border-radius: 9px;
+    border-radius: var(--r-chip);
     font-weight: 660;
     line-height: 1.2;
     text-align: center;
@@ -100,13 +100,13 @@
     background: color-mix(in srgb, currentColor 12%, transparent);
   }
   .btn.main {
-    border-color: var(--lime);
-    background: var(--lime);
-    color: var(--ink);
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--ground);
     font-weight: 720;
   }
   .btn.main:hover {
-    background: color-mix(in srgb, var(--lime) 86%, white);
+    background: var(--ink-lift);
   }
   .btn[aria-disabled="true"] {
     border-color: var(--border);
@@ -243,7 +243,7 @@
     margin-top: 7px;
   }
   .stand[data-tone="orange"] {
-    color: var(--orange);
+    color: var(--bad);
   }
   .cash {
     display: flex;
@@ -267,7 +267,7 @@
   }
   .sums .can dd,
   .cash [data-hot] dd {
-    color: var(--orange);
+    color: var(--bad);
   }
 
   /* The plan: stops and trips take turns down the page, on one line */
@@ -301,10 +301,10 @@
     bottom: calc(100% - 26px);
   }
   .route > .ride[data-tone="lime"]::before {
-    border-left: 2px solid var(--lime);
+    border-left: 2px solid var(--good);
   }
   .route > .ride[data-tone="orange"]::before {
-    border-left: 2px solid var(--orange);
+    border-left: 2px solid var(--bad);
   }
   .route > .halt::after {
     content: "";
@@ -350,10 +350,10 @@
     font-weight: 620;
   }
   .holder .yes {
-    color: var(--lime);
+    color: var(--good);
   }
   .holder .no {
-    color: var(--orange);
+    color: var(--bad);
   }
   .price {
     color: var(--soft);
@@ -412,7 +412,7 @@
     max-width: 420px;
   }
   .tickets .ticket {
-    margin: 0 calc(var(--edge) * -1);
+    margin: 0 calc(var(--side) * -1);
   }
   .tickets :is(.stubs, .fold) {
     min-height: 0;
@@ -429,7 +429,7 @@
     color: var(--soft);
   }
   .note.hot {
-    color: var(--orange);
+    color: var(--bad);
   }
   .tickets .ways {
     margin-top: 6px;
@@ -453,7 +453,7 @@
     font-weight: 720;
   }
   .counts > [data-hot] summary {
-    color: var(--orange);
+    color: var(--bad);
   }
   .counts > li {
     scroll-margin-top: 24px;
@@ -578,7 +578,7 @@
   .pick input {
     width: 18px;
     height: 18px;
-    accent-color: var(--lime);
+    accent-color: var(--ink);
   }
   .field {
     display: grid;
@@ -607,7 +607,7 @@
     width: min(34ch, 100%);
     padding: 8px 12px;
     border: 1.5px solid var(--field);
-    border-radius: 9px;
+    border-radius: var(--r-chip);
     background: var(--panel);
     color: var(--text);
     font: inherit;

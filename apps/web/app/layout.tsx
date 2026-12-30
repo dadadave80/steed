@@ -23,7 +23,8 @@ export default async function Layout({ children }: { children: ReactNode }) {
   if (hosted) await connection();
   const preview = hosted && process.env.STEED_PROTECTED_PREVIEW === "1";
   return (
-    <html lang="en" data-steed-preview={preview ? "1" : undefined}>
+    // A kept theme is put on this element before React starts: see components/ship/theme.ts.
+    <html lang="en" data-steed-preview={preview ? "1" : undefined} suppressHydrationWarning>
       <body>
         <Shell after={localDiagnostics(process.env) && <Diagnostics />}>{children}</Shell>
       </body>

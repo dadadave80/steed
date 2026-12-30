@@ -37,10 +37,10 @@
   justify-content: center;
   min-height: 50px;
   padding: 8px 20px;
-  border: 1.5px solid var(--lime);
-  border-radius: 10px;
-  background: var(--lime);
-  color: var(--ink);
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-press);
+  background: var(--ink);
+  color: var(--ground);
   font-weight: 700;
   font-size: var(--t-body);
   line-height: 1.15;
@@ -116,7 +116,7 @@
 }
 .ship .stops .stale {
   margin-top: 10px;
-  color: var(--orange);
+  color: var(--bad);
 }
 .ship .stops.sign .stale {
   margin: 0 0 10px;
@@ -161,7 +161,7 @@
   color: var(--soft);
 }
 .ship .lists .state.tone-orange {
-  color: var(--orange);
+  color: var(--bad);
 }
 .ship .lists .act {
   display: grid;
@@ -189,7 +189,7 @@
 }
 .ship .invite .price b {
   font-weight: 800;
-  color: var(--lime);
+  color: var(--good);
 }
 .ship .invite .pay p {
   margin-top: 12px;
@@ -282,7 +282,7 @@
   left: 0;
   width: 8px;
   height: 2px;
-  background: var(--lime);
+  background: var(--ink);
 }
 .ship .sign .does strong {
   font-weight: 700;
@@ -304,7 +304,7 @@
   margin: 10px 0 4px;
   padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--r-chip);
   background: var(--panel);
   font:
     500 var(--t-tag) / 1.6 "IBM Plex Mono",
@@ -357,14 +357,14 @@
   min-height: 48px;
   padding: 8px 12px;
   border: 1.5px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--r-chip);
   font-size: var(--t-small);
   white-space: nowrap;
   cursor: pointer;
 }
 .ship .sign .pick label:has(:checked) {
-  border-color: var(--lime);
-  background: color-mix(in srgb, var(--lime) 10%, var(--night));
+  border-color: var(--ink);
+  background: var(--hush);
 }
 .ship .sign .pick input {
   flex: none;
@@ -383,7 +383,7 @@
   min-height: 60px;
   padding: 4px 12px;
   border: 1.5px solid var(--field);
-  border-radius: 9px;
+  border-radius: var(--r-chip);
   background: var(--panel);
   color: var(--text);
   font: inherit;
@@ -395,7 +395,7 @@
   color: var(--soft);
 }
 .ship .sign .over {
-  color: var(--orange);
+  color: var(--bad);
   font-size: var(--t-small);
 }
 .ship .sign textarea {
@@ -405,7 +405,7 @@
   margin-top: 8px;
   padding: 10px 12px;
   border: 1.5px solid var(--field);
-  border-radius: 9px;
+  border-radius: var(--r-chip);
   background: var(--panel);
   color: var(--text);
   font: inherit;

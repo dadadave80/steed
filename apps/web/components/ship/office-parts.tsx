@@ -8,7 +8,6 @@ import { noOffice, type Office, type Sorry, sorryWords } from "../../lib/ship/of
 import { ShipFault } from "../../lib/ship/types";
 import { useShipHeader } from "./frame";
 import { WayOut } from "./sign-in";
-import "./tokens.css";
 import "./shipper.css";
 
 /** Puts the company in the seat, and the shipment on screen, in the header. */

@@ -1,0 +1,60 @@
+"use client";
+import { useId, useSyncExternalStore } from "react";
+import { chooseTheme, THEME_SCRIPT, type Theme, themeNow, watchTheme } from "./theme";
+
+const names: Record<Theme, string> = { light: "Light", dark: "Dark", system: "System" };
+const system = (): Theme => "system";
+const useTheme = () => useSyncExternalStore(watchTheme, themeNow, system);
+
+/** Puts the kept theme on before the first paint. In a page the browser builds by itself it does nothing: see keepTheme. */
+export const ThemeScript = () => (
+  <script type={typeof window === "undefined" ? undefined : "text/plain"} suppressHydrationWarning>
+    {THEME_SCRIPT}
+  </script>
+);
+
+export function ThemeChoice() {
+  const now = useTheme();
+  const name = useId();
+  return (
+    <fieldset className="choose">
+      <legend>Theme</legend>
+      {(Object.keys(names) as Theme[]).map((theme) => (
+        <label key={theme}>
+          <input
+            type="radio"
+            name={name}
+            value={theme}
+            checked={now === theme}
+            onChange={() => chooseTheme(theme)}
+          />
+          {names[theme]}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+/** The theme for a visitor, who has no company menu yet. */
+export function ThemeChip() {
+  const now = useTheme();
+  const id = useId();
+  return (
+    <>
+      <button
+        type="button"
+        className="chip-press round"
+        popoverTarget={id}
+        aria-label={`Theme, now ${names[now]}`}
+      >
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <circle cx="10" cy="10" r="6.5" />
+          <path d="M10 3.5a6.5 6.5 0 0 1 0 13z" />
+        </svg>
+      </button>
+      <div id={id} popover="auto" className="pop look">
+        <ThemeChoice />
+      </div>
+    </>
+  );
+}

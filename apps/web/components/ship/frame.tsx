@@ -10,6 +10,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -30,10 +31,11 @@ import {
 import { RELEASE } from "../../lib/ship/release";
 import { type Store, stored, watchStore } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
-import { Mark } from "../parts";
 import { partOf, type Role, SeatChip } from "./seat";
 import { SignInContext, SignInDialog } from "./sign-in";
 import { dropSeat, type Opening, signInFlow } from "./sign-in-flow";
+import { keepTheme } from "./theme";
+import { ThemeChip, ThemeChoice } from "./theme-choice";
 import "./ship.css";
 
 /** What a screen tells the header. seat: null is nobody, and "anyone" is a public page. */
@@ -112,6 +114,9 @@ export function actingHere(
 }
 type Kept = Pick<Store, "companies" | "wallet" | "acting">;
 const nothing: Kept = { companies: [], wallet: null, acting: null };
+const SOURCE = "https://github.com/dadadave80/steed";
+// The server draws no layout and says so when it is asked to.
+const useEarly = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 export function ShipFrame({ children }: { children: ReactNode }) {
   const path = usePathname() ?? "/";
@@ -134,6 +139,8 @@ export function ShipFrame({ children }: { children: ReactNode }) {
     };
   });
   useEffect(() => setReady(true), []);
+  // The script in the page did this before the first paint. A page the browser came to by itself has no script.
+  useEarly(keepTheme, []);
   useEffect(() => {
     const elsewhere = (event: StorageEvent) => void (signedElsewhere(event) && pageSignedIn());
     window.addEventListener("storage", elsewhere);
@@ -202,9 +209,13 @@ export function ShipFrame({ children }: { children: ReactNode }) {
       <SignInContext value={signIn}>
         <header className="top">
           <Link className="home" href="/" aria-label="Steed, home">
-            <Mark />
+            {/* biome-ignore lint/performance/noImgElement: a drawing of 600 bytes needs no other size */}
+            <img src="/icon.svg" alt="" width="32" height="32" />
             Steed
           </Link>
+          <p className="network" data-silent={silent || undefined}>
+            {silent ? "Stellar is not answering" : "Stellar Testnet"}
+          </p>
           <nav className="bar" aria-label="Main">
             {links}
           </nav>
@@ -248,30 +259,56 @@ export function ShipFrame({ children }: { children: ReactNode }) {
               </Link>
             ) : (
               // The one-trip release has no company to sign in as.
-              RELEASE === "shipments" && (
-                <button
-                  type="button"
-                  className="seat"
-                  aria-haspopup="dialog"
-                  onClick={() => void signIn.open()}
-                >
-                  <b>Sign in</b>
-                </button>
-              )
+              <>
+                <ThemeChip />
+                {RELEASE === "shipments" && (
+                  <button
+                    type="button"
+                    className="seat"
+                    aria-haspopup="dialog"
+                    onClick={() => void signIn.open()}
+                  >
+                    <b>Sign in</b>
+                  </button>
+                )}
+              </>
             )}
           </div>
-          <p className="network" data-silent={silent || undefined}>
-            <i />
-            <span>{silent ? "Stellar is not answering" : "Stellar Testnet"}</span>
-          </p>
-          <button type="button" className="menu" popoverTarget="ship-menu" aria-label="Menu">
+          <button
+            type="button"
+            className="menu chip-press round"
+            popoverTarget="ship-menu"
+            aria-label="Menu"
+          >
             <Menu aria-hidden="true" />
           </button>
           <div id="ship-menu" ref={menu} popover="auto" className="pop">
             <nav aria-label="Menu">{links}</nav>
+            <ThemeChoice />
           </div>
         </header>
         <main id="main">{children}</main>
+        <footer className="ship-foot">
+          <div>
+            <p>
+              Test money. It has no value and stays in this company. Stellar can reset the test network,
+              and then old shipments are gone.
+            </p>
+            <p>The contract is not audited. The proving key is a test key.</p>
+            <nav aria-label="More">
+              <Link className="link" href="/verify">
+                Check a link
+              </Link>
+              <Link className="link" href="/docs">
+                Docs
+              </Link>
+              <a className="link" href={SOURCE}>
+                Source on GitHub
+              </a>
+            </nav>
+          </div>
+          <ThemeChoice />
+        </footer>
         <div className="vh" role="status">
           <span key={said.n}>{said.text}</span>
         </div>

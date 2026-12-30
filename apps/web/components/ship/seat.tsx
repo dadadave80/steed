@@ -10,6 +10,7 @@ import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { Balance, useBalance, useOwn, useSignIn } from "./sign-in";
 import type { Opening } from "./sign-in-flow";
+import { ThemeChoice } from "./theme-choice";
 import { LEAST_SECS, nameOf } from "./ticket";
 
 export type Role = "shipper" | "carrier" | "stop";
@@ -224,7 +225,14 @@ export function SeatChip(props: MenuProps) {
           seatKeys(event, all, all.indexOf(document.activeElement as HTMLElement), close);
         }}
       >
-        <SeatMenu {...props} close={close} />
+        {/* A list of one company says nothing the words over it have not said. */}
+        <p className="me">
+          <b>{name}</b>
+          {part && part !== address && <span>{part}</span>}
+          {address !== name && <span>{address}</span>}
+        </p>
+        <ThemeChoice />
+        {seats.length > 1 && <SeatMenu {...props} close={close} />}
         {held?.passkey && open && (
           <p className="note">
             Your company holds <Balance read={balance} />
@@ -236,6 +244,10 @@ export function SeatChip(props: MenuProps) {
             does.
           </p>
         )}
+        <p className="note">
+          Test money. It has no value and stays in this company. Stellar can reset the test network, and
+          then old shipments are gone.
+        </p>
         {sure ? (
           <p className="note" role="alert">
             This deletes their keys. Money still locked can come back to the shipper's address after its
