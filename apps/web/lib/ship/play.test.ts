@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
+import { loggerSeed } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain, WaybillTerms } from "@steed/sdk/waybill-types";
 import { LATE_PLAN, NOT_ALL_READ, NOT_THE_PLAN } from "./agreed";
 import { type FakeChain, fakeWorld, playWorld, storedWorld } from "./fake";
-import { type LivePlay, makePlay, nextPress, type PlayWorld } from "./play";
+import { type Kept, type LivePlay, makePlay, nextPress, type PlayWorld, type Run } from "./play";
 import { PLAY, SHIPMENT, START } from "./sample";
 import { SOLO } from "./store";
 import { type Press, type ShipApi, ShipFault } from "./types";
@@ -1639,4 +1640,84 @@ test("a_reload_keeps_the_cheat_open_on_the_trip_that_was_chosen", async () => {
   await again.ready;
   expect([again.get().cheat, again.get().next?.press]).toEqual([3, "changeAnswer"]);
   expect(again.get().pagePlayed).toEqual([1]);
+});
+
+/** Two browsers on one ledger, each with its own store: the shipper, who signs for the box too, and trip 1's carrier. */
+async function apart() {
+  const { world, chain, tab, pass } = await browser();
+  // Only the shipper's store has the shipment's keys. The carrier's has the logger's seed from its invitation.
+  const store = (shipment: Kept["shipment"]): Kept => {
+    const [runs, box] = [{} as Record<string, Run>, world.kept.shipment(world.id)?.box as string];
+    return {
+      ...world.kept,
+      shipment,
+      run: (id) => runs[id],
+      runs: () => runs,
+      saveRun(id, run) {
+        runs[id] = run;
+      },
+      seed: (_, position, attempt) => loggerSeed(box, position, attempt),
+    };
+  };
+  const seats = world.seats.map((s) =>
+    s.n === 2 ? { ...s, name: "Slow Fingers" } : { ...s, name: "Quick Hands" },
+  );
+  const whole = tab({ kept: store(world.kept.shipment) });
+  await whole.ready;
+  await whole.get().press("lock", 1);
+  pass(5);
+  expect(code(await whole.get().press("pickup", 1))).toBe("ok");
+  const [kept, own] = [store(world.kept.shipment), store(() => undefined)];
+  const shipper = tab({ kept, seats: seats.filter((s) => s.n !== 2) });
+  const carrier = tab({ kept: own, seats: seats.filter((s) => s.n === 2) });
+  await Promise.all([shipper.ready, carrier.ready]);
+  const both = async (seconds: number) => {
+    pass(seconds);
+    await Promise.all([shipper.refresh(), carrier.refresh()]);
+  };
+  return { world, chain, shipper, carrier, kept, both };
+}
+
+test("only the carrier's browser reads the box and files its proof", async () => {
+  const { world, chain, shipper, carrier, kept, both } = await apart();
+  await both(4);
+  // The shipper's browser holds the logger's key, and still it cannot open, read or close a box it does not carry.
+  expect([shipper.get().boxes, kept.runs()]).toEqual([{}, {}]);
+  expect(code(await shipper.get().press("openBox", 1))).toBe("failed");
+  shipper.get().closeBox(1);
+  expect(code(await carrier.get().press("openBox", 1))).toBe("ok");
+  await both(16);
+  expect(code(await shipper.get().press("deliver", 1))).toBe("ok");
+  await both(1);
+
+  const waits = { press: "prove", position: 1, away: [{ address: world.seats[1]!.signer.address }] };
+  expect([shipper.get().boxes, shipper.get().next]).toMatchObject([{}, waits]);
+  const [sent, id] = [chain.sent.length, shipper.get().shipment.trips[0]?.waybillId as string];
+  const refused = async () => {
+    for (const press of ["prove", "changeAnswer", "swapReadings"] as const)
+      expect([press, code(await shipper.get().press(press, 1))]).toEqual([press, "failed"]);
+    expect(shipper.get().done).toBe(
+      "Only the carrier's browser holds this trip's readings. Nothing was sent.",
+    );
+    expect([chain.sent.length, shipper.get().shipment.trips[0]?.status]).toEqual([sent, "delivered"]);
+  };
+  await refused();
+  // Readings that an older version of this page made up are neither shown nor filed.
+  const from = shipper.get().shipment.trips[0]?.pickedAt as number;
+  const readings = Array.from({ length: 30 }, (_, n) => ({
+    at: (from + n) * 1000,
+    centi: 460,
+    opened: false,
+  }));
+  kept.saveRun(id, { readings, salt: "5a".repeat(32), refusals: [] });
+  await shipper.refresh();
+  expect([shipper.get().boxes, kept.run(id)?.readings.length]).toEqual([{}, 30]);
+  await refused();
+
+  // The carrier's own record says what happened, and its proof is the one that lands.
+  expect(carrier.get().boxes[1]).toMatchObject({ signed: true, opened: true });
+  expect(carrier.get().next).toMatchObject({ press: "prove", position: 1, seat: 2 });
+  expect(code(await carrier.get().press("prove", 1))).toBe("ok");
+  await both(5);
+  expect(shipper.get().shipment.trips[0]?.status).toBe("warm");
 });
