@@ -47,7 +47,7 @@ import {
   waits,
   wholeId,
 } from "./agreed";
-import { planFirst, stranded } from "./board";
+import { gaps, planFirst, stranded } from "./board";
 import { known, type Lock, lock as lockBy, send } from "./lock";
 import { ORDER_FILE, SEATS, SHIPMENT } from "./sample";
 import { noting } from "./sent";
@@ -354,8 +354,12 @@ export function nextPress(
     ? undefined
     : trips.find((trip) => trip.status === "planned" || trip.status === "waiting");
   // A plan whose pickup time has passed cannot be locked. The contract takes no such terms.
-  if (unlocked && (isOffset(unlocked.terms.pickupBy) || now < unlocked.terms.pickupBy))
-    return by("lock", unlocked.position, 1, shipment.shipper);
+  const lock =
+    unlocked && (isOffset(unlocked.terms.pickupBy) || now < unlocked.terms.pickupBy)
+      ? by("lock", unlocked.position, 1, shipment.shipper)
+      : null;
+  // Where nobody can lock it now, the trips before it go on: another company's browser, or a carrier has not accepted.
+  if (lock && !lock.away && !gaps(shipment, now).length) return lock;
   let proof: Next | null = null;
   for (const trip of trips) {
     const { position, status } = trip;
@@ -382,10 +386,10 @@ export function nextPress(
         cheat.opened ? trip.carrier : shipment.shipper,
       );
     }
-    // A trip that was refunded before the box arrived has to be replaced before anything else can happen.
-    if (stranded(trip)) break;
+    // The box goes no further than a trip that is not locked, or one that was refunded before the box arrived.
+    if (status === "planned" || status === "waiting" || stranded(trip)) break;
   }
-  return proof;
+  return lock ?? proof;
 }
 
 const none = () => Promise.reject(Error("This build holds no keys."));

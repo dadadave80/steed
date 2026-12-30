@@ -207,6 +207,31 @@ test("a carrier that files no proof does not hold the box at the next stop", asy
   expect(code(await first.get().press("prove", 1))).toBe("ok");
 });
 
+test("a trip that waits for its new lock holds up neither the delivery nor the proof before it", async () => {
+  const d = await devices();
+  await d.lock();
+  const [first, factory, store] = [await d.device([2]), await d.device([5]), await d.device([6])];
+  expect(first.get().logger.keep(1, seedOf(await d.link(1)))).toBe("kept");
+  expect(code(await d.pickup(1, factory, first))).toBe("ok");
+  // The shipper takes trip 2 back and plans it again. It has not locked it yet.
+  await d.back(2);
+  await d.again(2, "same");
+  expect(await d.live(2)).toMatchObject({ status: "planned", attempt: 1 });
+  for (let second = 0; second < 20; second++) {
+    d.wait(1);
+    await first.refresh();
+  }
+  await store.refresh();
+  expect(tripWords(store.get(), 1).slip).toMatchObject({ who: "You are Pier 9 Cold Store." });
+  expect(code(await store.get().press("deliver", 1))).toBe("ok");
+  await first.refresh();
+  expect(page(first.get(), 1)).toContain("File the proof");
+  expect(code(await first.get().press("prove", 1))).toBe("ok");
+  // The box waits at the store until the shipper has locked the trip.
+  await store.refresh();
+  expect(store.get().next).toMatchObject({ press: "lock", position: 2, away: [{}] });
+});
+
 test("a browser with no key may sign all the same, and the link still brings the bonus before the deadline", async () => {
   const d = await devices();
   await d.lock();

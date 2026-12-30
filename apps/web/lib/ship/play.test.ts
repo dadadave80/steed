@@ -701,6 +701,38 @@ test("the next press is a pure reading of the shipment and the ledger", () => {
   const planned = { status: "planned" as const, waybillId: null };
   expect(at(planned, START + 599)).toEqual({ press: "lock", position: 1, seat: 1 });
   expect(at(planned, START + 1500)).toEqual({ press: "refund", position: 2, seat: 1 });
+  // A later trip that is planned again does not hold up the box before it, where nobody can lock it now: in another
+  // company's browser, and in the shipper's own while the new carrier has not accepted.
+  const replan = (first: Partial<Trip>, second: Partial<Trip>, own = {}, now = START + 31) =>
+    nextPress(
+      { ...SHIPMENT, trips: [{ ...trips[0]!, ...first }, { ...trips[1]!, ...second }, trips[2]!] },
+      [],
+      now,
+      own,
+    );
+  const shipper = SHIPMENT.shipper as Company;
+  const waits = { press: "lock", position: 2, away: [shipper] };
+  expect(replan(moving, planned, only([6, stop]))).toEqual({ press: "deliver", position: 1, seat: 6 });
+  expect(replan(delivered, planned, only([2, carrier.address]))).toEqual({
+    press: "prove",
+    position: 1,
+    seat: 2,
+  });
+  const nobody = { ...planned, carrier: null };
+  const giver = trips[0]?.giver?.address;
+  expect(replan({}, nobody, only([1, shipper.address], [5, giver]))).toMatchObject({
+    press: "pickup",
+    position: 1,
+    away: [carrier],
+  });
+  expect(replan({}, planned, only([1, shipper.address], [5, giver]))).toMatchObject({ press: "lock" });
+  // The box goes no further than the money does: trip 3 is locked, and it still waits for trip 2.
+  expect(replan(delivered, planned, only([6, stop]))).toMatchObject(waits);
+  expect(replan({ status: "cold" }, planned, only([6, stop]))).toMatchObject(waits);
+  expect(replan({ status: "cold" }, nobody, only([1, shipper.address]))).toMatchObject({
+    press: "lock",
+    position: 2,
+  });
   // A plan whose pickup time has passed is not offered for a lock.
   const unlocked = trips.map((trip) => ({ ...trip, status: "planned" as const, waybillId: null }));
   expect(nextPress({ ...SHIPMENT, trips: unlocked }, [], START + 599)).toEqual({
