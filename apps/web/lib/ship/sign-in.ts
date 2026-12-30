@@ -430,9 +430,9 @@ const live = () =>
     },
   });
 /** The fake build has no Steed and no Stellar. Every way in gives the fake world's spare company. */
-function pretend(): SignIn {
+function pretend(pageWorld: () => Promise<{ seats: Seat[] }>): SignIn {
   const enter = async (): Promise<SignedIn> => {
-    const { seats } = await (await import("./fake")).pageWorld();
+    const { seats } = await pageWorld();
     const seat = seats.find((s) => s.n === NINE) as Seat;
     const { address } = seat.signer;
     const { name } = await shipApi(seat).company();
@@ -456,4 +456,7 @@ function pretend(): SignIn {
   };
 }
 // The test is written out here so every other build drops the fake world.
-export const seatNine: SignIn = process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1" ? pretend() : live();
+export const seatNine: SignIn =
+  process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1"
+    ? pretend(async () => (await import("./fake")).pageWorld())
+    : live();
