@@ -539,7 +539,9 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
       return;
     }
     requestAnimationFrame(() => {
-      if (document.activeElement && document.activeElement !== document.body) return;
+      const now = document.activeElement;
+      // Safari still names what had the focus inside the closed dialog.
+      if (now && now !== document.body && !box.current?.contains(now)) return;
       document.querySelector<HTMLElement>(".ship .chip :is(button, a)")?.focus({ preventScroll: true });
     });
   }

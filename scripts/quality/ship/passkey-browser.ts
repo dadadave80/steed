@@ -4,7 +4,7 @@
 // Stellar and never from the page.
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
-import { type BrowserContext, type CDPSession, chromium } from "@playwright/test";
+import { type BrowserContext, type CDPSession, chromium, webkit } from "@playwright/test";
 import { hash, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
 import { askFaucet, balanceOf } from "../../../apps/web/lib/ship/testnet";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
@@ -233,6 +233,41 @@ async function signIn(p: Person, origin: string) {
   assert.equal(p.prompts() - before, 1);
   assert.equal(page.url(), address);
   say("a cleared browser came back to the same company with one prompt");
+}
+
+/** Every way out of the dialog leaves the page and its address as they were, and gives the focus back to the button. */
+async function closes(origin: string) {
+  for (const engine of [webkit, chromium]) {
+    const browser = await engine.launch();
+    try {
+      for (const [path, button] of [
+        ["/", "header.top"],
+        ["/board", "main"],
+      ] as const) {
+        const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+        await page.goto(`${origin}${path}`);
+        const opens = page.locator(button).getByRole("button", { name: "Sign in", exact: true }).first();
+        const box = page.getByRole("dialog");
+        for (const way of ["Escape", "Close", "outside"]) {
+          await opens.click();
+          await box.waitFor();
+          await page.waitForTimeout(300);
+          if (way === "Escape") await page.keyboard.press("Escape");
+          else if (way === "Close") await box.getByRole("button", { name: "Close" }).click();
+          else await page.mouse.click(8, 200);
+          await box.waitFor({ state: "hidden" });
+          await page.waitForTimeout(200);
+          const back = await opens.evaluate((one) => one === document.activeElement);
+          assert(back, `${engine.name()} ${path}: ${way} did not give the focus back`);
+          assert.equal(page.url(), `${origin}${path}`);
+        }
+        await page.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  }
+  say("Escape, Close and a press outside gave the focus back, in WebKit and in Chromium");
 }
 
 /** From Home: a company is made, and comes back after a reload and after a sign-out, always on the same page. */
@@ -519,8 +554,12 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   await moves(carrier, before, 60n);
   say("the box is signed for, and the carrier has 60 XLM");
   await b.page.goto(screen);
-  await on(b, /proof/).click();
+  // A real carrier is asked for its proof. The demo's lies are no part of its trip.
+  await on(b, "File the proof").waitFor();
+  assert.equal(await b.page.getByRole("region", { name: "The cheat" }).count(), 0);
+  await on(b, "File the proof").click();
   await moves(carrier, before, 80n);
+  await b.page.getByRole("button", { name: "Open the shipment page" }).first().waitFor();
   say(
     `the proof is on Stellar, and the carrier has 80 XLM. The receiver was asked ${a.prompts() - asked} times`,
   );
@@ -571,6 +610,7 @@ async function back(a: Person, b: Person, origin: string) {
 type Maker = (key?: Keypair) => Promise<Person>;
 const parts: Record<string, (someone: Maker, origin: string) => Promise<void>> = {
   dialog: async (someone, origin) => signIn(await someone(), origin),
+  closes: (_, origin) => closes(origin),
   home: async (someone, origin) => home(await someone(), origin),
   warned: async (someone, origin) => warned(await someone(), origin),
   earlier: async (someone, origin) => earlier(await someone(), origin),

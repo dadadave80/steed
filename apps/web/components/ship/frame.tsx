@@ -155,6 +155,10 @@ export function ShipFrame({ children }: { children: ReactNode }) {
   const [signIn] = useState(() => ({
     balance: flow.balance,
     open(at?: Opening) {
+      // Safari gives no focus to a button that is pressed. The dialog gives the focus back to what had it.
+      const pressed = window.event?.target;
+      if (pressed instanceof Element)
+        pressed.closest<HTMLElement>("button, a")?.focus({ preventScroll: true });
       setUsed((was) => was || 1);
       return flow.open(at);
     },
