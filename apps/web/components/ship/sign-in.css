@@ -1,162 +1,115 @@
-/* The sign-in over the page. It is the light slip of the menus, and a sheet from the bottom on a phone. */
+/* The sign-in over the page. It is a .window like every other, with what only signing in has. */
 .ship dialog.signin {
-  --focus: var(--blue);
-  width: min(440px, calc(100vw - 32px));
-  max-width: none;
-  max-height: calc(100svh - 32px);
-  margin: auto;
   padding: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  border: 0;
-  border-radius: 12px;
-  background: var(--slip);
-  color: var(--ink);
-  box-shadow: 0 30px 70px rgb(0 0 0 / 0.6);
-  color-scheme: light;
-  scrollbar-color: var(--slip-line) transparent;
 
-  &::backdrop {
-    background: rgb(6 8 9 / 0.72);
-  }
   & .sheet {
     position: relative;
-    padding: 22px 26px 22px;
+    padding: 36px;
   }
-  & h2 {
-    max-width: calc(100% - 40px);
-    font-size: var(--t-title);
-    line-height: 1.06;
-    text-wrap: balance;
-    overflow-wrap: anywhere;
-
-    &:focus {
-      outline: none;
-    }
-  }
-  /* Last in the order of the Tab key, and at the corner where it is looked for. */
-  & .shut {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 9px;
-    color: var(--slip-soft);
-
-    & svg {
-      width: 22px;
-      height: 22px;
-    }
-    &:hover {
-      background: #e4e6dc;
-      color: var(--ink);
-    }
+  & .sheet > .wait {
+    display: block;
+    width: 22px;
+    height: 22px;
+    margin-bottom: var(--s4);
   }
   & .lead {
-    margin-top: 8px;
-    color: var(--slip-soft);
-    line-height: 1.4;
-  }
-  & .note {
-    margin-top: 14px;
-    padding-top: 12px;
-    border-top: 1px solid var(--slip-line);
-    font-size: var(--t-small);
-    line-height: 1.4;
-  }
-  & b {
-    font-weight: 700;
-  }
-
-  & section {
-    padding: 16px 0;
-    border-bottom: 1px solid var(--slip-line);
-  }
-  & section p,
-  & form p {
-    margin-top: 9px;
-    color: var(--slip-soft);
-    font-size: var(--t-small);
-    line-height: 1.4;
+    margin-top: var(--s3);
+    color: var(--soft);
 
     & b {
       color: var(--ink);
-    }
-  }
-  & section p:first-child {
-    margin-top: 0;
-  }
-  & .demo {
-    margin-top: 14px;
-    color: var(--slip-soft);
-    font-size: var(--t-small);
-    line-height: 1.45;
-  }
-  & :is(p, dd) :is(a, button) {
-    color: var(--ink);
-    font-weight: 660;
-    text-align: left;
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-  }
-
-  & .go {
-    min-height: 52px;
-    margin: 0;
-  }
-  & .second {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    min-height: 48px;
-    padding: 8px 20px;
-    border: 1.5px solid var(--slip-soft);
-    border-radius: 10px;
-    font-size: var(--t-body);
-    font-weight: 680;
-    line-height: 1.15;
-    letter-spacing: -0.012em;
-    text-align: left;
-
-    &:hover:not([aria-disabled="true"]) {
-      border-color: var(--ink);
-      background: #e9ebe2;
-    }
-    &[aria-disabled="true"] {
-      border-color: var(--slip-line);
-      color: #5d6256;
-      opacity: 1;
+      font-weight: var(--w-strong);
     }
   }
   & .does {
     display: grid;
     gap: 10px;
-    margin-top: 20px;
+    margin-top: 28px;
+  }
+  & .hint {
+    margin-top: 2px;
+    color: var(--quiet);
+    font-size: var(--t-small);
+
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  /* Something to read before going on */
+  & .note {
+    margin-top: var(--s4);
+    padding: 14px 16px;
+    border-radius: var(--r-press);
+    background: var(--hush);
+    font-size: var(--t-small);
+
+    & b {
+      font-weight: var(--w-strong);
+    }
+  }
+  & :is(.hint, .note, .demo, dd) :is(a, button) {
+    min-height: 24px;
+    color: var(--ink);
+    text-align: left;
+    text-decoration: underline;
+    text-decoration-color: var(--edge);
+    text-decoration-thickness: 1px;
+  }
+  & :is(.hint, .note, .demo, dd) :is(a, button):hover {
+    text-decoration-color: currentColor;
+  }
+
+  /* The other ways in, quieter */
+  & .other {
+    display: grid;
+    justify-items: center;
+    gap: 2px;
+    margin-top: var(--s5);
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    color: var(--quiet);
+    font-size: var(--t-small);
+    text-align: center;
+    text-wrap: balance;
+  }
+  & .other .press + .varial {
+    margin-top: 10px;
+  }
+  & .demo {
+    margin-top: 10px;
+
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+    & :is(a, button) {
+      min-height: 32px;
+    }
+  }
+  & .varial-phone {
+    display: none;
   }
 
   & .steps {
-    margin-top: 16px;
-    border-top: 1.5px solid var(--ink);
+    margin-top: var(--s5);
+    border-top: 1px solid var(--line);
 
     & li {
       display: flex;
       align-items: center;
-      gap: 10px;
-      min-height: 40px;
-      border-bottom: 1px solid var(--slip-line);
-      color: #5d6256;
+      gap: 12px;
+      min-height: 44px;
+      border-bottom: 1px solid var(--line);
+      color: var(--quiet);
       font-size: var(--t-small);
-      font-weight: 560;
     }
     & li[data-done] {
-      color: var(--slip-soft);
+      color: var(--soft);
     }
     & li[aria-current] {
       color: var(--ink);
-      font-weight: 740;
+      font-weight: var(--w-strong);
     }
     & svg,
     & i {
@@ -165,7 +118,7 @@
       height: 16px;
     }
     & svg {
-      stroke-width: 3;
+      stroke-width: 2.4;
     }
     & i::before {
       content: "";
@@ -173,68 +126,40 @@
       width: 8px;
       height: 8px;
       margin: 4px;
+      border: 1px solid var(--edge);
       border-radius: 50%;
-      background: var(--slip-line);
     }
     & [aria-current] i::before {
+      border-color: var(--ink);
       background: var(--ink);
     }
   }
 
-  & form {
-    margin-top: 18px;
-  }
-  & label {
-    display: block;
-    font-size: var(--t-small);
-    font-weight: 660;
-  }
-  & input {
-    width: 100%;
-    min-height: 50px;
-    margin-top: 7px;
-    padding: 8px 14px;
-    border: 1.5px solid var(--slip-soft);
-    border-radius: 9px;
-    background: #fff;
-    color: var(--ink);
-    caret-color: var(--ink);
-
-    &[aria-invalid] {
-      border-color: #b93600;
-    }
-  }
-  & form .wrong {
-    color: #a33000;
-    font-weight: 660;
+  & .entry {
+    margin-top: 28px;
   }
   & .address {
+    display: block;
     overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
   }
-  & form .address {
-    margin-top: 3px;
-    color: var(--ink);
-  }
-
   & dl {
-    margin-top: 16px;
-    border-top: 1.5px solid var(--ink);
+    margin-top: var(--s5);
+    border-top: 1px solid var(--line);
 
     & div {
       display: grid;
       grid-template-columns: 72px minmax(0, 1fr);
       gap: 0 14px;
-      padding: 11px 0;
-      border-bottom: 1px solid var(--slip-line);
+      padding: 12px 0;
+      border-bottom: 1px solid var(--line);
       font-size: var(--t-small);
-      line-height: 1.4;
     }
     & dt {
-      color: var(--slip-soft);
+      color: var(--quiet);
     }
-    & .address {
-      display: block;
+    & dd b {
+      font-weight: var(--w-strong);
     }
     & dd button {
       min-height: 32px;
@@ -243,69 +168,29 @@
 }
 
 @media (max-width: 759px) {
-  .ship dialog.signin {
-    width: 100%;
-    max-height: calc(100svh - 40px);
-    margin: auto 0 0;
-    border-radius: 14px 14px 0 0;
-
-    & .sheet {
-      padding: 20px 18px calc(18px + env(safe-area-inset-bottom));
-    }
-    & section {
-      padding: 14px 0;
-    }
+  .ship dialog.signin .sheet {
+    padding: 34px var(--pad) calc(16px + env(safe-area-inset-bottom));
   }
-  html:has(.ship dialog.signin[open]) {
+  .ship dialog.signin .does {
+    margin-top: var(--s5);
+  }
+  .ship dialog.signin .other {
+    margin-top: var(--s4);
+    padding-top: 10px;
+  }
+  html:has(.ship .window[open]) {
     overflow: hidden;
   }
 }
-
-@media (prefers-reduced-motion: no-preference) {
+/* A phone has no browser extension. Its own line says so in place of a button that could only fail. */
+@media (max-width: 759px) and (hover: none) and (pointer: coarse) {
   .ship dialog.signin {
-    --from: 0 14px;
-    opacity: 0;
-    translate: var(--from);
-    transition:
-      opacity 0.2s,
-      translate 0.28s var(--ease),
-      overlay 0.28s allow-discrete,
-      display 0.28s allow-discrete;
-
-    &[open] {
-      opacity: 1;
-      translate: 0 0;
-
-      @starting-style {
-        opacity: 0;
-        translate: var(--from);
-      }
+    & .varial,
+    & .other :is(.link, .press) {
+      display: none;
     }
-    &::backdrop {
-      opacity: 0;
-      transition:
-        opacity 0.2s,
-        overlay 0.28s allow-discrete,
-        display 0.28s allow-discrete;
-    }
-    &[open]::backdrop {
-      opacity: 1;
-
-      @starting-style {
-        opacity: 0;
-      }
-    }
-  }
-}
-@media (prefers-reduced-motion: no-preference) and (max-width: 759px) {
-  .ship dialog.signin {
-    --from: 0 100%;
-    opacity: 1;
-
-    &[open] {
-      @starting-style {
-        opacity: 1;
-      }
+    & .varial-phone {
+      display: block;
     }
   }
 }

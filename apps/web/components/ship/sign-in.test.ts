@@ -398,6 +398,28 @@ test("the company's own view needs a company, and without one the ways to sign i
   expect(flow.now().view).toEqual({ at: "ways" });
 });
 
+test("a dialog that was opened to make a company goes back to that, and the next one starts afresh", async () => {
+  const { flow } = desk({
+    createPasskey: () => Promise.reject(new SignInFault("CANCELLED", "Closed.", "", "again")),
+  });
+  void flow.open("new");
+  expect(flow.now().view).toEqual({ at: "ways", making: true });
+  await flow.press("create");
+  expect(flow.now().view.at).toBe("fault");
+  flow.back();
+  expect(flow.now().view).toEqual({ at: "ways", making: true });
+  flow.close();
+  void flow.open();
+  expect(flow.now().view).toEqual({ at: "ways" });
+  flow.close();
+  // With a company signed in there is nothing to make, and signing out leads to the plain ways.
+  void flow.open("new");
+  await flow.press("passkey");
+  void flow.open("out");
+  await Bun.sleep(0);
+  expect(flow.now().view).toEqual({ at: "ways" });
+});
+
 test("a sign-in takes the demo's seat out of the address, and keeps everything else", () => {
   const after = (how: "in" | "out", search: string, hash = "") => {
     const urls: string[] = [];
@@ -427,11 +449,27 @@ test("the passkey comes before Varial, and the demo is the last line", () => {
     "Continue with a passkey",
     "Create a passkey",
     "Connect Varial",
-    "Ship Order 204 in the demo.",
+    "Try the demo",
   ]);
-  expect(text(page)).toContain(lost);
-  expect(text(page)).toContain("Your device asks three times.");
   expect(text(page)).not.toMatch(banned);
+  // Somebody who came to make a company finds that button on top, and may still have a passkey already.
+  const making = ways({ making: true }, demo);
+  expect(controls(making)).toEqual([
+    "Create a passkey",
+    "I already have a passkey",
+    "Connect Varial",
+    "Try the demo",
+  ]);
+  // Wherever a new company can begin, these are read before the device asks.
+  for (const view of [page, making])
+    for (const words of [
+      "There is no password.",
+      "Your device asks three times.",
+      lost,
+      "Your passkey works only at usesteed.vercel.app.",
+      "You sign one message. It moves no money.",
+    ])
+      expect(text(view)).toContain(words);
   // The same stands while Steed is still being asked.
   expect(controls(ways({ ways: null }))).toEqual(controls(ways()));
 });
@@ -509,7 +547,8 @@ test("the name's field has a label, and says what is wrong with it", () => {
   expect(html).toContain(`<input id="${id}"`);
   expect(html).toContain(`aria-describedby="${id}-hint ${id}-fault"`);
   expect(html).toContain('role="alert"');
-  expect(html).toContain(ADDRESS);
+  // Its address starts with C, so nobody takes it for a Varial address.
+  expect(html).toContain("CAAA…WXYZ");
 });
 
 test("the company's own view shows its whole address, and warns of another passkey", () => {
@@ -548,6 +587,7 @@ test("a balance that Stellar did not say is never shown as zero", () => {
 
 test("the dialog's headline follows what it shows", () => {
   expect(headOf({ at: "ways" }, null)).toBe("Sign in");
+  expect(headOf({ at: "ways", making: true }, null)).toBe("Create your company");
   expect(headOf({ at: "mine", landed: false }, own)).toBe("North Pier Foods");
   expect(headOf({ at: "mine", landed: false }, { ...own, name: null })).toBe("CAAA…WXYZ");
   expect(headOf({ at: "wait", deed: "varial", step: "wallet" }, null)).toBe("Look at Varial.");

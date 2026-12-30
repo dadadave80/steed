@@ -1,6 +1,6 @@
 "use client";
 // Signing in over the page: one native dialog, held by the frame. Nothing navigates and the address stays as it is.
-import { ArrowRight, Check, X } from "lucide-react";
+import { Check, KeyRound, X } from "lucide-react";
 import Link from "next/link";
 import {
   createContext,
@@ -18,6 +18,7 @@ import { isSolo, type Store, stored, watchStore } from "../../lib/ship/store";
 import { xlm } from "../../lib/ship/words";
 import { useOnline, useSetUp } from "./companies";
 import type { Deed, Flow, Opening, Sorry, View } from "./sign-in-flow";
+import { nameOf } from "./ticket";
 import "./sign-in.css";
 
 const Context = createContext<Pick<Flow, "open" | "balance">>({
@@ -118,7 +119,7 @@ export function Demo({
       {words}
     </button>
   );
-  if (!plays) return <>No account? {begin("Ship Order 204 in the demo.")}</>;
+  if (!plays) return <>No account? {begin("Try the demo")}</>;
   // The demo's shipper opens both, whoever acts now: another company has no such shipment.
   const carryOn = last ? `/shipments/${encodeURIComponent(last)}?seat=1` : "/board?seat=1";
   return (
@@ -135,6 +136,7 @@ export function Demo({
 /** Which button does what, and what each one needs. */
 export function WaysView({
   ways,
+  making = false,
   able,
   online,
   onPress,
@@ -142,6 +144,8 @@ export function WaysView({
   children,
 }: {
   ways: Ways | null;
+  /** The dialog was opened to make a company, so that is the main button. */
+  making?: boolean;
   /** Whether this browser has passkeys at all. */
   able: boolean;
   online: boolean;
@@ -161,77 +165,100 @@ export function WaysView({
   ];
   const [cannot, instead] =
     ways && !ways.create ? (why ?? ["Steed cannot make a new company right now.", ""]) : [];
+  // Said wherever a new company can begin, before the first prompt.
+  const before = (
+    <p className="hint">
+      {!making && "New here? Create a passkey. "}Your device asks three times.{" "}
+      <b>If you lose this passkey, nobody can open the company again, not even Steed.</b> Your passkey
+      works only at {here()}.
+    </p>
+  );
+  const enter = (
+    <button
+      key="enter"
+      type="button"
+      className={making ? "press" : "press main"}
+      aria-disabled={off}
+      onClick={press("passkey")}
+    >
+      {!making && <KeyRound aria-hidden="true" />}
+      {making ? "I already have a passkey" : "Continue with a passkey"}
+    </button>
+  );
+  const create = ways?.unfinished ? (
+    <button
+      key="create"
+      type="button"
+      className={making ? "press main" : "press"}
+      aria-disabled={off}
+      onClick={press("check")}
+    >
+      Check on your new company
+    </button>
+  ) : (
+    <button
+      key="create"
+      type="button"
+      className={making ? "press main" : "press"}
+      aria-disabled={off || !!cannot || undefined}
+      onClick={() => !cannot && press("create")()}
+    >
+      {making && <KeyRound aria-hidden="true" />}
+      Create a passkey
+    </button>
+  );
   return (
     <>
       {passkey ? (
         <>
-          <section>
-            <button type="button" className="go" aria-disabled={off} onClick={press("passkey")}>
-              Continue with a passkey
-              <ArrowRight aria-hidden="true" />
-            </button>
-            <p>Needs your fingerprint, face or PIN.</p>
-          </section>
-          <section>
+          <p className="lead">
+            A passkey is your face, your finger or your screen lock. There is no password.
+          </p>
+          <div className="does">
+            {making ? [create, enter] : [enter, create]}
             {ways?.unfinished ? (
-              <>
-                <button type="button" className="second" aria-disabled={off} onClick={press("check")}>
-                  Check on your new company
+              <p className="hint">
+                You were making a company here and the answer got lost. This sends nothing.
+              </p>
+            ) : cannot ? (
+              <p className="hint">
+                <b>{cannot}</b> {instead}{" "}
+                <button type="button" aria-disabled={off} onClick={() => online && onAsk()}>
+                  Ask again
                 </button>
-                <p>You were making a company here and the answer got lost. This sends nothing.</p>
-              </>
+              </p>
             ) : (
-              <>
-                <button
-                  type="button"
-                  className="second"
-                  aria-disabled={off || !!cannot || undefined}
-                  onClick={() => !cannot && press("create")()}
-                >
-                  Create a passkey
-                </button>
-                {cannot ? (
-                  <p>
-                    <b>{cannot}</b> {instead}{" "}
-                    <button type="button" aria-disabled={off} onClick={() => online && onAsk()}>
-                      Ask again
-                    </button>
-                  </p>
-                ) : (
-                  <p>
-                    New here? This makes your company. Your device asks three times.{" "}
-                    <b>If you lose this passkey, nobody can open the company again, not even Steed.</b>
-                  </p>
-                )}
-              </>
+              before
             )}
-          </section>
+          </div>
         </>
       ) : (
-        <section>
-          <p>
-            <b>{head}</b> {line}
-          </p>
-        </section>
+        <p className="lead">
+          <b>{head}</b> {line}
+        </p>
       )}
-      <section>
+      <div className="other">
         <button
           type="button"
-          className={passkey ? "second" : "go"}
+          className={passkey ? "link" : "press main"}
           aria-disabled={off}
           onClick={press("varial")}
         >
           Connect Varial
-          {!passkey && <ArrowRight aria-hidden="true" />}
         </button>
-        <p>Needs the Varial browser extension. You sign one message. It moves no money.</p>
-      </section>
-      <p className="demo">{children}</p>
+        <p className="varial">
+          Needs the Varial browser extension. You sign one message. It moves no money.
+        </p>
+        <p className="varial-phone">Have a Varial wallet? It works on a computer.</p>
+        <p className="demo">{children}</p>
+      </div>
     </>
   );
 }
+/** Browsers tie a passkey to the address it was made at. */
+const here = () => (typeof location === "undefined" ? "usesteed.vercel.app" : location.hostname);
 
-const making: [SignInStep, string][] = [
+const stages: [SignInStep, string][] = [
   ["make", "Make the passkey"],
   ["prove", "Check the passkey"],
   ["build", "Make the company on Stellar"],
@@ -260,13 +287,13 @@ export function waitWords(deed: Deed, step: SignInStep): [string, string] {
 }
 export function WaitView({ deed, step }: { deed: Deed; step: SignInStep }) {
   const [, line] = waitWords(deed, step);
-  const at = making.findIndex(([name]) => name === step);
+  const at = stages.findIndex(([name]) => name === step);
   return (
     <>
       <p className="lead">{line}</p>
       {deed === "create" && (
         <ol className="steps">
-          {making.map(([name, words], n) => (
+          {stages.map(([name, words], n) => (
             <li key={name} data-done={n < at || undefined} aria-current={n === at ? "step" : undefined}>
               {n < at ? <Check aria-hidden="true" /> : <i aria-hidden="true" />}
               {words}
@@ -306,26 +333,29 @@ export function FaultView({
       {line && <p className="lead">{line}</p>}
       <div className="does">
         {next === "fund" && outside ? (
-          <a className="go" href="https://lab.stellar.org/account/fund" target="_blank" rel="noreferrer">
+          <a
+            className="press main"
+            href="https://lab.stellar.org/account/fund"
+            target="_blank"
+            rel="noreferrer"
+          >
             <span>
               Get Testnet XLM<span className="vh"> (opens a new tab)</span>
             </span>
-            <ArrowRight aria-hidden="true" />
           </a>
         ) : (
           to && (
             <button
               type="button"
-              className="go"
+              className="press main"
               aria-disabled={!online || undefined}
               onClick={() => online && onPress(to[1])}
             >
               {to[0]}
-              <ArrowRight aria-hidden="true" />
             </button>
           )
         )}
-        <button type="button" className="second" onClick={onBack}>
+        <button type="button" className="press" onClick={onBack}>
           {own ? "Back to your company" : "Other ways to sign in"}
         </button>
       </div>
@@ -335,12 +365,15 @@ export function FaultView({
 
 export function NameView({
   address,
+  lead,
   saving,
   fault,
   onName,
   onSkip,
 }: {
   address: string;
+  /** What has just worked, when the name comes right after it. */
+  lead?: string;
   saving: boolean;
   fault?: string;
   onName(name: string): void;
@@ -353,28 +386,39 @@ export function NameView({
   };
   return (
     <form onSubmit={save} noValidate>
-      <label htmlFor={id}>Company name</label>
-      <input
-        id={id}
-        name="name"
-        maxLength={60}
-        autoComplete="organization"
-        aria-describedby={`${id}-hint${fault ? ` ${id}-fault` : ""}`}
-        aria-invalid={fault ? true : undefined}
-      />
-      {fault && (
-        <p id={`${id}-fault`} role="alert" className="wrong">
-          {fault}
+      {lead && <p className="lead">{lead}</p>}
+      <div className="entry">
+        <label htmlFor={id}>Company name</label>
+        <input
+          id={id}
+          name="name"
+          maxLength={60}
+          autoComplete="organization"
+          placeholder="For example, Alder Vale Medical"
+          aria-describedby={`${id}-hint${fault ? ` ${id}-fault` : ""}`}
+          aria-invalid={fault ? true : undefined}
+        />
+        {fault && (
+          <p id={`${id}-fault`} role="alert">
+            {fault}
+          </p>
+        )}
+        <p id={`${id}-hint`} className="hint">
+          The companies you ship with see this name beside your address,{" "}
+          {nameOf({ address, name: null })}.
         </p>
-      )}
-      <p id={`${id}-hint`}>Other companies see it beside your address:</p>
-      <p className="address">{address}</p>
+      </div>
       <div className="does">
-        <button type="submit" className="go" aria-disabled={saving || undefined}>
+        <button
+          type="submit"
+          className="press main"
+          aria-disabled={saving || undefined}
+          aria-busy={saving || undefined}
+        >
+          {saving && <i className="wait" aria-hidden="true" />}
           {saving ? "Saving the name" : "Save the name"}
-          {!saving && <ArrowRight aria-hidden="true" />}
         </button>
-        <button type="button" className="second" onClick={onSkip}>
+        <button type="button" className="press" onClick={onSkip}>
           Skip
         </button>
       </div>
@@ -456,15 +500,14 @@ export function MineView({
       </dl>
       <div className="does">
         {landed && (
-          <button type="button" className="go" onClick={onDone}>
+          <button type="button" className="press main" onClick={onDone}>
             Continue
-            <ArrowRight aria-hidden="true" />
           </button>
         )}
         {own.passkey && (late || (typeof stroops === "bigint" && stroops < FULL)) && (
           <button
             type="button"
-            className="second"
+            className="press"
             aria-disabled={off}
             onClick={() => online && onPress("money")}
           >
@@ -472,13 +515,13 @@ export function MineView({
           </button>
         )}
         {!own.name && (
-          <button type="button" className="second" onClick={onName}>
+          <button type="button" className="press" onClick={onName}>
             Name your company
           </button>
         )}
         <button
           type="button"
-          className="second"
+          className="press"
           aria-disabled={off}
           onClick={() => online && onPress("out")}
         >
@@ -495,7 +538,7 @@ export function headOf(view: View, own: Store["wallet"]): string {
   if (view.at === "fault") return view.sorry.head;
   if (view.at === "name") return "What is your company called?";
   if (view.at === "mine" && own) return calledOwn(own);
-  return "Sign in";
+  return view.at === "ways" && view.making ? "Create your company" : "Sign in";
 }
 
 const OFFLINE = "You are offline. Nothing is sent while you are.";
@@ -516,7 +559,7 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
   /** The dialog was closed from here, and not by Escape. */
   const ours = useRef(false);
   const working = setup.state !== "idle";
-  const shown = view.at === "mine" && !own ? ({ at: "ways" } as const) : view;
+  const shown = view.at === "mine" && !own ? ({ at: "ways" } as Extract<View, { at: "ways" }>) : view;
   const words = working ? "Getting Testnet XLM." : headOf(shown, own);
 
   useEffect(() => {
@@ -571,7 +614,7 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
     // biome-ignore lint/a11y/useKeyWithClickEvents: a press outside is the pointer's way, and Escape is the keyboard's
     <dialog
       ref={box}
-      className="signin"
+      className="window signin"
       aria-labelledby={title}
       onClose={closed}
       // Only a press that starts and ends outside counts, so marking text up to the edge closes nothing.
@@ -584,6 +627,7 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
       }}
     >
       <div className="sheet">
+        {(working || shown.at === "wait") && <i className="wait" aria-hidden="true" />}
         <h2 id={title} ref={head} tabIndex={-1}>
           {words}
         </h2>
@@ -608,6 +652,7 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
         {!working && shown.at === "ways" && (
           <WaysView
             ways={ways}
+            making={shown.making}
             able={typeof window === "undefined" || "PublicKeyCredential" in window}
             online={online}
             onPress={flow.press}
@@ -631,6 +676,13 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
         {!working && shown.at === "name" && (
           <NameView
             address={own?.address ?? last?.seat.signer.address ?? ""}
+            lead={
+              own && !own.name && last
+                ? own.passkey
+                  ? "Your passkey works, and your company is on Stellar Testnet."
+                  : "Your Varial wallet is connected."
+                : undefined
+            }
             saving={shown.saving}
             fault={shown.fault}
             onName={(name) => void flow.name(name)}

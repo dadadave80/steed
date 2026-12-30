@@ -12,8 +12,11 @@ import type { Store } from "../../lib/ship/store";
 
 /** What a press does. money and out are for a company that is signed in. */
 export type Deed = "passkey" | "create" | "check" | "varial" | "money" | "out";
-/** Where the dialog opens. mine: the company that is signed in. With none it is the ways to sign in. */
-export type Opening = "ways" | "mine" | "out";
+/**
+ * Where the dialog opens. new: making a company, for somebody who has none. mine: the company that is signed in. With
+ * none it is the ways to sign in.
+ */
+export type Opening = "ways" | "new" | "mine" | "out";
 export type Sorry = {
   head: string;
   line: string;
@@ -24,7 +27,8 @@ export type Sorry = {
   outside?: boolean;
 };
 export type View =
-  | { at: "ways" }
+  /** making: opened to make a company, so that comes before signing in. */
+  | { at: "ways"; making?: true }
   | { at: "wait"; deed: Deed; step: SignInStep }
   | { at: "fault"; sorry: Sorry }
   | { at: "name"; saving: boolean; fault?: string }
@@ -99,6 +103,8 @@ export function signInFlow({
   };
   const show = (view: View) => set({ view });
   let busy = false;
+  /** What the dialog was opened for. A way back leads there. */
+  let ways: Extract<View, { at: "ways" }> = { at: "ways" };
   /** Signed in since the dialog opened, and the page does not know it yet. */
   let fresh = false;
   /** What the last sign-in said is worth reading, and nobody has pressed Continue under it yet. */
@@ -219,7 +225,8 @@ export function signInFlow({
       // A press that is still on its way is shown again as it stands.
       if (!busy) {
         const own = held() && (unread || at === "mine");
-        show(own ? { at: "mine", landed: unread } : { at: "ways" });
+        ways = at === "new" ? { at: "ways", making: true } : { at: "ways" };
+        show(own ? { at: "mine", landed: unread } : ways);
         if (at === "out") void press("out");
         else if (state.view.at === "ways") void ask();
       }
@@ -241,7 +248,7 @@ export function signInFlow({
       const deed = state.view.at === "fault" ? state.view.sorry.deed : null;
       if (held() && (fresh || deed === "money" || deed === "out"))
         return show({ at: "mine", landed: fresh || unread });
-      show({ at: "ways" });
+      show(ways);
       void ask();
     },
     rename: () => show({ at: "name", saving: false }),
