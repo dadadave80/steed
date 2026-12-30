@@ -166,8 +166,11 @@ test("the same carrier's second try earns the bonus with the logger link, and is
   expect(carrier.get().done).toBe(`${wrong} Nothing was signed and nothing was sent.`);
   expect(d.world.chain.sent).toHaveLength(sent);
 
-  // Another trip's link is refused, and what was there stays.
-  expect(carrier.get().logger.keep(1, seedOf(await d.link(2)))).toBe("other");
+  // Another trip's link is refused once a fresh read has shown the trip again, and what was there stays.
+  const foreign = seedOf(await d.link(2));
+  expect(carrier.get().logger.keep(1, foreign)).toBeNull();
+  await carrier.refresh();
+  expect(carrier.get().logger.keep(1, foreign)).toBe("other");
   expect(kept.seed(d.id, 1, 1)).toBe(loggerSeed(d.box, 1, 0));
 
   const link = await d.link(1);
@@ -181,6 +184,39 @@ test("the same carrier's second try earns the bonus with the logger link, and is
   expect(code(await carrier.get().press("prove", 1))).toBe("ok");
   expect(await d.live(1)).toMatchObject({ status: "cold", attempt: 1 });
   expect(xlm(moneyOf([await d.live(1)]).carriers)).toBe("80");
+});
+
+test("a logger link that is opened before the page has read the new lock is not called wrong", async () => {
+  const d = await devices();
+  await d.lock();
+  const kept = d.store();
+  kept.saveSeed(d.id, 1, loggerSeed(d.box, 1, 0));
+  const world = playWorld(d.world);
+  let down = false;
+  const api: typeof world.api = (seat) => ({
+    ...world.api(seat),
+    async get(ship) {
+      if (down) throw Error("down");
+      return world.api(seat).get(ship);
+    },
+  });
+  const carrier = makePlay({ ...world, api, seats: [d.seat(2)], kept }, d.id);
+  await carrier.ready;
+  expect((await d.back(1)).answer.kind).toBe("ok");
+  await d.again(1, "same");
+  expect((await d.lock()).locked).toEqual([1]);
+
+  // The page still shows the first try, so it cannot say anything about the key of the second.
+  const seed = seedOf(await d.link(1));
+  down = true;
+  expect(carrier.get().logger.keep(1, seed)).toBeNull();
+  await carrier.refresh();
+  expect(carrier.get().logger.keep(1, seed)).toBeNull();
+  expect(kept.seed(d.id, 1, 1)).toBe(loggerSeed(d.box, 1, 0));
+  down = false;
+  await carrier.refresh();
+  expect(carrier.get().logger.keep(1, seed)).toBe("kept");
+  expect(carrier.get().logger.keys).toEqual({ 1: "here" });
 });
 
 test("a carrier that files no proof does not hold the box at the next stop", async () => {

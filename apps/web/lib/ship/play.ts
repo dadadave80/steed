@@ -230,7 +230,7 @@ export type LivePlay = Play & {
     hand(position: number): string | null;
     /**
      * Keeps a seed that came with a link, if it makes the very key that is on the ledger. other: it is another
-     * trip's, and nothing was kept. null: the ledger has not shown this trip locked yet.
+     * trip's, and nothing was kept. null: not known yet, because the trip is not locked or has to be read again.
      */
     keep(position: number, seed: string): "kept" | "unkept" | "other" | null;
   };
@@ -554,11 +554,22 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const shipper = base.shipper.name ?? "the shipper";
     return key === "other" ? wrongLogger(shipper) : noLogger(trip.terms.bonus, shipper);
   };
+  /** The last seed that did not fit, and whether the server and the ledger were read since it was first tried. */
+  let misfit: { seed: string; read: boolean } | undefined;
   function keepLogger(position: number, seed: string): ReturnType<LivePlay["logger"]["keep"]> {
     const t = ready && !solo ? liveTrips().find((x) => x.position === position) : undefined;
     const w = t?.waybillId ? waybills.get(t.waybillId) : undefined;
     if (!t || !w) return null;
-    if (logger.key(seed) !== w.terms.logger) return "other";
+    if (logger.key(seed) !== w.terms.logger) {
+      // The shipper may have locked the trip again since this page last read it, so only a newer read can say no.
+      const read = misfit?.seed === seed ? misfit.read : null;
+      if (read) misfit = undefined;
+      else if (read === null) {
+        misfit = { seed, read: false };
+        void sync(true);
+      }
+      return read ? "other" : null;
+    }
     if (keyOf(t, w) !== "here")
       try {
         kept.saveSeed(id, position, seed);
@@ -768,6 +779,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   }
   /** One read of the ledger, and of the server when asked. Nothing is sent. */
   async function look(server: boolean): Promise<Answer<unknown>> {
+    const tried = misfit;
+    let answered = false;
     if (solo) {
       const found = await findOwn(server);
       if (found.kind !== "ok") return found;
@@ -776,7 +789,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     } else if (server || !loaded) {
       try {
         take(await fromServer());
-        loaded = true;
+        loaded = answered = true;
         fault = null;
       } catch (error) {
         fault = faultLine(error);
@@ -793,6 +806,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     offset = Math.max(offset, now * 1000 - world.clock());
     for (const w of read.value) if (w) waybills.set(w.id, w);
     ready = shown;
+    if (tried && answered) tried.read = true;
     return ok(null);
   }
   function emit() {
