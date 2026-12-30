@@ -18,6 +18,7 @@ import {
 import { deploymentFor, verifyOwnerAuthorization } from "./owner";
 import {
   assertAuthorizedCall,
+  loginChallenge,
   MAX_AUTH_LEDGERS,
   OWNER_RULE_NAME,
   type RelayPayload,
@@ -94,6 +95,12 @@ export class Passkeys {
     });
     requireAccount(result.id && result.id === result.rawId && (!id || result.id === id), "SIGN_IN");
     return result;
+  }
+
+  /** Proves who holds the passkey. The device signs the bound challenge, never the server's own bytes. */
+  prove(options: PublicKeyCredentialRequestOptionsJSON, id?: string) {
+    const challenge = loginChallenge(this.origin, options.challenge);
+    return this.authenticate({ ...options, challenge }, id);
   }
 
   async connect(owner: VerifiedOwner) {
@@ -176,7 +183,7 @@ export class Passkeys {
       return {
         challengeId,
         registration: wallet.rawResponse,
-        possession: await this.authenticate(challenge.possession, credentialId),
+        possession: await this.prove(challenge.possession, credentialId),
         payload: { func: relayerPayload.func, auth: [relayerPayload.auth[0]] },
       };
     }
@@ -191,7 +198,7 @@ export class Passkeys {
         owner.publicKey !== url64(key.publicKey),
       "DUPLICATE",
     );
-    const possession = await this.authenticate(challenge.possession, key.credentialId);
+    const possession = await this.prove(challenge.possession, key.credentialId);
     onStep?.("approve-add");
     const signer = createWebAuthnSigner(
       TESTNET.webauthnVerifierAddress,

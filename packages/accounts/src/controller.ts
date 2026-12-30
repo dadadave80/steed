@@ -5,6 +5,7 @@ import {
   type Account,
   AccountError,
   type ApprovalIntent,
+  accountError,
   assertApproval,
   assertRevocation,
   MAX_AUTH_LEDGERS,
@@ -67,22 +68,6 @@ async function latestLedger() {
   const [network, ledger] = await Promise.all([server.getNetwork(), server.getLatestLedger()]);
   requireAccount(network.passphrase === TESTNET.networkPassphrase, "WRONG_NETWORK");
   return ledger.sequence;
-}
-
-function normalize(error: unknown) {
-  if (error instanceof AccountError) return error;
-  if (error instanceof Error && error.cause instanceof DOMException) return normalize(error.cause);
-  if (
-    error instanceof Error &&
-    (error.name === "NotAllowedError" ||
-      error.name === "AbortError" ||
-      (error instanceof DOMException && error.name === "TimeoutError") ||
-      ("code" in error && String(error.code) === "ERROR_CEREMONY_ABORTED"))
-  )
-    return new AccountError("CANCELLED");
-  if (error instanceof Error && error.name === "InvalidStateError") return new AccountError("DUPLICATE");
-  if (error instanceof Error && error.name === "SecurityError") return new AccountError("ORIGIN");
-  return new AccountError("UNAVAILABLE");
 }
 
 type Change = { type: "create" } | { type: "add" | "remove"; address: string; ruleId: number };
@@ -218,7 +203,7 @@ export class SteedAccounts {
     try {
       return await fn();
     } catch (error) {
-      const failure = normalize(error);
+      const failure = accountError(error);
       if (["ACCOUNT_CHANGED", "WRONG_NETWORK", "REVOKED", "SIGN_IN"].includes(failure.code)) {
         if (this.current) await this.endSession().catch(() => {});
         else {
@@ -264,7 +249,7 @@ export class SteedAccounts {
       this.options.onStep?.(this.completed?.type === "remove" ? "sign-in-remaining" : "sign-in-new");
     const challenge = await this.api.challenge({ purpose: "login", address, ruleId }, recovery);
     requireAccount(challenge.purpose === "login", "SCOPE");
-    const assertion = await this.passkeys.authenticate(challenge.authentication, credentialId);
+    const assertion = await this.passkeys.prove(challenge.authentication, credentialId);
     const { account, binding, session } = await this.api.verify({
       challengeId: challenge.challengeId,
       assertion,

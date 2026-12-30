@@ -4,10 +4,10 @@ import { computeEntryAuthDigest, createWebAuthnSigner, signerToScVal } from "sma
 import {
   credentialsOf,
   type Enrollment,
+  type PasskeyOwner,
   relyingParty,
   requireAccount,
   TESTNET,
-  type VerifiedOwner,
 } from "./protocol";
 
 function decode(value: string) {
@@ -77,6 +77,13 @@ function bytes(entry: xdr.ScMapEntry | undefined, name: string) {
   return Uint8Array.from(value.bytes.toBytes());
 }
 
+/** The account wants one rule for each call in the tree, and one passkey signs them all by its own rule. */
+export function rulesFor({ rootInvocation }: xdr.SorobanAuthorizationEntry, ruleId: number): number[] {
+  const calls = (from: xdr.SorobanAuthorizedInvocation): number =>
+    from.subInvocations.reduce((sum, inside) => sum + calls(inside), 1);
+  return Array(calls(rootInvocation)).fill(ruleId);
+}
+
 /**
  * Bind the compact Smart Account Kit signature to Steed's RP and chosen owner.
  * The contract verifier authenticates the transaction, while the server also
@@ -84,7 +91,7 @@ function bytes(entry: xdr.ScMapEntry | undefined, name: string) {
  */
 export async function verifyOwnerAuthorization(
   entry: xdr.SorobanAuthorizationEntry,
-  owner: VerifiedOwner,
+  owner: PasskeyOwner,
   origin: string,
 ) {
   const credentials = credentialsOf(entry);
@@ -96,13 +103,13 @@ export async function verifyOwnerAuthorization(
       signature.map?.length === 2,
     "SCOPE",
   );
+  const wanted = rulesFor(entry, owner.ruleId);
   const rules = field(signature.map[0], "context_rule_ids");
   const signers = field(signature.map[1], "signers");
   requireAccount(
     rules.type === "scvVec" &&
-      rules.vec?.length === 1 &&
-      rules.vec[0]?.type === "scvU32" &&
-      rules.vec[0].u32 === owner.ruleId &&
+      rules.vec?.length === wanted.length &&
+      rules.vec.every((id) => id.type === "scvU32" && id.u32 === owner.ruleId) &&
       signers.type === "scvMap" &&
       signers.map?.length === 1,
     "SCOPE",
@@ -135,7 +142,7 @@ export async function verifyOwnerAuthorization(
     TESTNET.networkPassphrase,
     entry,
     signatureExpirationLedger,
-    [owner.ruleId],
+    wanted,
     "preimage-v1",
   );
   requireAccount(decoded.challenge === url64(authDigest), "SCOPE");
