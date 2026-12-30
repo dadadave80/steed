@@ -455,6 +455,28 @@ test("the shipper's slip says who is next and until when, in the words of the on
   // The shipper sees every trip, so its page still says where the box is.
   expect(show(await read(), time())).toContain("The box is here since");
 
+  // To a company of its own the proof is another's. The stop that has the box reads that it hands it on now, and so
+  // does the shipper.
+  const taken = `picks up the box by ${hour((await read()).trips[1]?.terms.pickupBy ?? 0)}.`;
+  expect(await slip(own)).toMatchObject({
+    action: "Waiting for Kestrel Freight",
+    small: `Next: Kestrel Freight ${taken} You do not need to do anything.`,
+    does: null,
+  });
+  const store = w.seats[5] as Seat;
+  const stops = await w.api.as(store.signer.address).get(w.id);
+  expect(shipmentSlip(stops, { ...own, name: store.name }, time(), at)).toMatchObject({
+    who: "You are Pier 9 Cold Store.",
+    action: "Go to the next step",
+    small: "Next: Pier 9 Cold Store and Kestrel Freight sign the pickup of trip 2.",
+    href: `/shipments/${w.id}/trips/2`,
+  });
+  // The carrier itself is asked for its proof.
+  expect(shipmentSlip(member, { ...own, name: carrier.name }, time(), at)).toMatchObject({
+    action: "Go to the next step",
+    href: `/shipments/${w.id}/trips/1`,
+  });
+
   // It chose to file none. The shipment page goes on to trip 2, and the carrier reads when the money can go back.
   const silent = (t: Trip) => t.position === 1;
   expect(shipmentSlip(await read(), shipper, time(), at, silent)).toMatchObject({

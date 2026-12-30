@@ -431,13 +431,15 @@ test("a browser without the readings offers no lie and says nothing of the seal"
   );
   await blind.ready;
   expect(blind.get().boxes[1]).toBeUndefined();
-  expect(blind.get().next?.press).toBe("prove");
+  // The proof cannot come from here, so this browser goes on with the next trip.
+  expect(blind.get().next).toMatchObject({ press: "pickup", position: 2 });
   const words = tripWords(blind.get(), 1);
   expect(words.cheat).toBeNull();
   expect(words.slip).toMatchObject({
-    action: "",
-    small: "This browser does not hold this trip's readings, so it cannot make the proof.",
-    does: null,
+    action: "Go to the next step",
+    small:
+      "This browser does not hold this trip's readings, so it cannot make the proof. Next: Pier 9 Cold Store and Kestrel Freight sign the pickup.",
+    does: { show: 2 },
     link: null,
   });
   const text = page(blind.get());
@@ -464,7 +466,7 @@ test("a browser without the readings offers no lie and says nothing of the seal"
     world.id,
   );
   await part.ready;
-  expect([part.get().next?.press, tripWords(part.get(), 1).cheat]).toEqual(["prove", null]);
+  expect([part.get().next?.press, tripWords(part.get(), 1).cheat]).toEqual(["pickup", null]);
   expect(page(part.get())).not.toMatch(/stayed shut|seal held|Now say|Seal closed|Seal opened/);
   for (const press of ["swapReadings", "prove"] as const) {
     expect(code(await part.get().press(press, 1))).toBe("failed");
@@ -1070,9 +1072,10 @@ test("a company that signs for the box next is told when, and only the carrier i
   expect([waits.box, waits.cheat]).toEqual([null, null]);
   expect(waits.slip).toMatchObject({
     who: "Waiting for Brine Line Marine.",
-    action: "",
-    small: "They file the proof. You do not need to do anything.",
-    does: null,
+    // The next pickup does not wait for it.
+    action: "Go to the next step",
+    small: "They file the proof. Next: Pier 9 Cold Store and Kestrel Freight sign the pickup.",
+    does: { show: 2 },
     // The address of the trip, for a carrier that is not looking at it.
     link: { label: "Copy the link for Brine Line Marine", does: { call: expect.any(String) } },
     quiet: null,

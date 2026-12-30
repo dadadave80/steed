@@ -229,7 +229,9 @@ export function shipmentSlip(
       null,
       broken,
     );
-  const open = inPlay(live, silent);
+  // The demo's browser holds every company. A company of its own files no other company's proof.
+  const ours = (t: Trip) => isDemo(me) || t.carrier?.address === shipment.me;
+  const open = inPlay(live, silent, ours);
   if (!open) return slip(you, "Every trip here is over", "Nothing is locked any more.", null);
   if (unlocked(open))
     return shipper
@@ -271,7 +273,7 @@ export function shipmentSlip(
   // The shipper's answer has every trip, so the one function that the board and the lists use says who is next and
   // until when. It is taken when it speaks of the press this slip leads to. A member's answer holds its own trips
   // only, and keeps its own words.
-  const said = shipper ? nextStep(shipment, now, silent) : null;
+  const said = shipper ? nextStep(shipment, now, silent, ours) : null;
   const one = said?.who && said.href === step.href ? { line: said.line, who: said.who.name } : null;
   const next = one?.line ?? `Next: ${nameOf(step.by)} ${step.does}.`;
   const mine = [step.by?.address, open.status === "open" ? open.carrier?.address : undefined].includes(

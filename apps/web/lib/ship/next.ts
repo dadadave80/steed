@@ -43,19 +43,32 @@ const over = (trip: Trip) => ["cold", "warm", "refunded"].includes(trip.status);
 /** What follows a trip whose carrier chose to file no proof. */
 export const goesBack = ({ position, deliveredAt, terms }: Trip, shipper: string, now: number) =>
   `Next: after ${clock((deliveredAt ?? 0) + terms.proveSecs, now)} the ${xlm(BigInt(terms.bonus))} XLM of trip ${position} can go back to ${shipper}.`;
-/** The trip whose turn it is. One whose carrier said nothing holds nobody back, so it comes last. */
-export function inPlay(trips: readonly Trip[], silent = saidNothing): Trip | undefined {
+/** Whether a trip's proof is this browser's to file. */
+type Ours = (trip: Trip) => boolean;
+/**
+ * The trip whose turn it is. A delivered one holds nobody back when its proof is another company's to file, or when its
+ * carrier said nothing. The second comes last.
+ */
+export function inPlay(
+  trips: readonly Trip[],
+  silent = saidNothing,
+  ours: Ours = () => true,
+): Trip | undefined {
   const going = liveTrips(trips).filter((t) => !over(t));
-  return going.find((t) => t.status !== "delivered" || !silent(t)) ?? going[0];
+  return (
+    going.find((t) => t.status !== "delivered" || (!silent(t) && ours(t))) ??
+    going.find((t) => !silent(t)) ??
+    going[0]
+  );
 }
 
 /**
  * The next step of a shipment, as its shipper sees it. now is the ledger's time, never the visitor's clock. Every state
  * of every trip has an answer: not planned, not locked, waiting for its pickup, moving, delivered with a proof due, a
  * deadline that passed with money to return, a carrier that was replaced, and the end. silent: whether a trip's carrier
- * chose to file no proof.
+ * chose to file no proof. ours: whether its proof is this browser's to file. If it is not, a pickup comes before it.
  */
-export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
+export function nextStep(s: Shipment, now: number, silent = saidNothing, ours: Ours = () => true): Next {
   const home = `/shipments/${encodeURIComponent(s.id)}`;
   const order = `Order ${numberOf(s)}`;
   const shipper = called(s.shipper, "The shipper");
@@ -117,6 +130,7 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
           `Plan trip ${position} again`,
         );
   };
+  let proof: Next | undefined;
   let left: Next | undefined;
   for (const trip of live) {
     const { position, terms, status } = trip;
@@ -181,18 +195,21 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
         };
         continue;
       }
-      return step(
+      const files = step(
         carrier,
         `files the proof for trip ${position} by ${clock(by, now)}.`,
         screen,
         "File the proof",
         by,
       );
+      if (ours(trip)) return files;
+      proof ??= files;
+      continue;
     }
     // The money went back and the box never reached the next stop. Only a new try moves it on.
     if (stranded(trip)) return again(trip);
   }
-  if (left) return left;
+  if (proof ?? left) return (proof ?? left) as Next;
   const end = (line: string): Next => ({
     who: null,
     line,
@@ -214,13 +231,14 @@ export const owes = (trips: readonly Trip[], now: number) =>
 export function nextOf(
   shipments: readonly Shipment[],
   now: number,
+  ours?: Ours,
 ): { shipment: Shipment; next: Next } | null {
   const [newest, ...older] = shipments;
   if (!newest) return null;
-  const next = nextStep(newest, now);
+  const next = nextStep(newest, now, saidNothing, ours);
   if (next.who) return { shipment: newest, next };
   const owing = older.find((s) => owes(s.trips, now));
-  return owing ? { shipment: owing, next: nextStep(owing, now) } : null;
+  return owing ? { shipment: owing, next: nextStep(owing, now, saidNothing, ours) } : null;
 }
 
 /**
@@ -264,8 +282,10 @@ export function stepOf(
   shared?: (shipment: Shipment) => string | null,
 ): (Step & { shipment: Shipment; next: Next }) | null {
   const [newest] = shipments;
+  const ours: Ours = (trip) => seats.some((s) => s.signer.address === trip.carrier?.address);
   const found =
-    nextOf(shipments, now) ?? (newest ? { shipment: newest, next: nextStep(newest, now) } : null);
+    nextOf(shipments, now, ours) ??
+    (newest ? { shipment: newest, next: nextStep(newest, now, saidNothing, ours) } : null);
   if (!found) return null;
   const { shipment, next } = found;
   return {

@@ -344,7 +344,12 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     does: press("refund"),
   });
   // The companies the next press needs whose keys are not in this browser. They are named, and no button is offered.
-  const away = mine ? (next?.away ?? []) : [];
+  // A proof that another browser has to file is waited for on its trip's own screen, also when the next trip goes on.
+  const away = mine
+    ? (next?.away ?? [])
+    : status === "delivered" && !key && trip.carrier
+      ? [trip.carrier]
+      : [];
   const waitsFor = (they: string): Slip => {
     // Each of them can be sent the address of this trip.
     const [link = null, quiet = null] = solo
@@ -356,10 +361,13 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
           }),
         );
     const secret = hand && away.includes(hand) ? ` ${handWords(carrier)}` : "";
+    const onto = next && !mine ? next : null;
     return {
       ...none,
       who: `Waiting for ${list(away.map((company) => nameOf(company)))}.`,
-      small: `They ${they}. You do not need to do anything.${secret}`,
+      action: onto ? "Go to the next step" : "",
+      small: `They ${they}. ${onto ? `Next: ${nextLine()}` : "You do not need to do anything."}${secret}`,
+      does: onto && { show: onto.position },
       link,
       quiet,
     };
@@ -669,14 +677,8 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
         onward(`Nothing for ${carrier} yet.`),
       );
     const unsaid = play.unsaid.includes(position);
-    if (!mine && !unsaid)
-      return screen(
-        signed,
-        "The logger signed 16 readings. The ledger has not seen them.",
-        onward(`Nothing for ${carrier} yet.`),
-      );
     // The readings are in the carrier's browser alone. This one has nothing to show, to file or to be asked.
-    if (mine && away.length)
+    if (away.length)
       return screen(
         signed,
         "The logger signed 16 readings. The ledger has not seen them.",
@@ -684,12 +686,26 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       );
     // The proof and both lies are about the 16 signed readings. A browser that does not hold them all says nothing
     // about the seal or the temperature, and offers neither.
-    if (!box?.signed || box.slots.length < 16)
+    if (!box?.signed || box.slots.length < 16) {
+      const small = "This browser does not hold this trip's readings, so it cannot make the proof.";
       return screen(signed, "The logger signed 16 readings. The ledger has not seen them.", {
         ...none,
         who: is(trip.carrier) ? `You are ${carrier}, the carrier.` : `Waiting for ${carrier}.`,
-        small: "This browser does not hold this trip's readings, so it cannot make the proof.",
+        ...(next && !mine
+          ? {
+              action: "Go to the next step",
+              small: `${small} Next: ${nextLine()}`,
+              does: { show: next.position },
+            }
+          : { small }),
       });
+    }
+    if (!mine && !unsaid)
+      return screen(
+        signed,
+        "The logger signed 16 readings. The ledger has not seen them.",
+        onward(`Nothing for ${carrier} yet.`),
+      );
     if (keyless)
       return screen(signed, "The logger signed 16 readings. The ledger has not seen them.", {
         ...none,

@@ -243,7 +243,10 @@ type Own = {
   seats?: readonly { n: Seat["n"]; address: string }[];
   /** Trips whose proof is on its way. The next trip does not wait for them. */
   proving?: ReadonlySet<number>;
-  /** Trips left without a proof. Their carriers are not asked again: until the deadline nobody has to press anything. */
+  /**
+   * Trips left without a proof, and trips whose proof this browser cannot make. Nobody is asked for it here: until the
+   * deadline nobody has to press anything.
+   */
   unsaid?: ReadonlySet<number>;
   cheat?: { position: number; opened: boolean; lies: Run["refusals"] };
 };
@@ -306,7 +309,8 @@ const withLedger = (
 
 /**
  * The one thing to press next, and who presses it. now is the close time of the last ledger, never the visitor's clock.
- * The next pickup waits for the delivery before it. A proof that is on its way does not hold the next trip back.
+ * The next pickup waits for the delivery before it. It does not wait for a proof that is on its way, or that another
+ * company's browser has to file: the box is at the stop, and the contract asks for no such order.
  * Money whose deadline has passed comes before everything else, on whichever trip it is.
  */
 export function nextPress(
@@ -352,6 +356,7 @@ export function nextPress(
   // A plan whose pickup time has passed cannot be locked. The contract takes no such terms.
   if (unlocked && (isOffset(unlocked.terms.pickupBy) || now < unlocked.terms.pickupBy))
     return by("lock", unlocked.position, 1, shipment.shipper);
+  let proof: Next | null = null;
   for (const trip of trips) {
     const { position, status } = trip;
     if (status === "open") return by("pickup", position, position + 4, trip.giver, trip.carrier);
@@ -363,7 +368,12 @@ export function nextPress(
       if (own.proving?.has(position) || own.unsaid?.has(position)) continue;
       const cheat = own.cheat?.position === position ? own.cheat : null;
       // Only the carrier's browser has the logger's readings, so nobody else is asked for the proof.
-      if (!cheat) return by("prove", position, position + 1, trip.carrier);
+      if (!cheat) {
+        const next = by("prove", position, position + 1, trip.carrier);
+        if (!next.away) return next;
+        proof ??= next;
+        continue;
+      }
       const lied = (press: Press) => cheat.lies.some((lie) => lie.press === press);
       return anyone(
         !lied("changeAnswer") ? "changeAnswer" : !lied("swapReadings") ? "swapReadings" : "prove",
@@ -375,7 +385,7 @@ export function nextPress(
     // A trip that was refunded before the box arrived has to be replaced before anything else can happen.
     if (stranded(trip)) break;
   }
-  return null;
+  return proof;
 }
 
 const none = () => Promise.reject(Error("This build holds no keys."));
@@ -784,6 +794,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const recording: LivePlay["recording"] = {};
     const keys: LivePlay["logger"]["keys"] = {};
     const silent = new Set<number>();
+    /** Delivered trips of a carrier in this browser that has no whole record of them, so no proof can come from here. */
+    const lost = new Set<number>();
     let chosen: number | null = null;
     for (const trip of trips.filter((t) => t.live)) {
       const box = boxOf(trip);
@@ -796,6 +808,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       if (run?.cheat) chosen = trip.position;
       if (trip.status === "delivered" && trip.waybillId && (run?.unsaid || unsaid.has(trip.waybillId)))
         silent.add(trip.position);
+      if (trip.status === "delivered" && w && seatOf(trip.carrier) && !hasRecord(box))
+        lost.add(trip.position);
       const going = LIES.filter((lie) => sending.has(`${trip.waybillId}/${lie}`));
       if (going.length) recording[trip.position] = going;
     }
@@ -811,7 +825,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         : nextPress(base, [...waybills.values()], now, {
             seats: world.seats.map((s) => ({ n: s.n, address: s.signer.address })),
             proving,
-            unsaid: silent,
+            unsaid: new Set([...silent, ...lost]),
             cheat:
               cheat !== null && hasRecord(record)
                 ? { position: cheat, opened: record.opened, lies: lies[cheat] ?? [] }

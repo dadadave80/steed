@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { loggerSeed } from "@steed/sdk/shipment";
-import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain, WaybillTerms } from "@steed/sdk/waybill-types";
 import { LATE_PLAN, NOT_ALL_READ, NOT_THE_PLAN } from "./agreed";
 import { type FakeChain, fakeWorld, playWorld, storedWorld } from "./fake";
@@ -632,6 +632,31 @@ test("the next press is a pure reading of the shipment and the ledger", () => {
   const unsaid = { unsaid: new Set([1]) };
   expect(at(delivered, START + 31, unsaid)).toEqual({ press: "pickup", position: 2, seat: 6 });
   expect(at(delivered, START + 330, unsaid)).toEqual({ press: "refund", position: 1, seat: 1 });
+  // A proof that another browser has to file holds nobody back here either. The box is at the stop, and leaves with
+  // the next carrier. When nothing else is left, that proof is what everybody waits for.
+  const stop = trips[1]?.giver?.address as string;
+  const [carrier, taker] = trips.map((t) => t.carrier) as [Company, Company];
+  const only = (...seats: [n: number, address: string | undefined][]) => ({
+    seats: seats.map(([n, address]) => ({ n, address })),
+  });
+  expect(at(delivered, START + 31, only([6, stop]))).toEqual({
+    press: "pickup",
+    position: 2,
+    seat: 6,
+    away: [taker],
+  });
+  expect(at(delivered, START + 31, only([2, carrier.address], [6, stop]))).toEqual({
+    press: "prove",
+    position: 1,
+    seat: 2,
+  });
+  const rest = trips.map((t, n) => ({
+    ...t,
+    ...(n ? { status: "cold" as const, pickedAt: START, deliveredAt: START + 20 } : delivered),
+  }));
+  expect(
+    nextPress({ ...SHIPMENT, trips: rest }, [], START + 31, only([6, stop]) as never),
+  ).toMatchObject({ press: "prove", position: 1, away: [carrier] });
   const ended = { status: "cold" as const, pickedAt: START, deliveredAt: START + 20 };
   const alone = { ...SHIPMENT, trips: trips.map((t, n) => ({ ...t, ...(n ? ended : delivered) })) };
   expect(nextPress(alone, [], START + 31, unsaid)).toBeNull();
@@ -1690,8 +1715,11 @@ test("only the carrier's browser reads the box and files its proof", async () =>
   expect(code(await shipper.get().press("deliver", 1))).toBe("ok");
   await both(1);
 
-  const waits = { press: "prove", position: 1, away: [{ address: world.seats[1]!.signer.address }] };
-  expect([shipper.get().boxes, shipper.get().next]).toMatchObject([{}, waits]);
+  // The proof is not this browser's to file, so it goes on with the next pickup.
+  expect([shipper.get().boxes, shipper.get().next]).toMatchObject([
+    {},
+    { press: "pickup", position: 2 },
+  ]);
   const [sent, id] = [chain.sent.length, shipper.get().shipment.trips[0]?.waybillId as string];
   const refused = async () => {
     for (const press of ["prove", "changeAnswer", "swapReadings"] as const)

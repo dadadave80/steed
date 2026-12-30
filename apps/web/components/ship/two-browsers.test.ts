@@ -183,6 +183,30 @@ test("the same carrier's second try earns the bonus with the logger link, and is
   expect(xlm(moneyOf([await d.live(1)]).carriers)).toBe("80");
 });
 
+test("a carrier that files no proof does not hold the box at the next stop", async () => {
+  const d = await devices();
+  await d.lock();
+  const [shipper, first, second] = [await d.device([1]), await d.device([2]), await d.device([3])];
+  const [factory, store] = [await d.device([5]), await d.device([6])];
+  for (const [n, carrier] of [first, second].entries())
+    expect(carrier.get().logger.keep(n + 1, seedOf(await d.link(n + 1)))).toBe("kept");
+  expect(code(await d.pickup(1, factory, first))).toBe("ok");
+  expect(await d.deliver(1, first, store)).toBe("ok");
+  for (const one of [shipper, second]) await one.refresh();
+  // The proof is asked of its carrier alone. The stop hands the box on, and the next carrier takes it.
+  expect(page(first.get(), 1)).toContain("File the proof");
+  expect(page(store.get(), 2)).toContain("Sign my half");
+  expect(page(second.get(), 2)).toContain("Sign my half");
+  expect(tripWords(shipper.get(), 2).slip.who).toBe(
+    "Waiting for Pier 9 Cold Store and Kestrel Freight.",
+  );
+  expect(code(await d.pickup(2, store, second))).toBe("ok");
+  expect((await d.live(1)).status).toBe("delivered");
+  // It can still come later, and then it pays as before.
+  await first.refresh();
+  expect(code(await first.get().press("prove", 1))).toBe("ok");
+});
+
 test("a browser with no key may sign all the same, and the link still brings the bonus before the deadline", async () => {
   const d = await devices();
   await d.lock();

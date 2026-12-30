@@ -327,6 +327,42 @@ test("a trip whose carrier said nothing holds nobody back, and then says when it
   expect(nextStep(last, T + 290).line).toContain("files the proof for trip 1");
 });
 
+test("a proof that another company has to file does not hide the pickup that comes next", () => {
+  const seat = (n: number, address?: string) => ({ n, signer: { address: address ?? "" } });
+  const going = shipment(delivered, open, open);
+  const [first, second] = going.trips as [Trip, Trip];
+  const pickup = `Next: Kestrel Freight picks up the box by ${clock(terms.pickupBy)}.`;
+  const proof = `Next: Brine Line Marine files the proof for trip 1 by ${clock(T + 360)}.`;
+  // The stop that has the box hands it on. The shipper reads the same, and has nothing to press.
+  const stop = second.giver?.address as string;
+  expect(stepOf([going], T + 90, stop, [seat(6, stop)])).toMatchObject({
+    line: pickup,
+    press: { label: "Go to the pickup", href: `${home}/trips/2` },
+  });
+  const shipper = going.shipper?.address as string;
+  expect(stepOf([going], T + 90, shipper, [seat(9, shipper)])).toMatchObject({
+    line: pickup,
+    press: null,
+  });
+  // The carrier's own browser, and the demo's that holds every company, go to the proof.
+  const carrier = first.carrier?.address as string;
+  expect(stepOf([going], T + 90, carrier, [seat(9, carrier)])).toMatchObject({
+    line: proof,
+    mine: true,
+  });
+  // When nothing else is left, everybody reads whose proof it is, and not that the money goes back.
+  const last = shipment(delivered, later(cold, 100), later(cold, 200));
+  expect(stepOf([last], T + 290, shipper, [seat(9, shipper)])).toMatchObject({
+    line: proof,
+    press: null,
+  });
+  const two = shipment(delivered, later({ ...delivered, waybillId: "two" }, 100), later(cold, 200));
+  const silent = (trip: Trip) => trip.position === 1;
+  expect(nextStep(two, T + 200, silent, () => false).line).toContain("files the proof for trip 2");
+  expect(inPlay(two.trips, silent, () => false)?.position).toBe(2);
+  expect(inPlay(going.trips, silent, () => false)?.position).toBe(2);
+});
+
 test("the choice to say nothing is read from this browser's own notes", () => {
   const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const text = JSON.stringify({ runs: { w: { readings: [], salt: "", refusals: [], unsaid: true } } });
