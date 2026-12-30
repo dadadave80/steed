@@ -880,6 +880,14 @@ async function tells(who: Person, amount: string) {
   assert.deepEqual(await unsaid(who.page, [words]), []);
 }
 
+/** Says how the box is, and how many are in it. Until then the page of a real stop has nothing to sign. */
+async function counts(who: Person, how: "Intact" | "Opened", many: string) {
+  await who.page.getByText("First say how the box is.").first().waitFor();
+  assert.equal(await on(who, /^Sign for /).getAttribute("aria-disabled"), "true");
+  await who.page.getByText(how, { exact: true }).click();
+  await who.page.getByLabel("How many did you count?").fill(many);
+}
+
 /** The whole trip, and then a stranger who reads the shipment's link. */
 async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   const pictures = a.key ? "20-wallet" : "10-passkey";
@@ -952,7 +960,7 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   await a.page.goto(`${screen}/sign`);
   await a.page.getByText("You are Alder Vale, the receiver.").waitFor();
   asked = a.prompts();
-  await a.page.getByLabel("How many did you count?").fill("12");
+  await counts(a, "Intact", "12");
   await tells(a, "50 XLM");
   await shot(a, `${pictures}-sign`);
   await on(a, /^Sign for /).click();
@@ -1307,10 +1315,9 @@ async function company(someone: Maker, origin: string) {
   assert((await boats.readings()).opened > 0);
   await pier.page.goto(`${origin}/arrivals`);
   await pier.page.getByRole("link", { name: "Sign for the box" }).first().click({ timeout: 60_000 });
-  await pier.page.getByText("Opened", { exact: true }).click();
-  await pier.page.getByLabel("How many did you count?").fill("12");
+  await counts(pier, "Opened", "12");
   await shot(pier, "73-the-seal-is-broken");
-  await on(pier, "Take the box and report a problem").click();
+  await on(pier, /^Sign for 12 .+, opened$/).click();
   await has("Night Boats", 60n);
   await on(boats, "File the proof").click({ timeout: 60_000 });
   await has("Alder Vale", -220n);
@@ -1347,7 +1354,7 @@ async function company(someone: Maker, origin: string) {
   await has("Kestrel Freight", 20n);
   await kestrel.page.waitForTimeout(16_000);
   await depot.page.goto(`${screen(2)}/sign`);
-  await depot.page.getByLabel("How many did you count?").fill("12");
+  await counts(depot, "Intact", "12");
   await on(depot, /^Sign for /).click();
   await has("Kestrel Freight", 70n);
   await on(depot, "Go to your arrivals").waitFor();
@@ -1379,6 +1386,7 @@ async function company(someone: Maker, origin: string) {
   await has("Kestrel Freight", 80n);
   await kestrel.page.waitForTimeout(16_000);
   await clinic.page.goto(`${screen(3)}/sign`);
+  await enter(clinic, clinic.page.getByLabel("Intact"), "Space");
   await enter(clinic, clinic.page.getByLabel("How many did you count?"), "ControlOrMeta+a");
   await clinic.page.keyboard.type("12");
   await shot(clinic, "78-the-clinic-signs");

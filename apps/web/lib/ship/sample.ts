@@ -588,7 +588,7 @@ export const PLAY = {
       seat: 6,
       screen: "/shipments/[id]/trips/1/sign",
       who: "You are Pier 9 Cold Store, the port hub",
-      button: "Sign for 400 doses",
+      button: "Sign for 400 doses, intact",
       after: "One signature pays Brine Line 50. The count is a second signature",
       states: ["moving", "open", "open"],
       money: {
@@ -691,7 +691,7 @@ export const PLAY = {
       seat: 7,
       screen: "/shipments/[id]/trips/2/sign",
       who: "You are Bayline Depot, the city depot",
-      button: "Sign for 400 doses",
+      button: "Sign for 400 doses, intact",
       after: "Pays Kestrel 70",
       states: ["cold", "moving", "open"],
       money: {
@@ -760,7 +760,7 @@ export const PLAY = {
       seat: 8,
       screen: "/shipments/[id]/trips/3/sign",
       who: "You are Harbor Street Clinic",
-      button: "Sign for 400 doses",
+      button: "Sign for 400 doses, intact",
       after: "Pays Swift Wing 25. The box has arrived",
       states: ["cold", "cold", "moving"],
       money: {
@@ -915,7 +915,7 @@ export const PLAY = {
       seat: 6,
       screen: "/shipments/[id]/trips/1/sign",
       who: "You are Pier 9 Cold Store, the port hub",
-      button: "Sign for 400 doses",
+      button: "Sign for 400 doses, opened",
       after: "One signature pays Brine Line 50. The count is a second signature",
       states: ["moving", "open", "open"],
       money: {
@@ -1018,7 +1018,7 @@ export const PLAY = {
       seat: 7,
       screen: "/shipments/[id]/trips/2/sign",
       who: "You are Bayline Depot, the city depot",
-      button: "Sign for 400 doses",
+      button: "Sign for 400 doses, intact",
       after: "Pays Kestrel 70",
       states: ["warm", "moving", "open"],
       money: {
@@ -1087,7 +1087,7 @@ export const PLAY = {
       seat: 8,
       screen: "/shipments/[id]/trips/3/sign",
       who: "You are Harbor Street Clinic",
-      button: "Sign for 400 doses",
+      button: "Sign for 400 doses, intact",
       after: "Pays Swift Wing 25. The box has arrived",
       states: ["warm", "cold", "moving"],
       money: {
@@ -1294,7 +1294,7 @@ export const PLAY = {
       seat: 7,
       screen: "/shipments/[id]/trips/2/sign",
       who: "You are Bayline Depot, the city depot",
-      button: "Sign for 400 doses",
+      button: "Sign for 400 doses, opened",
       after: "Pays Kestrel 70",
       states: ["cold", "moving", "open"],
       money: {
@@ -1396,7 +1396,7 @@ export const PLAY = {
       seat: 8,
       screen: "/shipments/[id]/trips/3/sign",
       who: "You are Harbor Street Clinic",
-      button: "Sign for 400 doses",
+      button: "Sign for 400 doses, intact",
       after: "Pays Swift Wing 25. The box has arrived",
       states: ["cold", "warm", "moving"],
       money: {

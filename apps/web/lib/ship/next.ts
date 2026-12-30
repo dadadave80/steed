@@ -11,6 +11,7 @@ import {
   numberOf,
   planFirst,
   refundWaiting,
+  refusalOf,
   shortAddress,
   stranded,
   tripTotal,
@@ -174,6 +175,15 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing, ours: O
         with: trip.giver?.address,
       };
     }
+    if (status === "moving" && refusalOf(s.reports, trip))
+      // It is not asked again. It can still sign for the box, and its own screens say so.
+      return {
+        who: shipper,
+        line: `${called(trip.receiver, stop(position)).name} refused the box of trip ${position}. If it does not sign by ${clock(terms.deliverBy, now)}, ${xlm(lockedNow(trip))} XLM can go back to ${shipper.name}.`,
+        href: home,
+        action: "Open the shipment",
+        by: terms.deliverBy,
+      };
     if (status === "moving")
       return step(
         called(trip.receiver, stop(position)),

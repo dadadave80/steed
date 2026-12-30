@@ -53,6 +53,8 @@ test("a box comes, is here and is gone", async () => {
   let html = await w.page(hub);
   expect(html).toContain("Coming to you");
   expect(html).toContain("Order 204, 400 doses. Arriving with Brine Line Marine. Due by 08:20.");
+  // Nothing is handed over yet, so nobody is asked for a new seal.
+  expect(html).not.toContain("Close a new seal");
   // The box has not been out 15 seconds, so the button is grey and no link.
   expect(html).not.toContain('href="/shipments/fake-1/trips/1/sign?seat=6"');
   w.wait(6 * 60);

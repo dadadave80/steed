@@ -238,3 +238,12 @@ test("across midnight no screen prints yesterday's or tomorrow's hours without t
   // The money of a deadline that passed yesterday, read at one in the morning.
   expect(await bare("23", "15 January")).toEqual([]);
 });
+
+test("a price of a thousand and more stands in its field without a comma, so it is read back whole", () => {
+  const trip = { ...DRAFT.trips[0]!, deliveryFee: "12500000000" };
+  const html = renderToStaticMarkup(
+    createElement(TripForm, { terms: trip, now: START, save: "Save", busy: false, onSave() {} }),
+  );
+  expect(html).toContain('value="1250"');
+  expect(html).not.toContain("1,250");
+});

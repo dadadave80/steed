@@ -160,11 +160,11 @@ export default function Guide() {
                 the real proof pays the carrier all 80.
               </li>
               <li>
-                <strong>Sign for 400 doses.</strong> The next stop’s screen opens by itself, 15 seconds
-                or a little more after the pickup. Leave the answers as they are. The port hub signs, the
-                carrier gets 50, and the cheat opens by itself. If you pick <strong>Opened</strong>, the
-                button reads <strong>Take the box and report a problem</strong>, and the trip goes on the
-                same way.
+                <strong>Sign for 400 doses, opened.</strong> The next stop’s screen opens by itself, 15
+                seconds or a little more after the pickup. The answers are ready: the seal is broken. The
+                port hub signs, the carrier gets 50, and the cheat opens by itself. If the box stayed
+                shut, the button reads <strong>Sign for 400 doses, intact</strong>. A company of your own
+                has to say how the box is, and count it.
               </li>
               <li>
                 <strong>Change the answer.</strong> You send the real proof with another answer. The
@@ -181,12 +181,14 @@ export default function Guide() {
               </li>
               <li>
                 For trips 2 and 3, press <strong>Go to the next step</strong>,{" "}
-                <strong>Sign the pickup</strong>, <strong>Sign for 400 doses</strong> and{" "}
+                <strong>Sign the pickup</strong>, <strong>Sign for 400 doses, intact</strong> and{" "}
                 <strong>File the proof</strong>.
               </li>
               <li>
-                Press <strong>Open the shipment page</strong> twice. The first press opens the shipper’s
-                own page. The second opens the page that anyone with its link can read and check.
+                Press <strong>Open the shipment page</strong>. It is the shipper’s own page.{" "}
+                <strong>Copy the share link</strong> gives you the link for a customer, and{" "}
+                <strong>Open the shared page</strong> shows what anyone with that link can read and
+                check.
               </li>
             </ol>
             <p>

@@ -3,7 +3,7 @@ import type { Trip } from "@steed/sdk/shipment-wire";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { SHIPMENT, START } from "../../lib/ship/sample";
-import { SignForm, signSlip } from "./sign";
+import { firstAnswer, SignForm, signSlip } from "./sign";
 
 const moving: Trip = {
   ...SHIPMENT.trips[0]!,
@@ -27,25 +27,56 @@ const at = (over: Partial<Parameters<typeof signSlip>[0]> = {}) =>
 test("a clean count signs for the box, and says it takes two signatures", () => {
   expect(at()).toEqual({
     kind: "sign",
-    action: "Sign for 400 doses",
+    action: "Sign for 400 doses, intact",
     small: "Two signatures. The first pays Brine Line 50. The second records your count.",
   });
 });
 
-test("a short count or a broken seal takes the box and reports a problem", () => {
+test("the button says the answer that will be signed", () => {
   expect(at({ entry: { how: "opened", counted: 380, note: "" } })).toEqual({
     kind: "sign",
-    action: "Take the box and report a problem",
-    small: "Brine Line still gets 50. Your report says 380 of 400, opened, and moves no money.",
+    action: "Sign for 380 doses, opened",
+    small:
+      "Two signatures. Brine Line still gets 50. Your report says 380 of 400, opened, and moves no money.",
   });
-  expect(at({ entry: { ...clean, counted: 399 } }).action).toBe("Take the box and report a problem");
-  expect(at({ entry: { ...clean, how: "damaged" } }).action).toBe("Take the box and report a problem");
+  expect(at({ entry: { ...clean, how: "missing", counted: 399 } }).action).toBe(
+    "Sign for 399 doses, some missing",
+  );
+  expect(at({ entry: { ...clean, how: "damaged" } }).action).toBe("Sign for 400 doses, damaged");
+  expect(at({ entry: { ...clean, counted: 399 } }).small).toContain(
+    "Your report says 399 of 400, intact",
+  );
+});
+
+test("nothing can be signed before somebody says how the box is, and counts it", () => {
+  const blank = firstAnswer({ demo: false, opened: false, refused: false, total: 400 });
+  expect(blank.how).toBeNull();
+  expect(blank.counted).toBeNaN();
+  expect(at({ entry: blank })).toEqual({
+    kind: "wait",
+    action: "Sign for the box",
+    small: "First say how the box is.",
+  });
+  expect(at({ entry: { ...blank, how: "intact" } })).toEqual({
+    kind: "wait",
+    action: "Sign for the box",
+    small: "First enter your count.",
+  });
+  expect(at({ entry: { ...clean, how: null } }).kind).toBe("wait");
+});
+
+test("only the demo has an answer ready, and it is the one its seal gives", () => {
+  const demo = { demo: true, opened: false, refused: false, total: 400 };
+  expect(firstAnswer(demo)).toEqual(clean);
+  expect(firstAnswer({ ...demo, opened: true })).toEqual({ ...clean, how: "opened" });
+  // Whoever refused the box has said what it thinks of it. Nothing is put in its mouth after that.
+  expect(firstAnswer({ ...demo, refused: true }).how).toBeNull();
 });
 
 test("the button waits for the 15 seconds and stops at the deadline", () => {
   expect(at({ now: START + 110 })).toEqual({
     kind: "wait",
-    action: "Sign for 400 doses",
+    action: "Sign for the box",
     small: "Delivery counts from 15 seconds after pickup. The last ledger says 10.",
   });
   expect(at({ now: START + 1200 })).toEqual({
@@ -64,6 +95,11 @@ test("a box signed for with no count asks for the count again", () => {
     small: "Brine Line already has its 50.",
   });
   expect(at({ trip: delivered, reported: true }).kind).toBe("done");
+  expect(at({ trip: delivered, entry: { ...clean, how: null } })).toEqual({
+    kind: "wait",
+    action: "Send the count again",
+    small: "First say how the box is.",
+  });
 });
 
 const form = (entry: Parameters<typeof SignForm>[0]["entry"]) =>
@@ -85,6 +121,13 @@ test("the seal is asked about before the count", () => {
   expect(order).toEqual([...order].sort((a, b) => a - b));
   expect(order).not.toContain(-1);
   expect(html).not.toContain("Refused");
+  expect(html).not.toContain("Note");
+});
+
+test("with no answer yet nothing is chosen, and no note is asked for", () => {
+  const html = form(firstAnswer({ demo: false, opened: false, refused: false, total: 400 }));
+  expect(html).not.toContain("checked");
+  expect(html).toContain('value=""');
   expect(html).not.toContain("Note");
 });
 

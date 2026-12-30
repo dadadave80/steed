@@ -20,6 +20,7 @@ import {
   plural,
   readReport,
   refundWaiting,
+  refusalOf,
   shipmentWords,
   shortAddress,
   tries,
@@ -258,6 +259,21 @@ export function shipmentSlip(
       late:
         now < (deadline(open) ?? 0)
           ? { label: `or open trip ${open.position} to file its proof`, href: at2 }
+          : undefined,
+    };
+  // The stop has said no. It can still sign for the box, and after the deadline the money is the shipper's next step.
+  if (refusalOf(shipment.reports, open))
+    return {
+      ...slip(
+        you,
+        shipper ? `Return ${xlm(lockedNow(open))} XLM` : "Nothing to do now",
+        `If ${nameOf(open.receiver)} does not sign for the box by ${clock(open.terms.deliverBy, now)}, ${xlm(lockedNow(open))} XLM can go back to ${nameOf(shipment.shipper)}.`,
+        null,
+        open,
+      ),
+      late:
+        isDemo(me) || open.receiver?.address === shipment.me
+          ? { label: "or sign for the box after all", href: `${at2}/sign` }
           : undefined,
     };
   const step: { by: Company | null; does: string; href: string } =

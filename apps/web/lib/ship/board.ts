@@ -14,6 +14,7 @@ export type Need = {
     | "late"
     | "pickup"
     | "report"
+    | "refused"
     | "unproven"
     | "twin"
     | "unlocked"
@@ -114,6 +115,21 @@ export function readReport(shipment: Pick<Shipment, "trips">, report: Report) {
   const trip = shipment.trips.find((t) => t.waybillId === report.waybillId);
   return fields && trip ? { ...fields, trip, by: report.signer } : null;
 }
+/**
+ * The report with which a stop refused a box that is still on its way. A signature for the box after it says that the
+ * stop took it all the same. These are words on a screen: nobody is stopped from signing by them.
+ */
+export const refusalOf = (
+  reports: Report[],
+  { waybillId, deliveredAt, receiver }: Pick<Trip, "waybillId" | "deliveredAt" | "receiver">,
+) => {
+  if (!waybillId || deliveredAt !== null || !receiver) return undefined;
+  const last = reports.findLast(
+    (r) => r.waybillId === waybillId && r.signer.address === receiver.address,
+  );
+  return last && parseReport(last.text)?.condition === "refused" ? last : undefined;
+};
+
 export const CONDITIONS = {
   intact: "intact",
   opened: "opened",
@@ -163,6 +179,9 @@ export function shipmentWords(shipment: Shipment, now: number): string {
   const whole = shipment.role === "shipper";
   if (!box) return whole ? `${order} has not started.` : `${order}. Your trip has not started.`;
   if (box.trip.deliveredAt === null) {
+    const refused = refusalOf(shipment.reports, box.trip);
+    if (refused)
+      return `${refused.signer.name ?? "The stop"} refused the box. ${carrierName(box.trip)} still has it.`;
     const holder = `${carrierName(box.trip)} since ${clock(box.since, now)}`;
     return box.trip.status === "moving" && now < box.trip.terms.deliverBy
       ? `The box is on trip ${box.trip.position} of ${shipment.tripCount}, with ${holder}.`
@@ -418,7 +437,8 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
           why: `Delivered ${clock(trip.deliveredAt ?? 0, now)}. If no proof comes, ${back} can come back.`,
         });
       else if (status === "moving") {
-        if (4 * (due - now) < due - (trip.pickedAt ?? 0))
+        // A stop that refused the box is a row of its own.
+        if (!refusalOf(shipment.reports, trip) && 4 * (due - now) < due - (trip.pickedAt ?? 0))
           add({
             ...open,
             rank: 3,
@@ -465,6 +485,21 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
     for (const report of counts.values()) {
       const count = readReport(shipment, report);
       if (!count || (count.condition === "intact" && count.counted >= count.expected)) continue;
+      const { trip } = count;
+      // Once the deadline has passed, its money is what needs the shipper.
+      if (refusalOf(shipment.reports, trip) === report && now < trip.terms.deliverBy) {
+        add({
+          rank: 3,
+          kind: "refused",
+          position: trip.position,
+          what: `${stop(trip.position)} refused the box of trip ${trip.position}`,
+          why: `${carrierName(trip)} still has it. ${stop(trip.position)} can still sign for it. If not, ${xlm(lockedNow(trip))} XLM can come back after the deadline.`,
+          by: trip.terms.deliverBy,
+          action: `Open trip ${trip.position}`,
+          href: `${home}/trips/${trip.position}`,
+        });
+        continue;
+      }
       add({
         rank: 5,
         kind: "report",

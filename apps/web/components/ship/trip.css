@@ -811,6 +811,20 @@
 }
 /* Sign for the box and report a problem: how it is, how many, and what the signature does. */
 .ship .journey {
+  /* The question, the count and the warning are read on the way to the button. Nothing here lies over another. */
+  &[data-read] > .form {
+    gap: var(--s4);
+    margin-top: var(--s5);
+  }
+  &[data-read] > .act {
+    position: static;
+    margin-top: var(--s2);
+    padding-bottom: 0;
+
+    &::before {
+      display: none;
+    }
+  }
   & .stale,
   & .saved {
     margin-top: var(--s4);
@@ -836,20 +850,19 @@
     }
   }
   & .form {
-    margin-top: var(--s6);
-  }
-  & .form .all {
     display: grid;
     gap: var(--s5);
-    min-width: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
+    margin-top: var(--s6);
   }
   & .form .hint {
     color: var(--quiet);
     font-size: var(--t-small);
     line-height: 1.45;
+
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
   }
   & .choose .hint {
     flex: 1 0 100%;
@@ -887,6 +900,20 @@
     line-height: 1.4;
     resize: vertical;
   }
+  & .after {
+    margin-top: var(--s6);
+
+    & .lines {
+      margin-top: var(--s2);
+    }
+  }
+  & :is(.does, .after) h2 {
+    color: var(--ink);
+    font-size: var(--t-body);
+    font-weight: var(--w-strong);
+    font-stretch: var(--plain);
+    letter-spacing: -0.012em;
+  }
   & .does {
     margin-top: var(--s6);
     padding-top: var(--s4);
@@ -895,12 +922,8 @@
     font-size: var(--t-small);
     line-height: 1.5;
 
-    & h2 {
-      color: var(--ink);
-      font-size: var(--t-body);
-      font-weight: var(--w-strong);
-      font-stretch: var(--plain);
-      letter-spacing: -0.012em;
+    & p + h2 {
+      margin-top: var(--s5);
     }
     & li,
     & li + li {
@@ -932,7 +955,7 @@
   .ship .signing > .chart {
     display: none;
   }
-  .ship .journey :is(.form, .does) {
+  .ship .journey :is(.form, .does, .after) {
     margin-top: var(--s5);
   }
   /* Five choices fit in one row. */
@@ -965,7 +988,7 @@
       font-weight: var(--w-text);
     }
   }
-  & .rows .ways {
+  & :is(.rows, .does) .ways {
     display: flex;
     flex-wrap: wrap;
     gap: 0 var(--s5);

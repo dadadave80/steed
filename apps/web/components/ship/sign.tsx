@@ -5,8 +5,11 @@ import { moneyOf, parseReport } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { sameTurn } from "../../lib/ship/acting";
+import { isDemo, sameTurn } from "../../lib/ship/acting";
+import { refusalOf } from "../../lib/ship/board";
 import {
+  type Asked,
+  answered,
   clockFault,
   countFiled,
   deliverBox,
@@ -18,9 +21,10 @@ import {
   onLedger,
   signForBox,
   unsavedWords,
+  validCount,
 } from "../../lib/ship/report";
 import { usePlay } from "../../lib/ship/types";
-import { answerWords, clock, NOT_INSIDE, xlm } from "../../lib/ship/words";
+import { answerWords, clock, NOT_INSIDE, num, xlm } from "../../lib/ship/words";
 import {
   called,
   counted,
@@ -50,6 +54,24 @@ const choices = [
   ["missing", "Some missing"],
 ] as const;
 
+/** The answer as the button and the slip say it. */
+const said = { ...Object.fromEntries(choices), refused: "Refused" } as Record<Entry["how"], string>;
+const inWords = (how: Entry["how"]) => said[how].toLowerCase();
+
+/**
+ * What the form holds before anybody has touched it: nothing. Its answer is signed and pays a carrier, so a person has
+ * to give it. In the demo the answer is ready, and it is the one that the seal of its simulated box gives.
+ */
+export const firstAnswer = (given: {
+  demo: boolean;
+  opened: boolean;
+  refused: boolean;
+  total: number;
+}): Asked =>
+  given.demo && !given.refused
+    ? { how: given.opened ? "opened" : "intact", counted: given.total, note: "" }
+    : { how: null, counted: Number.NaN, note: "" };
+
 /** A note is at most 500 bytes. */
 function fit(note: string) {
   let out = note;
@@ -63,82 +85,79 @@ export function SignForm({
   unit,
   entry,
   refusal = false,
-  signed = false,
+  seen = "",
   onChange,
 }: {
   expected: number;
   unit: string;
-  entry: Entry;
+  entry: Asked;
   refusal?: boolean;
-  /** The form shows what was signed, and takes nothing more. */
-  signed?: boolean;
-  onChange(entry: Entry): void;
+  /** What is known of this box's seal, under the question. */
+  seen?: string;
+  onChange(entry: Asked): void;
 }) {
   return (
     <form className="form" onSubmit={(event) => event.preventDefault()}>
-      <fieldset className="all" disabled={signed}>
-        <fieldset className="choose" aria-describedby="look">
-          <legend>How is it?</legend>
-          <p className="hint" id="look">
-            {refusal
-              ? "Look at the seal first."
-              : "Look at the seal first. Is the seal broken? Say so here, then sign. Your signature says the box arrived."}
-          </p>
-          {[...choices, ...(refusal ? ([["refused", "Refused"]] as const) : [])].map(([how, label]) => (
-            <label key={how}>
-              <input
-                type="radio"
-                name="how"
-                checked={entry.how === how}
-                onChange={() => onChange({ ...entry, how })}
-              />
-              {label}
-            </label>
-          ))}
-        </fieldset>
-        <div className="entry">
-          <label htmlFor="count">How many did you count?</label>
-          <p className="count">
+      <fieldset className="choose" aria-describedby="look">
+        <legend>How is it?</legend>
+        <p className="hint" id="look">
+          {refusal
+            ? "Look at the seal first."
+            : "Look at the seal first. Is the seal broken? Say so here, then sign. Your signature says the box arrived."}
+          {seen && <b> {seen}</b>}
+        </p>
+        {[...choices, ...(refusal ? ([["refused", "Refused"]] as const) : [])].map(([how, label]) => (
+          <label key={how}>
             <input
-              id="count"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={4294967295}
-              step={1}
-              aria-describedby="of sim"
-              value={Number.isNaN(entry.counted) ? "" : entry.counted}
-              onChange={(event) => onChange({ ...entry, counted: event.target.valueAsNumber })}
+              type="radio"
+              name="how"
+              checked={entry.how === how}
+              onChange={() => onChange({ ...entry, how })}
             />
-            <span id="of">
-              of {expected} {unit}
-            </span>
-          </p>
-          <p className="over" role="status">
-            {entry.counted > expected ? "That is more than the order says. Check the number." : ""}
-          </p>
-          <p className="hint" id="sim">
-            This box is simulated. A real stop signs for the sealed box, then opens it and counts.
-          </p>
-        </div>
-        {needsNote(expected, entry) && (
-          <div className="entry">
-            <label htmlFor="note">Note</label>
-            <textarea
-              id="note"
-              rows={2}
-              value={entry.note}
-              onChange={(event) => onChange({ ...entry, note: fit(event.target.value) })}
-            />
-            <p className="hint">Short. Anyone with the shipment link can read it.</p>
-          </div>
-        )}
+            {label}
+          </label>
+        ))}
       </fieldset>
+      <div className="entry">
+        <label htmlFor="count">How many did you count?</label>
+        <p className="count">
+          <input
+            id="count"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={4294967295}
+            step={1}
+            aria-describedby="of sim"
+            value={Number.isNaN(entry.counted) ? "" : entry.counted}
+            onChange={(event) => onChange({ ...entry, counted: event.target.valueAsNumber })}
+          />
+          <span id="of">
+            of {num(expected)} {unit}
+          </span>
+        </p>
+        <p className="over" role="status">
+          {entry.counted > expected ? "That is more than the order says. Check the number." : ""}
+        </p>
+        <p className="hint" id="sim">
+          This box is simulated. A real stop signs for the sealed box, then opens it and counts.
+        </p>
+      </div>
+      {needsNote(expected, entry) && (
+        <div className="entry">
+          <label htmlFor="note">Note</label>
+          <textarea
+            id="note"
+            rows={2}
+            value={entry.note}
+            onChange={(event) => onChange({ ...entry, note: fit(event.target.value) })}
+          />
+          <p className="hint">Short. Anyone with the shipment link can read it.</p>
+        </div>
+      )}
     </form>
   );
 }
-
-export const validCount = (n: number) => Number.isInteger(n) && n >= 0 && n <= 4294967295;
 
 /** What the one button says and does, from the trip as the ledger has it. */
 export function signSlip({
@@ -152,7 +171,7 @@ export function signSlip({
 }: {
   shipment: Pick<Shipment, "goods">;
   trip: Trip;
-  entry: Entry;
+  entry: Asked;
   now: number;
   /** The carrier's short name. */
   carrier: string;
@@ -163,8 +182,16 @@ export function signSlip({
   const { total, unit } = counted(shipment);
   const { deliveryFee, deliverBy } = trip.terms;
   const paid = xlm(BigInt(deliveryFee));
-  const sign = `Sign for ${validCount(entry.counted) ? entry.counted : total} ${unit}`;
-  const wait = (small: string) => ({ kind: "wait" as const, action: sign, small });
+  const wait = (small: string, action = "Sign for the box") => ({
+    kind: "wait" as const,
+    action,
+    small,
+  });
+  const missing = !entry.how
+    ? "First say how the box is."
+    : validCount(entry.counted)
+      ? ""
+      : "First enter your count.";
   if (trip.deliveredAt !== null)
     return reported
       ? {
@@ -172,7 +199,13 @@ export function signSlip({
           action: guided ? "Go to the next step" : "Go to your arrivals",
           small: `Signed. ${called(trip.carrier, "The carrier")} has its ${paid}.`,
         }
-      : { kind: "resend", action: "Send the count again", small: `${carrier} already has its ${paid}.` };
+      : missing
+        ? wait(missing, "Send the count again")
+        : {
+            kind: "resend",
+            action: "Send the count again",
+            small: `${carrier} already has its ${paid}.`,
+          };
   if (trip.pickedAt === null) return wait(`Nothing to sign yet. ${carrier} has not picked up the box.`);
   if (trip.status !== "moving" || now >= deliverBy)
     return {
@@ -184,17 +217,15 @@ export function signSlip({
     return wait(
       `Delivery counts from 15 seconds after pickup. The last ledger says ${Math.max(0, now - trip.pickedAt)}.`,
     );
-  if (!validCount(entry.counted)) return wait("Enter the count.");
-  if (entry.how === "intact" && entry.counted >= total)
-    return {
-      kind: "sign",
-      action: sign,
-      small: `Two signatures. The first pays ${carrier} ${paid}. The second records your count.`,
-    };
+  if (!entry.how || missing) return wait(missing);
+  const how = inWords(entry.how);
   return {
     kind: "sign",
-    action: "Take the box and report a problem",
-    small: `${carrier} still gets ${paid}. Your report says ${entry.counted} of ${total}, ${entry.how}, and moves no money.`,
+    action: `Sign for ${num(entry.counted)} ${unit}, ${how}`,
+    small:
+      entry.how === "intact" && entry.counted >= total
+        ? `Two signatures. The first pays ${carrier} ${paid}. The second records your count.`
+        : `Two signatures. ${carrier} still gets ${paid}. Your report says ${num(entry.counted)} of ${num(total)}, ${how}, and moves no money.`,
   };
 }
 
@@ -204,7 +235,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
   const online = useOnline();
   const router = useRouter();
   const say = useSay();
-  const [entry, setEntry] = useState<Entry>();
+  const [entry, setEntry] = useState<Asked | null>(null);
   const [busy, setBusy] = useState(false);
   const [once] = useState(single);
   const [message, setMessage] = useState("");
@@ -223,11 +254,13 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
   const { seat, shipment, trip } = data;
   const { total, unit } = counted(shipment);
   const filed = countFiled(shipment.reports, trip, seat.signer.address);
-  // Once the count is saved the form shows what was signed.
   const signed = filed ? parseReport(filed.text) : null;
-  const form: Entry = signed
-    ? { how: signed.condition, counted: signed.counted, note: filed?.note ?? "" }
-    : (entry ?? { how: "intact", counted: total, note: "" });
+  const refused = refusalOf(shipment.reports, trip);
+  const demo = isDemo(seat);
+  // The demo's box is this browser's own, so its seal is known here once the ledger was read.
+  const opened = demo && !!play.boxes[position]?.opened;
+  const form: Asked =
+    entry ?? firstAnswer({ demo: demo && play.ready, opened, refused: !!refused, total });
   const now = shipment.ledger.at ?? Math.floor(Date.now() / 1000);
   const name = called(trip.carrier, "The carrier");
   const short = shortName(session, trip.carrier);
@@ -243,6 +276,8 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
     if (!session) return;
     if (slip.kind === "report") return router.push(reportHref(id, position, "receiver"));
     if (slip.kind === "done") return router.push(guided ? tripScreen : `/arrivals?seat=${seat.n}`);
+    const answer = answered(form);
+    if (!answer) return;
     let over = false;
     const same = sameTurn();
     setBusy(true);
@@ -255,7 +290,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
         signer: seat.signer,
         ledger,
         expected: total,
-        entry: form,
+        entry: answer,
         time: Math.floor(Date.now() / 1000),
       });
     try {
@@ -305,53 +340,61 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
     }
   }
 
+  const here = trip.pickedAt !== null;
   return (
-    <div className="journey signing">
+    <div className="journey signing" data-read={!signed || undefined}>
       <section className="say" aria-label="The box">
         <Role>{whoYouAre(seat, trip)}</Role>
         <h1>
           {trip.deliveredAt !== null
             ? `Order ${shipment.number} is signed for.`
-            : trip.pickedAt !== null
-              ? `${name} is at your dock with Order ${shipment.number}.`
+            : here
+              ? `Sign for Order ${shipment.number}.`
               : `${name} brings you Order ${shipment.number}.`}
         </h1>
         <p className="lead">
-          You should have {total} {unit} of{" "}
-          {shipment.goods.map((g) => g.name.charAt(0).toLowerCase() + g.name.slice(1)).join(" and ")}.
-          Keep between 2 and 8 °C.
+          {signed ? (
+            <>
+              You signed for {num(signed.counted)} of {num(total)}, {inWords(signed.condition)}.
+            </>
+          ) : (
+            <>
+              You should have {num(total)} {unit} of{" "}
+              {shipment.goods.map((g) => g.name.charAt(0).toLowerCase() + g.name.slice(1)).join(" and ")}
+              . Keep between 2 and 8 °C.
+            </>
+          )}
         </p>
+        {signed && filed?.note && <p className="aside">Your note: {filed.note}</p>}
+        {refused && (
+          <p className="no-stop">
+            You refused this box at {clock(refused.createdAt, now)}. If you sign now, you take it after
+            all.
+          </p>
+        )}
         <Standing online={online} ledger={shipment.ledger} />
         <p className="saved" role="status" ref={line}>
           {message ||
-            (slip.kind === "resend" && !busy ? "The box is signed for. Your count was not saved." : "")}
+            (trip.deliveredAt !== null && !signed && !busy
+              ? "The box is signed for. Your count was not saved."
+              : "")}
         </p>
       </section>
-      <SignForm expected={total} unit={unit} entry={form} signed={!!signed} onChange={setEntry} />
+      {!signed && (
+        <SignForm
+          expected={total}
+          unit={unit}
+          entry={form}
+          seen={opened && !refused ? "You opened this box on the way, so its seal is broken." : ""}
+          onChange={setEntry}
+        />
+      )}
       <Chart
         shipment={{ ...shipment, trips }}
         now={now}
         focus={position}
         note={`Trip ${position} of ${shipment.tripCount}.`}
       />
-      <section className="does">
-        <h2>What your signature does</h2>
-        <ul>
-          <li>
-            <strong>Your count is a second signature.</strong> It moves no money. Nobody else can change
-            it.
-          </li>
-        </ul>
-        {trip.status === "moving" && (
-          <p>
-            <strong>You may refuse the box.</strong> You sign a report then, not a delivery. {short}{" "}
-            keeps its {xlm(pickup)} for the pickup. The other {xlm(delivery + bonus)} stays locked until{" "}
-            {clock(trip.terms.deliverBy, now)}, then can go back to{" "}
-            {called(shipment.shipper, "the shipper")}.
-          </p>
-        )}
-      </section>
-      <MoneyLine money={moneyOf(trips)} />
       <Act
         who={whoYouAre(seat, trip)}
         action={busy ? "Signing for the box" : online ? slip.action : "Needs a connection"}
@@ -361,7 +404,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
         off={!online || slip.kind === "wait"}
         onPress={() => once(press)}
         ways={
-          trip.status === "moving"
+          trip.status === "moving" && !refused
             ? [{ label: "Refuse the box", href: reportHref(id, position, "receiver", true) }]
             : []
         }
@@ -376,6 +419,26 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
           <Amounts signers={[seat.signer.address]} pays={[{ stroops: delivery, to: name }]} />
         )}
       </Act>
+      {!signed && (
+        <section className="does">
+          <h2>What your signature does</h2>
+          <ul>
+            <li>
+              <strong>Your count is a second signature.</strong> It moves no money. Nobody else can
+              change it.
+            </li>
+          </ul>
+          {trip.status === "moving" && (
+            <p>
+              <strong>You may refuse the box.</strong> You sign a report then, not a delivery. {short}{" "}
+              keeps its {xlm(pickup)} for the pickup. The other {xlm(delivery + bonus)} stays locked
+              until {clock(trip.terms.deliverBy, now)}, then can go back to{" "}
+              {called(shipment.shipper, "the shipper")}.
+            </p>
+          )}
+        </section>
+      )}
+      <MoneyLine money={moneyOf(trips)} />
     </div>
   );
 });

@@ -8,6 +8,13 @@ import { type ShipApi, ShipFault } from "./types";
 import { answerWords } from "./words";
 
 export type Entry = { how: ReportFields["condition"]; counted: number; note: string };
+/** The form as it stands. how: null until somebody has said how the box is. */
+export type Asked = Omit<Entry, "how"> & { how: Entry["how"] | null };
+
+export const validCount = (n: number) => Number.isInteger(n) && n >= 0 && n <= 4294967295;
+/** The answer once it is whole. Before that there is nothing to sign. */
+export const answered = (asked: Asked): Entry | null =>
+  asked.how && validCount(asked.counted) ? { ...asked, how: asked.how } : null;
 
 export type ReportInput = {
   trip: Pick<Trip, "waybillId" | "receiver">;
@@ -19,8 +26,8 @@ export type ReportInput = {
 };
 
 /** The note goes with the report only when the count is short or the box is not intact. */
-export const needsNote = (expected: number, entry: Entry) =>
-  entry.how !== "intact" || entry.counted < expected;
+export const needsNote = (expected: number, entry: Asked) =>
+  !!entry.how && (entry.how !== "intact" || entry.counted < expected);
 
 const noteOf = (expected: number, entry: Entry) => (needsNote(expected, entry) ? entry.note.trim() : "");
 

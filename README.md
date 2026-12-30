@@ -36,20 +36,20 @@ For a seal alone, a signed "yes" would do. The private temperatures, and the mom
 
 Open [Steed](https://usesteed.vercel.app). You need no wallet, account or money for the demo. You play all eight companies, and their keys stay in your browser. The transactions are real, on Stellar Testnet.
 
-| Press                          | What happens                                                                                                                                                                                |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Try the demo**               | Eight companies get Testnet accounts. The order is 400 vaccine doses, in three trips                                                                                                        |
-| **Lock 235 XLM**               | The shipper locks the money, one waybill for each trip. Then press **Go to the next step**                                                                                                  |
-| **Sign the pickup**            | The factory and the carrier sign. The carrier gets 10                                                                                                                                       |
-| **Open the box**               | You have about 15 seconds after the pickup. The seal breaks and warm air gets in. The carrier's screen says **Seal opened**                                                                 |
-| **Sign for 400 doses**         | The next stop's screen opens by itself, 15 seconds or a little more after the pickup. Leave the answers as they are. The port hub signs, the carrier gets 50, and the cheat opens by itself |
-| **Change the answer**          | You send the real proof with "sealed and cold" written over the answer. **REFUSED Proof, error 307**                                                                                        |
-| **Swap the readings**          | You send a real proof of 16 invented readings. **REFUSED** again                                                                                                                            |
-| **Settle with the real proof** | The carrier keeps 60. The shipper gets 20 back                                                                                                                                              |
+| Press                          | What happens                                                                                                                                                                                            |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Try the demo**               | Eight companies get Testnet accounts. The order is 400 vaccine doses, in three trips                                                                                                                    |
+| **Lock 235 XLM**               | The shipper locks the money, one waybill for each trip. Then press **Go to the next step**                                                                                                              |
+| **Sign the pickup**            | The factory and the carrier sign. The carrier gets 10                                                                                                                                                   |
+| **Open the box**               | You have about 15 seconds after the pickup. The seal breaks and warm air gets in. The carrier's screen says **Seal opened**                                                                             |
+| **Sign for 400 doses, opened** | The next stop's screen opens by itself, 15 seconds or a little more after the pickup. The answers are ready: the seal is broken. The port hub signs, the carrier gets 50, and the cheat opens by itself |
+| **Change the answer**          | You send the real proof with "sealed and cold" written over the answer. **REFUSED Proof, error 307**                                                                                                    |
+| **Swap the readings**          | You send a real proof of 16 invented readings. **REFUSED** again                                                                                                                                        |
+| **Settle with the real proof** | The carrier keeps 60. The shipper gets 20 back                                                                                                                                                          |
 
 If this browser has an order under way, the first button reads **Carry on with Order 204** and leads to its next step. Press **or start again** for a new shipment. If nothing was locked in the last one, that press goes on with it.
 
-If you pick **Opened** on the stop's screen, the button reads **Take the box and report a problem**. The trip goes on the same way.
+The button says the answer you sign. If the box stayed shut, it reads **Sign for 400 doses, intact**. The trip goes on the same way. A company of your own finds no answer there: it has to say how the box is, and count it.
 
 **How long it takes.** In our last scripted walk of this table on Testnet, on 29 December 2026, each button was pressed as soon as it was offered. The first **REFUSED** stamp came 56 seconds after the first press. The refused transaction was on the ledger within a few seconds. A person needs longer.
 
@@ -57,9 +57,9 @@ If you pick **Opened** on the stop's screen, the button reads **Take the box and
 
 **You can also say nothing.** After you open the box, the cheat's screen offers **Or say nothing.** Nothing is signed or sent, and you can go on with the next trip. Nothing goes back by itself. When the five minutes are over, anyone can send the 20 XLM back to the shipper, and the trip then reads **No proof filed**.
 
-**Trips 2 and 3.** Press **Go to the next step**, then **Sign the pickup**. Leave the box shut. On the next stop's screen press **Sign for 400 doses**, then **File the proof**. After both trips, if you opened the box on trip 1, the carriers have 215 XLM and the shipper has 20 back. If you never opened it, they have all 235.
+**Trips 2 and 3.** Press **Go to the next step**, then **Sign the pickup**. Leave the box shut. On the next stop's screen press **Sign for 400 doses, intact**, then **File the proof**. After both trips, if you opened the box on trip 1, the carriers have 215 XLM and the shipper has 20 back. If you never opened it, they have all 235.
 
-Then press **Open the shipment page** twice. The first press opens the shipper's own page. The second opens the page that anyone with its link can read.
+Then press **Open the shipment page**. It is the shipper's own page. **Copy the share link** gives you the link for a customer, and **Open the shared page** shows what anyone with that link can read.
 
 ## Check it yourself
 

@@ -38,10 +38,12 @@ export const clock = (time: number, now: number) =>
   Math.floor(time / 86_400) === Math.floor(now / 86_400)
     ? hours(time)
     : `${hours(time)} on ${day(time)}`;
+/** A whole number as every screen writes it: 1,200. */
+export const num = (n: number | bigint) => n.toLocaleString("en-US");
 /** Stroops as XLM, with no float in between: 2350000000 reads 235, and 700000001 reads 70.0000001. */
 export function xlm(stroops: bigint): string {
   const part = (stroops % 10_000_000n).toString().padStart(7, "0").replace(/0+$/, "");
-  return `${stroops / 10_000_000n}${part && `.${part}`}`;
+  return `${num(stroops / 10_000_000n)}${part && `.${part}`}`;
 }
 const tries = ["", "second", "third", "fourth", "fifth"];
 const short = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`;

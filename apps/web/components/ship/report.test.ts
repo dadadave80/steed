@@ -2,10 +2,11 @@ import { expect, test } from "bun:test";
 import type { Trip } from "@steed/sdk/shipment-wire";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
-import { draftReport } from "../../lib/ship/report";
+import { refusalOf } from "../../lib/ship/board";
+import { draftReport, type Entry } from "../../lib/ship/report";
 import { SHIPMENT, START } from "../../lib/ship/sample";
 import { reportQuery } from "./company";
-import { firstEntry, ReportView } from "./report";
+import { firstEntry, ReportDone, ReportView } from "./report";
 
 const trip: Trip = { ...SHIPMENT.trips[1]!, status: "moving", waybillId: "ab".repeat(32) };
 const stop = trip.receiver!.address;
@@ -21,7 +22,6 @@ const view = (over: Partial<Parameters<typeof ReportView>[0]> = {}) =>
       unit: "doses",
       entry,
       text: draftReport({ trip, stop, expected: 400, entry, time: START }),
-      mine: [],
       message: "",
       onChange() {},
       ...over,
@@ -47,59 +47,92 @@ test("the report screen shows the ten lines that will be signed and says it move
     expect(html).toContain(words);
 });
 
-test("a saved report can be saved as a copy, and two that differ are both shown", () => {
-  const report = (counted: number, id: string) => ({
-    id,
-    waybillId: trip.waybillId!,
-    signer: { address: stop, name: null },
-    text: draftReport({ trip, stop, expected: 400, entry: { ...entry, counted }, time: START }),
-    signature: "c2ln",
-    note: entry.note,
-    createdAt: START,
-  });
-  const one = view({ mine: [report(380, "a")] });
-  expect(one).toContain("Your report is saved.");
-  expect(one).toContain("So can anyone with the shipment link.");
-  expect(one).toContain("Save a copy");
-  expect(one).toContain("A saved copy checks without Steed.");
+const filed = (how: Entry["how"], counted: number, id: string, note = "") => ({
+  id,
+  waybillId: trip.waybillId!,
+  signer: { address: stop, name: null },
+  text: draftReport({ trip, stop, expected: 400, entry: { how, counted, note }, time: START }),
+  signature: "c2ln",
+  note,
+  createdAt: START,
+});
+const after = (over: Partial<Parameters<typeof ReportDone>[0]> = {}) => {
+  const report = filed("refused", 0, "a", "The tape was cut.");
+  return render(
+    createElement(ReportDone, {
+      trip,
+      now: START,
+      report,
+      refused: true,
+      shipper: "Alder Vale Medical",
+      mine: [report],
+      onMore() {},
+      ...over,
+    }),
+  );
+};
+
+test("a saved report is over: it can be copied, and another one is asked for by itself", () => {
+  const first = filed("damaged", 380, "a", entry.note);
+  const one = after({ refused: false, report: first, mine: [first] });
+  for (const words of [
+    "Your report is saved.",
+    "Your note: 20 vials cracked.",
+    "This report moves no money.",
+    "So can anyone with the shipment link.",
+    "Save a copy",
+    "A saved copy checks without Steed.",
+    "Add another report",
+  ])
+    expect(one).toContain(words);
   expect(one).not.toContain("They say different things.");
-  expect(view({ mine: [report(380, "a"), report(379, "b")] })).toContain(
+  // The form and its button are gone, so a second press files no second report.
+  expect(one).not.toContain("How is it?");
+  const second = filed("damaged", 379, "b", entry.note);
+  expect(after({ refused: false, report: second, mine: [first, second] })).toContain(
     "You have filed 2 reports on this trip. They say different things.",
   );
 });
 
-test("the form opened to refuse the box counts nothing", () => {
-  expect(firstEntry(reportQuery("?refused&as=receiver").refused, 400)).toEqual({
+test("the form opened to refuse the box counts nothing, and any other form has no answer ready", () => {
+  expect(firstEntry(reportQuery("?refused&as=receiver").refused)).toEqual({
     how: "refused",
     counted: 0,
     note: "",
   });
-  expect(firstEntry(false, 400)).toEqual({ how: "intact", counted: 400, note: "" });
+  expect(firstEntry(false).how).toBeNull();
+  expect(firstEntry(false).counted).toBeNaN();
 });
 
-test("a refused box stays with the carrier, under its full name", () => {
-  const refused = { how: "refused" as const, counted: 0, note: "" };
-  const before = view({ entry: refused });
-  expect(before).toContain(
+test("a refused box: who has it, until when it can still be signed for, and what comes back", () => {
+  expect(view({ entry: { how: "refused", counted: 0, note: "" } })).toContain(
     "You sign a report, not a delivery. Kestrel Freight keeps its 15 for the pickup.",
   );
-  const after = view({
-    carrier: "Kestrel",
-    entry: refused,
-    mine: [
-      {
-        id: "a",
-        waybillId: trip.waybillId!,
-        signer: { address: stop, name: null },
-        text: draftReport({ trip, stop, expected: 400, entry: refused, time: START }),
-        signature: "c2ln",
-        note: "",
-        createdAt: START,
-      },
-    ],
-  });
-  expect(after).toContain("You refused the box.");
-  expect(after).toContain(
-    "Kestrel Freight keeps 15. Your report is saved. The box is still with Kestrel Freight.",
-  );
+  const open = { ...trip, terms: { ...trip.terms, pickupBy: START + 600, deliverBy: START + 1200 } };
+  const html = after({ trip: open });
+  for (const words of [
+    "You refused the box.",
+    "Your report is signed, and Alder Vale Medical can read it.",
+    "Kestrel Freight still has it. Steed does not order it back, so agree that with them.",
+    "Kestrel Freight keeps its 15 for the pickup.",
+    "Until 08:20",
+    "You can still sign for it. That pays Kestrel Freight 70 XLM.",
+    "100 XLM can go back to Alder Vale Medical, and to nobody else.",
+  ])
+    expect(html).toContain(words);
+  // After the deadline nobody can sign for it, and the page does not offer it.
+  const late = after({ trip: open, now: START + 1200 });
+  expect(late).not.toContain("You can still sign for it");
+  expect(late).toContain("100 XLM can go back to Alder Vale Medical, and to nobody else.");
+});
+
+test("a stop has refused a box until it signs for it", () => {
+  const refused = filed("refused", 0, "a");
+  const reports = [filed("damaged", 380, "x"), refused];
+  expect(refusalOf(reports, { ...trip, deliveredAt: null })).toBe(refused);
+  expect(refusalOf(reports, { ...trip, deliveredAt: START + 9 })).toBeUndefined();
+  expect(refusalOf([...reports, filed("intact", 400, "b")], trip)).toBeUndefined();
+  // Another company's words are not this stop's, and another waybill's report is not about this box.
+  expect(refusalOf([{ ...refused, signer: trip.giver! }], trip)).toBeUndefined();
+  expect(refusalOf([{ ...refused, waybillId: "cd".repeat(32) }], trip)).toBeUndefined();
 });

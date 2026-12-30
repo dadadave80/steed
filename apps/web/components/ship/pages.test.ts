@@ -22,9 +22,14 @@ import { SignFor } from "./sign";
 import { Work, WorkView } from "./work";
 
 const stubs: { mockRestore(): void }[] = [];
+const realState = React.useState;
+/** What the pages set as their message, while a test listens. */
+let said: unknown[] = [];
 afterEach(() => {
   for (const stub of stubs.splice(0)) stub.mockRestore();
+  said = [];
 });
+const CLEAN = { how: "intact" as const, counted: 400, note: "" };
 
 /** The page for the receiver of trip 1, with the box on its way. lie: the ledger holds another fee than the page shows. */
 function open(
@@ -38,8 +43,26 @@ function open(
     guided?: boolean;
     /** The delivery lands. */
     lands?: boolean;
+    /** What the person has answered. null: nothing yet. */
+    answer?: typeof CLEAN | null;
+    /** What the page says already. */
+    message?: string;
   } = {},
 ) {
+  // A page's state does not survive a static render. So its form starts with the answer, and its message is caught.
+  stubs.push(
+    spyOn(React, "useState").mockImplementation(((first: unknown) => {
+      const start = first === null ? (over.answer === undefined ? CLEAN : over.answer) : first;
+      const [value, set] = realState(start === "" ? (over.message ?? "") : start);
+      return [
+        value,
+        (next: unknown) => {
+          if (typeof next === "string" && next) said.push(next);
+          set(next);
+        },
+      ];
+    }) as typeof React.useState),
+  );
   const now = Math.floor(Date.now() / 1000);
   const sent = { deliveries: 0, reports: 0, asked: 0 };
   const key = fakeSigner("11".repeat(32));
@@ -223,6 +246,19 @@ test("a real stop's own browser stays on its page after it signs", async () => {
   expect(went).toEqual([]);
 });
 
+test("a real stop has to say how the box is before either page has anything to sign", async () => {
+  for (const page of [SignFor, ReportScreen]) {
+    const { html, slip, sent } = open(page, false, { answer: null });
+    expect(slip.off).toBe(true);
+    expect(html).not.toContain("checked");
+    // Not even a press that gets past the grey button signs.
+    slip.onPress();
+    await settle();
+    expect(sent).toEqual({ deliveries: 0, reports: 0, asked: 0 });
+    for (const stub of stubs.splice(0)) stub.mockRestore();
+  }
+});
+
 test("two presses on the sign page deliver once", async () => {
   const { slip, sent } = open(SignFor);
   slip.onPress();
@@ -239,32 +275,8 @@ test("two presses on the report page send one report", async () => {
   expect(sent.reports).toBe(1);
 });
 
-/** The page's state does not survive a static render, so what it says is caught as it is set. */
-function heard() {
-  const said: unknown[] = [];
-  const real = React.useState;
-  stubs.push(
-    spyOn(React, "useState").mockImplementation(((first: unknown) => {
-      const [value, set] = real(first);
-      return [
-        value,
-        (next: unknown) => {
-          if (typeof next === "string" && next) said.push(next);
-          set(next);
-        },
-      ];
-    }) as typeof React.useState),
-  );
-  return said;
-}
-
 test("why nothing was signed is not shown as a thing done", () => {
-  const real = React.useState;
-  stubs.push(
-    spyOn(React, "useState").mockImplementation(((first: unknown) =>
-      real(first === "" ? NOT_THE_LEDGER : first)) as typeof React.useState),
-  );
-  const { html, slip } = open(SignFor);
+  const { html, slip } = open(SignFor, false, { message: NOT_THE_LEDGER });
   expect(slip.done).toBeNull();
   expect(html.replaceAll("&#x27;", "'")).toContain(
     `<p class="saved" role="status">${NOT_THE_LEDGER}</p>`,
@@ -272,7 +284,6 @@ test("why nothing was signed is not shown as a thing done", () => {
 });
 
 test("a count is not sent again when the ledger has no delivery", async () => {
-  const said = heard();
   const now = Math.floor(Date.now() / 1000);
   const { slip, sent } = open(SignFor, false, {
     trip: { status: "delivered", deliveredAt: now - 10 },
@@ -286,7 +297,7 @@ test("a count is not sent again when the ledger has no delivery", async () => {
 
 test("a ledger that does not answer gets no signature, and is not called a mismatch", async () => {
   for (const page of [SignFor, ReportScreen]) {
-    const said = heard();
+    said = [];
     const silent = { kind: "silent", why: "down" } as const;
     const { slip, sent } = open(page, false, { read: async () => silent });
     slip.onPress();

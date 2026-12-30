@@ -4,10 +4,11 @@ import "./stops.css";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback } from "react";
+import { refusalOf } from "../../lib/ship/board";
 import type { Step } from "../../lib/ship/next";
 import { countFiled } from "../../lib/ship/report";
 import { proven, receiptHref } from "../../lib/ship/sent";
-import { clock } from "../../lib/ship/words";
+import { clock, num } from "../../lib/ship/words";
 import {
   allShipments,
   called,
@@ -26,10 +27,12 @@ import {
   useStep,
 } from "./company";
 
-/** A button with no href is grey: there is nothing to press yet. */
-type Act = { label: string; href?: string };
+/** A button with no href is grey: there is nothing to press yet. quiet: it is never the main button of the page. */
+type Act = { label: string; href?: string; quiet?: boolean };
 export type ArrivalRow = {
   key: string;
+  /** The box goes on from here, so it leaves with a new seal. */
+  leaves?: boolean;
   group: "coming" | "here" | "gone";
   lines: string[];
   acts: Act[];
@@ -40,7 +43,7 @@ const carrierOf = (trip: Trip) => called(trip.carrier, "the carrier");
 function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
   const now = shipment.ledger.at ?? 0;
   const { total, unit } = counted(shipment);
-  const order = `Order ${shipment.number}, ${total} ${unit}.`;
+  const order = `Order ${shipment.number}, ${num(total)} ${unit}.`;
   const live = shipment.trips.filter((t) => t.live);
   // This browser can hold several companies, so each link says which one opens it.
   const page = (t: Trip, more = "") =>
@@ -60,8 +63,8 @@ function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
   const incoming = live.filter((t) => t.receiver?.address === me);
   const outgoing = live.filter((t) => t.giver?.address === me);
   const rows: ArrivalRow[] = [];
-  const row = (group: ArrivalRow["group"], trip: Trip, lines: string[], acts: Act[]) =>
-    rows.push({ key: `${shipment.id}.${trip.position}.${group}`, group, lines, acts });
+  const row = (group: ArrivalRow["group"], trip: Trip, lines: string[], acts: Act[], leaves = false) =>
+    rows.push({ key: `${shipment.id}.${trip.position}.${group}`, group, lines, acts, leaves });
 
   for (const trip of incoming) {
     if (trip.deliveredAt !== null) continue;
@@ -81,6 +84,13 @@ function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
       lines.push(
         `${carrier} is due in ${left} ${left === 1 ? "minute" : "minutes"}. After ${clock(deliverBy, now)} you can no longer sign for this box.`,
       );
+    const refused = refusalOf(shipment.reports, trip);
+    if (refused)
+      lines.push(
+        `You refused this box at ${clock(refused.createdAt, now)}. ${carrier} still has it.${
+          late ? "" : ` You can still sign for it until ${clock(deliverBy, now)}.`
+        }`,
+      );
     const ready = trip.status === "moving" && !late && now >= (trip.pickedAt ?? 0) + 15;
     const acts: Act[] = [
       late
@@ -88,10 +98,12 @@ function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
             label: "Sign a report",
             href: reportHref(shipment.id, trip.position, "receiver", false, seat),
           }
-        : { label: "Sign for the box", ...(ready ? { href: page(trip, "/sign") } : {}) },
+        : refused
+          ? { label: "Sign for it after all", href: page(trip, "/sign"), quiet: true }
+          : { label: "Sign for the box", ...(ready ? { href: page(trip, "/sign") } : {}) },
     ];
     const next = outgoing.find((t) => t.position === trip.position + 1);
-    if (next) {
+    if (next && !refused) {
       acts.push({ label: `Hand over to ${carrierOf(next)}` });
       lines.push("You cannot hand over a box you have not signed for.");
     }
@@ -140,7 +152,7 @@ function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
     const acts: Act[] = expired
       ? []
       : [{ label: `Hand over to ${carrier}`, ...(trip.status === "open" ? { href: page(trip) } : {}) }];
-    row("here", trip, lines, [...acts, ...owed(before)]);
+    row("here", trip, lines, [...acts, ...owed(before)], true);
   }
 
   // The last stop has no trip out. The box it signed for stays with it.
@@ -174,7 +186,7 @@ export function ArrivalsView({
   const stale = shipments.find((s) => s.ledger.stale);
   const first = (["coming", "here", "gone"] as const)
     .flatMap((group) => rows.filter((row) => row.group === group))
-    .flatMap((row) => row.acts.map((act) => act.href))
+    .flatMap((row) => row.acts.map((act) => (act.quiet ? undefined : act.href)))
     .find(Boolean);
   return (
     <div className="stops lists">
@@ -200,8 +212,8 @@ export function ArrivalsView({
             <h2 id={`arrivals-${group}`}>{groups[group]}</h2>
             {group === "here" && (
               <p className="under">
-                No seal and no record covers a box while it sits at a stop. Close a new seal when you
-                hand it over.
+                No seal and no record covers a box while it sits at a stop.
+                {some.some((row) => row.leaves) && " Close a new seal when you hand it over."}
               </p>
             )}
             <ul className="rows two">

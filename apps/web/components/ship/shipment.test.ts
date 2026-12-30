@@ -4,16 +4,20 @@ import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type Held, notesOf, sealedOf, wholeId } from "../../lib/ship/agreed";
-import { liveTrips } from "../../lib/ship/board";
+import { liveTrips, needsYou, shipmentWords } from "../../lib/ship/board";
 import { fakePlay, fakeSigner, fakeWorld, silence } from "../../lib/ship/fake";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
+import { nextStep } from "../../lib/ship/next";
 import { giveBack, type Office, planAgain, returnedWords, takeBack } from "../../lib/ship/office";
+import { draftReport } from "../../lib/ship/report";
 import { SHIPMENT, START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
+import { ArrivalsView } from "./arrivals";
 import { planHead, planSlip } from "./plan";
 import { Replace, spareCost, termsAgain } from "./replace";
 import { activity, type ShipmentProps, ShipmentView, shareLink, shipmentSlip } from "./shipment";
+import { tripWords } from "./trip";
 import { TakeBackWindow } from "./windows";
 
 const words = (html: string) =>
@@ -538,4 +542,55 @@ test("the shipper's slip says who is next and until when, in the words of the on
     action: "Return 20 XLM",
     does: "refund",
   });
+});
+
+test("every page says that a stop refused the box, and none sends anybody to sign for it", async () => {
+  const { w, shipper, read, press, trip, wait, time } = await locked();
+  await press("pickup", 1);
+  wait(60);
+  const hub = w.seats[5] as Seat;
+  const box = await trip(1);
+  const entry = { how: "refused" as const, counted: 0, note: "" };
+  const said = draftReport({ trip: box, stop: hub.signer.address, expected: 400, entry, time: time() });
+  const signature = await hub.signer.message(said);
+  await w.api.as(hub.signer.address).report(w.id, { text: said, signature, note: "" });
+
+  const open = await read();
+  expect(shipmentWords(open, time())).toBe(
+    "Pier 9 Cold Store refused the box. Brine Line Marine still has it.",
+  );
+  expect(needsYou([open], time()).map(({ kind, what }) => [kind, what])).toEqual([
+    ["refused", "Pier 9 Cold Store refused the box of trip 1"],
+  ]);
+  expect(nextStep(open, time())).toMatchObject({
+    who: { name: "Alder Vale Medical" },
+    line: "Pier 9 Cold Store refused the box of trip 1. If it does not sign by 08:20, 70 XLM can go back to Alder Vale Medical.",
+    href: `/shipments/${w.id}`,
+  });
+  // The stop may still take the box. It is a quiet way, never the main button.
+  expect(shipmentSlip(open, shipper, time(), at)).toMatchObject({
+    does: null,
+    late: { label: "or sign for the box after all" },
+  });
+  const play = fakePlay(w, w.id);
+  await play.ready;
+  const words1 = tripWords(play.get(), 1);
+  expect(words1.title).toBe("Pier 9 Cold Store refused the box.");
+  expect(words1.slip).toMatchObject({
+    action: "Open the shipment page",
+    link: { label: "Sign for it after all" },
+  });
+  const mine = await w.api.as(hub.signer.address).get(w.id);
+  const arrivals = renderToStaticMarkup(
+    createElement(ArrivalsView, { shipments: [mine], me: hub.signer.address, seat: 6 }),
+  );
+  expect(words(arrivals)).toContain("You refused this box at 08:01. Brine Line Marine still has it.");
+  expect(arrivals).not.toContain("press main");
+
+  // It signs after all, and the refusal is over on every page.
+  await press("deliver", 1);
+  const taken = await read();
+  expect(shipmentWords(taken, time())).not.toContain("refused");
+  expect(needsYou([taken], time()).some(({ kind }) => kind === "refused")).toBe(false);
+  expect(nextStep(taken, time())?.line).not.toContain("refused");
 });

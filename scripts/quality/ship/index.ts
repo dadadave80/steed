@@ -205,7 +205,8 @@ const SAYS = {
 const BEFORE: Record<string, (keyof typeof SAYS)[]> = {
   "Sign the pickup": ["a trip"],
   "Open the box": ["a trip", "a trip on the road"],
-  "Sign for 400 doses": ["signing for the box"],
+  "Sign for 400 doses, intact": ["signing for the box"],
+  "Sign for 400 doses, opened": ["signing for the box"],
   "File the proof": ["a trip"],
   "Settle with the real proof": ["a trip", "the cheat"],
 };
@@ -510,6 +511,38 @@ const lockedOnce = (v: Visitor, trips: number) =>
     assert.equal(new Set(opens).size, trips);
   });
 
+/**
+ * The question about the seal, the count and what the signature pays stand whole above the button that pays, on a
+ * laptop and on a small phone, before anybody has scrolled.
+ */
+async function readBeforeSigning(v: Visitor) {
+  const own = v.page.viewportSize();
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 664],
+  ] as const) {
+    await v.page.setViewportSize({ width, height });
+    const hidden = await v.page.evaluate(() => {
+      scrollTo(0, 0);
+      const act = document.querySelector("[aria-label='What you can do']");
+      const parts = [
+        ...document.querySelectorAll("main h1, .choose legend, .choose .hint, .choose label, .count"),
+        ...(act?.querySelectorAll(".before, button.main") ?? []),
+      ].filter((part) => part.textContent?.trim() || part.querySelector("input"));
+      return parts
+        .filter((part) => {
+          const { top, bottom, left, right } = part.getBoundingClientRect();
+          const seen = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+          const whole = top >= 0 && bottom <= innerHeight + 1;
+          return !whole || !seen || !(part.contains(seen) || seen.contains(part));
+        })
+        .map((part) => (part.textContent ?? "").slice(0, 60));
+    });
+    assert.deepEqual(hidden, [], `Not in view at ${width} by ${height}`);
+  }
+  if (own) await v.page.setViewportSize(own);
+}
+
 /** Plays one route, press by press. Before each press the screen, the money and the button have to be right. */
 async function play(v: Visitor, steps: readonly Step[], id: string) {
   const { page } = v;
@@ -535,6 +568,10 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
     await v.check(`the layout before ${step.button}`, () => v.layout());
     for (const screen of BEFORE[step.button] ?? [])
       await v.check(`${screen} says what it must, in both themes`, () => v.says(screen));
+    if (step.button.startsWith("Sign for 4"))
+      await v.check("the seal question and the price are read before the button", () =>
+        readBeforeSigning(v),
+      );
     await v.picture(step.button);
     if (step.button === "Open the box")
       await v.check(sealWords(false), () =>
@@ -1037,7 +1074,7 @@ async function toCheat(v: Visitor) {
     await v.until("No opened seal", () => v.page.getByText(sealWords(true)).first().isVisible());
     await v.page.goto(`/shipments/${await fakeId(v)}/trips/1/sign`);
     await v.pass(16);
-    await v.press(v.button("Sign for 400 doses"));
+    await v.press(v.button("Sign for 400 doses, opened"));
     // The stop's screen has the whole shipment's money. The seat may already have moved on to the carrier.
     await v.until(
       "Not signed",
@@ -1095,8 +1132,9 @@ async function leftBehind(v: Visitor) {
     await v.until("No opened seal", () => v.page.getByText(sealWords(true)).first().isVisible());
     await v.page.goto(`/shipments/${await fakeId(v)}/trips/2/sign`);
     await v.pass(16);
-    await v.press(v.button("Sign for 400 doses"));
-    await v.until("Not signed", async () => !(await v.button("Sign for 400 doses").count()));
+    const sign = v.button("Sign for 400 doses, opened");
+    await v.press(sign);
+    await v.until("Not signed", async () => !(await sign.count()));
     await trip(2);
     await v.press(v.button("Or say nothing."));
     await v.until("Trip 3 did not open", async () => at("/shipments/[id]/trips/3").test(v.path()));
@@ -1747,8 +1785,18 @@ async function refuses(v: Visitor, trip: string) {
     await v.page.context().setOffline(false);
     await v.press(v.button("Sign the report"));
     await says(v, "You refused the box.");
-    assert(await v.holds(money(225, 10)), "The report moved money");
+    await says(v, "Brine Line Marine still has it. Steed does not order it back");
+    await says(v, "You can still sign for it. That pays Brine Line Marine 50 XLM.");
+    await says(v, "70 XLM can go back to Alder Vale Medical, and to nobody else.");
+    await v.check("the layout of a refused box", () => v.layout());
     await v.picture("refused");
+    await v.press(v.button("See it as the shipper"));
+    await says(v, "Pier 9 Cold Store refused the box. Brine Line Marine still has it.");
+    assert(await v.holds(money(225, 10)), "The report moved money");
+    await v.picture("refused-to-its-shipper");
+    await v.page.goto(trip);
+    await says(v, "Pier 9 Cold Store refused the box.");
+    await v.picture("refused-trip");
   });
 }
 
@@ -1805,7 +1853,7 @@ async function missedDelivery(v: Visitor) {
     await says(v, "The simulated logger runs until the stop signs, also when this page is closed.");
     await v.pass(20);
     await v.until("The stop's screen did not open", async () => v.path() === `${trip}/sign`);
-    await v.press(v.button("Sign for 400 doses"));
+    await v.press(v.button("Sign for 400 doses, intact"));
     await v.until("Trip 1 is not delivered", () => v.holds(money(175, 70, 70)));
   });
   await v.must("the shared page finds no gap between the two tries", async () => {

@@ -8,7 +8,8 @@ import { xlm } from "../../lib/ship/words";
 export type TripTerms = Trip["terms"];
 type Typed = Record<"pickupFee" | "deliveryFee" | "bonus" | "pickup" | "deliver" | "prove", string>;
 
-const money = (amount: string) => xlm(BigInt(amount));
+/** In a field a price has no comma: what stands there is read back as it is. */
+const money = (amount: string) => xlm(BigInt(amount)).replaceAll(",", "");
 /** The unit each deadline is typed in. */
 type Units = Record<"pickup" | "deliver" | "prove", Unit>;
 const MINUTES: Units = { pickup: "minutes", deliver: "minutes", prove: "minutes" };

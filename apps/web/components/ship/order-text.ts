@@ -22,7 +22,7 @@ export const goodsOf = (shipment: Pick<Shipment, "goods" | "orderFile">): Order[
   shipment.orderFile === undefined ? shipment.goods : (readOrder(shipment.orderFile)?.goods ?? null);
 const lower = (words: string) => words.charAt(0).toLowerCase() + words.slice(1);
 export const goodsWords = (goods: Order["goods"]) =>
-  goods.map((g) => `${g.quantity.toLocaleString("en-GB")} ${g.unit} of ${lower(g.name)}`).join(", ");
+  goods.map((g) => `${g.quantity.toLocaleString("en-US")} ${g.unit} of ${lower(g.name)}`).join(", ");
 /** The order in two lines: what, and where to by when. A carrier or a stop sees the goods alone. */
 export function orderLines(shipment: Pick<Shipment, "goods" | "orderFile">): string[] {
   const order = readOrder(shipment.orderFile);

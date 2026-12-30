@@ -855,7 +855,7 @@ test("a balance that Stellar did not say is never shown as zero", () => {
     render(createElement("p", null, createElement(BalanceWords, { stroops })));
   expect(said(undefined)).toContain("Reading it from Stellar.");
   expect(said(null)).toContain("Stellar did not answer, so the balance is not shown.");
-  expect(said(99_876_500_000n)).toContain("9987.65 XLM");
+  expect(said(99_876_500_000n)).toContain("9,987.65 XLM");
 });
 
 test("the dialog's headline follows what it shows", () => {

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
 import { isOffset } from "../../lib/ship/agreed";
-import { boxWith, noMoreTries, noStopWords, stranded, tripTotal } from "../../lib/ship/board";
+import { boxWith, noMoreTries, noStopWords, refusalOf, stranded, tripTotal } from "../../lib/ship/board";
 import { loggerIn, loggerLink } from "../../lib/ship/office";
 import { type LivePlay, usePlay } from "../../lib/ship/play";
 import { SEATS } from "../../lib/ship/sample";
@@ -194,6 +194,8 @@ const BROKEN = /^(Steed is not answering|Something broke on this page)/;
 /** The page plays a trip only with the demo's own eight companies. It never signs as a person's own. */
 const pagePlayable = ({ giver, carrier, receiver }: Trip) =>
   [giver, carrier, receiver].every((c) => SEATS.some((s) => s.n !== 9 && s.name === c?.name));
+
+const signHref = (id: string, position: number) => `/shipments/${id}/trips/${position}/sign`;
 
 /** Everything the trip screen says for one trip of a play, as the company whose turn it is. */
 export function tripWords(play: LivePlay, position: number, solo = false, apart: Apart = {}): TripWords {
@@ -586,8 +588,22 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
         `${carrier} keeps the ${amount(pickup)} for the pickup. The other ${amount(delivery, bonus)} can go back to the shipper. A late trip can never be proven sealed and cold.`,
         returns("delivery", terms.deliverBy, amount(delivery, bonus)),
       );
-    if (mine && next?.press === "deliver") {
-      const sign = `/shipments/${shipment.id}/trips/${position}/sign`;
+    const signs = mine && next?.press === "deliver";
+    const sign: Does = solo ? press("deliver") : { go: signHref(shipment.id, position) };
+    if (refusalOf(shipment.reports, trip))
+      return screen(
+        `${receiver} refused the box.`,
+        `${carrier} still has it. Steed does not order it back, so agree that with them. ${receiver} can still sign for it until ${clock(terms.deliverBy, now)}. After that ${amount(delivery, bonus)} XLM can go back to the shipper.`,
+        {
+          ...none,
+          who: is(trip.receiver) ? `You are ${me.name}.` : "",
+          action: "Open the shipment page",
+          does: { go: `/shipments/${shipment.id}` },
+          link: signs && !away.length ? { label: "Sign for it after all", does: sign } : null,
+        },
+        { box: box && is(trip.carrier) ? boxWords(box) : null },
+      );
+    if (signs && isDemo(me))
       return screen(
         `The box is at ${receiver}.`,
         `${receiver} signs for the box, not for its seal or its temperature. The ${amount(delivery)} is paid either way.`,
@@ -598,23 +614,33 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
               who: `You are ${receiver}.`,
               action: busy === "deliver" ? "Signing for the box" : "Sign for the box",
               small: `One signature. ${short} gets ${amount(delivery)} at once.`,
-              does: solo ? press("deliver") : { go: sign },
+              does: sign,
             },
       );
-    }
     const left = (trip.pickedAt ?? now) + LEAST_SECS - now;
-    if (!mine || away.length)
+    if (!mine || away.length || signs)
       return screen(
         `${ways[trip.mode]}.`,
-        `${carrier} has the box.`,
-        away.length
+        // Nobody but the stop knows when a real box is there. The ledger only says when it may be signed for.
+        `${carrier} has the box.${signs ? ` ${receiver} can sign for it now.` : ""}`,
+        signs && !away.length
           ? {
-              ...waitsFor("carry the box"),
-              // The same company signs for it next.
-              ...(left > 0 &&
-                is(trip.receiver) && { small: `You can sign for the box in ${seconds(left)}.` }),
+              ...none,
+              who: `You are ${receiver}.`,
+              action: "Sign for the box",
+              small: "Sign only when the box is with you.",
+              does: sign,
             }
-          : onward(`Nothing for ${carrier} yet.`),
+          : away.length
+            ? {
+                ...waitsFor(signs ? "sign for the box" : "carry the box"),
+                // The same company signs for it next.
+                ...(left > 0 &&
+                  is(trip.receiver) && { small: `You can sign for the box in ${seconds(left)}.` }),
+              }
+            : onward(`Nothing for ${carrier} yet.`),
+        // Its carrier can watch the box until the stop has signed.
+        { box: signs && box && is(trip.carrier) ? boxWords(box) : null },
       );
     const open = box?.open ?? false;
     const broken = box?.opened ?? false;
@@ -1066,7 +1092,10 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
   const words = tripWords(play, position, solo, apart);
   const { does } = words.slip;
   // In a shipment the receiver's own screen is the sign screen. The seat moves there by itself.
-  const sign = play.ready && does && "go" in does && play.next?.press === "deliver" ? does.go : null;
+  const sign =
+    play.ready && !solo && does && "go" in does && does.go === signHref(play.shipment.id, position)
+      ? does.go
+      : null;
   useEffect(() => {
     if (sign) router.replace(sign);
   }, [sign, router]);

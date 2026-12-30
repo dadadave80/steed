@@ -1086,3 +1086,26 @@ test("a company that signs for the box next is told when, and only the carrier i
     action: "File the proof",
   });
 });
+
+test("a real company is not told that the box has arrived, and signs only when it is there", async () => {
+  const { play, pass } = await browser();
+  await play.get().press("lock", 1);
+  await pass(5);
+  await play.get().press("pickup", 1);
+  await pass(16);
+  const demo = play.get();
+  expect(demo.next?.press).toBe("deliver");
+  expect(tripWords(demo, 1).title).toBe("The box is at Pier 9 Cold Store.");
+  // The ledger says when the box may be signed for. It does not know where a real box is.
+  const own = tripWords({ ...demo, me: { ...demo.me, n: 9 } }, 1);
+  expect(own.title).not.toContain("The box is at");
+  expect(own.lead).toBe("Brine Line Marine has the box. Pier 9 Cold Store can sign for it now.");
+  expect(own.slip).toMatchObject({
+    action: "Sign for the box",
+    small: "Sign only when the box is with you.",
+  });
+  // The carrier of a real box still sees what its logger reads.
+  const carrier = demo.shipment.trips[0]!.carrier!.address;
+  const seat = { ...demo.me, n: 9 as const, signer: { ...demo.me.signer, address: carrier } };
+  expect(tripWords({ ...demo, me: seat }, 1).box).not.toBeNull();
+});
