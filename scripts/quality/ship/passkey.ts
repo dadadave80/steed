@@ -12,7 +12,7 @@ import type { Act, Chain, Filing, Signer, Waybill, WaybillTerms } from "@steed/s
 import { passkeyRecovery } from "../../../apps/web/lib/access";
 import { shipClient } from "../../../apps/web/lib/ship/client";
 import { lock } from "../../../apps/web/lib/ship/lock";
-import { keep, storeNotes, storeSealed } from "../../../apps/web/lib/ship/office";
+import { keep, storeNotes, storeSealed, takeBack } from "../../../apps/web/lib/ship/office";
 import { type PasskeyGround, passkeySigner } from "../../../apps/web/lib/ship/passkey";
 import { makePlay, storeKept, type Trace } from "../../../apps/web/lib/ship/play";
 import { invented, readings } from "../../../apps/web/lib/ship/prove";
@@ -219,7 +219,10 @@ async function filed(
 
 type Run = { api: string; part: Part; assets: ProvingAssets };
 
-/** Four people on four devices, each with a passkey, take one trip from the order to the stop's report. */
+/**
+ * Four people on four devices, each with a passkey. One press locks two trips. The first goes from the order to the
+ * stop's report, and the money of the second goes back.
+ */
 async function roles({ api, part, assets }: Run) {
   const { say, chain, sent } = part;
   const people = Array.from({ length: 4 }, () => browser(api, part, assets));
@@ -232,10 +235,10 @@ async function roles({ api, part, assets }: Run) {
   const { id, token, box } = await shipper.as(async () => {
     const api = shipper.api();
     await api.nameCompany("Passkey shipper");
-    const draft = { ...DRAFT, stops: DRAFT.stops.slice(0, 2), trips: DRAFT.trips.slice(0, 1) };
+    const draft = { ...DRAFT, stops: DRAFT.stops.slice(0, 3), trips: DRAFT.trips.slice(0, 2) };
     const made = await api.create(draft, hex());
     const { box } = keep(made.id, made, draft.orderFile);
-    const slots = ["stop:0", "carrier:1", "stop:1"];
+    const slots = ["stop:0", "carrier:1", "stop:1", "carrier:2", "stop:2"];
     const invites = await api.invite(
       made.id,
       slots.map((slot) => ({ slot, label: slot })),
@@ -245,14 +248,17 @@ async function roles({ api, part, assets }: Run) {
   });
   await giver.as(() => giver.api().accept(token("stop:0")));
   await receiver.as(() => receiver.api().accept(token("stop:1")));
+  await shipper.as(() => shipper.api().accept(token("stop:2")));
   await carrier.as(async () => {
     await carrier.api().accept(token("carrier:1"));
+    await carrier.api().accept(token("carrier:2"));
     change((store) => {
       store.loggers[`${id}/1`] = loggerSeed(box, 1, 0);
     });
   });
 
-  // The lock takes exactly the trip's money from the smart account, and the fee comes from the browser's other account.
+  // The lock takes exactly the two trips' money, 80 and 115 XLM, from the smart account. The fees come from the
+  // browser's other account.
   let before = await money(shipper.address());
   let asked = shipper.prompts();
   await shipper.as(async () => {
@@ -267,10 +273,10 @@ async function roles({ api, part, assets }: Run) {
       sealed: storeSealed,
     };
     const done = await lock(desk, id, await api.get(id));
-    assert.deepEqual([done.answer.kind, done.locked], ["ok", [1]], JSON.stringify(done));
+    assert.deepEqual([done.answer.kind, done.locked], ["ok", [1, 2]], JSON.stringify(done));
   });
-  assert.equal(before - (await money(shipper.address())), 80n * XLM);
-  assert.equal(shipper.prompts() - asked, 1);
+  assert.equal(before - (await money(shipper.address())), 195n * XLM);
+  assert.equal(shipper.prompts() - asked, 2, "One prompt for each trip");
 
   // The carrier signs its half on its own device, and the giver's device sends the pickup.
   const [drives, gives] = [await carrier.play(id), await giver.play(id)];
@@ -324,6 +330,15 @@ async function roles({ api, part, assets }: Run) {
   assert(by && by !== "key");
   assert.equal(await ownsNow({ address: giver.address(), ...by }), "yes");
   assert.equal(await ownsNow({ address: carrier.address(), ...by }), "no");
+  const whole = await shipper.as(() => shipper.api().get(id));
+  const second = whole.trips.find((t) => t.position === 2);
+  assert(second);
+  before = await money(shipper.address());
+  const returned = await shipper.as(() =>
+    takeBack({ me: shipper.seat(), chain, held: (at) => stored().shipments[at] }, id, whole, second),
+  );
+  assert.equal(returned.answer.kind, "ok", returned.answer.kind);
+  assert.equal((await money(shipper.address())) - before, 115n * XLM);
   say("the giver's report checks, and its passkey owns the giver's company and not the carrier's");
 }
 
