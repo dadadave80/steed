@@ -1612,7 +1612,8 @@ async function ownCompany(v: Visitor) {
   });
   await v.must("its board offers a first order, and the demo beside it", async () => {
     await page.goto("/board");
-    await v.until("No headline", async () => (await v.headline()) === "Nothing shipped yet.");
+    await v.until("No headline", async () => (await v.headline()) === "Send your first order.");
+    await says(v, "You have 10,000 test XLM. Write what you send, and who carries it.");
     assert(await page.getByRole("button", { name: "Try the demo" }).isVisible());
     await seen("a company with no order", "own-nothing-yet");
     await pressed(v, "link", "Write an order");

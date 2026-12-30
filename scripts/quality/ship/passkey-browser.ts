@@ -419,7 +419,7 @@ async function leaves(p: Person, origin: string) {
   };
   for (const [path, there] of [
     ["/board", "Write an order"],
-    ["/work", "Your work"],
+    ["/work", "Carrying"],
     ["/orders/new", "What are you sending?"],
   ] as const) {
     await page.goto(`${origin}${path}`);

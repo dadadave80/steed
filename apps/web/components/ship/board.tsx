@@ -37,24 +37,37 @@ import {
   useOnline,
   usePolled,
 } from "../../lib/ship/office";
+import { SHIPMENT, START } from "../../lib/ship/sample";
 import { stored, watchStore } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Seat } from "../../lib/ship/types";
-import { clock, hours, xlm } from "../../lib/ship/words";
+import { clock, hours, num, xlm } from "../../lib/ship/words";
 import { useSetUp } from "./companies";
 import { sharedPath, useStep } from "./company";
 import { useFits } from "./live-map";
 import { wayOf } from "./map-facts";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { BESIDE, piece, ShipmentArt } from "./route-art";
+import { useBalance } from "./sign-in";
 
 export const needKey = (need: Pick<Need, "shipment" | "kind" | "position" | "waybill" | "href">) =>
   [need.shipment, need.kind, need.position, need.waybill ?? need.href].join("/");
 
 const playsDemo = () => stored().companies.some((c) => c.seat !== 9);
 
-/** What is on the ledger, as one bar. A plan's money is not there yet, so it is named apart. */
-export function MoneyBar({ shipments, now }: { shipments: readonly Shipment[]; now: number }) {
+/**
+ * What is on the ledger, as one bar. A plan's money is not there yet, so it is named apart. balance: what a company that
+ * has sent nothing yet holds.
+ */
+export function MoneyBar({
+  shipments,
+  now,
+  balance,
+}: {
+  shipments: readonly Shipment[];
+  now: number;
+  balance?: bigint | null;
+}) {
   const { money, back } = boardMoney(shipments, now);
   const all = money.carriers + money.back + money.locked;
   const parts: [string, string, bigint][] = [
@@ -66,7 +79,9 @@ export function MoneyBar({ shipments, now }: { shipments: readonly Shipment[]; n
     <section className="money" aria-label="Money">
       <p>
         <span>Money</span>
-        <span>{all ? `${xlm(all)} XLM in all` : "Nothing locked yet"}</span>
+        <span>
+          {all ? `${xlm(all)} XLM in all` : balance ? `${xlm(balance)} test XLM` : "Nothing locked yet"}
+        </span>
       </p>
       <div className="track" aria-hidden="true">
         {parts.map(
@@ -116,6 +131,8 @@ export type BoardProps = {
   list?: "/work" | "/arrivals";
   /** A second way in, for a company of the visitor's own that has nothing yet. */
   demo?: ReactNode;
+  /** What that company holds, read from Stellar. null: Stellar did not answer, and undefined: not read. */
+  balance?: bigint | null;
 };
 
 /** By when, and how long that is. With an old ledger time the time left would be a guess. */
@@ -139,7 +156,7 @@ function TryDemo({ online }: { online: boolean }) {
   const working = state !== "idle";
   if (plays && !working)
     return (
-      <Link className="press" href="/board?seat=1">
+      <Link className="link" href="/board?seat=1">
         Open the demo
       </Link>
     );
@@ -147,7 +164,7 @@ function TryDemo({ online }: { online: boolean }) {
     <>
       <button
         type="button"
-        className="press"
+        className={working ? "press" : "link"}
         aria-disabled={!online || undefined}
         aria-busy={working || undefined}
         onClick={() => online && !working && void begin()}
@@ -194,6 +211,7 @@ export function BoardView(props: BoardProps) {
     step,
     list,
     demo,
+    balance,
   } = props;
   const beside = useFits(BESIDE);
   const { shipments, ledger, carries } = books;
@@ -223,15 +241,22 @@ export function BoardView(props: BoardProps) {
         </div>
       </div>
     );
-  if (!shipments.length)
+  if (!shipments.length) {
+    const art = <ShipmentArt shipment={SHIPMENT} now={START} example />;
     return (
       <div className="calm">
-        <div className="words alone">
+        <div className="words">
           {stale && <Stale>{stale}</Stale>}
-          <h1>{step?.line ?? "Nothing shipped yet."}</h1>
+          <p className="role">{demo ? "Your company is ready." : `You are ${me.name}.`}</p>
+          <h1>{step?.line ?? "Send your first order."}</h1>
           <p className="lead">
-            Write an order and plan its trips. Each carrier and each stop accepts by its own link. Then
-            you lock each trip's money with your own key.
+            {balance ? `You have ${xlm(balance)} test XLM. ` : ""}Write what you send, and who carries
+            it.
+          </p>
+          <p className="fine under">
+            {balance === 0n && "This company has no test XLM yet, and a lock needs some. "}
+            Each carrier and each stop accepts by its own link. Then you lock each trip's money with your
+            own key.
           </p>
           <div className="act">
             {step?.press && (
@@ -250,9 +275,19 @@ export function BoardView(props: BoardProps) {
               You carry {plural(carries, "trip")}. <Link href="/work">Go to your work.</Link>
             </p>
           )}
+          <MoneyBar shipments={[]} now={now} balance={balance} />
+          {beside === false && <div className="art">{art}</div>}
+          <div className="part">
+            <h2>Shipments</h2>
+          </div>
+          <p className="fine none-yet">
+            Nothing here yet. Orders you send and trips you carry will be listed here.
+          </p>
         </div>
+        {beside !== false && <div className="art">{art}</div>}
       </div>
     );
+  }
   const [first, ...others] = needsYou(shipments, now);
   const shown = shipments.find((s) => s.id === first?.shipment) ?? shipments[0];
   const art = shown && <ShipmentArt key={shown.id} shipment={shown} now={now} />;
@@ -364,7 +399,7 @@ export function BoardView(props: BoardProps) {
                 <Link href={`/shipments/${shipment.id}`}>Order {numberOf(shipment)}</Link>
                 <Pieces shipment={shipment} now={now} />
                 <p className="fine">
-                  {goods && `${goods.quantity.toLocaleString("en-GB")} ${goods.unit} of ${goods.name}`}
+                  {goods && `${num(goods.quantity)} ${goods.unit} of ${goods.name}`}
                   {shipment.goods.length > 1 &&
                     `, and ${plural(shipment.goods.length - 1, "more line")}`}{" "}
                   to {shipment.stops.at(-1)?.name}
@@ -447,6 +482,20 @@ export const Board = eachTurn(function Board() {
   // A carrier or a stop of the demo ships nothing itself. Its board still says what is next in the demo.
   const others = useStep(data && !data.shipments.length ? seats : undefined, office?.me);
   const step = own ?? others;
+  const read9 = useBalance();
+  const first = office?.me.n === 9 && !!data && !data.shipments.length;
+  const [balance, setBalance] = useState<bigint | null>();
+  useEffect(() => {
+    let gone = false;
+    if (first)
+      read9().then(
+        (found) => gone || setBalance(found),
+        () => {},
+      );
+    return () => {
+      gone = true;
+    };
+  }, [first, read9]);
   if (office === null) return <SignedOut />;
   if (!office || (!data && fault === undefined)) return <Loading />;
   if (!data) return <SorryPage fault={fault} who={office.me.name} online={online} onRetry={reload} />;
@@ -481,6 +530,7 @@ export const Board = eachTurn(function Board() {
       step={step}
       list={list === "/board" ? undefined : list}
       demo={office.me.n === 9 && <TryDemo online={online} />}
+      balance={balance}
     />
   );
 });

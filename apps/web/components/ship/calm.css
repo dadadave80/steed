@@ -270,6 +270,11 @@
     gap: var(--s4);
     margin-top: 40px;
   }
+  & .none-yet {
+    margin-top: var(--s3);
+    padding: var(--s3) 0;
+    border-block: 1px solid var(--line);
+  }
   & .list {
     border-bottom: 1px solid var(--line);
 

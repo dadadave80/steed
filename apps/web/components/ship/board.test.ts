@@ -53,7 +53,7 @@ test("the board says who is looking, how much there is and the ledger's own time
 
 test("an empty board says what to do first, how others are invited, and where a carrier's trips are", () => {
   expect(show([])).toContain(
-    "Nothing shipped yet. Write an order and plan its trips. Each carrier and each stop accepts by its own link. Then you lock each trip's money with your own key. Write an order",
+    "Send your first order. Write what you send, and who carries it. Each carrier and each stop accepts by its own link. Then you lock each trip's money with your own key. Write an order",
   );
   // The demo stands beside the order, after it and never as the main button.
   const demo = createElement("button", { type: "button", className: "press" }, "Try the demo");
@@ -72,8 +72,18 @@ test("an empty board says what to do first, how others are invited, and where a 
   );
   // A company with a shipment is not offered it any more.
   expect(show([SHIPMENT], { demo })).not.toContain("Try the demo");
-  // Nothing that looks like money, an order or a payment stands on an empty board.
-  expect(words(html)).not.toMatch(/\d+ XLM|Order \d|Paid/);
+  // The only sum on an empty board is what Stellar says this company holds.
+  const beside = words(html);
+  expect(beside).toContain("Your company is ready.");
+  expect(beside).toContain("Money Nothing locked yet Paid to carriers 0 Back to you 0 Locked 0");
+  expect(beside).toContain("Nothing here yet. Orders you send and trips you carry will be listed here.");
+  expect(beside).not.toMatch(/[1-9]\d* (test )?XLM|Order \d/);
+  const holds = (balance: bigint | null) => show([], { demo, balance });
+  expect(holds(100_000_000_000n)).toContain("You have 10,000 test XLM. Write what you send");
+  expect(holds(100_000_000_000n)).toContain("Money 10,000 test XLM Paid to carriers 0");
+  expect(holds(0n)).toContain("This company has no test XLM yet, and a lock needs some.");
+  // Stellar did not answer. Then the page names no sum, and does not say that there is none.
+  expect(holds(null)).not.toMatch(/You have|no test XLM/);
   expect(show([], { books: { shipments: [], ledger, carries: 2, next: null } })).toContain(
     "You carry 2 trips. Go to your work.",
   );
@@ -104,7 +114,7 @@ test("the board of a demo carrier or stop says what is next, and gives no order 
   const alone = show([], { books, me, list });
   expect(alone).toContain("This is the shipper's board.");
   for (const text of [words(html), stop, alone])
-    for (const wrong of ["Nothing shipped yet", "Write an order", "New order", "Try the demo"])
+    for (const wrong of ["Send your first order", "Write an order", "New order", "Try the demo"])
       expect(text).not.toContain(wrong);
 });
 

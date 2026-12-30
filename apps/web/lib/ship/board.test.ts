@@ -335,9 +335,36 @@ test("a plan nobody locked asks once, not once a trip", () => {
   expect(needsYou([empty], START)).toMatchObject([
     {
       rank: 9,
-      why: "Nobody has been invited yet. 6 other places are empty too. Nothing is locked.",
+      what: "Waiting for companies",
+      why: "Nobody has been invited to 7 of its places yet. You lock the money when all have accepted.",
+      action: "See who is missing",
     },
   ]);
+  // Whoever was asked has a name here, and an invitation that ran out says that it needs a new one.
+  const asked = (slots: [slot: string, label: string, expiresAt: number][], filled: string[]) => ({
+    ...empty,
+    invites: slots.map(([slot, label, expiresAt]) => ({ slot, label, expiresAt, acceptedBy: null })),
+    stops: SHIPMENT.stops.map((s) => ({
+      ...s,
+      company: filled.includes(`stop:${s.position}`) ? s.company : null,
+    })),
+    trips: SHIPMENT.trips.map((t) => ({
+      ...t,
+      carrier: filled.includes(`carrier:${t.position}`) ? t.carrier : null,
+    })),
+  });
+  const most = ["stop:0", "stop:1", "stop:3", "carrier:1", "carrier:3"];
+  const day = 86_400;
+  const two = asked([["carrier:2", "Marlow Haulage", START + day]], most);
+  expect(needsYou([two], START)[0]?.why).toBe(
+    "Marlow Haulage and Bayline Depot have not accepted yet. You lock the money when all have accepted.",
+  );
+  expect(needsYou([two], START + day)[0]?.why).toMatch(
+    /^Marlow Haulage and Bayline Depot have not accepted yet\. The invitation for Marlow Haulage ran out at \d\d:\d\d on \d+ January\. Send a new one\. /,
+  );
+  expect(needsYou([asked([["stop:0", "Sorrel", START + day]], [])], START)[0]?.why).toStartWith(
+    "Seven companies have not accepted yet.",
+  );
 });
 
 test("an arrived shipment with a failed trip says to check the goods, and never which check failed", () => {

@@ -4,6 +4,7 @@ import "./stops.css";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback } from "react";
+import { isDemo } from "../../lib/ship/acting";
 import { boxWith, holderOf, stranded } from "../../lib/ship/board";
 import type { Step } from "../../lib/ship/next";
 import { proven, receiptHref } from "../../lib/ship/sent";
@@ -201,16 +202,18 @@ type WorkProps = {
   shipments: Shipment[];
   me: string;
   seat: number;
+  /** A company of the person's own. Its page has the name that the menu gives it. */
+  own?: boolean;
   /** Who is next, when it is not this company. */
   step?: Step | null;
 };
-export function WorkView({ shipments, me, seat, step }: WorkProps) {
+export function WorkView({ shipments, me, seat, own = false, step }: WorkProps) {
   const rows = workRows(shipments, me, seat);
   const stale = shipments.find((s) => s.ledger.stale);
   const first = rows.find((row) => row.group === "now")?.key;
   return (
     <div className="stops lists">
-      <h1>Your work</h1>
+      <h1>{own ? "Carrying" : "Your work"}</h1>
       {stale && <Standing online ledger={stale.ledger} />}
       {/* The company's own press is a row under "Do now" already. */}
       {step && !(step.mine && first) && <NextLine step={step} />}
@@ -266,7 +269,10 @@ export const Work = forgettable(function Work() {
   const step = useStep(session?.seats, me);
   useSeatHeader(session, me, undefined, !!data?.some((s) => s.ledger.stale));
   if (session === null || (session && !me)) return <NoCompany session={session} />;
-  if (data && me) return <WorkView shipments={data} me={me.signer.address} seat={me.n} step={step} />;
+  if (data && me)
+    return (
+      <WorkView shipments={data} me={me.signer.address} seat={me.n} own={!isDemo(me)} step={step} />
+    );
   if (fault) return <Fault fault={fault} name={me?.name ?? "you"} onRetry={reload} />;
   return <Loading />;
 });

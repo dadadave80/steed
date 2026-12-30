@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { fakePlay, fakeWorld } from "../../lib/ship/fake";
 import { allShipments } from "./company";
+import { destinations } from "./frame";
 import { WorkView, workRows } from "./work";
 
 async function world() {
@@ -114,6 +115,9 @@ test("a pickup nobody signed and a withdrawn trip say what happened", async () =
 });
 
 test("an empty list says how a trip gets there", () => {
+  // The menu calls the lists of a company of one's own by what they are for, and so does the page.
+  const own = render(createElement(WorkView, { shipments: [], me: "G", seat: 9, own: true }));
+  expect(own).toContain(`<h1>${destinations({ n: 9, name: "North Pier Foods" })[1]?.[1]}</h1>`);
   const html = render(createElement(WorkView, { shipments: [], me: "G", seat: 2 }));
   expect(html).toContain("No trips yet.");
   expect(html).toContain("A shipper invites you with a link. When you accept, the trip shows here.");

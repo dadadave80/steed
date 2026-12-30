@@ -550,23 +550,46 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
 
     if (gap) {
       const none = live.every(unlocked);
-      const asked =
-        gap.sentAt === null
-          ? "Nobody has been invited yet."
-          : gap.over
-            ? `The invitation ran out at ${hours(gap.sentAt + INVITE_SECS)} on ${day(gap.sentAt + INVITE_SECS)}. Send a new one.`
-            : `The invitation was sent at ${clock(gap.sentAt, now)} and has not been accepted.`;
-      add({
-        rank: 9,
-        kind: "setup",
-        position: gap.position,
+      const empty = [gap, ...others];
+      const over = empty.find((g) => g.over && g.sentAt !== null);
+      const names = empty.map(
+        (g) => g.label ?? (g.kind === "stop" ? stop(g.position) : `trip ${g.position}'s carrier`),
+      );
+      const ranOut = (g: Gap) => {
+        const end = (g.sentAt ?? 0) + INVITE_SECS;
+        return `ran out at ${hours(end)} on ${day(end)}. Send a new one.`;
+      };
+      const one = {
         what:
           gap.kind === "carrier"
             ? `Trip ${gap.position} has no carrier yet`
             : `${stop(gap.position)} has not accepted yet`,
-        why: `${asked}${others.length ? ` ${plural(others.length, "other place is", "other places are")} empty too.` : ""}${none ? " Nothing is locked." : ""}`,
+        why:
+          gap.sentAt === null
+            ? "Nobody has been invited yet."
+            : gap.over
+              ? `The invitation ${ranOut(gap)}`
+              : `The invitation was sent at ${clock(gap.sentAt, now)} and has not been accepted.`,
+      };
+      const many = {
+        what: "Waiting for companies",
+        why: empty.every((g) => g.sentAt === null)
+          ? `Nobody has been invited to ${empty.length} of its places yet.`
+          : `${
+              names.length > 3 ? `${capital(number(names.length))} companies` : capital(listed(names))
+            } have not accepted yet.${
+              over ? ` The invitation for ${over.label ?? placeName(over.slot)} ${ranOut(over)}` : ""
+            }`,
+      };
+      const said = others.length ? many : one;
+      add({
+        rank: 9,
+        kind: "setup",
+        position: gap.position,
+        what: said.what,
+        why: `${said.why}${none ? " You lock the money when all have accepted." : ""}`,
         money: moneyOf(live).toLock || null,
-        action: "Open the plan",
+        action: "See who is missing",
         href: `${home}/plan`,
       });
     } else if (waiting.length && !planFirst(live)) {

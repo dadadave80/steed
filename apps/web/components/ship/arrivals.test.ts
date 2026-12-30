@@ -108,6 +108,8 @@ test("a late carrier and the last stop", async () => {
 });
 
 test("nothing coming says how a box gets there", () => {
+  const own = render(createElement(ArrivalsView, { shipments: [], me: "G", seat: 9, own: true }));
+  expect(own).toContain("<h1>Receiving</h1>");
   const html = render(createElement(ArrivalsView, { shipments: [], me: "G", seat: 6 }));
   expect(html).toContain("Nothing is coming.");
   expect(html).toContain(

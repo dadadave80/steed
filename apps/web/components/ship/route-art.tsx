@@ -192,15 +192,32 @@ export function routeOf(
   return { stops, legs, box, focus: about < 0 ? undefined : about };
 }
 
-/** The drawing beside a shipper's screen: the bay for the demo's four places, and the written route for any other. */
-export function ShipmentArt({ shipment, now }: { shipment: Shipment; now: number }) {
+/**
+ * The drawing beside a shipper's screen: the bay for the demo's four places, and the written route for any other.
+ * example: the page has no shipment of its own to draw.
+ */
+export function ShipmentArt({
+  shipment,
+  now,
+  example = false,
+}: {
+  shipment: Shipment;
+  now: number;
+  example?: boolean;
+}) {
   const beside = useFits(BESIDE);
   const { stops, role, tripCount } = shipment;
   const facts = mapFacts({ role, tripCount, stops, trips: shipment.trips, now });
   const written = (
     <RouteArt
       {...routeOf(shipment, now)}
-      caption={facts ? "The demo's route. Not a map." : "The route as you wrote it. Not a map."}
+      caption={
+        example
+          ? "An example route. Not a map."
+          : facts
+            ? "The demo's route. Not a map."
+            : "The route as you wrote it. Not a map."
+      }
     />
   );
   if (!facts) return written;
@@ -213,8 +230,10 @@ export function ShipmentArt({ shipment, now }: { shipment: Shipment; now: number
       full
       caption={
         <span>
-          Example data. The boat, the truck and the drone are drawn, not tracked. Map data: U.S.
-          Geological Survey.
+          {example
+            ? "An example route."
+            : "Example data. The boat, the truck and the drone are drawn, not tracked."}{" "}
+          Map data: U.S. Geological Survey.
         </span>
       }
     >
