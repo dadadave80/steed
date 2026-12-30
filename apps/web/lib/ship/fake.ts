@@ -1029,6 +1029,7 @@ export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}): FakeApi {
           from: stop(at.n - 1),
           to: stop(at.t ? at.n : at.n + 1),
           terms: at.t ? at.t.plan : null,
+          shipperSigns: at.t && receiver(row, at.t) ? receiver(row, at.t) === row.shipper : null,
           expiresAt: invite.expiresAt,
         };
       },
@@ -1253,7 +1254,12 @@ export function withCompanies(world: World): World {
         .join();
       if (made?.of !== of) made = { of, seats: browserSeats(fakeSigner) };
       const own = made.seats.filter((seat) => world.chain.balance(seat.signer.address) > 0n);
-      return world.seats.map((seat) => own.find((mine) => mine.n === seat.n) ?? seat);
+      const { wallet } = stored();
+      return world.seats.map((seat) => {
+        // A company that was signed in to has the name it was given there.
+        const name = wallet?.address === seat.signer.address && wallet.name;
+        return own.find((mine) => mine.n === seat.n) ?? (name ? { ...seat, name, short: name } : seat);
+      });
     },
   };
 }

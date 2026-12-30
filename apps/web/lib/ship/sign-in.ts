@@ -542,11 +542,17 @@ const live = () =>
     wait: (ms) => new Promise((done) => setTimeout(done, ms)),
   });
 /** The fake build has no Steed and no Stellar. Every way in gives the fake world's spare company. */
-function pretend(pageWorld: () => Promise<{ seats: Seat[] }>): SignIn {
+function pretend(
+  pageWorld: () => Promise<{
+    seats: Seat[];
+    chain: { balance(address: string): bigint; fund(address: string, stroops: bigint): void };
+  }>,
+): SignIn {
   const enter = async (): Promise<SignedIn> => {
-    const { seats } = await pageWorld();
+    const { seats, chain } = await pageWorld();
     const seat = seats.find((s) => s.n === NINE) as Seat;
     const { address } = seat.signer;
+    if (!chain.balance(address)) chain.fund(address, 10_000n * 10_000_000n);
     const { name } = await shipApi(seat).company();
     keepActing(NINE, { address, name });
     return { seat, name, money: "there", shared: false };
@@ -554,7 +560,8 @@ function pretend(pageWorld: () => Promise<{ seats: Seat[] }>): SignIn {
   return {
     ways: async () => ({ passkey: true, create: true, why: null, unfinished: false }),
     continueWithPasskey: enter,
-    createPasskey: enter,
+    // A new company has no name yet, so the page asks for one.
+    createPasskey: async () => ({ ...(await enter()), name: null }),
     checkCreation: enter,
     connectVarial: enter,
     addBackup: enter,
