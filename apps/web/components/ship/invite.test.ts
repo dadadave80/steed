@@ -61,12 +61,19 @@ test("a page that is loaded again still has its invitation, and a new link takes
     setItem: (key: string, value: string) => void kept.set(key, value),
     removeItem: (key: string) => void kept.delete(key),
   };
-  const history = { state: null, replaceState() {} };
-  // Each call is a page that has just loaded.
+  // Each call is a page that has just loaded. As in a browser, the address has no hash once it was taken out of it.
+  const load = (hash: string, kept: ReturnType<typeof openedIn>) => {
+    const place = { pathname: "/invite", search: "", hash };
+    const replaceState = (_state: unknown, _title: string, url?: string | URL | null) => {
+      place.hash = new URL(String(url), "https://steed.test").hash;
+    };
+    const taken = takeToken(place, { state: null, replaceState }, kept);
+    expect(place.hash).toBe("");
+    return taken;
+  };
   const at = (hash: string) =>
-    takeToken(
-      { pathname: "/invite", search: "", hash },
-      history,
+    load(
+      hash,
       openedIn(() => tab),
     );
   expect(at("")).toBe("none");
@@ -80,10 +87,7 @@ test("a page that is loaded again still has its invitation, and a new link takes
   const full = openedIn(() => {
     throw Error("no storage");
   });
-  expect(takeToken({ pathname: "/invite", search: "", hash: `#${token}` }, history, full)).toEqual({
-    token,
-    seed: null,
-  });
+  expect(load(`#${token}`, full)).toEqual({ token, seed: null });
   const none = render(createElement(NoInvitation, { broken: false }));
   expect(none).toContain("It works until somebody accepts it.");
   expect(none).toContain('href="/work"');

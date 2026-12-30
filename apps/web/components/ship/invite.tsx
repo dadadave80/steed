@@ -36,11 +36,13 @@ export function takeToken(
   history: Pick<History, "state" | "replaceState">,
   kept: Opened = invitation,
 ) {
-  const at = place.hash || kept.link() || "";
+  // Read once: the address bar has it no more after the next step.
+  const { hash } = place;
+  const at = hash || kept.link() || "";
   const [, token, seed = null] = /^#([a-f0-9]{64})(?:\.([a-f0-9]{64}))?$/.exec(at) ?? [];
-  if (place.hash) history.replaceState(history.state, "", place.pathname + place.search);
-  if (!token) return place.hash ? "broken" : "none";
-  if (place.hash) kept.keep(at, stored().wallet?.address ?? null);
+  if (hash) history.replaceState(history.state, "", place.pathname + place.search);
+  if (!token) return hash ? "broken" : "none";
+  if (hash) kept.keep(at, stored().wallet?.address ?? null);
   return { token, seed };
 }
 
