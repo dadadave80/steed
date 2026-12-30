@@ -1,9 +1,19 @@
 // The one way to a lock, for the plan and for the trip screen. The server is told and asked, the ledger and this
 // browser's notes are read, and after every answer lockable in agreed.ts says whether anything may still be signed.
-import type { Shipment } from "@steed/sdk/shipment-wire";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Answer, Signer, WaybillTerms } from "@steed/sdk/waybill-types";
-import { giverOf, isOffset, lockable, type Note, type Notes, type Seen, type Verdict } from "./agreed";
+import {
+  giverOf,
+  isOffset,
+  lockable,
+  type Note,
+  type Notes,
+  type Seen,
+  termsOf,
+  type Verdict,
+  waits,
+} from "./agreed";
 import type { Office } from "./office";
 import type { ShipApi } from "./types";
 
@@ -26,12 +36,22 @@ export type Lock = {
     /** This browser did not keep its note of a lock, so the lock was not sent. */
     | { kind: "unkept" }
     /** Another tab is locking. */
-    | { kind: "elsewhere" };
+    | { kind: "elsewhere" }
+    /** The person closed the approval of a trip. late: its pickup time passed while the approval was read. */
+    | { kind: "closed" }
+    | { kind: "late" };
   /** The trips this press locked, and those the ledger had already. */
   locked: number[];
   already: number[];
 };
 const stopped = (answer: Lock["answer"]): Lock => ({ answer, locked: [], already: [] });
+/**
+ * What a company reads before its device asks: one trip, and the very terms its key signs if it says yes. locked: the
+ * trips that this press has locked by then.
+ */
+export type Approval = { trip: Trip; terms: WaybillTerms; locked: number[] };
+/** Shows an approval and answers whether the person said yes. Nothing is written, sent or signed before that. */
+export type Ask = (approval: Approval) => Promise<boolean>;
 
 export type Desk = Pick<Office, "me" | "chain" | "held" | "signed" | "sealed"> & {
   api: Pick<ShipApi, "get" | "seal" | "link" | "saveTrip">;
@@ -119,12 +139,31 @@ export async function send(
   return has ? "already" : "locked";
 }
 
+/** The trip with its deadlines counted from this moment. Times that are fixed already stay. */
+const timed = (trip: Trip, from: number): Trip => {
+  const { pickupBy, deliverBy } = trip.terms;
+  return {
+    ...trip,
+    terms: {
+      ...trip.terms,
+      pickupBy: isOffset(pickupBy) ? from + pickupBy : pickupBy,
+      deliverBy: isOffset(deliverBy) ? from + deliverBy : deliverBy,
+    },
+  };
+};
+
 /**
  * Seals the shipment if it is new, writes the deadlines, registers each waybill, then opens them one after another.
  * route is the shipment the page asked for, and shown is the plan on the screen when the shipper pressed. Every
- * decision is lockable's. The caller holds the browser's lock for this shipment.
+ * decision is lockable's. The caller holds the browser's lock for this shipment. ask: this press locks one trip only,
+ * the first that waits, after the person said yes to its terms. next: the plan to go on with when others still wait.
  */
-export async function lock(desk: Desk, route: string, shown: Shipment): Promise<Lock> {
+export async function lock(
+  desk: Desk,
+  route: string,
+  shown: Shipment,
+  ask?: Ask,
+): Promise<Lock & { next?: Shipment }> {
   const { api, chain, sealed } = desk;
   const { signer } = desk.me;
   const sponsor = signer.address;
@@ -155,9 +194,39 @@ export async function lock(desk: Desk, route: string, shown: Shipment): Promise<
   if (verdict.kind !== "go") return no(verdict);
   const found = await known(desk, sponsor);
   if ("answer" in found) return stopped(found.answer);
-  const { seen, notes } = found;
+  let { seen, notes } = found;
   verdict = judge(seen);
   if (verdict.kind !== "go" && verdict.kind !== "seal") return no(verdict);
+
+  /** The one trip that the person said yes to, with the times it was shown, and the waybill those terms make. */
+  let approved: { trip: Trip; waybill: string } | undefined;
+  if (ask) {
+    const waiting =
+      verdict.kind === "go"
+        ? verdict.steps.flatMap((step) => (step.kind === "locked" ? [] : step.trip))
+        : saw.trips.filter((t) => t.live && waits(t)).sort((a, b) => a.position - b.position);
+    const trip = waiting[0] && timed(waiting[0], now);
+    const terms = trip && termsOf(trip, sponsor, held, verdict.id);
+    if (trip && !terms) return stopped({ kind: "unmatched", with: "plan" });
+    if (trip && terms) {
+      if (!(await ask({ trip, terms, locked: [] }))) return stopped({ kind: "closed" });
+      approved = { trip, waybill: waybillId(terms) };
+      // The person took their time, so everything is read and judged again.
+      const again = await chain.time();
+      if (again.kind !== "ok") return stopped(again);
+      now = again.value.at;
+      if (now >= trip.terms.pickupBy) return stopped({ kind: "late" });
+      answer = await api.get(route);
+      const newest = await known(desk, sponsor);
+      if ("answer" in newest) return stopped(newest.answer);
+      ({ seen, notes } = newest);
+      verdict = judge(seen);
+      if (verdict.kind !== "go" && verdict.kind !== "seal") return no(verdict);
+    }
+  }
+  /** Whether this press is about a trip: every one, or the one that was approved. */
+  const wanted = (trip: Trip) => !approved || trip.position === approved.trip.position;
+
   // The shipment id and its number of stops are fixed in this browser, and read back, before the server is asked to
   // seal a new order and before anything is written or sent for a lock.
   if (held.sealed === undefined || held.stops === undefined)
@@ -186,14 +255,10 @@ export async function lock(desk: Desk, route: string, shown: Shipment): Promise<
   // A plan's deadlines count from the lock. The real ones are written down before anything is signed.
   for (const { kind, trip } of verdict.steps) {
     const { pickupBy, deliverBy } = trip.terms;
-    if (kind === "locked" || !(isOffset(pickupBy) || isOffset(deliverBy))) continue;
+    if (kind === "locked" || !wanted(trip) || !(isOffset(pickupBy) || isOffset(deliverBy))) continue;
     const giver = giverOf(saw, trip);
     if (!giver) return stopped({ kind: "unmatched", with: "giver" });
-    const terms = {
-      ...trip.terms,
-      pickupBy: isOffset(pickupBy) ? now + pickupBy : pickupBy,
-      deliverBy: isOffset(deliverBy) ? now + deliverBy : deliverBy,
-    };
+    const { terms } = approved?.trip ?? timed(trip, now);
     saw = {
       ...saw,
       trips: saw.trips.map((t) => (t.live && t.position === trip.position ? { ...t, terms } : t)),
@@ -209,7 +274,11 @@ export async function lock(desk: Desk, route: string, shown: Shipment): Promise<
   }
   verdict = judge(seen);
   for (const step of verdict.kind === "go" ? verdict.steps : []) {
-    if (step.kind === "locked" || !step.waybill || step.trip.waybillId === step.waybill) continue;
+    if (step.kind === "locked" || !step.waybill || !wanted(step.trip)) continue;
+    // What is registered and signed is what the person was shown, to the last field.
+    if (approved && step.waybill !== approved.waybill)
+      return stopped({ kind: "unmatched", with: "plan" });
+    if (step.trip.waybillId === step.waybill) continue;
     answer = await api.link(route, step.trip.position, step.trip.attempt, step.waybill);
     const after = judge();
     if (after.kind !== "go") return no(after);
@@ -219,8 +288,10 @@ export async function lock(desk: Desk, route: string, shown: Shipment): Promise<
   if (verdict.kind !== "go") return no(verdict);
   const opens: { position: number; terms: WaybillTerms }[] = [];
   for (const { kind, trip, ...step } of verdict.steps) {
-    if (kind === "locked") continue;
+    if (kind === "locked" || !wanted(trip)) continue;
     if (!("terms" in step) || !step.terms || trip.waybillId !== step.waybill)
+      return stopped({ kind: "unmatched", with: "plan" });
+    if (approved && step.waybill !== approved.waybill)
       return stopped({ kind: "unmatched", with: "plan" });
     opens.push({ position: trip.position, terms: step.terms });
   }
@@ -235,18 +306,58 @@ export async function lock(desk: Desk, route: string, shown: Shipment): Promise<
       look = true;
     } else return { answer: landed, locked, already };
   }
-  return { answer: { kind: "ok", value: null }, locked, already };
+  const all = { answer: { kind: "ok", value: null }, locked, already } as const;
+  const others = verdict.steps.some(({ kind, trip }) => kind !== "locked" && !wanted(trip));
+  return approved && others ? { ...all, next: saw } : all;
+}
+
+const second = () => new Promise<void>((done) => setTimeout(done, 1000));
+/** One trip after another, each with an approval of its own. The first one that is not given ends the press. */
+async function lockEach(
+  desk: Desk,
+  route: string,
+  shown: Shipment,
+  ask: Ask,
+  wait: () => Promise<void>,
+): Promise<Lock> {
+  const locked: number[] = [];
+  const already: number[] = [];
+  for (let saw = shown; ; ) {
+    const one = await lock(desk, route, saw, (a) => ask({ ...a, locked: [...locked] }));
+    locked.push(...one.locked);
+    already.push(...one.already.filter((n) => !locked.includes(n) && !already.includes(n)));
+    if (!one.next) return { answer: one.answer, locked, already };
+    saw = one.next;
+    // The node that is asked next can be a ledger behind the one that took this lock. A lock it does not show yet
+    // would end the next trip's press.
+    const { chain, signed } = desk;
+    for (let left = 10; left; left--) {
+      const landed = signed.all().flatMap((note) => (note.landed ? note.id : []));
+      const there = await chain.read(landed);
+      if (there.kind !== "ok" || there.value.every(Boolean)) break;
+      await wait();
+    }
+  }
 }
 
 const going = new Set<string>();
 /**
  * One press of the plan's lock. Null when this page is already locking the shipment: one press sends once. Another
- * tab that is locking it holds the browser's lock, and this one sends nothing.
+ * tab that is locking it holds the browser's lock, and this one sends nothing. ask: every trip waits for its own yes.
  */
-export function lockTrips(office: Desk, route: string, shown: Shipment): Promise<Lock> | null {
+export function lockTrips(
+  office: Desk,
+  route: string,
+  shown: Shipment,
+  ask?: Ask,
+  wait = second,
+): Promise<Lock> | null {
   if (going.has(route)) return null;
   going.add(route);
-  const work = () => lock(office, route, structuredClone(shown));
+  const work = () => {
+    const saw = structuredClone(shown);
+    return ask ? lockEach(office, route, saw, ask, wait) : lock(office, route, saw);
+  };
   const locks = globalThis.navigator?.locks;
   const run = async (): Promise<Lock> =>
     locks

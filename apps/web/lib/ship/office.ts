@@ -500,7 +500,12 @@ export function lockedWords(
     );
   else if (left.length && answer.kind !== "ok") {
     const not = name(left, ["was not locked.", "were not locked."]);
-    const why = answerWords(answer);
+    const why =
+      answer.kind === "closed"
+        ? "You closed the approval. Nothing was signed."
+        : answer.kind === "late"
+          ? "The pickup time you were shown has passed. Nothing was signed."
+          : answerWords(answer);
     if (answer.kind === "refused" && answer.code === 301)
       parts.push(
         `The contract did not accept these terms. This is our mistake, not yours. Nothing was locked for trip ${left[0]}.`,

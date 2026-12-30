@@ -473,7 +473,7 @@ function loggedBefore(box: string, stops: number, seen: Seen): boolean {
 }
 
 /** The terms a lock signs for a trip of the shipment with this id. Null until the trip's deadlines are times. */
-function termsOf(trip: Trip, sponsor: string, held: Held, id: string): WaybillTerms | null {
+export function termsOf(trip: Trip, sponsor: string, held: Held, id: string): WaybillTerms | null {
   const { terms: t } = trip;
   if (isOffset(t.pickupBy) || isOffset(t.deliverBy)) return null;
   return {

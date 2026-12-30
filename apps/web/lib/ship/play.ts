@@ -590,7 +590,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     if (answer.kind === "partial") return off(NOT_ALL_READ);
     if (answer.kind === "pending") return off(NOT_THE_RECORD);
     if (answer.kind === "unkept") return off(NOT_KEPT);
-    if (answer.kind === "elsewhere") return { answer: failed("other") };
+    // This screen asks for no approval of its own, so the last two never come here.
+    if (answer.kind === "elsewhere" || answer.kind === "closed" || answer.kind === "late")
+      return { answer: failed("other") };
     if (answer.kind !== "unmatched") return { answer };
     const words = {
       ledger: NOT_THE_LEDGER,
