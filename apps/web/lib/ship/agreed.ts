@@ -185,6 +185,18 @@ export function wholeId(plan: Shipment, key: string, sponsor: string): string | 
   });
 }
 
+/**
+ * The shipment id that a nonce may come from in this browser. claimed is named in a server's answer or worked out from
+ * one, and the server learns the shipment's key at the seal. So it counts only when it is the id this browser sealed.
+ * A browser that kept no sealed id takes it only for a waybill whose lock it signed itself.
+ */
+export const ownId = (
+  held: Pick<Held, "sealed">,
+  claimed: string | null | undefined,
+  signedHere: boolean,
+): string | null =>
+  claimed && (held.sealed === undefined ? signedHere : held.sealed === claimed) ? claimed : null;
+
 /** An order as its text gives it. */
 export type Order = {
   number: string;

@@ -221,10 +221,11 @@ test("what stops a company says so, and nobody is signed in", async () => {
 test("this browser's own key and logger are asked of a trip only where it holds them", () => {
   const shipment = { ...SHIPMENT, shipmentId: "5a".repeat(32) };
   const { id } = shipment;
-  const trip = { position: 2, attempt: 1 };
+  const trip = { position: 2, attempt: 1, waybillId: null };
   const [key, box] = ["4b".repeat(32), "b0".repeat(32)];
-  const none = { shipments: {}, made: [] };
-  const held = { ...none, shipments: { [id]: { key, box, order: ORDER_FILE } } };
+  const none = { shipments: {}, runs: {}, made: [] };
+  const sealed = shipment.shipmentId;
+  const held = { ...none, shipments: { [id]: { key, box, order: ORDER_FILE, sealed } } };
   expect(ownOf(none, id, shipment, trip)).toEqual({});
   const own = ownOf(held, id, shipment, trip);
   expect(own.nonce).toBe(tripNonce(key, shipment.shipmentId, 2, 1));
@@ -234,8 +235,13 @@ test("this browser's own key and logger are asked of a trip only where it holds 
   // A shipment with no id, or with another order, agrees with no waybill.
   expect(ownOf(held, id, { ...shipment, shipmentId: null }, trip).nonce).toBe("");
   expect(ownOf(held, id, { ...shipment, goods: [] }, trip).nonce).toBe("");
+  // Another id than the one this browser sealed is not this shipment, whatever nonce the server can make from it.
+  expect(ownOf(held, id, { ...shipment, shipmentId: "6b".repeat(32) }, trip).nonce).toBe("");
+  // A browser that kept no sealed id takes nobody's word for it.
+  const older = { ...none, shipments: { [id]: { key, box, order: ORDER_FILE } } };
+  expect(ownOf(older, id, shipment, trip).nonce).toBe("");
   // A key with no order beside it cannot tell this shipment from another, so it agrees with no waybill either.
-  const orphan = { ...none, shipments: { [id]: { key, box, order: "" } } };
+  const orphan = { ...none, shipments: { [id]: { key, box, order: "", sealed } } };
   expect(ownOf(orphan, id, shipment, trip).nonce).toBe("");
 });
 
@@ -244,7 +250,7 @@ test("a shipment of this browser's own shipper with no key here agrees with no w
   const session = await open();
   const shipment = { ...SHIPMENT, shipmentId: "5a".repeat(32) };
   const mine = { ...shipment, shipper: { address: session.me!.signer.address, name: null } };
-  const trip = { position: 1, attempt: 0 };
+  const trip = { position: 1, attempt: 0, waybillId: null };
   expect(session.own(shipment.id, mine, trip)).toEqual({ nonce: "" });
   expect(session.own(shipment.id, shipment, trip)).toEqual({});
 });

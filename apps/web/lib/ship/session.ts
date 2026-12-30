@@ -7,7 +7,7 @@ import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Chain, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import { actingNow, keepActing, keepWallet, seatedNow } from "./acting";
-import { type agreed, sameGoods } from "./agreed";
+import { type agreed, type Held, notesOf, ownId, sameGoods } from "./agreed";
 import { close, faultWords, publicApi, shipApi, signIn, signOut } from "./client";
 import { JoinFault } from "./join";
 import { ORDER_FILE, SEATS } from "./sample";
@@ -43,7 +43,7 @@ export type Session = {
   own(
     id: string,
     shipment: Pick<Shipment, "shipmentId" | "goods" | "shipper">,
-    trip: Pick<Trip, "position" | "attempt">,
+    trip: Pick<Trip, "position" | "attempt" | "waybillId">,
   ): Own;
   /**
    * A company to accept an invitation with, signed in. own: the one that holds seat 9 now, with nothing asked of the
@@ -80,24 +80,30 @@ const marlow = SEATS[SPARE - 1]?.name;
 export function ownOf(
   {
     shipments,
+    runs,
     made,
   }: {
-    shipments: Stored["shipments"];
+    shipments: { [id: string]: Held };
+    runs: Stored["runs"];
     /** The addresses of the companies this browser made. */
     made: string[];
   },
-  ...[id, shipment, { position, attempt }]: Parameters<Session["own"]>
+  ...[id, shipment, { position, attempt, waybillId }]: Parameters<Session["own"]>
 ): Own {
   const held = shipments[id];
+  const signed = notesOf({ runs: () => runs, saveRun() {} })
+    .all()
+    .some((note) => note.id === waybillId && note.terms);
+  const whole = held && ownId(held, shipment.shipmentId, signed);
   const seed = held && loggerSeed(held.box, position, attempt);
   // The shipper's own browser holds its key. Without it nothing tells this shipment from another of the same shipper.
   if (!held && made.includes(shipment.shipper.address)) return { nonce: "" };
   return {
-    // No waybill has an empty nonce. So a server that forgets or changes the order agrees with nothing.
+    // No waybill has an empty nonce. So a server that changes the shipment or its order agrees with nothing.
     ...(held && {
       nonce:
-        shipment.shipmentId && sameGoods(held.order, shipment.goods)
-          ? tripNonce(held.key, shipment.shipmentId, position, attempt)
+        whole && sameGoods(held.order, shipment.goods)
+          ? tripNonce(held.key, whole, position, attempt)
           : "",
     }),
     ...(seed && {
@@ -267,7 +273,7 @@ export async function browserSession(kind: Kind, asked: number): Promise<Session
 
 /** The fake build's session. Its companies are the fake world's, and a new key is a company nobody has met. */
 export async function fakeSession(
-  { fakePlay, fakeSigner, pageWorld }: typeof import("./fake"),
+  { fakePlay, fakeSigner, pageKept, pageWorld }: typeof import("./fake"),
   _kind: Kind,
   asked: number,
 ): Promise<Session> {
@@ -283,9 +289,10 @@ export async function fakeSession(
     waybillId: world.chain.waybillId,
     own: (...asked) => {
       const { shipments } = stored();
-      const sample = { key: world.key, box: world.box, order: ORDER_FILE };
+      const sample = { ...shipments[world.id], key: world.key, box: world.box, order: ORDER_FILE };
       const made = [...browserAddresses().values()];
-      return ownOf({ shipments: { ...shipments, [world.id]: sample }, made }, ...asked);
+      const runs = pageKept.runs();
+      return ownOf({ shipments: { ...shipments, [world.id]: sample }, runs, made }, ...asked);
     },
     signOut,
     close,

@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { decodeLink, moneyOf, readToken } from "@steed/sdk/shipment";
+import { decodeLink, moneyOf, readToken, tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { type Held, notesOf, sealedOf } from "../../lib/ship/agreed";
+import { type Held, notesOf, sealedOf, wholeId } from "../../lib/ship/agreed";
 import { liveTrips } from "../../lib/ship/board";
-import { fakePlay, fakeWorld, silence } from "../../lib/ship/fake";
+import { fakePlay, fakeSigner, fakeWorld, silence } from "../../lib/ship/fake";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
 import { giveBack, type Office, planAgain, returnedWords, takeBack } from "../../lib/ship/office";
 import { SHIPMENT, START } from "../../lib/ship/sample";
@@ -171,6 +171,31 @@ test("a pickup that landed first refuses the withdrawal, and the page says why",
     "Too late to replace. The pickup landed first, so trip 1 has started.",
   );
   expect(amounts(await read())).toEqual(["0", "225", "10", "0"]);
+});
+
+test("money is returned only for the shipment that this browser sealed, whoever the server calls its shipper", async () => {
+  const { w, office, read, trip, wait, press } = await locked();
+  // The server knows the shipment's key. A helper opens a waybill under the nonce that fits the helper as the shipper.
+  const [shown, real] = [await read(), await trip(1)];
+  const helper = fakeSigner("e7".repeat(32));
+  const id = wholeId(shown, w.key, helper.address) as string;
+  const found = await w.chain.read([real.waybillId as string]);
+  const theirs = found.kind === "ok" ? found.value[0]?.terms : null;
+  if (!theirs) throw Error("Trip 1 is not on the ledger.");
+  const terms = { ...theirs, sponsor: helper.address, nonce: tripNonce(w.key, id, 1, 0) };
+  w.chain.fund(helper.address, 1_000_000_000n);
+  await w.chain.send({ kind: "open", terms }, { payer: helper, signers: [] });
+  await press("pickup", 1);
+  wait(3600);
+  const lie: Shipment = {
+    ...{ ...shown, role: "member", shipmentId: id },
+    shipper: { ...shown.shipper, address: helper.address },
+  };
+  const sent = w.chain.sent.length;
+  const copy = { ...(await trip(1)), waybillId: w.chain.waybillId(terms) };
+  expect((await takeBack(office, w.id, lie, copy)).answer).toEqual({ kind: "unmatched" });
+  expect(w.chain.sent).toHaveLength(sent);
+  expect((await takeBack(office, w.id, await read(), await trip(1))).answer.kind).toBe("ok");
 });
 
 test("all three withdrawn leaves 235 with the shipper and nothing in the contract", async () => {

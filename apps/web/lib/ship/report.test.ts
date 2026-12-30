@@ -4,7 +4,7 @@ import { parseReport } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Answer, Signer, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
-import { NOT_THE_LEDGER } from "./agreed";
+import { type Held, NOT_THE_LEDGER } from "./agreed";
 import { fakePlay, fakeWorld } from "./fake";
 import {
   countFiled,
@@ -17,7 +17,6 @@ import {
   signForBox,
   unsavedWords,
 } from "./report";
-import { ORDER_FILE } from "./sample";
 import { ownOf } from "./session";
 import { ShipFault } from "./types";
 
@@ -40,7 +39,8 @@ async function world() {
     own: (id: string, shipment: Shipment, trip: Trip) =>
       ownOf(
         {
-          shipments: { [made.id]: { key: made.key, box: made.box, order: ORDER_FILE } },
+          shipments: { [made.id]: made.kept.shipment(made.id) as Held },
+          runs: made.kept.runs(),
           made: [],
         },
         id,

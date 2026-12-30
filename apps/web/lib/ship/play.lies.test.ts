@@ -1,11 +1,21 @@
 import { expect, test } from "bun:test";
-import { tripNonce } from "@steed/sdk/shipment";
+import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain, Signer } from "@steed/sdk/waybill-types";
-import { NO_SUCH_GIVER, NOT_KEPT, NOT_THE_LEDGER, NOT_THE_RECORD, notesOf } from "./agreed";
-import { fakeWorld, playWorld } from "./fake";
+import {
+  NO_SUCH_GIVER,
+  NOT_KEPT,
+  NOT_THE_LEDGER,
+  NOT_THE_PLAN,
+  NOT_THE_RECORD,
+  notesOf,
+  wholeId,
+} from "./agreed";
+import { fakeSigner, fakeWorld, playWorld } from "./fake";
 import { makePlay, type PlayWorld } from "./play";
+import { deliverBox, NotTheLedger, onLedger } from "./report";
 import { START } from "./sample";
+import { ownOf } from "./session";
 import { StoreFault } from "./store";
 import type { Seat, ShipApi } from "./types";
 
@@ -206,6 +216,209 @@ test("what a server calls this browser's company does not change what its keys s
   // The honest answer about the trip that was locked here still works for them.
   await rest.refresh();
   expect(code(await rest.get().press("pickup", 1))).toBe("ok");
+});
+
+type Browser = Awaited<ReturnType<typeof browser>>;
+/**
+ * The server knows the shipment's key from the seal on. A helper of its own opens a waybill for trip 1 with the same
+ * companies and nearly no money, under the nonce that fits the helper as the shipper. Answers the lie that goes with it.
+ */
+async function helped({ world, chain, seats }: Browser) {
+  const honest = await world.api.as((seats[0] as Seat).signer.address).get(world.id);
+  const real = honest.trips.find((trip) => trip.position === 1) as Trip;
+  const read = await chain.read([real.waybillId as string]);
+  const terms = read.kind === "ok" ? read.value[0]?.terms : null;
+  if (!terms) throw Error("Trip 1 is not on the ledger.");
+  const helper = fakeSigner("e7".repeat(32));
+  const shipper = { ...honest.shipper, address: helper.address };
+  const fake = wholeId(honest, world.key, helper.address) as string;
+  const copy = {
+    ...terms,
+    sponsor: helper.address,
+    nonce: tripNonce(world.key, fake, 1, real.attempt),
+    pickup_fee: 1n,
+    delivery_fee: 1n,
+    bonus: 1n,
+  };
+  chain.fund(helper.address, 100n * XLM);
+  const opened = await chain.send({ kind: "open", terms: copy }, { payer: helper, signers: [] });
+  expect(opened.kind).toBe("ok");
+  const id = chain.waybillId(copy);
+  const lie = (answer: Shipment): Shipment => ({
+    ...withTrip(answer, 1, (trip) => ({
+      ...trip,
+      waybillId: id,
+      terms: { ...trip.terms, pickupFee: "1", deliveryFee: "1", bonus: "1" },
+    })),
+    shipper,
+    shipmentId: fake,
+  });
+  return { id, real: real.waybillId as string, lie };
+}
+
+test("a nonce worked out for another shipper is not the shipment that this browser sealed", async () => {
+  const b = await browser();
+  const { world, chain, told, tab, pass } = b;
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  const { id, real, lie } = await helped(b);
+  told.lie = lie;
+  await play.refresh();
+  pass(5);
+  const quiet = async (at: ReturnType<typeof tab>, words = NOT_THE_LEDGER) => {
+    const [calls, signed] = [chain.sent.length, told.signed];
+    expect(code(await at.get().press("pickup", 1))).toBe("failed");
+    expect(at.get().done).toBe(words);
+    expect(code(await at.get().half.sign(1))).toBe("failed");
+    expect([chain.sent.length, told.signed]).toEqual([calls, signed]);
+  };
+  // The lie is on the screen by now, so only the sealed id tells the two shipments apart. Also after a reload.
+  expect(play.get().shipment.trips[0]?.waybillId).toBe(id);
+  await quiet(play);
+  const again = tab();
+  await again.ready;
+  await quiet(again);
+  // An older browser kept the order and no sealed id. It takes only a waybill whose lock it signed itself.
+  const bare = (runs: boolean): Partial<PlayWorld> => ({
+    kept: {
+      ...world.kept,
+      shipment: (at) => {
+        const { sealed: _, stops: __, ...held } = world.kept.shipment(at)!;
+        return held;
+      },
+      ...(!runs && { runs: () => ({}), run: () => undefined }),
+    },
+  });
+  const old = tab(false, bare(true));
+  await old.ready;
+  await quiet(old);
+  told.lie = null;
+  const blank = tab(false, bare(false));
+  await blank.ready;
+  await quiet(blank);
+  const honest = tab(false, bare(true));
+  await honest.ready;
+  expect(honest.get().shipment.trips[0]?.waybillId).toBe(real);
+  expect(code(await honest.get().press("pickup", 1))).toBe("ok");
+  const read = await chain.read([id, real]);
+  expect(read.kind === "ok" && read.value.map((w) => w?.state)).toEqual(["Open", "Moving"]);
+});
+
+test("the sign screen takes no shipment id from the server that this browser did not seal", async () => {
+  const b = await browser();
+  const { world, chain, seats, told, tab, pass } = b;
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  const { id, real, lie } = await helped(b);
+  pass(5);
+  expect(code(await play.get().press("pickup", 1))).toBe("ok");
+  // The helper's copy is picked up too, by keys that the server has got hold of elsewhere.
+  const moved = await chain.send(
+    { kind: "pickup", id },
+    { payer: world.seats[1]!.signer, signers: [world.seats[4]!.signer] },
+  );
+  expect(moved.kind).toBe("ok");
+  pass(20);
+  const stop = seats[5] as Seat;
+  const honest = await world.api.as(stop.signer.address).get(world.id);
+  const press = async (shipment: Shipment, kept = world.kept) => {
+    const own: Parameters<typeof onLedger>[0]["own"] = (at, answer, trip) =>
+      ownOf({ shipments: { [at]: kept.shipment(at)! }, runs: kept.runs(), made: [] }, at, answer, trip);
+    const trip = shipment.trips.find((t) => t.position === 1) as Trip;
+    const found = await onLedger({ chain, waybillId: chain.waybillId, own }, world.id, shipment, trip);
+    if (found.kind !== "ok") throw Error("The fake ledger did not answer.");
+    return deliverBox(chain, found.value, stop.signer);
+  };
+  const [calls, signed] = [chain.sent.length, told.signed];
+  await expect(press(lie(honest))).rejects.toThrow(NotTheLedger);
+  // Without a sealed id only a waybill whose lock was signed here counts.
+  const older = (runs: ReturnType<typeof world.kept.runs>): typeof world.kept => ({
+    ...world.kept,
+    shipment: () => ({ key: world.key, box: world.box, order: world.kept.shipment(world.id)!.order }),
+    runs: () => runs,
+  });
+  await expect(press(lie(honest), older(world.kept.runs()))).rejects.toThrow(NotTheLedger);
+  await expect(press(honest, older({}))).rejects.toThrow(NotTheLedger);
+  expect([chain.sent.length, told.signed]).toEqual([calls, signed]);
+  expect((await press(honest, older(world.kept.runs()))).kind).toBe("ok");
+  const read = await chain.read([id, real]);
+  expect(read.kind === "ok" && read.value.map((w) => w?.state)).toEqual(["Moving", "Delivered"]);
+});
+
+test("a press signs for the waybill and the money that its screen showed, not for an answer that came later", async () => {
+  const b = await browser();
+  const { chain, seats, told, tab, pass, world } = b;
+  const shipper = tab();
+  await shipper.ready;
+  expect(code(await shipper.get().press("lock", 1))).toBe("ok");
+  const { id, real, lie } = await helped(b);
+  pass(5);
+  // The carrier, and the stop that hands over, on a device of their own. It has no order, so it has no nonce.
+  const runs: ReturnType<PlayWorld["kept"]["runs"]> = {};
+  const device = async (...own: number[]) => {
+    let hold: Promise<void> | null = null;
+    const slow = (seat: Seat): ShipApi => {
+      const api = world.api.as(seat.signer.address);
+      return new Proxy(api, {
+        get: (from, name) =>
+          name === "get"
+            ? async (at: string) => {
+                const answer = await from.get(at);
+                if (!hold) return answer;
+                await hold;
+                return lie(answer);
+              }
+            : Reflect.get(from, name),
+      });
+    };
+    const seed = loggerSeed(world.box, 1, 0);
+    const play = tab(false, {
+      seats: own.map((n) => seats[n - 1] as Seat),
+      api: slow,
+      kept: {
+        ...world.kept,
+        shipment: () => undefined,
+        seed: () => seed,
+        runs: () => runs,
+        run: (at) => runs[at],
+        saveRun(at, run) {
+          runs[at] = run;
+        },
+      },
+    });
+    await play.ready;
+    /** Presses while a read of the server is on its way, and lets that read land with the lie after the press. */
+    const pressed = async <T>(press: () => Promise<T>) => {
+      let land = () => {};
+      hold = new Promise((done) => {
+        land = done;
+      });
+      const late = play.refresh();
+      const answer = press();
+      land();
+      const [said] = await Promise.all([answer, late]);
+      hold = null;
+      return said;
+    };
+    return { play, pressed };
+  };
+  const both = await device(2, 5);
+  const alone = await device(2);
+  const first = both.play.get().shipment.trips[0];
+  expect([first?.waybillId, first?.terms.pickupFee]).toEqual([real, String(10n * XLM)]);
+  const [calls, signed] = [chain.sent.length, told.signed];
+  expect(code(await alone.pressed(() => alone.play.get().half.sign(1)))).toBe("failed");
+  expect(alone.play.get().done).toBe(NOT_THE_PLAN);
+  expect(code(await both.pressed(() => both.play.get().press("pickup", 1)))).toBe("failed");
+  expect(both.play.get().done).toBe(NOT_THE_PLAN);
+  expect([chain.sent.length, told.signed]).toEqual([calls, signed]);
+  // The honest answer comes back, the person reads it and presses again.
+  await both.play.refresh();
+  expect(code(await both.play.get().press("pickup", 1))).toBe("ok");
+  const read = await chain.read([id, real]);
+  expect(read.kind === "ok" && read.value.map((w) => w?.state)).toEqual(["Open", "Moving"]);
 });
 
 test("a lock that failed for sure leaves the trip free for other terms", async () => {

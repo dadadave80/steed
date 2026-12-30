@@ -355,6 +355,8 @@ function isThisTrip(w: Waybill, shipment: Shipment, trip: Trip, signer: string, 
     const id =
       shipper && held ? wholeId(shipment, held.key, shipment.shipper.address) : shipment.shipmentId;
     if (held && (!id || id !== shipment.shipmentId)) return false;
+    // An answer about another shipper names another id than the one that was sealed here.
+    if (held?.sealed && held.sealed !== id) return false;
     const own = held && {
       nonce: tripNonce(held.key, id as string, trip.position, trip.attempt),
       logger: loggerKey(loggerSeed(held.box, trip.position, trip.attempt)),

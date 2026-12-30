@@ -42,6 +42,7 @@ import {
   NOT_THE_SEALED,
   nextTry,
   notesOf,
+  ownId,
   sealedOf,
   seedToHand,
   waits,
@@ -583,11 +584,13 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const terms = desk.signed.all().find((note) => note.id === t.waybillId)?.terms;
     const left = terms && !world.seats.some((seat) => seat.signer.address === terms.sponsor);
     // The order is this browser's own copy where it kept one. A server that leaves the order out changes nothing.
-    const whole = left
+    const claimed = left
       ? held?.sealed
       : held && !solo
         ? wholeId({ ...base, orderFile: held.order || base.orderFile }, held.key, base.shipper.address)
         : null;
+    // The shipper and the end stops in it are the server's word, so it has to be the id that was sealed here.
+    const whole = held && ownId(held, claimed, !!terms);
     return {
       // A browser that holds the key and cannot work the nonce out agrees to no waybill.
       nonce: !held
@@ -1154,9 +1157,18 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   }
   /** When a ledger closes (ms), counted from the last one this page read. */
   const endOf = (at: number) => (now + (at - (ledger ?? at)) * 5) * 1000;
+  /**
+   * Whether the screen at the press showed this very waybill: its companies and its money. A press reads the server
+   * first, and what that answer changed is not what the person said yes to.
+   */
+  const shownAt = (saw: Shipment, position: number, w: Waybill) => {
+    const shown = saw.trips.find((x) => x.live && x.position === position);
+    return !!shown && agreed(shown, saw.shipper.address, w, world.waybillId) === null;
+  };
   /** Asks one company's key for its half of a pickup. Nothing is sent. */
   async function signHalf(position: number): Promise<Answer<{ hash: string; until: number }>> {
     if (busy || pagePlays !== null || stopped) return failed("other");
+    const saw = play.shipment;
     busy = "pickup";
     emit();
     const says = <A extends Answer<unknown>>(answer: A, words: string) => {
@@ -1178,6 +1190,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       const signs = { [as]: me.signer.address };
       if (agreed(planned, base.shipper.address, w, world.waybillId, { ...ownOf(planned), signs }))
         return says(failed("other"), NOT_THE_LEDGER);
+      if (!shownAt(saw, position, w)) return says(failed("other"), NOT_THE_PLAN);
       if (as === "carrier" && keyOf(planned, w) === "other")
         return says(failed("other"), `${keyWords(planned, "other")} Nothing was signed.`);
       const elsewhere = boxElsewhere(position);
@@ -1249,6 +1262,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       agreed(planned, base.shipper.address, w, world.waybillId, { ...ownOf(planned), signs })
     )
       return { answer: failed("other"), said: NOT_THE_LEDGER };
+    if (!shownAt(saw, position, w)) return { answer: failed("other"), said: NOT_THE_PLAN };
     const name = short(world.seats, t.carrier);
     const fee = (...parts: bigint[]) => xlm(parts.reduce((a, b) => a + b, 0n));
     const { pickup_fee: pickup, delivery_fee: delivery, bonus } = w.terms;
