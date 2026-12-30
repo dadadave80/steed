@@ -14,6 +14,7 @@ import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { passkeyRecovery } from "../access";
 import { afterSignIn, keepActing, keepWallet } from "./acting";
 import { faultWords, shipApi, signIn, signOut } from "./client";
+import { invitation } from "./invitation";
 import { onTestnet } from "./setup";
 import {
   type SignedIn,
@@ -129,6 +130,12 @@ const steps: Partial<Record<AccountStep, SignInStep>> = {
   reconcile: "build",
   "sign-in": "enter",
 };
+
+/** The person signed out, so nobody acts, and what this tab had open for them goes too. */
+function out() {
+  keepActing(null, null);
+  invitation.leave();
+}
 
 /** A server's refusal or silence about a company that is signed in, in the words every other screen uses. */
 function served(error: unknown): SignInFault {
@@ -422,7 +429,7 @@ export function makeSignIn(ground: SignInGround): SignIn {
       await ground.signOut(NINE).catch(() => {
         throw fault("STILL_IN");
       });
-      keepActing(null, null);
+      out();
     },
   };
 }
@@ -476,7 +483,7 @@ function pretend(pageWorld: () => Promise<{ seats: Seat[] }>): SignIn {
     testMoney: async () => {},
     shared: async () => false,
     balance: async () => 10_000n * 10_000_000n,
-    signOut: async () => keepActing(null, null),
+    signOut: async () => out(),
   };
 }
 // The test is written out here so every other build drops the fake world.

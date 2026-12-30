@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { pageSignedIn, sameTurn, signedElsewhere, signInTurn } from "./acting";
+import { leftElsewhere, pageSignedIn, sameTurn, signedElsewhere, signInTurn, whenBack } from "./acting";
 import { eachTurn, ofTurn } from "./turn";
 import { ShipFault, STORE_KEY } from "./types";
 import { walletSeat } from "./wallet";
@@ -67,4 +67,48 @@ test("a sign-in or a sign-out in another tab counts here, and no other change of
   expect(at(text("GA"), text("GA", 1))).toBe(false);
   expect(at(text(null), "not JSON")).toBe(false);
   expect(at(text("GA"), text(null), "another")).toBe(false);
+});
+
+test("a person who left in another tab has left here too, and one whose sign-in ran out has not", () => {
+  const text = (address: string | null, acting: number | null = 9) =>
+    JSON.stringify({ acting, wallet: address && { address, name: null } });
+  const at = (oldValue: string | null, newValue: string | null, key: string | null = STORE_KEY) =>
+    leftElsewhere({ key, oldValue, newValue });
+  expect(at(text("GA"), text(null, null))).toBe(true);
+  expect(at(text("GA"), text("GB"))).toBe(true);
+  // The keys were deleted, with or without a company of the person's own.
+  expect(at(text("GA"), null)).toBe(true);
+  expect(at(text(null, 1), null)).toBe(true);
+  expect(at(null, null, null)).toBe(true);
+  // It ran out, or somebody signed in, or nothing of it changed.
+  expect(at(text("GA"), text(null))).toBe(false);
+  expect(at(text(null, null), text("GA"))).toBe(false);
+  expect(at(text("GA"), text("GA", 1))).toBe(false);
+  expect(at(text("GA"), null, "another")).toBe(false);
+});
+
+test("a page that the back button shows as it was left starts anew when something changed since", () => {
+  const page = new EventTarget();
+  let store = "GA";
+  let again = 0;
+  const stop = whenBack(
+    () => store,
+    () => again++,
+    page,
+  );
+  const shown = (persisted: boolean) =>
+    page.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
+  page.dispatchEvent(new Event("pagehide"));
+  shown(true);
+  expect(again).toBe(0);
+  page.dispatchEvent(new Event("pagehide"));
+  store = "nobody";
+  // A page that has just loaded read it all by itself.
+  shown(false);
+  expect(again).toBe(0);
+  shown(true);
+  expect(again).toBe(1);
+  stop();
+  shown(true);
+  expect(again).toBe(1);
 });

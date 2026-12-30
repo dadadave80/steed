@@ -7,6 +7,7 @@ import { rpc, StrKey } from "@stellar/stellar-sdk";
 import { passkeyRecovery } from "../access";
 import { keepActing, keepRead, keepWallet } from "./acting";
 import { fakeSigner } from "./fake";
+import { invitation } from "./invitation";
 import { makeSignIn, type SignInGround, seatNine } from "./sign-in";
 import {
   type SignedIn,
@@ -174,6 +175,20 @@ async function caught(run: Promise<unknown>): Promise<SignInFault> {
 }
 const refuse = (code: AccountErrorCode, status = 409) => Response.json({ code }, { status });
 const prompts = ({ device }: Person) => [...device.keys.values()].reduce((sum, k) => sum + k.counter, 0);
+
+test("an open invitation stays through a sign-in, and goes with a sign-out that worked", async () => {
+  const link = `#${"ab".repeat(32)}`;
+  invitation.keep(link, null);
+  const p = person();
+  await p.signIn.createPasskey();
+  expect(invitation.link()).toBe(link);
+  p.world.early = (path) => (path.endsWith("logout") ? new Response(null, { status: 503 }) : undefined);
+  await caught(p.signIn.signOut());
+  expect(invitation.link()).toBe(link);
+  p.world.early = () => undefined;
+  await p.signIn.signOut();
+  expect(invitation.link()).toBeNull();
+});
 
 test("a new company is made, funded, named and kept, and the same passkey comes back to it", async () => {
   const p = person();

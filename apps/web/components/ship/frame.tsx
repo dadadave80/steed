@@ -20,14 +20,17 @@ import {
   isDemo,
   keepActing,
   keepRead,
+  leftElsewhere,
   namedOnce,
   pageSignedIn,
   screenOf,
   seatInAddress,
   seatShown,
   signedElsewhere,
+  whenBack,
   whoActs,
 } from "../../lib/ship/acting";
+import { invitation } from "../../lib/ship/invitation";
 import { RELEASE } from "../../lib/ship/release";
 import { type Store, stored, watchStore } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
@@ -218,10 +221,22 @@ export function ShipFrame({ children, apart = false }: { children?: ReactNode; a
   });
   useEffect(() => setReady(true), []);
   useEffect(() => {
-    const elsewhere = (event: StorageEvent) => void (signedElsewhere(event) && pageSignedIn());
+    const elsewhere = (event: StorageEvent) => {
+      if (leftElsewhere(event)) invitation.leave();
+      if (signedElsewhere(event)) pageSignedIn();
+    };
     window.addEventListener("storage", elsewhere);
-    return () => window.removeEventListener("storage", elsewhere);
+    const cameBack = whenBack(stored, () => location.reload());
+    return () => {
+      cameBack();
+      window.removeEventListener("storage", elsewhere);
+    };
   }, []);
+  // An invitation is open for the company that is signed in, and for no other one after it.
+  const holder = store.wallet?.address;
+  useEffect(() => {
+    if (holder) invitation.claim(holder);
+  }, [holder]);
   // The dialog is one for every screen, so a sign-in goes on while the page under it changes. Its code comes with the
   // page, and what signs comes with the first opening.
   const [flow] = useState(() =>

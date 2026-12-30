@@ -2,6 +2,7 @@
 // A company's secret is its 32-byte ed25519 seed as 64 lower-case hex digits.
 import type { Trip } from "@steed/sdk/shipment-wire";
 import type { LinkedProof } from "../../components/ship/receipt-link";
+import { invitation } from "./invitation";
 import { type Seat, STORE_KEY, type Stored } from "./types";
 
 export type Store = Stored & {
@@ -163,6 +164,7 @@ export function forget() {
   try {
     localStorage.removeItem(STORE_KEY);
   } catch {}
+  invitation.leave();
   tell();
 }
 /** Calls back after a change in this tab or another one. Answers the way to stop. */

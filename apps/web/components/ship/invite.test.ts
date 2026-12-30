@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { fakeSigner, fakeWorld } from "../../lib/ship/fake";
+import { openedIn } from "../../lib/ship/invitation";
 import { JoinFault } from "../../lib/ship/join";
 import { DRAFT } from "../../lib/ship/sample";
 import { ShipFault } from "../../lib/ship/types";
@@ -10,6 +11,7 @@ import {
   acceptInvite,
   InviteView,
   inviteFault,
+  isOver,
   type Joined,
   keepSeed,
   NoInvitation,
@@ -33,10 +35,16 @@ test("the invite page reads the token from after the # and never puts it in a UR
   );
   try {
     const place = { pathname: "/invite", search: "", hash: `#${token}.${seed}` };
-    expect(takeToken(place, history)).toEqual({ token, seed });
-    expect(takeToken({ ...place, hash: `#${token}` }, history)).toEqual({ token, seed: null });
-    expect(takeToken({ ...place, hash: "" }, history)).toBe("none");
-    expect(takeToken({ ...place, hash: "#abc" }, history)).toBe("broken");
+    const at = (hash: string) =>
+      takeToken(
+        { ...place, hash },
+        history,
+        openedIn(() => undefined),
+      );
+    expect(at(place.hash)).toEqual({ token, seed });
+    expect(at(`#${token}`)).toEqual({ token, seed: null });
+    expect(at("")).toBe("none");
+    expect(at("#abc")).toBe("broken");
   } finally {
     Object.assign(console, { log, info, warn, error, debug });
   }
@@ -51,9 +59,16 @@ test("a page that is loaded again still has its invitation, and a new link takes
   const tab = {
     getItem: (key: string) => kept.get(key) ?? null,
     setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
   };
   const history = { state: null, replaceState() {} };
-  const at = (hash: string) => takeToken({ pathname: "/invite", search: "", hash }, history, tab);
+  // Each call is a page that has just loaded.
+  const at = (hash: string) =>
+    takeToken(
+      { pathname: "/invite", search: "", hash },
+      history,
+      openedIn(() => tab),
+    );
   expect(at("")).toBe("none");
   expect(at(`#${token}.${seed}`)).toEqual({ token, seed });
   expect(at("")).toEqual({ token, seed });
@@ -62,12 +77,9 @@ test("a page that is loaded again still has its invitation, and a new link takes
   expect(at(`#${seed}`)).toEqual({ token: seed, seed: null });
   expect(at("")).toEqual({ token: seed, seed: null });
   // A browser that keeps nothing still opens the link.
-  const full = {
-    getItem: () => null,
-    setItem() {
-      throw Error("full");
-    },
-  };
+  const full = openedIn(() => {
+    throw Error("no storage");
+  });
   expect(takeToken({ pathname: "/invite", search: "", hash: `#${token}` }, history, full)).toEqual({
     token,
     seed: null,
@@ -199,6 +211,36 @@ test("a used invitation says so", async () => {
   expect(inviteFault(new ShipFault(400, "BAD_REQUEST", ""), "Alder Vale Medical")[0]).toBe(
     "A carrier cannot also be the shipper or a stop on its own trip.",
   );
+});
+
+test("the server's no to the invitation itself ends it, and silence does not", async () => {
+  const w = await joining([]);
+  const answers = async (fault: ShipFault) => {
+    const joined: Joined = {};
+    const session = {
+      ...w.session,
+      api: (seat: Parameters<Session["api"]>[0]) => ({
+        ...w.session.api(seat),
+        accept: () => Promise.reject(fault),
+      }),
+    };
+    await go(w, { joined, session });
+    return !!joined.over;
+  };
+  expect(await answers(new ShipFault(404, "NOT_FOUND", ""))).toBe(true);
+  expect(await answers(new ShipFault(409, "EXPIRED", ""))).toBe(true);
+  for (const [status, code] of [
+    [0, "NO_ANSWER"],
+    [400, "BAD_REQUEST"],
+    [401, "NO_SESSION"],
+    [403, "NOT_AUTHORIZED"],
+    [429, "TOO_MANY"],
+    [503, "BUSY"],
+  ] as const) {
+    expect([status, await answers(new ShipFault(status, code, ""))]).toEqual([status, false]);
+    expect(isOver(new ShipFault(status, code, ""))).toBe(false);
+  }
+  expect(isOver(new ShipFault(404, "NOT_FOUND", ""))).toBe(true);
 });
 
 test("an accepted carrier goes to its work and a stop to its arrivals", async () => {

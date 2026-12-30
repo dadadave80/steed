@@ -122,20 +122,51 @@ export function pageSignedIn() {
   for (const heard of [...hearers]) heard();
 }
 
+type Elsewhere = Pick<StorageEvent, "key" | "oldValue" | "newValue">;
+const storeOf = (text: string | null): Partial<Store> => {
+  try {
+    return JSON.parse(text ?? "null") ?? {};
+  } catch {
+    return {};
+  }
+};
+const whoIn = (text: string | null) => storeOf(text).wallet?.address ?? null;
 /** Whether another tab of this browser signed a company in or out. Its pages are no page's here, so they drop it too. */
-export function signedElsewhere({
-  key,
-  oldValue,
-  newValue,
-}: Pick<StorageEvent, "key" | "oldValue" | "newValue">) {
-  const who = (text: string | null) => {
-    try {
-      return JSON.parse(text ?? "null")?.wallet?.address ?? null;
-    } catch {
-      return null;
-    }
+export const signedElsewhere = ({ key, oldValue, newValue }: Elsewhere) =>
+  key === null || (key === STORE_KEY && whoIn(oldValue) !== whoIn(newValue));
+/**
+ * Whether the person left in another tab: signed out, came back as another company, or deleted the keys. A company whose
+ * sign-in only ran out has not left. It still is the one that acted last.
+ */
+export function leftElsewhere({ key, oldValue, newValue }: Elsewhere) {
+  if (key !== null && key !== STORE_KEY) return false;
+  if (newValue === null) return true;
+  const [before, now] = [whoIn(oldValue), whoIn(newValue)];
+  return before !== null && before !== now && (now !== null || storeOf(newValue).acting !== WALLET);
+}
+
+/**
+ * The back button can show a page just as it was left, and nothing told it of a change since. If what it stands on is
+ * another by then, it starts anew. Answers the way to stop.
+ */
+export function whenBack(
+  standsOn: () => unknown,
+  again: () => void,
+  page: Pick<EventTarget, "addEventListener" | "removeEventListener"> = window,
+) {
+  let before: unknown;
+  const left = () => {
+    before = standsOn();
   };
-  return key === null || (key === STORE_KEY && who(oldValue) !== who(newValue));
+  const back = (event: Event) => {
+    if ((event as PageTransitionEvent).persisted && standsOn() !== before) again();
+  };
+  page.addEventListener("pagehide", left);
+  page.addEventListener("pageshow", back);
+  return () => {
+    page.removeEventListener("pagehide", left);
+    page.removeEventListener("pageshow", back);
+  };
 }
 
 /** Answers, whenever it is asked later, whether nobody has signed in or out over the page since. */
