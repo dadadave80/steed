@@ -1276,8 +1276,7 @@ async function themes(v: Visitor) {
     async () => {
       await choose("Dark");
       await v.until("It stays light", async () => (await grounds()).at(-1) === dark);
-      await v.page.goto("/invite");
-      await v.page.goto("/");
+      await v.page.reload();
       await v.page.locator(".chip[data-ready]").waitFor();
       assert.deepEqual(await grounds(), [dark]);
       assert.equal(await bar(), GROUND.dark);

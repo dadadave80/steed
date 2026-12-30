@@ -208,7 +208,7 @@ export function ShipFrame({ children }: { children: ReactNode }) {
   return (
     <Context value={frame}>
       <SignInContext value={signIn}>
-        <header className="top">
+        <header className="top" id="ship-top">
           <Link className="home" href="/" aria-label="Steed, home">
             {/* biome-ignore lint/performance/noImgElement: a drawing of 600 bytes needs no other size */}
             <img src="/icon.svg" alt="" width="32" height="32" />

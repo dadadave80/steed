@@ -6,11 +6,18 @@ const names: Record<Theme, string> = { light: "Light", dark: "Dark", system: "Sy
 const system = (): Theme => "system";
 const useTheme = () => useSyncExternalStore(watchTheme, themeNow, system);
 
-/** Puts the kept theme on before the first paint. In a page the browser builds by itself it does nothing: see keepTheme. */
+/**
+ * Puts the kept theme on before the first paint. In a page the browser builds by itself it does nothing: see keepTheme.
+ * The script waits for the styles, and a browser may paint as soon as those are there. So the link holds the first paint
+ * back until the page is read past the script, to the header.
+ */
 export const ThemeScript = () => (
-  <script type={typeof window === "undefined" ? undefined : "text/plain"} suppressHydrationWarning>
-    {THEME_SCRIPT}
-  </script>
+  <>
+    <link rel="expect" href="#ship-top" blocking="render" />
+    <script type={typeof window === "undefined" ? undefined : "text/plain"} suppressHydrationWarning>
+      {THEME_SCRIPT}
+    </script>
+  </>
 );
 
 export function ThemeChoice() {
