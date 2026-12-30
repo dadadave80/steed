@@ -341,9 +341,18 @@ export default function Guide() {
                 browser, you have to write the order again.
               </li>
               <li>
-                Both companies sign a pickup in one browser, with keys that browser made. A company can
-                sign in with a Varial wallet that has a Testnet account, and write an order, but a wallet
-                cannot sign a pickup yet. We have not run a shipment with one.
+                Both companies sign a pickup. The demo does that in one browser, with keys that browser
+                made. Two companies on two devices sign one half each: one signs and sends the other a
+                link.
+              </li>
+              <li>
+                A company signs in with a passkey or with a Varial wallet that has a Testnet account. We
+                ran whole trips on Testnet with passkeys, and with a test stand-in for the wallet. We
+                have not run one with the real Varial extension.
+              </li>
+              <li>
+                A company with a passkey has that one passkey. If you lose it, nobody can open the
+                company again, not even Steed.
               </li>
               <li>
                 If a browser loses its own notes of a lock, but not the order, and Steed’s server also

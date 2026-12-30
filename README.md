@@ -122,7 +122,9 @@ The [waybill contract](https://stellar.expert/explorer/testnet/contract/CCHE6UQZ
 - **Addresses, amounts and times are public,** so an outsider can guess which trips belong together. Names, goods and counts are not on the ledger, but Steed's server can read them. A stop's problem report is signed, and moves no money.
 - **The four samples and the finished shipment are our own.** Our scripts made them, not customers.
 - **A shipment can be locked only from the browser that wrote its order.** If you clear that browser, you have to write the order again.
-- **Both companies sign a pickup in one browser,** with keys that browser made. A company can sign in with a Varial wallet that has a Testnet account, and write an order, but a wallet cannot sign a pickup yet. We have not run a shipment with one.
+- **Both companies sign a pickup.** The demo does that in one browser, with keys that browser made. Two companies on two devices sign one half each: one signs and sends the other a link.
+- **A company signs in with a passkey or with a Varial wallet** that has a Testnet account. We ran whole trips on Testnet with passkeys, and with a test stand-in for the wallet. We have not run one with the real Varial extension.
+- **A company with a passkey has that one passkey.** If you lose it, nobody can open the company again, not even Steed.
 - **A trip could be locked twice in one rare case.** If a browser loses its own notes of a lock, but not the order, and Steed's server also forgets the lock, a second lock for the same trip is possible.
 - **Testnet only.** The money is worthless. The contract is unaudited, and the proving key came from a test setup with one contributor.
 
@@ -343,6 +345,15 @@ Open [the desk on localhost:4310](http://localhost:4310/app). The launcher build
 1. **Dispatch a drone.** Choose **Off route at 11**, review the terms and fund the flight. To trigger the exception yourself, choose **Stay inside** instead and select **Introduce deviation** within 12 seconds of funding. The flight lasts 18 seconds. Inspect sample 11, prove the flight and open the receipt. The unearned 25 XLM returns to the sponsor 4 minutes after funding. Compare with a **Stay inside** flight without intervening.
 2. **Run the payment agent.** Choose x402 or MPP under **Report via** before funding. Inspect the 40 XLM principal and 4 XLM fee reserve. Follow line 04 back to transfer 03 and prove the three earned fees. Pay recipient 04 before minute 10, then file the updated proof before minute 15 to earn the final 1 XLM. Both windows start at funding.
 3. **Verify independently.** Download a receipt, open [the verifier](http://localhost:4310/verify) and check it against **Active deployment**. Use **Saved Testnet examples** for JSON from [the gallery](http://localhost:4310/examples). The [CLI guide](examples/verify-receipt/README.md#get-an-archive) explains how to save the matching local manifest for use on another machine.
+
+**Run shipments with passkeys.** This build and server use Stellar Testnet and test money. Open the address that the second command prints. A passkey does not work at 127.0.0.1.
+
+```sh
+STEED_API_PORT=4571 bun --no-env-file scripts/local.ts build
+bun --no-env-file scripts/quality/ship/serve.ts
+```
+
+Companies and orders made there are gone when you stop it with Ctrl-C. `bun --no-env-file scripts/quality/ship/passkey-browser.ts --testnet` plays the same pages in Chromium with a virtual passkey device.
 
 **Resume a guest run.** Stop with Ctrl-C. Keep the private `.steed` directory, restart `bun run demo` in the same checkout and open the [execution desk](http://localhost:4310/app) in the original tab. Deadlines keep running. Guest sessions expire one hour after creation. Save public receipt links or JSON before signing out. A new guest gets a separate workspace.
 
