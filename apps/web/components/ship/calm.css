@@ -1136,7 +1136,8 @@
     & .act.bar {
       position: sticky;
       z-index: 2;
-      bottom: 0;
+      /* Its height is not a whole number of pixels, and the page would show under it. */
+      bottom: -1px;
       gap: var(--s2) var(--s4);
       margin: var(--s5) calc(-1 * var(--pad)) 0;
       padding: 12px var(--pad) calc(10px + env(safe-area-inset-bottom));
