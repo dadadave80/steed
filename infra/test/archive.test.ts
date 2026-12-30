@@ -159,6 +159,7 @@ function packet() {
 test("the archive keeps v1's home page", () => {
   expect(previewFiles).toContain("apps/web/archive/home.tsx");
   expect(previewFiles).not.toContain("apps/web/app/page.tsx");
+  expect(previewFiles).not.toContain("apps/web/app/not-found.tsx");
   const { dir, list } = packet();
   try {
     const home = readFileSync(join(dir, "apps/web/app/page.tsx"), "utf8");
@@ -166,6 +167,10 @@ test("the archive keeps v1's home page", () => {
     expect(home).toContain('from "../components/exhibits"');
     expect(list).toContain("apps/web/app/page.tsx");
     expect(list).not.toContain("apps/web/archive/home.tsx");
+    // Its lost page leads to the desk, because it has no shipments.
+    const lost = readFileSync(join(dir, "apps/web/app/not-found.tsx"), "utf8");
+    expect(lost).toContain('href="/app"');
+    expect(lost).not.toContain("components/ship");
     expect(list).toContain("apps/web/components/shell.tsx");
     expect(list).toContain("apps/web/lib/ship-paths.ts");
   } finally {

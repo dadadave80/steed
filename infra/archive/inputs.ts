@@ -22,6 +22,7 @@ const workspaces = [
 ];
 const relocate = new Map<string, string>([
   ["apps/web/archive/home.tsx", "apps/web/app/page.tsx"],
+  ["apps/web/archive/not-found.tsx", "apps/web/app/not-found.tsx"],
   ["infra/archive/source-route.ts", "apps/web/app/licenses/steed-source.tar.gz/route.ts"],
   ...["Dockerfile", "vercel.json", "web.sh", "README.md"].map(
     (name) => [`infra/archive/${name}`, name] as const,
@@ -44,7 +45,7 @@ export const previewFiles = [
   ...relocate.keys(),
   ...workspaces.map((dir) => `${dir}/package.json`),
   ...names("apps/web/", "tsconfig.json next.config.ts postcss.config.mjs"),
-  ...names("apps/web/app/", "icon.svg layout.tsx styles.css not-found.tsx docs/guide.css"),
+  ...names("apps/web/app/", "icon.svg layout.tsx styles.css docs/guide.css"),
   ...names(
     "apps/web/app/",
     "app budgets docs examples examples/[name] lab missions missions/[id] payments payments/[id] r/[id] recover receipts receipts/compare verify",
