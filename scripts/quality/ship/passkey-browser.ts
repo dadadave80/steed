@@ -8,6 +8,7 @@ import { type BrowserContext, type CDPSession, chromium, webkit } from "@playwri
 import { hash, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
 import { askFaucet, balanceOf } from "../../../apps/web/lib/ship/testnet";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
+import { unsaid } from "./says";
 import { throwawaySponsor, withSite } from "./serve";
 
 const usage =
@@ -521,6 +522,13 @@ async function agree(a: Person, b: Person, origin: string, pictures: string) {
   return { plan, shipper, carrier };
 }
 
+/** A passkey's prompt shows no amount, so the page says it over the button, in both themes. A key in a wallet has none. */
+async function tells(who: Person, amount: string) {
+  if (who.key) return;
+  const words = `Your device does not show the amount. It is here: ${amount} for Night Boats.`;
+  assert.deepEqual(await unsaid(who.page, [words]), []);
+}
+
 /** The whole trip, and then a stranger who reads the shipment's link. */
 async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   const pictures = a.key ? "20-wallet" : "10-passkey";
@@ -536,11 +544,17 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
 
   const screen = plan.replace(/plan$/, "trips/1");
   await a.page.goto(screen);
+  await on(a, "Sign my half").waitFor();
+  await tells(a, "10 XLM");
+  const stop = "Nobody can stop this trip after the pickup. If the box is not signed for by";
+  assert.deepEqual(await unsaid(a.page, [stop]), []);
   await on(a, "Sign my half").click();
   const link = await a.page.getByLabel("The link with your half of the pickup").inputValue();
   before = await money(carrier);
   asked = b.prompts();
   await b.page.goto(link);
+  await on(b, "Finish the pickup").waitFor();
+  await tells(b, "10 XLM");
   await on(b, "Finish the pickup").click();
   await moves(carrier, before, 10n);
   assert.equal(b.prompts() - asked, 1);
@@ -551,6 +565,7 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   await a.page.goto(`${screen}/sign`);
   asked = a.prompts();
   await a.page.getByLabel("How many did you count?").fill("12");
+  await tells(a, "50 XLM");
   await on(a, /^Sign for /).click();
   await moves(carrier, before, 60n);
   say("the box is signed for, and the carrier has 60 XLM");

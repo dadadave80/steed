@@ -452,7 +452,11 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     logger: keyless,
     running: status === "moving" && key === "here" && box ? LOGGER_RUNS : null,
     hand: hand && [slip.link, slip.quiet].some((way) => calls(way, hand)) ? null : hand,
-    stop: as === "shipper" ? noStopWords(trip, now) || null : null,
+    // A box that was not picked up in time is not going anywhere.
+    stop:
+      as === "shipper" && !(status === "open" && now >= trip.terms.pickupBy)
+        ? noStopWords(trip, now) || null
+        : null,
     ...more,
     cheat: play.quiet ? null : (more.cheat ?? null),
   });

@@ -816,6 +816,9 @@
   & .stale {
     color: var(--bad);
   }
+  & .stale:first-child {
+    margin: 0 0 var(--s4);
+  }
   & .saved {
     font-weight: var(--w-strong);
     scroll-margin: 120px;

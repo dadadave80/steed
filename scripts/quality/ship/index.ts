@@ -9,6 +9,7 @@ import { EXAMPLE_RECEIPT, RELEASE } from "../../../apps/web/lib/ship/release";
 import { PLAY, SEATS, TRIPS } from "../../../apps/web/lib/ship/sample";
 import { STATE_WORDS, sealWords, xlm } from "../../../apps/web/lib/ship/words";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
+import { unsaid } from "./says";
 import { filesWith, readBuild, type Site, withSite } from "./serve";
 
 type Money = { toLock: string; locked: string; carriers: string; back: string };
@@ -94,7 +95,65 @@ const SAYS = {
     "If you lose this passkey, nobody can open the company again, not even Steed.",
     "Your passkey works only at",
   ],
+  "a trip": [
+    "The seal and the logger are simulated. The shipper made the logger's key, so on this test the proof shows how the rule works, not what happened to a real box.",
+  ],
+  "a trip, to its shipper": [
+    "Nobody can stop this trip after the pickup. If the box is not signed for by",
+  ],
+  "a trip on the road": [
+    "The simulated logger runs until the stop signs, also when this page is closed.",
+  ],
+  "signing for the box": [
+    "Is the seal broken? Say so here, then sign. Your signature says the box arrived.",
+    "Signing says you have the box. It pays",
+    "XLM at once and says nothing about what is inside.",
+    "Steed does not check what is in the box.",
+    "This box is simulated. A real stop signs for the sealed box, then opens it and counts.",
+    "Your count is a second signature. It moves no money.",
+    "You may refuse the box. You sign a report then, not a delivery.",
+    "Intact",
+    "Opened",
+    "Damaged",
+    "Some missing",
+    "How many did you count?",
+    "Refuse the box",
+  ],
+  "refusing the box": [
+    "You sign a report, not a delivery.",
+    "This report moves no money.",
+    "Refused",
+    "How many did you count?",
+  ],
+  "the cheat": [
+    "“Proof” is all the contract says. The ledger shows only that the call failed. The reasons here are ours.",
+  ],
+  "a shipment": [
+    "Anyone with this link sees every trip, every price and the order. The key in it cannot be changed later.",
+    "Send it only to people who may see all of it.",
+    "Counts are each stop's own statement. They move no money.",
+  ],
+  "the shared page": [
+    "The seal and the logger are simulated. The shipper made the logger's key, so on this test the proof shows how the rule works, not what happened to a real box.",
+    "Steed does not check what is in the box.",
+    "A proof covers the record, not the box. And no record covers a box while it sits at a stop.",
+    "Test money. Simulated trips, seals and loggers. The contract is not audited. Its proving key came from a test setup with one contributor.",
+    "The contract is not audited. The proving key is a test key.",
+  ],
+  "a receipt": [
+    "The seal and the logger are simulated. The shipper made the logger's key, so on this test the proof shows how the rule works, not what happened to a real box.",
+    "Test money. Simulated trips, seals and loggers. The contract is not audited. Its proving key came from a test setup with one contributor.",
+    "The contract is not audited. The proving key is a test key.",
+  ],
 } as const;
+/** The screens of a trip that have to say something before this button is pressed. */
+const BEFORE: Record<string, (keyof typeof SAYS)[]> = {
+  "Sign the pickup": ["a trip"],
+  "Open the box": ["a trip", "a trip on the road"],
+  "Sign for 400 doses": ["signing for the box"],
+  "File the proof": ["a trip"],
+  "Settle with the real proof": ["a trip", "the cheat"],
+};
 
 /** One visitor in one browser profile. Each check is told as it ends, and a failed one is kept for the end. */
 class Visitor {
@@ -146,51 +205,12 @@ class Visitor {
   }
   /** Every sentence is on the screen in both themes, in a colour that can be read on what lies behind it. */
   async says(screen: keyof typeof SAYS) {
-    for (const colorScheme of ["light", "dark"] as const) {
-      await this.page.emulateMedia({ colorScheme });
-      const wrong = await this.page.evaluate((sentences) => {
-        const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext(
-          "2d",
-          { willReadFrequently: true },
-        )!;
-        const channels = (colour: string) => {
-          pen.clearRect(0, 0, 1, 1);
-          pen.fillStyle = colour;
-          pen.fillRect(0, 0, 1, 1);
-          return [...pen.getImageData(0, 0, 1, 1).data] as [number, number, number, number];
-        };
-        const light = ([red, green, blue]: readonly number[]) => {
-          const [r, g, b] = [red, green, blue].map((one) => {
-            const c = (one ?? 0) / 255;
-            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-          }) as [number, number, number];
-          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        };
-        const flat = (words: string | null) => (words ?? "").replace(/\s+/g, " ");
-        return sentences.flatMap((sentence) => {
-          const at = [...document.querySelectorAll<HTMLElement>(".ship *")]
-            .filter((one) => flat(one.textContent).includes(sentence))
-            .filter((one) => one.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
-            .at(-1);
-          if (!at) return [`not shown: ${sentence}`];
-          let behind: Element | null = at;
-          while (behind && channels(getComputedStyle(behind).backgroundColor)[3] < 255)
-            behind = behind.parentElement;
-          const [a, b] = [
-            light(channels(getComputedStyle(at).color)),
-            light(channels(getComputedStyle(behind ?? document.body).backgroundColor)),
-          ];
-          const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-          return ratio < 4.5 ? [`contrast ${ratio.toFixed(1)}: ${sentence}`] : [];
-        });
-      }, SAYS[screen]);
-      assert.deepEqual(wrong, [], `In ${colorScheme}`);
-    }
+    assert.deepEqual(await unsaid(this.page, SAYS[screen]), []);
   }
   /** The headline and the slip, for a failure's message. */
   async words() {
     const parts = await this.page
-      .locator("h1, .slip, [role=alert]")
+      .locator("h1, [aria-label='What you can do'], [role=alert]")
       .allInnerTexts()
       .catch(() => []);
     return parts.join(" | ").replace(/\s+/g, " ").slice(0, 400);
@@ -313,16 +333,20 @@ async function openCheat(v: Visitor) {
   await v.until("The link did not open the cheat", shown);
 }
 
-/** The newest refused lie stands above the desk, with its reason and its line about the ledger. */
+/** The newest refused lie stands above the button, with its reason and its line about the ledger. */
 const lieInView = (v: Visitor, what: string) =>
   v.check(`the refused lie is in view: ${what}`, () =>
-    v.until("The desk lies over it", () =>
+    v.until("The button lies over it", () =>
       v.page.evaluate(() => {
         const lie = [...document.querySelectorAll(".moves > li[data-stamped]")].at(-1);
-        const desk = document.querySelector(".desk");
-        if (!lie || !desk) return false;
-        const { top, bottom } = lie.getBoundingClientRect();
-        return top >= 0 && bottom <= desk.getBoundingClientRect().top + 1;
+        const act = document.querySelector("[aria-label='What you can do']");
+        if (!lie || !act) return false;
+        const { top, bottom, left } = lie.getBoundingClientRect();
+        const over = act.getBoundingClientRect();
+        // On a wide screen the button stands beside the lies and not over them.
+        return (
+          top >= 0 && bottom <= Math.min(innerHeight, left < over.right ? over.top : innerHeight) + 1
+        );
       }),
     ),
   );
@@ -411,6 +435,8 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
       );
     });
     await v.check(`the layout before ${step.button}`, () => v.layout());
+    for (const screen of BEFORE[step.button] ?? [])
+      await v.check(`${screen} says what it must, in both themes`, () => v.says(screen));
     await v.picture(step.button);
     if (step.button === "Open the box")
       await v.check(sealWords(false), () =>
@@ -421,7 +447,7 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
       await v.until("The press did nothing", async () => !(await v.button(step.button).isVisible()));
       await v.until(
         "The press never ended",
-        async () => !(await page.locator(".slip[data-busy]").count()),
+        async () => !(await v.slip().and(page.locator("[data-busy]")).count()),
       );
       assert(!(await v.button(step.button).isVisible()), `The press was dropped. ${await v.words()}`);
     };
@@ -509,6 +535,8 @@ async function finish(v: Visitor, name: keyof typeof PLAY): Promise<string> {
     link = await v.page.getByLabel("Shipment link").inputValue();
     assert.match(link, /\/shipment\/[0-9a-f]{64}#.{40,}/);
   });
+  await v.check("the layout of the shipment page", () => v.layout());
+  await v.check("the shipment page says what it must, in both themes", () => v.says("a shipment"));
   await v.picture("shipment");
   return link;
 }
@@ -554,6 +582,7 @@ async function stranger(v: Visitor, name: keyof typeof PLAY, steed: boolean) {
     await claims(v, (rows) => Bun.deepEquals(rows, answers(steed)));
   });
   await v.check("the layout of the shared link", () => v.layout());
+  await v.check("the shared page says what it must, in both themes", () => v.says("the shared page"));
   await v.picture("shared-link");
 }
 
@@ -1366,6 +1395,29 @@ async function wrongCompany(v: Visitor) {
   });
 }
 
+/** The stop does not take the box. It signs a report, and the money stays where it was. */
+async function refuses(v: Visitor, trip: string) {
+  await v.must("the stop refuses the box with a signed report", async () => {
+    await v.page.goto(`${trip}/sign?seat=6`);
+    await v.press(v.slip().getByRole("link", { name: "Refuse the box" }));
+    await v.until("The report did not open", async () => v.path() === `${trip}/report`);
+    await v.until("Refused is not chosen", () => v.page.getByLabel("Refused").isChecked());
+    await v.check("the report says what it must, in both themes", () => v.says("refusing the box"));
+    await v.check("the layout of the report", () => v.layout());
+    await v.picture("report");
+    await v.page.context().setOffline(true);
+    await v.until("The button can be pressed with no connection", async () =>
+      Bun.deepEquals(await v.button("Needs a connection").getAttribute("aria-disabled"), "true"),
+    );
+    await v.picture("no-connection");
+    await v.page.context().setOffline(false);
+    await v.press(v.button("Sign the report"));
+    await says(v, "You refused the box.");
+    assert(await v.holds(money(225, 10)), "The report moved money");
+    await v.picture("refused");
+  });
+}
+
 /** Nobody signs for the box. The plan asks who has it, the same carrier goes on, and the shared page finds no gap. */
 async function missedDelivery(v: Visitor) {
   await v.must("Try the demo opens a plan that can be locked", () => setUp(v));
@@ -1378,8 +1430,15 @@ async function missedDelivery(v: Visitor) {
     await says(v, "The simulated logger runs until the stop signs, also when this page is closed.");
     await v.check("the layout of a trip on the road", () => v.layout());
     await v.picture("trip-moving");
+    await refuses(v, trip);
+    await v.page.goto(trip);
     await v.pass(1300);
     await says(v, "Too late to sign for");
+    await v.check("the shipper reads that nobody can stop the trip, in both themes", () =>
+      v.says("a trip, to its shipper"),
+    );
+    await v.check("the layout of a late trip", () => v.layout());
+    await v.picture("trip-late");
   });
   await v.must("the money comes back, and the plan asks who has the box", async () => {
     await v.page.goto(`/shipments/${id}/plan?seat=1`);
@@ -1552,6 +1611,7 @@ async function receipt(v: Visitor) {
       assert.equal(await v.page.locator('[aria-haspopup="dialog"]').count(), 0),
     );
   await v.check("the layout of the receipt", () => v.layout());
+  await v.check("the receipt says what it must, in both themes", () => v.says("a receipt"));
   await v.picture("receipt");
 }
 /** Every receipt this page links to carries its proof and its transactions. Answers the links. */

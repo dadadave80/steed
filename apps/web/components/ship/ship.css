@@ -978,13 +978,6 @@
     &:hover {
       background: var(--ink-lift);
     }
-    &[data-hot] {
-      background: var(--orange);
-      color: var(--on-lime);
-    }
-    &[data-hot]:not([aria-disabled="true"]):hover {
-      background: color-mix(in srgb, var(--orange) 84%, white);
-    }
     &[aria-disabled="true"] {
       background: var(--hush);
       color: var(--quiet);
@@ -1328,6 +1321,12 @@
       height: auto;
       min-height: var(--nav);
       padding-block: 10px;
+
+      /* A long name is cut, and the menu stays beside it. */
+      & .chip {
+        flex: 1 1 0;
+        justify-content: flex-end;
+      }
     }
     & .network[data-silent] {
       order: 1;
