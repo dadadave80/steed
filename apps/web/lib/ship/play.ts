@@ -560,14 +560,16 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const held = secrets();
     // A carrier's own seed is compared by itself (keyOf), because a wrong one says nothing against the waybill.
     const seed = held && seedOf(t);
+    // Only the shipper is shown the end stops. Where the shipper has signed out, the id counts that was fixed here at
+    // the lock, and only for a waybill whose lock was signed here. The server's word for this company decides nothing.
+    const terms = desk.signed.all().find((note) => note.id === t.waybillId)?.terms;
+    const left = terms && !world.seats.some((seat) => seat.signer.address === terms.sponsor);
     // The order is this browser's own copy where it kept one. A server that leaves the order out changes nothing.
-    // Only the shipper is shown the end stops. For another company of this browser the id counts that was fixed here
-    // at the lock.
-    const whole =
-      (base.role !== "shipper" && held?.sealed) ||
-      (held && !solo
+    const whole = left
+      ? held?.sealed
+      : held && !solo
         ? wholeId({ ...base, orderFile: held.order || base.orderFile }, held.key, base.shipper.address)
-        : null);
+        : null;
     return {
       // A browser that holds the key and cannot work the nonce out agrees to no waybill.
       nonce: !held

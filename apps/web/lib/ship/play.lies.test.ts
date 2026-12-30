@@ -130,6 +130,62 @@ test("a server that leaves out the order still has the waybill's nonce checked",
   expect(chain.held()).toBe(305n * XLM);
 });
 
+test("what a server calls this browser's company does not change what its keys sign", async () => {
+  const { world, chain, seats, told, tab, pass } = await browser();
+  const play = tab();
+  await play.ready;
+  expect(code(await play.get().press("lock", 1))).toBe("ok");
+  pass(5);
+  const quiet = async (at: ReturnType<typeof tab>) => {
+    const [calls, signed] = [chain.sent.length, told.signed];
+    for (const press of ["pickup", "refund"] as const) {
+      expect(code(await at.get().press(press, 1))).toBe("failed");
+      expect(at.get().done).toBe(NOT_THE_LEDGER);
+    }
+    expect([chain.sent.length, told.signed]).toEqual([calls, signed]);
+  };
+
+  // The shipper is called a member, and the shipment is shown as going to another last stop.
+  told.lie = (answer) => ({
+    ...answer,
+    role: "member",
+    stops: answer.stops.map((stop, n) =>
+      n === answer.stops.length - 1 ? { ...stop, company: answer.stops[0]?.company ?? null } : stop,
+    ),
+  });
+  await play.refresh();
+  await quiet(play);
+
+  // The shipper has signed out here. Another company copied the trip's waybill, with its public nonce, and pays less.
+  const wid = (await world.api.as((seats[0] as Seat).signer.address).get(world.id)).trips[0]?.waybillId;
+  const read = await chain.read([wid as string]);
+  const real = read.kind === "ok" ? read.value[0] : null;
+  if (!real) throw Error("Trip 1 is not on the ledger.");
+  const other = seats[8] as Seat;
+  const terms = { ...real.terms, sponsor: other.signer.address, delivery_fee: XLM };
+  const copy = chain.waybillId(terms);
+  chain.fund(other.signer.address, 100n * XLM);
+  const opened = await chain.send({ kind: "open", terms }, { payer: other.signer, signers: [] });
+  expect(opened.kind).toBe("ok");
+  told.lie = (answer) => ({
+    ...withTrip(answer, 1, (trip) => ({
+      ...trip,
+      waybillId: copy,
+      terms: { ...trip.terms, deliveryFee: String(XLM) },
+    })),
+    role: "member",
+    shipper: { ...answer.shipper, address: other.signer.address },
+  });
+  const rest = tab(false, { seats: seats.slice(1, 8) });
+  await rest.ready;
+  await quiet(rest);
+
+  // The honest answer about the trip that was locked here still works for them.
+  told.lie = null;
+  await rest.refresh();
+  expect(code(await rest.get().press("pickup", 1))).toBe("ok");
+});
+
 test("a lock that failed for sure leaves the trip free for other terms", async () => {
   const { world, chain, tab, pass } = await browser();
   // The wallet is closed at the single trip's lock. Nothing was signed, so nothing can land.
