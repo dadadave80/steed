@@ -122,6 +122,11 @@ test("a sealed and cold trip holds four claims, and nobody can check the logger"
   expect(claim(html, "The limit was 2 to 8 °C")?.[0]).toBe("Holds");
   expect(html).toContain("The same rule fails any reading with the seal opened.");
   expect(claim(html, "The logger told the truth")?.[0]).toBe("Cannot be checked");
+  // The same end as the shared page. A company here can be a real one, so nobody "plays every role".
+  expect(html).toContain(
+    "\nTest money. Simulated trips, seals and loggers. The contract is not audited. Its proving key came from a test setup with one contributor.\n",
+  );
+  expect(html).not.toContain("one person");
 }, 20_000);
 
 test("a trip that failed never says which of the two rules it broke", async () => {
