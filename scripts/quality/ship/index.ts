@@ -1804,7 +1804,9 @@ async function ownCompany(v: Visitor) {
     await v.picture("own-taken-back");
   });
   await agrees(v, "after a trip was taken back");
-  await v.must("a sign-out in another tab closes what was open for this company", async () => {
+  await v.must("a sign-out in another tab leaves nothing of what this company had open", async () => {
+    const said = page.getByText("80 XLM is back from trip 1.");
+    await v.until("The page does not say what came back", () => said.first().isVisible());
     await v.press(page.locator("#trip-2").getByRole("button", { name: "Replace this trip" }));
     await v.until("No window", () => dialog.getByText("Take back 55 XLM?").isVisible());
     const other = await page.context().newPage();
@@ -1815,6 +1817,15 @@ async function ownCompany(v: Visitor) {
     await other.close();
     const { sent } = await fakeLedger(v);
     assert.equal(sent.filter((kind) => kind === "refund").length, 1);
+    // The same company comes back to a page that starts anew.
+    const phone = page.getByRole("button", { name: "Menu", exact: true });
+    if (await phone.isVisible()) await v.press(phone);
+    await v.press(
+      page.locator("header").getByRole("button", { name: "Sign in" }).filter({ visible: true }),
+    );
+    await v.press(dialog.getByRole("button", { name: "Continue with a passkey" }));
+    await v.until("The plan did not come back", () => page.locator("#trip-2").isVisible());
+    assert.equal(await said.count(), 0);
   });
 }
 
