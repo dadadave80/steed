@@ -245,6 +245,30 @@ test("when only the last approval is refused the company is there, and signing i
   expect(stellar.txs.size).toBe(1);
 });
 
+test("when Steed is busy nothing was sent, and the next press uses the same new passkey", async () => {
+  let busy = true;
+  const service = authHarness({
+    sponsor: (request: object) => {
+      if (busy) throw new AccountError("BUSY");
+      return (stellar.sponsor as (request: object) => Promise<object>)(request);
+    },
+  });
+  const p = person({}, {}, service);
+  const fault = await caught(p.signIn.createPasskey());
+  expect(fault).toMatchObject({ code: "BUSY", head: "Steed is busy.", next: "again" });
+  expect(fault.line).toStartWith("Nothing was sent.");
+  // There is nothing to check on, because nothing was sent.
+  expect((await p.signIn.ways()).unfinished).toBe(false);
+  busy = false;
+  const asked = prompts(p);
+  const { seat } = await p.signIn.createPasskey(p.tell);
+  expect([p.device.keys.size, stellar.txs.size]).toEqual([1, 1]);
+  // One prompt for the same passkey, and one to sign in.
+  expect(prompts(p) - asked).toBe(2);
+  expect(p.steps).toEqual(["ask", "prove", "build", "enter", "money"]);
+  expect(passkeyFor(seat.signer.address)?.credentialId).toBe(p.device.chosen);
+});
+
 test("a lost answer is checked, and nothing is sent twice", async () => {
   const p = person();
   stellar.state.delayed = true;

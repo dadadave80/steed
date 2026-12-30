@@ -45,7 +45,7 @@ export const PROBLEMS = {
   UNSUBMITTED:
     "The passkey request expired before submission. Review your passkeys before trying again.",
   UNAVAILABLE: "Account verification is unavailable. Try again or continue as a guest.",
-  BUSY: "Finish the current account action first.",
+  BUSY: "Steed is busy with another account action. Nothing was sent. Try again in a minute.",
 } as const;
 export type AccountErrorCode = keyof typeof PROBLEMS;
 export class AccountError extends Error {

@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { vault } from "@steed/db/private";
 import { readToken } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import { networkOf } from "../src/limits.ts";
 import { termsOf } from "./ledger.ts";
 import {
   address,
@@ -78,6 +79,24 @@ test("35 · one network address makes 40 shipments and 2,000 changes a day, whoe
   const other = { "x-forwarded-for": "203.0.113.10" };
   expect((await w.post("shipper", "/shipments", DRAFT, other)).status).toBe(201);
   expect((await w.post("shipper", "/shipments", DRAFT)).status).toBe(201);
+});
+
+test("a request without a network address is counted by the other limits, and the log says so once an hour", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    let time = 2_000_000_000;
+    const ctx = { vault: vault(encryptionKey, "test"), now: () => time };
+    expect(networkOf(ctx, "203.0.113.9")).toMatch(/^[\w-]{43}$/);
+    expect(warn).not.toHaveBeenCalled();
+    for (const none of [undefined, "", " , 10.0.0.1"]) expect(networkOf(ctx, none)).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0])).toContain("without a network address");
+    time += 3_600;
+    networkOf(ctx, undefined);
+    expect(warn).toHaveBeenCalledTimes(2);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 test("35 · everyone together makes 500 shipments and 3,000 new names a day", async () => {

@@ -67,12 +67,12 @@ const said: Record<Exclude<SignInCode, "CANCELLED" | "VARIAL" | "SERVER">, Said>
   ],
   DISABLED: [
     "Steed cannot make a new company right now.",
-    "Today's test money is used up, or new companies are paused. A passkey you already have still works.",
+    "Today's new companies are used up, for everybody or for your network, or they are paused. A passkey you already have still works.",
     "ways",
   ],
   BUSY: [
-    "Steed is making other companies.",
-    "Yours was not made. Try again in a minute. Your device may keep a passkey that opens nothing. You can delete it.",
+    "Steed is busy.",
+    "Nothing was sent. Keep this page open and try again in a minute. Your new passkey is used then.",
     "again",
   ],
   DUPLICATE: ["This passkey already has a company.", "Sign in with it.", "enter"],
@@ -137,6 +137,8 @@ function served(error: unknown): SignInFault {
 }
 
 export function makeSignIn(ground: SignInGround): SignIn {
+  /** A new passkey that Steed was too busy to use. The next press makes no second one. */
+  const unsent: AccountOptions["unsent"] = {};
   /** One press: its own controller, so that a session that was replaced since the last press is no obstacle. */
   function press(tell: Tell = () => {}) {
     const now = {
@@ -166,6 +168,7 @@ export function makeSignIn(ground: SignInGround): SignIn {
       fetch: seated,
       passkeys: ground.passkeys,
       recovery: ground.recovery,
+      unsent,
       async owns(owner) {
         // The first passkey's id makes the account's address. It says nothing of the key, which only Stellar knows.
         if (owner.ruleId === 0 && deploymentFor(owner).address !== owner.address) return "no";

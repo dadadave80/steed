@@ -1012,13 +1012,7 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
           </div>
         </>
       )}
-      <PaperEnd>
-        Testnet money, simulated trips, simulated seals and simulated loggers.{" "}
-        {ours
-          ? "In this sample one script of ours played every company."
-          : "In this demo one person played every company."}{" "}
-        The contract is unaudited.
-      </PaperEnd>
+      <PaperEnd />
     </div>
   );
 }

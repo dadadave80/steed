@@ -45,6 +45,8 @@ export const browserPasskeys: BrowserPasskeys = {
 
 export type EnrollmentChallenge = Extract<ChallengeResponse, { registration: unknown }>;
 export type EnrollmentStep = "verify-new" | "approve-add";
+/** A new passkey, and the request for its account that Steed was too busy to send. */
+export type UnsentPasskey = { made: Enrollment; payload: RelayPayload };
 type Connected = { kit: SmartAccountKit; owner: VerifiedOwner };
 
 function url64(value: Uint8Array) {
@@ -242,6 +244,17 @@ export class Passkeys {
       request: { challengeId, registration, possession, payload: await this.admin(tx) },
       made: { credentialId: key.credentialId, publicKey: url64(key.publicKey) },
     };
+  }
+
+  /** Asks again for the account of a passkey that is on the device already, with one prompt and nothing new made. */
+  async again(
+    challenge: EnrollmentChallenge,
+    { made, payload }: UnsentPasskey,
+    onStep?: (step: EnrollmentStep) => void,
+  ): Promise<{ request: RelayRequest; made: Enrollment }> {
+    onStep?.("verify-new");
+    const possession = await this.prove(challenge.possession, made.credentialId);
+    return { request: { challengeId: challenge.challengeId, possession, payload }, made };
   }
 
   async remove(targetRuleId: number) {
