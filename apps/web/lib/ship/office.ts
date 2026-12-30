@@ -544,6 +544,11 @@ export async function seatSpare(office: Pick<Office, "api" | "spare">, id: strin
   const [invite] = await office.api.invite(id, [{ slot: `carrier:${position}`, label: seat.name }]);
   if (invite) await shipApi(seat).accept(invite.token);
 }
+/** The shipper is this stop itself: its own invitation, accepted as itself with the same press. */
+export async function takeStop({ api, me }: Pick<Office, "api" | "me">, id: string, position: number) {
+  const [invite] = await api.invite(id, [{ slot: `stop:${position}`, label: me.name }]);
+  if (invite) await api.accept(invite.token);
+}
 /**
  * Plans a trip again: a new try when the last one was refunded, or new terms for one that was never locked. route is
  * the shipment the page asked for. Throws Astray, with nothing noted or saved, when the answer on the page is about

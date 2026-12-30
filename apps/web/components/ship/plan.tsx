@@ -36,6 +36,7 @@ import {
   seatSpare,
   sorryWords,
   staleWords,
+  takeStop,
   useOffice,
   useOnline,
   usePolled,
@@ -252,6 +253,8 @@ export type PlanActions = {
   /** Whether it was saved. The typed terms stay on the page until they are. */
   onDraft(draft: Draft): Promise<boolean>;
   onInvite(slot: string, label: string): Promise<void>;
+  /** The shipper is this stop itself. */
+  onMine(position: number): Promise<void>;
 };
 export type PlanProps = PlanActions & {
   shipment: Shipment;
@@ -291,8 +294,10 @@ function Place(props: {
   fallback: string;
   busy: boolean;
   onInvite: PlanActions["onInvite"];
+  /** Undefined for a carrier's place: a shipper cannot carry its own trip. */
+  onMine?(): void;
 }) {
-  const { slot, company, here, what, invite, link, now, fallback, busy, onInvite } = props;
+  const { slot, company, here, what, invite, link, now, fallback, busy, onInvite, onMine } = props;
   const [label, setLabel] = useState(invite?.label ?? fallback);
   const [copied, setCopied] = useState(false);
   if (company)
@@ -344,6 +349,16 @@ function Place(props: {
           {invite && !over && <small className="hint">The old link stops working.</small>}
         </form>
       )}
+      {onMine && (!invite || over) && (
+        <button
+          type="button"
+          className="link"
+          aria-disabled={busy || undefined}
+          onClick={() => !busy && onMine()}
+        >
+          This is us<span className="vh">: {here}</span>
+        </button>
+      )}
     </div>
   );
 }
@@ -381,7 +396,8 @@ function StopForm(props: {
 
 /** The plan as a list: a stop, the trip that leaves it, the next stop. */
 export function PlanView(props: PlanProps) {
-  const { shipment, me, now, at, links, sorry, stale, together, extra, onDraft, onInvite } = props;
+  const { shipment, me, now, at, links, sorry, stale, together, extra, onDraft, onInvite, onMine } =
+    props;
   const [editing, setEditing] = useState<string | null>(null);
   const trips = liveTrips(shipment.trips);
   const [head, line] = planHead(shipment, at.locking);
@@ -444,6 +460,7 @@ export function PlanView(props: PlanProps) {
                     fallback={stop.name === NEW_STOP.name ? "" : stop.name}
                     busy={at.busy}
                     onInvite={onInvite}
+                    onMine={() => void onMine(stop.position)}
                   />
                   {draft && !stop.company && (
                     <button type="button" className="link" onClick={() => setEditing(here)}>
@@ -798,6 +815,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
         together={signTogether(shipment, office.seats)}
         onDraft={(draft) => run(({ api }) => api.savePlan(id, shipment.revision, draft))}
         onInvite={async (slot, label) => void (await run((at) => invite(at, shipment, slot, label)))}
+        onMine={async (position) => void (await run((at) => takeStop(at, id, position)))}
         extra={(trip) =>
           shipment.shipmentId && (
             <Replace
