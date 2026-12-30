@@ -334,7 +334,7 @@ export function ShipFrame(props: { children?: ReactNode; apart?: string; lost?: 
     <Link
       key={to}
       href={to}
-      aria-current={to === at ? (to === path ? "page" : "true") : undefined}
+      aria-current={!lost && to === at ? (to === path ? "page" : "true") : undefined}
       onClick={() => menu.current?.hidePopover()}
     >
       {label}

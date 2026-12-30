@@ -382,7 +382,12 @@ class Visitor {
       mark: document.querySelector(".top .home img")?.getBoundingClientRect().width ?? 32,
       over:
         (document.querySelector(".top .home")?.getBoundingClientRect().right ?? 0) -
-        (document.querySelector(".top .chip > *")?.getBoundingClientRect().left ?? 9999),
+        Math.min(
+          9999,
+          ...[...document.querySelectorAll(".top .chip > *")]
+            .map((one) => one.getBoundingClientRect())
+            .flatMap(({ width, left }) => (width ? [left] : [])),
+        ),
     }));
     assert(
       mark === 32 && over <= 0,
@@ -532,24 +537,33 @@ async function readBeforeSigning(v: Visitor) {
     [390, 664],
   ] as const) {
     await v.page.setViewportSize({ width, height });
-    const hidden = await v.page.evaluate(() => {
-      scrollTo(0, 0);
-      const act = document.querySelector("[aria-label='What you can do']");
-      const parts = [
-        ...document.querySelectorAll("main h1, .choose legend, .choose .hint, .choose label, .count"),
-        ...(document.querySelector("#note")
-          ? []
-          : (act?.querySelectorAll(".before, button.main") ?? [])),
-      ].filter((part) => part.textContent?.trim() || part.querySelector("input"));
-      return parts
-        .filter((part) => {
-          const { top, bottom, left, right } = part.getBoundingClientRect();
-          const seen = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-          const whole = top >= 0 && bottom <= innerHeight + 1;
-          return !whole || !seen || !(part.contains(seen) || seen.contains(part));
-        })
-        .map((part) => (part.textContent ?? "").slice(0, 60));
-    });
+    const notSeen = () =>
+      v.page.evaluate(() => {
+        scrollTo(0, 0);
+        const act = document.querySelector("[aria-label='What you can do']");
+        const parts = [
+          ...document.querySelectorAll(
+            "main :is(h1, .choose legend, .choose .hint, .choose label, .count)",
+          ),
+          ...(document.querySelector("#note")
+            ? []
+            : (act?.querySelectorAll(".before, button.main") ?? [])),
+        ].filter((part) => part.textContent?.trim() || part.querySelector("input"));
+        return parts
+          .filter((part) => {
+            const { top, bottom, left, right } = part.getBoundingClientRect();
+            const seen = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+            const whole = top >= 0 && bottom <= innerHeight + 1;
+            return !whole || !seen || !(part.contains(seen) || seen.contains(part));
+          })
+          .map((part) => (part.textContent ?? "").slice(0, 60));
+      });
+    // The browser lays the page out anew for the other size in its own time.
+    let hidden = await notSeen();
+    for (let n = 0; hidden.length && n < 10; n++) {
+      await Bun.sleep(100);
+      hidden = await notSeen();
+    }
     assert.deepEqual(hidden, [], `Not in view at ${width} by ${height}`);
   }
   if (own) await v.page.setViewportSize(own);
@@ -1375,7 +1389,8 @@ async function noPage(v: Visitor) {
       // The header is ready once the browser has the whole page. A page that broke on the way has said so by then.
       await v.page.locator(".chip[data-ready]").waitFor();
       const menu = await v.page.locator("nav.bar a").allTextContents();
-      assert.deepEqual(menu, ["Check a link", "Docs"]);
+      assert.deepEqual(menu, ["Home", "Check a link", "Docs"]);
+      assert.equal(await v.page.locator(".top [aria-current]").count(), 0);
       assert.equal(await v.page.getByRole("link", { name: "Steed, home" }).count(), 1);
       assert.equal(await v.headline(), "Page not found.");
       await v.layout();
@@ -1794,12 +1809,12 @@ async function ownCompany(v: Visitor) {
     await v.until("No window", () => dialog.getByText("Take back 55 XLM?").isVisible());
     const other = await page.context().newPage();
     await other.goto("/board");
-    await other.locator(".chip[data-ready] .seat").click();
+    await other.locator(".chip[data-ready] button.seat").click();
     await other.getByRole("button", { name: "Sign out" }).click();
     await v.until("The window stays", async () => !(await dialog.isVisible()));
     await other.close();
     const { sent } = await fakeLedger(v);
-    assert.equal(sent.filter((kind) => kind === "withdraw").length, 1);
+    assert.equal(sent.filter((kind) => kind === "refund").length, 1);
   });
 }
 

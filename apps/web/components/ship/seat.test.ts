@@ -287,6 +287,8 @@ test("a page with a look of its own gets the header and the sign-in around it", 
   // That page is light whatever the visitor chose, so its header offers no choice that would change nothing.
   expect(html).not.toMatch(/Theme|type="radio"/);
   expect(render(createElement(ShipFrame, null, "words"))).toContain("Theme");
+  // The page for an address that is no page is none of the menu's.
+  expect(render(createElement(ShipFrame, { lost: true }, "words"))).not.toContain("aria-current");
 });
 
 test("the frame has one live region and one main part", () => {
