@@ -1,0 +1,575 @@
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { type AccountOptions, createSteedAccounts, type Session, SteedAccounts } from "@steed/accounts";
+import { ownsNow, rulesOf } from "@steed/accounts/owned";
+import { deploymentFor } from "@steed/accounts/owner";
+import { AccountError, type AccountErrorCode } from "@steed/accounts/protocol";
+import { StrKey } from "@stellar/stellar-sdk";
+import { passkeyRecovery } from "../access";
+import { keepActing } from "./acting";
+import { fakeSigner } from "./fake";
+import { makeSignIn, type SignInGround, seatNine } from "./sign-in";
+import {
+  type SignedIn,
+  type SignInCode,
+  SignInFault,
+  type SignInNext,
+  type SignInStep,
+} from "./sign-in-types";
+import { change, passkeyFor, stored } from "./store";
+import { ShipFault } from "./types";
+import { walletSeat } from "./wallet";
+
+// The sign-in service, its simulated Stellar and the software authenticator live with that service's tests. They are
+// loaded when the test runs, because the hosted build checks this file's types without that folder.
+type Device = SignInGround["passkeys"] & {
+  chosen: string;
+  cancel: boolean;
+  cancelAfterRegistration: boolean;
+  flags: number;
+  keys: Map<string, { x: Uint8Array; y: Uint8Array; counter: number }>;
+};
+type Profile = { fetch: NonNullable<AccountOptions["fetch"]>; session(): Session | undefined };
+type Simulated = {
+  rules: Map<number, unknown>;
+  txs: Map<string, unknown>;
+  state: { delayed: boolean };
+  sponsor: unknown;
+  stop(): void;
+};
+const folder = `${import.meta.dir}/../../../../packages/auth-service/test`;
+const { SyntheticAuthenticator } = (await import(`${folder}/authenticator`)) as {
+  SyntheticAuthenticator: new () => Device;
+};
+const { authHarness } = (await import(`${folder}/harness`)) as {
+  authHarness(options: object): { profile(): Profile };
+};
+const { simulatedRpc } = (await import(`${folder}/simulated-rpc`)) as { simulatedRpc(): Simulated };
+
+const ORIGIN = "http://localhost:4310";
+const kept = new Map<string, string>();
+const tab = new Map<string, string>();
+let full = false;
+const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+const shelf = (map: Map<string, string>) => ({
+  getItem: (key: string) => map.get(key) ?? null,
+  setItem(key: string, value: string) {
+    if (full) throw Error("QuotaExceededError");
+    map.set(key, value);
+  },
+  removeItem: (key: string) => void map.delete(key),
+});
+let stellar: Simulated;
+beforeAll(() => {
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: shelf(kept) });
+});
+beforeEach(() => {
+  kept.clear();
+  tab.clear();
+  full = false;
+  stellar?.stop();
+  stellar = simulatedRpc();
+});
+afterAll(() => {
+  stellar.stop();
+  if (before) Object.defineProperty(globalThis, "localStorage", before);
+  else Reflect.deleteProperty(globalThis, "localStorage");
+});
+
+type Early = (path: string, body: string) => Response | Error | undefined | Promise<undefined>;
+/** One browser on the real sign-in service, with Stellar in memory. early may answer in Steed's place. */
+function person(
+  over: Partial<SignInGround> = {},
+  options: object = {},
+  from?: ReturnType<typeof authHarness>,
+) {
+  const service = from ?? authHarness({ sponsor: stellar.sponsor, ...options });
+  const profile = service.profile();
+  const device = new SyntheticAuthenticator();
+  const names = new Map<string, string>();
+  const steps: SignInStep[] = [];
+  const paths: string[] = [];
+  const faucet: string[] = [];
+  const money = new Map<string, bigint>();
+  const wallet = fakeSigner("0a".repeat(32));
+  const world = {
+    early: (() => undefined) as Early,
+    /** What the browser reads in place of Steed's own answer. */
+    late: (_path: string, answer: unknown): unknown => answer,
+  };
+  const ask: Profile["fetch"] = async (url, init) => {
+    const path = url.slice(`${ORIGIN}/api/v1/`.length);
+    paths.push(path);
+    expect(new Headers(init.headers).get("Steed-Seat")).toBe("9");
+    const instead = await world.early(path, String(init.body ?? ""));
+    if (instead instanceof Error) throw instead;
+    if (instead) return instead;
+    if (path === "session") return Response.json(profile.session() ?? null);
+    const response = await profile.fetch(url, init);
+    if (!response.ok) return response;
+    return Response.json(world.late(path, await response.json()));
+  };
+  const seated = (init: RequestInit = {}) => ({
+    ...init,
+    headers: { "Steed-Seat": "9", "X-CSRF-Token": profile.session()?.csrfToken ?? "" },
+  });
+  const ground: SignInGround = {
+    origin: () => ORIGIN,
+    fetch: ask,
+    passkeys: device,
+    recovery: passkeyRecovery({ network: "testnet", epoch: "e", core: "c" }, () => shelf(tab)),
+    api: ({ signer: { address } }) => ({
+      async company() {
+        expect(profile.session()?.principalId).toBe(address);
+        return { address, name: names.get(address) ?? null };
+      },
+      async nameCompany(name) {
+        names.set(address, name);
+        return { address, name };
+      },
+    }),
+    async signIn() {},
+    async signOut(n) {
+      expect(n).toBe(9);
+      const response = await ask(`${ORIGIN}/api/v1/guest-sessions/logout`, seated({ method: "POST" }));
+      if (!response.ok && response.status !== 401) throw new ShipFault(response.status, "NO", "");
+    },
+    connect: async () => wallet.address,
+    walletSeat: (address, name) => ({ ...walletSeat(address, name), signer: wallet }),
+    onTestnet: async () => true,
+    balanceOf: async (address) => money.get(address) ?? null,
+    async askFaucet(address) {
+      faucet.push(address);
+      money.set(address, 10_000n * 10_000_000n);
+    },
+    owned: { ownsNow, rulesOf },
+    ...over,
+  };
+  const signIn = makeSignIn(ground);
+  const tell = (step: SignInStep) => void steps.push(step);
+  return {
+    signIn,
+    device,
+    world,
+    ground,
+    names,
+    steps,
+    paths,
+    faucet,
+    money,
+    profile,
+    service,
+    tell,
+    wallet,
+  };
+}
+type Person = ReturnType<typeof person>;
+async function caught(run: Promise<unknown>): Promise<SignInFault> {
+  const error = await run.then(
+    () => null,
+    (error: unknown) => error,
+  );
+  if (!(error instanceof SignInFault)) throw error ?? Error("It did not throw.");
+  return error;
+}
+const refuse = (code: AccountErrorCode, status = 409) => Response.json({ code }, { status });
+const prompts = ({ device }: Person) => [...device.keys.values()].reduce((sum, k) => sum + k.counter, 0);
+
+test("a new company is made, funded, named and kept, and the same passkey comes back to it", async () => {
+  const p = person();
+  expect(await p.signIn.ways()).toEqual({ passkey: true, create: true, why: null, unfinished: false });
+  const made = await p.signIn.createPasskey(p.tell);
+  const { address } = made.seat.signer;
+  expect(StrKey.isValidContract(address)).toBe(true);
+  expect(p.steps).toEqual(["ask", "make", "prove", "build", "enter", "money"]);
+  expect([made.name, made.money, made.shared]).toEqual([null, "there", false]);
+  expect([made.seat.n, made.seat.what]).toEqual([9, "Company with a passkey"]);
+  expect(p.faucet).toEqual([address]);
+  expect([stored().acting, stored().wallet?.address]).toEqual([9, address]);
+  // What is kept is the passkey that makes this very address, and it signs without asking Steed anything.
+  expect(deploymentFor(passkeyFor(address)!).address).toBe(address);
+  await p.signIn.nameCompany("Alder Vale");
+  expect(stored().wallet).toMatchObject({ address, name: "Alder Vale", passkey: passkeyFor(address)! });
+  expect(await p.signIn.balance()).toBe(100_000_000_000n);
+
+  await p.signIn.signOut();
+  expect([stored().acting, stored().wallet, p.profile.session()]).toEqual([null, null, undefined]);
+  expect(await p.signIn.balance()).toBeNull();
+  p.steps.length = 0;
+  const back = await p.signIn.continueWithPasskey(p.tell);
+  expect(back).toMatchObject({ name: "Alder Vale", money: "there", shared: false });
+  expect(back.seat.signer.address).toBe(address);
+  expect(p.steps).toEqual(["ask", "enter"]);
+  expect(p.faucet).toHaveLength(1);
+  expect(stellar.txs.size).toBe(1);
+});
+
+test("a closed prompt says what is left on the device, and asks for the right thing next", async () => {
+  const p = person();
+  p.device.cancel = true;
+  expect(await caught(p.signIn.createPasskey())).toMatchObject({
+    code: "CANCELLED",
+    head: "The passkey was not made.",
+    next: "create",
+  });
+  p.device.cancel = false;
+  p.device.cancelAfterRegistration = true;
+  expect(await caught(p.signIn.createPasskey())).toMatchObject({
+    code: "CANCELLED",
+    head: "The new passkey was not checked.",
+    next: "create",
+  });
+  expect(await caught(p.signIn.continueWithPasskey())).toMatchObject({
+    code: "CANCELLED",
+    line: "Nobody was signed in. If you have no passkey for Steed here, create one.",
+    next: "again",
+  });
+  expect([stellar.txs.size, stored().wallet]).toEqual([0, null]);
+});
+
+test("when only the last approval is refused the company is there, and signing in makes no second one", async () => {
+  const p = person();
+  p.world.late = (path, answer) => {
+    if (path === "auth/relay") p.device.cancel = true;
+    return answer;
+  };
+  expect(await caught(p.signIn.createPasskey())).toMatchObject({
+    code: "CREATED",
+    head: "Your company is made.",
+    next: "enter",
+  });
+  expect(stored().wallet).toBeNull();
+  p.device.cancel = false;
+  const { seat } = await p.signIn.continueWithPasskey();
+  expect(StrKey.isValidContract(seat.signer.address)).toBe(true);
+  expect(stellar.txs.size).toBe(1);
+});
+
+test("a lost answer is checked, and nothing is sent twice", async () => {
+  const p = person();
+  stellar.state.delayed = true;
+  expect(await caught(p.signIn.createPasskey())).toMatchObject({ code: "PENDING", next: "check" });
+  expect(await p.signIn.ways()).toMatchObject({ passkey: true, unfinished: true });
+  // Another try to create sends nothing and asks the device for nothing.
+  const [asked, keys] = [prompts(p), p.device.keys.size];
+  expect(await caught(p.signIn.createPasskey())).toMatchObject({ code: "PENDING" });
+  expect([prompts(p), p.device.keys.size]).toEqual([asked, keys]);
+  expect(await caught(p.signIn.checkCreation())).toMatchObject({ code: "PENDING", next: "check" });
+  stellar.state.delayed = false;
+  p.device.cancel = true;
+  expect(await caught(p.signIn.checkCreation(p.tell))).toMatchObject({ code: "CREATED" });
+  p.device.cancel = false;
+  expect((await p.signIn.ways()).unfinished).toBe(false);
+  await p.signIn.continueWithPasskey();
+  expect(stellar.txs.size).toBe(1);
+});
+
+test("a check that finds the company signs in to it with one approval", async () => {
+  const p = person();
+  stellar.state.delayed = true;
+  await caught(p.signIn.createPasskey());
+  stellar.state.delayed = false;
+  p.steps.length = 0;
+  const asked = prompts(p);
+  const { seat } = await p.signIn.checkCreation(p.tell);
+  expect(prompts(p) - asked).toBe(1);
+  expect(p.steps).toEqual(["ask", "build", "enter", "money"]);
+  expect(stored().wallet?.address).toBe(seat.signer.address);
+  // With no note left there is nothing to check, and the passkey is what opens the company.
+  await p.signIn.signOut();
+  expect(await caught(p.signIn.checkCreation())).toMatchObject({ code: "EXPIRED", next: "enter" });
+});
+
+test("a company that this passkey did not make is refused, and its session ends", async () => {
+  const [other, victim] = [person(), person()];
+  const theirs = (await other.signIn.createPasskey()).seat.signer.address;
+  await victim.signIn.createPasskey();
+  await victim.signIn.signOut();
+  // The account code refuses an account that was born with another key. It does not refuse one that somebody else opened
+  // with this very key at another address, and then gave a second owner. This is what it would hand over.
+  const own = Object.getOwnPropertyDescriptor(SteedAccounts.prototype, "owner")!;
+  Object.defineProperty(SteedAccounts.prototype, "owner", {
+    configurable: true,
+    get(this: SteedAccounts) {
+      return { ...own.get?.call(this), address: theirs };
+    },
+  });
+  try {
+    expect(await caught(victim.signIn.continueWithPasskey())).toMatchObject({
+      code: "WRONG_COMPANY",
+      next: null,
+    });
+  } finally {
+    Object.defineProperty(SteedAccounts.prototype, "owner", own);
+  }
+  expect([stored().wallet, stored().acting, victim.profile.session()]).toEqual([null, null, undefined]);
+});
+
+test("a company that another passkey opens too says so, and silence says that nobody looked", async () => {
+  const p = person();
+  await p.signIn.createPasskey();
+  const accounts = createSteedAccounts({
+    origin: ORIGIN,
+    passkeys: p.device,
+    fetch: (url, init) => {
+      const headers = new Headers(init.headers);
+      headers.set("Steed-Seat", "9");
+      return p.ground.fetch(url, { ...init, headers });
+    },
+  });
+  await accounts.signIn();
+  await accounts.addBackup({ acceptFullOwnership: true });
+  // The backup's address does not come from its own bytes, so Stellar says whose it is.
+  const asked: string[] = [];
+  const owned = (answer: "yes" | "no" | "silent", rules: number | null) =>
+    makeSignIn({
+      ...p.ground,
+      owned: {
+        ownsNow: async (owner) => {
+          asked.push(owner.credentialId);
+          return answer === "yes" ? ownsNow(owner) : answer;
+        },
+        rulesOf: async (address) => (rules === 2 ? rulesOf(address) : rules),
+      },
+    });
+  const seen = async (answer: "yes" | "no" | "silent", rules: number | null) =>
+    (await owned(answer, rules).continueWithPasskey()).shared;
+  expect(await seen("yes", 2)).toBe(true);
+  expect(await seen("silent", null)).toBeNull();
+  expect(asked).toEqual([p.device.chosen, p.device.chosen]);
+  expect(passkeyFor(stored().wallet!.address)?.ruleId).toBe(1);
+  expect(await caught(owned("no", 2).continueWithPasskey())).toMatchObject({ code: "WRONG_COMPANY" });
+});
+
+test("a passkey that Steed never saw, one that was removed, and one from the wrong place", async () => {
+  const p = person();
+  await p.device.register({ challenge: "AAAA" } as Parameters<Device["register"]>[0]);
+  expect(await caught(p.signIn.continueWithPasskey())).toMatchObject({
+    code: "UNKNOWN",
+    next: "create",
+  });
+  // Every other code, as Steed or the device gives it, while signing in.
+  const table: [AccountErrorCode, SignInCode][] = [
+    ["REVOKED", "REVOKED"],
+    ["EXPIRED", "EXPIRED"],
+    ["UNAVAILABLE", "UNAVAILABLE"],
+    ["ORIGIN", "ORIGIN"],
+    ["BUSY", "SERVER"],
+    ["SCOPE", "SERVER"],
+  ];
+  for (const [given, code] of table) {
+    p.world.early = (path) => (path === "auth/verify" ? refuse(given) : undefined);
+    expect((await caught(p.signIn.continueWithPasskey())).code, given).toBe(code);
+  }
+  // A sign-in that another tab replaced in between is not an unknown passkey.
+  p.world.early = (path) => (path === "auth/challenges" ? refuse("SIGN_IN", 403) : undefined);
+  expect((await caught(p.signIn.continueWithPasskey())).code).toBe("EXPIRED");
+  p.world.early = () => Error("offline");
+  expect((await caught(p.signIn.continueWithPasskey())).code).toBe("UNAVAILABLE");
+  // Steed takes no session from this web address.
+  const strange = person();
+  strange.world.early = (path) =>
+    path === "guest-sessions"
+      ? Response.json({ error: { code: "NOT_AUTHORIZED" } }, { status: 403 })
+      : undefined;
+  expect((await caught(strange.signIn.continueWithPasskey())).code).toBe("ORIGIN");
+  expect(await strange.signIn.ways()).toMatchObject({ passkey: false, create: false });
+  expect(stored().wallet).toBeNull();
+});
+
+test("every refusal of a new company says what to do next, and none of them makes one", async () => {
+  const table: [string, AccountErrorCode, SignInCode, SignInNext][] = [
+    ["auth/challenges", "DISABLED", "DISABLED", "ways"],
+    ["auth/relay", "BUSY", "BUSY", "again"],
+    ["auth/relay", "DUPLICATE", "DUPLICATE", "enter"],
+    ["auth/relay", "INVALID", "INVALID", "create"],
+    ["auth/relay", "SCOPE", "INVALID", "create"],
+    ["auth/relay", "EXPIRED", "EXPIRED", "again"],
+    ["auth/relay", "SIGN_IN", "EXPIRED", "again"],
+    ["auth/challenges", "UNAVAILABLE", "UNAVAILABLE", "again"],
+  ];
+  for (const [path, given, code, next] of table) {
+    const p = person();
+    p.world.early = (at) => (at === path ? refuse(given) : undefined);
+    const fault = await caught(p.signIn.createPasskey());
+    expect(fault, given).toMatchObject({ code, next });
+    expect(fault.head && fault.line).toBeTruthy();
+    if (path === "auth/challenges") expect(p.device.keys.size).toBe(0);
+  }
+  // The request ran out before Steed sent it.
+  const p = person();
+  p.world.early = (path) => (path === "auth/relay" ? Error("cut") : undefined);
+  expect((await caught(p.signIn.createPasskey())).code).toBe("PENDING");
+  p.world.early = (path) => (path === "auth/reconcile" ? refuse("UNSUBMITTED") : undefined);
+  expect(await caught(p.signIn.checkCreation())).toMatchObject({ code: "UNSUBMITTED", next: "create" });
+  p.world.early = () => undefined;
+  expect((await p.signIn.ways()).unfinished).toBe(false);
+  expect(stellar.txs.size).toBe(0);
+  await p.signIn.createPasskey();
+  expect(stellar.txs.size).toBe(1);
+});
+
+test("the ways in say before the first press what this browser and Steed can do", async () => {
+  const none = { passkey: false, create: false, unfinished: false };
+  const old = person({ passkeys: { ...new SyntheticAuthenticator(), supported: () => false } });
+  expect(await old.signIn.ways()).toEqual({
+    ...none,
+    why: ["This browser cannot use passkeys.", "Connect Varial, or start the demo."],
+  });
+  expect((await caught(old.signIn.createPasskey())).code).toBe("UNSUPPORTED");
+  expect((await caught(old.signIn.continueWithPasskey())).code).toBe("UNSUPPORTED");
+  const shared = person({ origin: () => "https://vercel.app" });
+  expect(await shared.signIn.ways()).toMatchObject({
+    ...none,
+    why: ["Passkeys do not work at this web address.", "Open Steed at its own address, then sign in."],
+  });
+  const p = person();
+  full = true;
+  expect(await p.signIn.ways()).toMatchObject({
+    ...none,
+    why: ["This browser cannot keep your sign-in.", "Use a normal window, or free some space."],
+  });
+  expect((await caught(p.signIn.createPasskey())).code).toBe("STORAGE");
+  expect((await caught(p.signIn.continueWithPasskey())).code).toBe("STORAGE");
+  expect(p.paths).toEqual([]);
+  full = false;
+  p.world.early = () => Error("offline");
+  expect(await p.signIn.ways()).toMatchObject({
+    passkey: true,
+    create: false,
+    why: ["Steed or Stellar did not answer.", expect.any(String)],
+  });
+  const paused = person({}, { paused: () => true });
+  expect(await paused.signIn.ways()).toMatchObject({
+    passkey: true,
+    create: false,
+    why: ["Steed cannot make a new company right now.", expect.any(String)],
+  });
+});
+
+test("a store that fills up during the sign-in leaves nobody signed in", async () => {
+  const p = person();
+  p.world.late = (path, answer) => {
+    if (path === "auth/verify") full = true;
+    return answer;
+  };
+  expect(await caught(p.signIn.createPasskey())).toMatchObject({ code: "STORAGE", next: null });
+  expect(p.profile.session()).toBeUndefined();
+});
+
+test("a wallet that is signed in leaves before a new company is made", async () => {
+  const p = person();
+  await p.signIn.createPasskey();
+  const first = stored().wallet?.address;
+  // Steed is silent when it is asked to end the session. Nothing is made.
+  p.world.early = (path) => (path === "guest-sessions/logout" ? Error("offline") : undefined);
+  expect(await caught(p.signIn.createPasskey())).toMatchObject({ code: "STILL_IN" });
+  expect(await caught(p.signIn.signOut())).toMatchObject({ code: "STILL_IN", next: "again" });
+  expect([stored().wallet?.address, stellar.txs.size]).toEqual([first, 1]);
+  p.world.early = () => undefined;
+  const { seat } = await p.signIn.createPasskey();
+  expect(seat.signer.address).not.toBe(first);
+  expect(stellar.txs.size).toBe(2);
+});
+
+test("money: a silent faucet is said, and a company with money is not sent to it", async () => {
+  const p = person({ askFaucet: () => Promise.reject(Error("503")) });
+  const made = await p.signIn.createPasskey();
+  expect(made.money).toBe("late");
+  expect(await caught(p.signIn.testMoney())).toMatchObject({ code: "FAUCET", next: "fund" });
+  expect(await p.signIn.balance()).toBe(0n);
+  // Stellar is silent about the balance. That is not an empty company.
+  const quiet = person({ balanceOf: () => Promise.reject(Error("down")) });
+  expect((await quiet.signIn.createPasskey()).money).toBe("there");
+  expect([quiet.faucet, await quiet.signIn.balance()]).toEqual([[], null]);
+  await quiet.signIn.testMoney();
+  expect(quiet.faucet).toEqual([stored().wallet!.address]);
+});
+
+test("Varial signs in as before, and says what stopped it", async () => {
+  const p = person();
+  p.names.set(p.wallet.address, "Kestrel");
+  const api: SignInGround["api"] = () => ({
+    company: async () => ({ address: p.wallet.address, name: p.names.get(p.wallet.address) ?? null }),
+    nameCompany: async (name) => ({ address: p.wallet.address, name }),
+  });
+  const by = (over: Partial<SignInGround> = {}) => makeSignIn({ ...p.ground, api, ...over });
+  const { seat, ...rest } = await by().connectVarial(p.tell);
+  expect(rest).toEqual({ name: "Kestrel", money: "there", shared: false } satisfies Omit<
+    SignedIn,
+    "seat"
+  >);
+  expect(seat.signer.address).toBe(p.wallet.address);
+  expect(p.steps).toEqual(["wallet"]);
+  expect(stored()).toMatchObject({ acting: 9, wallet: { address: p.wallet.address, name: "Kestrel" } });
+  await by().nameCompany("Kestrel Freight");
+  expect(stored().wallet).toEqual({ address: p.wallet.address, name: "Kestrel Freight" });
+
+  const no = (code: AccountErrorCode) => () => Promise.reject(new AccountError(code));
+  expect(await caught(by({ connect: no("CANCELLED") }).connectVarial())).toMatchObject({
+    code: "VARIAL",
+    head: "The signing prompt was closed.",
+    next: "again",
+  });
+  expect(await caught(by({ connect: no("ACCOUNT_CHANGED") }).connectVarial())).toMatchObject({
+    code: "VARIAL",
+    head: "This Varial account cannot sign in here.",
+    next: "ways",
+  });
+  expect(await caught(by({ onTestnet: async () => false }).connectVarial())).toMatchObject({
+    code: "NOT_ON_TESTNET",
+    next: "fund",
+  });
+  // A closed prompt and a silent server refuse nothing, so the wallet that acted stays.
+  expect((await caught(by({ signIn: no("CANCELLED") }).connectVarial())).code).toBe("VARIAL");
+  const answers = (status: number, code: string) => ({
+    signIn: () => Promise.reject(new ShipFault(status, code, "")),
+  });
+  expect(await caught(by(answers(0, "NO_ANSWER")).connectVarial())).toMatchObject({
+    code: "SERVER",
+    head: "Steed is not answering.",
+  });
+  expect(stored().wallet?.address).toBe(p.wallet.address);
+  expect(await caught(by(answers(403, "SIGN_IN")).connectVarial())).toMatchObject({
+    code: "SERVER",
+    head: "Steed did not accept the signature.",
+  });
+  expect([stored().wallet, stored().acting]).toEqual([null, null]);
+});
+
+test("a name that Steed does not take keeps the old one, and an ended sign-in asks to sign in again", async () => {
+  const ended = new ShipFault(401, "NO_SESSION", "");
+  const p = person();
+  expect(await caught(p.signIn.nameCompany("Nobody"))).toMatchObject({ code: "SERVER", next: "ways" });
+  expect(await caught(p.signIn.testMoney())).toMatchObject({ code: "SERVER", next: "ways" });
+  await p.signIn.createPasskey();
+  const late = makeSignIn({
+    ...p.ground,
+    api: () => ({ company: () => Promise.reject(ended), nameCompany: () => Promise.reject(ended) }),
+  });
+  expect(await caught(late.nameCompany("Alder Vale"))).toMatchObject({
+    code: "SERVER",
+    head: "Your sign-in ran out after an hour.",
+    next: "ways",
+  });
+  expect(stored().wallet?.name).toBeNull();
+  // Steed does not say the name at sign-in: the one this browser knew stays.
+  change((store) => {
+    if (store.wallet) store.wallet.name = "Alder Vale";
+  });
+  expect((await late.continueWithPasskey()).name).toBe("Alder Vale");
+});
+
+test("the page's own sign-in loads and asks nothing of anybody by itself", async () => {
+  expect(Object.keys(seatNine).sort()).toEqual([
+    "balance",
+    "checkCreation",
+    "connectVarial",
+    "continueWithPasskey",
+    "createPasskey",
+    "nameCompany",
+    "signOut",
+    "testMoney",
+    "ways",
+  ]);
+  expect(await seatNine.balance()).toBeNull();
+});

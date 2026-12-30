@@ -14,7 +14,7 @@ import {
   TESTNET,
 } from "./protocol";
 
-export type { BrowserPasskeys };
+export { type BrowserPasskeys, browserPasskeys };
 
 const ORDER = BigInt("0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
 

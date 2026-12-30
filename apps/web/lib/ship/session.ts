@@ -323,6 +323,9 @@ export async function fakeSession(
     },
     signOut,
     close,
-    join: async () => seatOf(SPARE, fakeSigner(hex(crypto.getRandomValues(new Uint8Array(32))))),
+    join: async (how) =>
+      // The fake sign-in gives the spare company, so that is the one signed in.
+      (how === "own" && world.seats.find((s) => s.n === SPARE)) ||
+      seatOf(SPARE, fakeSigner(hex(crypto.getRandomValues(new Uint8Array(32))))),
   };
 }

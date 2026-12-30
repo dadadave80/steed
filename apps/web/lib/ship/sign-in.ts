@@ -1,27 +1,459 @@
-// Seat 9's sign-in, for the dialog over the page.
-import { type SignIn, SignInFault } from "./sign-in-types";
+// Seat 9's sign-in, for the dialog over the page: with a passkey, or with the Varial wallet. A company with a passkey is
+// a smart account on Stellar. Steed's server only says which account a passkey opens, and that is checked here.
+import {
+  type AccountOptions,
+  type AccountStep,
+  createSteedAccounts,
+  type SteedAccounts,
+} from "@steed/accounts";
+import { deploymentFor } from "@steed/accounts/owner";
+import { AccountError, type Session as Guest, relyingParty } from "@steed/accounts/protocol";
+import { browserPasskeys } from "@steed/accounts/sign";
+import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
+import { passkeyRecovery } from "../access";
+import { afterSignIn, keepActing } from "./acting";
+import { faultWords, shipApi, signIn, signOut } from "./client";
+import { onTestnet } from "./setup";
+import {
+  type SignedIn,
+  type SignIn,
+  type SignInCode,
+  SignInFault,
+  type SignInNext,
+  type SignInStep,
+} from "./sign-in-types";
+import { canStore, type Passkey, passkeyFor, stored } from "./store";
+import { askFaucet, balanceOf } from "./testnet";
+import { type Seat, type ShipApi, ShipFault } from "./types";
+import { connectWallet, walletSeat, walletWords } from "./wallet";
 
-const away = async (): Promise<never> => {
-  throw new SignInFault(
-    "UNAVAILABLE",
+const NINE = 9;
+type Tell = (step: SignInStep) => void;
+/** What the sign-in needs from the browser, Steed and Stellar. A test brings its own. */
+export type SignInGround = {
+  origin(): string;
+  fetch: NonNullable<AccountOptions["fetch"]>;
+  passkeys: NonNullable<AccountOptions["passkeys"]>;
+  recovery: AccountOptions["recovery"];
+  api(seat: Seat): Pick<ShipApi, "company" | "nameCompany">;
+  signIn(seat: Seat): Promise<void>;
+  signOut(n: Seat["n"]): Promise<void>;
+  /** Asks the wallet for its address, and signs as it. */
+  connect(): Promise<string>;
+  walletSeat(address: string, name: string | null): Seat;
+  onTestnet(address: string): Promise<boolean>;
+  balanceOf(address: string): Promise<bigint | null>;
+  askFaucet(address: string): Promise<void>;
+  owned: Pick<typeof import("@steed/accounts/owned"), "ownsNow" | "rulesOf">;
+};
+
+type Said = readonly [head: string, line: string, next: SignInNext];
+const said: Record<Exclude<SignInCode, "CANCELLED" | "VARIAL" | "SERVER">, Said> = {
+  UNSUPPORTED: ["This browser cannot use passkeys.", "Connect Varial, or start the demo.", "ways"],
+  ORIGIN: [
+    "Passkeys do not work at this web address.",
+    "Open Steed at its own address, then sign in.",
+    null,
+  ],
+  CREATED: ["Your company is made.", "One more approval signs you in.", "enter"],
+  UNKNOWN: ["Steed does not know this passkey.", "Choose another one, or create a company.", "create"],
+  REVOKED: ["This passkey was removed from its company.", "Use the company's other passkey.", "enter"],
+  WRONG_COMPANY: [
+    "Steed answered with a company this passkey did not make.",
+    "Nobody was signed in. Do not send it any money.",
+    null,
+  ],
+  DISABLED: [
+    "Steed cannot make a new company right now.",
+    "Today's test money is used up, or new companies are paused. A passkey you already have still works.",
+    "ways",
+  ],
+  BUSY: ["Steed is making other companies.", "Nothing was made. Try again in a minute.", "again"],
+  DUPLICATE: ["This passkey already has a company.", "Sign in with it.", "enter"],
+  PENDING: [
+    "Stellar has not confirmed your company yet.",
+    "Nothing more is sent. Check again in a minute or two.",
+    "check",
+  ],
+  UNSUBMITTED: [
+    "Your company was not made.",
+    "The request ran out before it was sent. Create it again.",
+    "create",
+  ],
+  INVALID: ["Your company was not made.", "The request was not accepted. Create it again.", "create"],
+  EXPIRED: ["That took too long.", "Nobody was signed in. Try again.", "again"],
+  UNAVAILABLE: [
     "Steed or Stellar did not answer.",
     "Nobody was signed in. Money and proofs are on Stellar and are not affected.",
     "again",
-  );
+  ],
+  STORAGE: ["This browser cannot keep your sign-in.", "Use a normal window, or free some space.", null],
+  FAUCET: [
+    "The Testnet faucet is not answering.",
+    "Your company is there, with no test XLM yet. You can write an order now.",
+    "fund",
+  ],
+  STILL_IN: ["Steed did not answer.", "You may still be signed in. Try to sign out again.", "again"],
+  NOT_ON_TESTNET: [
+    "This address is not on Testnet yet.",
+    "An account must exist before it can be paid.",
+    "fund",
+  ],
 };
-export const seatNine: SignIn = {
-  ways: async () => ({
-    passkey: false,
-    create: false,
-    why: ["Steed or Stellar did not answer.", "Try again."],
-    unfinished: false,
-  }),
-  continueWithPasskey: away,
-  createPasskey: away,
-  checkCreation: away,
-  connectVarial: away,
-  nameCompany: away,
-  testMoney: away,
-  balance: async () => null,
-  signOut: away,
+/** What closing the prompt leaves behind, by what the prompt was for. */
+const closed: Partial<Record<SignInStep, Said>> = {
+  make: ["The passkey was not made.", "No company was made. Try again.", "create"],
+  prove: [
+    "The new passkey was not checked.",
+    "No company was made. Your device may keep a passkey that opens nothing. You can delete it.",
+    "create",
+  ],
 };
+const notChosen: Said = [
+  "The passkey prompt was closed.",
+  "Nobody was signed in. If you have no passkey for Steed here, create one.",
+  "again",
+];
+const fault = (code: keyof typeof said) => new SignInFault(code, ...said[code]);
+const steps: Partial<Record<AccountStep, SignInStep>> = {
+  enroll: "make",
+  "verify-new": "prove",
+  confirm: "build",
+  reconcile: "build",
+  "sign-in": "enter",
+};
+
+/** A server's refusal or silence about a company that is signed in, in the words every other screen uses. */
+function served(error: unknown): SignInFault {
+  const [head, line] = faultWords(error);
+  const out = error instanceof ShipFault && (error.status === 401 || error.status === 403);
+  return new SignInFault("SERVER", head, line, out ? "ways" : "again");
+}
+
+export function makeSignIn(ground: SignInGround): SignIn {
+  /** One press: its own controller, so that a session that was replaced since the last press is no obstacle. */
+  function press(tell: Tell = () => {}) {
+    const now = {
+      step: "ask" as SignInStep,
+      /** The path of the last request, when Steed refused it. */
+      refused: "",
+      made: false,
+      session: null as Guest | null,
+    };
+    const step = (next: SignInStep) => {
+      now.step = next;
+      tell(next);
+    };
+    const seated = async (path: string, init: RequestInit) => {
+      const headers = new Headers(init.headers);
+      headers.set("Steed-Seat", String(NINE));
+      const response = await ground.fetch(path, { ...init, headers });
+      now.refused = response.ok ? "" : new URL(path).pathname.replace("/api/v1/", "");
+      return response;
+    };
+    const accounts = createSteedAccounts({
+      origin: ground.origin(),
+      fetch: seated,
+      passkeys: ground.passkeys,
+      recovery: ground.recovery,
+      onSession: (session) => {
+        now.session = session;
+      },
+      onStep: (at) => {
+        const next = steps[at];
+        if (next) step(next);
+      },
+    });
+    /** Who holds seat 9 now, with nothing made for a browser that has no session. */
+    async function holder(): Promise<Guest | null> {
+      const response = await seated(`${ground.origin()}/api/v1/session`, {
+        headers: { Accept: "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(30_000),
+      }).catch(() => null);
+      if (!response?.ok) throw new AccountError("UNAVAILABLE");
+      return (await response.json()) as Guest | null;
+    }
+    /** Why it did not work, in the words the dialog shows. making: a new company was asked for. */
+    function why(error: unknown, making: boolean): SignInFault {
+      if (error instanceof SignInFault) return error;
+      // Whatever happened after the company was made, it is there, and its passkey signs in to it.
+      if (now.made || accounts.confirmedChange?.type === "create") return fault("CREATED");
+      if (!(error instanceof AccountError)) return served(error);
+      switch (error.code) {
+        case "CANCELLED":
+          return new SignInFault("CANCELLED", ...(closed[now.step] ?? notChosen));
+        case "SIGN_IN":
+          if (now.refused === "auth/verify") return fault("UNKNOWN");
+          // No passkey was named yet, so Steed can only have refused the web address of this page.
+          return fault(now.refused === "guest-sessions" ? "ORIGIN" : "EXPIRED");
+        case "BUSY":
+          return making ? fault("BUSY") : served(new ShipFault(503, "BUSY", "", true));
+        case "SCOPE":
+        case "INVALID":
+          return making ? fault("INVALID") : served(error);
+        case "UNSUPPORTED":
+        case "ORIGIN":
+        case "REVOKED":
+        case "DISABLED":
+        case "DUPLICATE":
+        case "PENDING":
+        case "UNSUBMITTED":
+        case "EXPIRED":
+        case "UNAVAILABLE":
+          return fault(error.code);
+        default:
+          return served(error);
+      }
+    }
+    return { accounts, now, step, holder, why };
+  }
+
+  /** XLM for a company that has none. A company that Stellar says nothing about is not called empty. */
+  async function money(address: string, step: (step: SignInStep) => void): Promise<SignedIn["money"]> {
+    if (await ground.balanceOf(address).catch(() => 1n)) return "there";
+    step("money");
+    return ground.askFaucet(address).then(
+      () => "there",
+      () => "late",
+    );
+  }
+  /** Keeps the company that the passkey opened as the acting one. Steed's word for which one it is does not count alone. */
+  async function land(accounts: SteedAccounts, step: (step: SignInStep) => void): Promise<SignedIn> {
+    const { address, credentialId, publicKey, ruleId } = accounts.owner;
+    const passkey: Passkey = { credentialId, publicKey, ruleId };
+    // The first passkey's own bytes make the account's address. Of a later one only Stellar knows whose it is.
+    const own =
+      ruleId === 0
+        ? deploymentFor(passkey).address === address
+        : (await ground.owned.ownsNow({ address, ...passkey })) !== "no";
+    const leave = async (code: "WRONG_COMPANY" | "STORAGE") => {
+      await accounts.disconnect().catch(() => {});
+      return fault(code);
+    };
+    if (!own) throw await leave("WRONG_COMPANY");
+    keepActing(NINE, { address, name: null, passkey });
+    if (passkeyFor(address)?.credentialId !== credentialId) throw await leave("STORAGE");
+    const [known, has, rules] = await Promise.all([
+      ground
+        .api(walletSeat(address, null, passkey))
+        .company()
+        .catch(() => null),
+      money(address, step),
+      ground.owned.rulesOf(address),
+    ]);
+    // With no answer the name this browser knew is still the company's.
+    const name = known ? known.name || null : (stored().wallet?.name ?? null);
+    keepActing(NINE, { address, name, passkey });
+    return {
+      seat: walletSeat(address, name, passkey),
+      name,
+      money: has,
+      shared: rules === null ? null : rules > 1,
+    };
+  }
+  const ready = () => {
+    if (!ground.passkeys.supported()) throw fault("UNSUPPORTED");
+    if (!canStore()) throw fault("STORAGE");
+  };
+  /** The company with a passkey that this browser knows as signed in. */
+  const here = () => {
+    const { wallet } = stored();
+    if (!wallet) throw served(new ShipFault(401, "NO_SESSION", ""));
+    return wallet;
+  };
+
+  return {
+    async ways() {
+      const none = (code: "UNSUPPORTED" | "ORIGIN" | "STORAGE") => {
+        const [head, line] = said[code];
+        return { passkey: false, create: false, why: [head, line] as const, unfinished: false };
+      };
+      if (!ground.passkeys.supported()) return none("UNSUPPORTED");
+      try {
+        relyingParty(ground.origin());
+      } catch {
+        return none("ORIGIN");
+      }
+      if (!canStore()) return none("STORAGE");
+      const { accounts, now, why } = press();
+      try {
+        const { sponsorship } = await accounts.capabilities();
+        const [head, line] = said.DISABLED;
+        return {
+          passkey: true,
+          create: sponsorship,
+          why: sponsorship ? null : [head, line],
+          unfinished: !!now.session && accounts.restorePending(now.session) !== null,
+        };
+      } catch (error) {
+        const { code, head, line } = why(error, false);
+        if (code === "ORIGIN") return none("ORIGIN");
+        return { passkey: true, create: false, why: [head, line], unfinished: false };
+      }
+    },
+    async continueWithPasskey(tell) {
+      const { accounts, step, why } = press(tell);
+      try {
+        ready();
+        step("ask");
+        await accounts.signIn();
+        return await land(accounts, step);
+      } catch (error) {
+        throw why(error, false);
+      }
+    },
+    async createPasskey(tell) {
+      const { accounts, step, holder, why } = press(tell);
+      try {
+        ready();
+        step("ask");
+        const session = await holder();
+        if (session?.principalId) {
+          // The note about a lost answer works only in a guest's session. So a company that is signed in leaves first.
+          await ground.signOut(NINE).catch(() => {
+            throw fault("STILL_IN");
+          });
+          keepActing(null, null);
+        } else if (session && accounts.restorePending(session)) throw fault("PENDING");
+        await accounts.createPasskey();
+        return await land(accounts, step);
+      } catch (error) {
+        throw why(error, true);
+      }
+    },
+    async checkCreation(tell) {
+      const { accounts, now, step, holder, why } = press(tell);
+      try {
+        ready();
+        step("ask");
+        const session = await holder();
+        if (!session || !accounts.restorePending(session)) {
+          // The session it was asked in is over. If the company was made, its passkey is on the device and opens it.
+          const line = "Sign in with the new passkey. If Steed does not know it, create a company.";
+          throw new SignInFault("EXPIRED", said.EXPIRED[0], line, "enter");
+        }
+        const { address } = await accounts.reconcile();
+        now.made = true;
+        await accounts.signIn({ address, ruleId: 0 });
+        return await land(accounts, step);
+      } catch (error) {
+        throw why(error, true);
+      }
+    },
+    async connectVarial(tell = () => {}) {
+      let connecting = true;
+      try {
+        tell("wallet");
+        const address = await ground.connect();
+        connecting = false;
+        if (!(await ground.onTestnet(address).catch(() => true))) throw fault("NOT_ON_TESTNET");
+        const seat = ground.walletSeat(address, null);
+        await ground.signIn(seat);
+        keepActing(NINE, { address, name: null });
+        const known = await ground
+          .api(seat)
+          .company()
+          .catch(() => null);
+        const name = known ? known.name || null : (stored().wallet?.name ?? null);
+        keepActing(NINE, { address, name });
+        return { seat: ground.walletSeat(address, name), name, money: "there", shared: false };
+      } catch (error) {
+        if (error instanceof SignInFault) throw error;
+        // A sign-in that Steed refused leaves nobody in the wallet's seat. Silence and a closed wallet change nothing.
+        if (!connecting) afterSignIn(error);
+        const words = walletWords(error, connecting);
+        if (!words) throw served(error);
+        const smart = connecting && error instanceof AccountError && error.code === "ACCOUNT_CHANGED";
+        throw new SignInFault("VARIAL", ...words, smart ? "ways" : "again");
+      }
+    },
+    async nameCompany(name) {
+      const { address, passkey } = here();
+      try {
+        await ground
+          .api(passkey ? walletSeat(address, null, passkey) : ground.walletSeat(address, null))
+          .nameCompany(name);
+      } catch (error) {
+        throw served(error);
+      }
+      keepActing(NINE, { address, name, passkey });
+    },
+    async testMoney() {
+      const { address } = here();
+      await ground.askFaucet(address).catch(() => {
+        throw fault("FAUCET");
+      });
+    },
+    async balance() {
+      const { wallet } = stored();
+      return wallet
+        ? ground.balanceOf(wallet.address).then(
+            (has) => has ?? 0n,
+            () => null,
+          )
+        : null;
+    },
+    async signOut() {
+      await ground.signOut(NINE).catch(() => {
+        throw fault("STILL_IN");
+      });
+      keepActing(null, null);
+    },
+  };
+}
+
+/** Stellar Testnet, the Steed server and this browser. */
+const live = () =>
+  makeSignIn({
+    origin: () => location.origin,
+    fetch: (url, init) => fetch(url, init),
+    passkeys: browserPasskeys,
+    recovery: passkeyRecovery({
+      network: "testnet",
+      epoch: "shipments",
+      core: WAYBILL_PIN.contract,
+    }),
+    api: shipApi,
+    signIn,
+    signOut,
+    connect: () => connectWallet(),
+    walletSeat,
+    onTestnet,
+    balanceOf,
+    askFaucet,
+    owned: {
+      ownsNow: async (owner) => (await import("@steed/accounts/owned")).ownsNow(owner),
+      rulesOf: async (address) => (await import("@steed/accounts/owned")).rulesOf(address),
+    },
+  });
+/** The fake build has no Steed and no Stellar. Every way in gives the fake world's spare company. */
+function pretend(): SignIn {
+  const enter = async (): Promise<SignedIn> => {
+    const { seats } = await (await import("./fake")).pageWorld();
+    const seat = seats.find((s) => s.n === NINE) as Seat;
+    const { address } = seat.signer;
+    const { name } = await shipApi(seat).company();
+    keepActing(NINE, { address, name });
+    return { seat, name, money: "there", shared: false };
+  };
+  return {
+    ways: async () => ({ passkey: true, create: true, why: null, unfinished: false }),
+    continueWithPasskey: enter,
+    createPasskey: enter,
+    checkCreation: enter,
+    connectVarial: enter,
+    async nameCompany(name) {
+      const { seat } = await enter();
+      await shipApi(seat).nameCompany(name);
+      keepActing(NINE, { address: seat.signer.address, name });
+    },
+    testMoney: async () => {},
+    balance: async () => 10_000n * 10_000_000n,
+    signOut: async () => keepActing(null, null),
+  };
+}
+// The test is written out here so every other build drops the fake world.
+export const seatNine: SignIn = process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1" ? pretend() : live();
