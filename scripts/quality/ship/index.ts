@@ -493,6 +493,7 @@ async function fakeLedger(v: Visitor) {
     waybills: chain.rows.$map.map(
       ([, { terms }]: [string, { terms: { nonce: string } }]) => terms.nonce,
     ) as string[],
+    sent: chain.sent.map((act: { kind: string }) => act.kind) as string[],
     opens: chain.sent.flatMap((act: { kind: string; terms: { nonce: string } }) =>
       act.kind === "open" ? [act.terms.nonce] : [],
     ) as string[],
@@ -1788,6 +1789,18 @@ async function ownCompany(v: Visitor) {
     await v.picture("own-taken-back");
   });
   await agrees(v, "after a trip was taken back");
+  await v.must("a sign-out in another tab closes what was open for this company", async () => {
+    await v.press(page.locator("#trip-2").getByRole("button", { name: "Replace this trip" }));
+    await v.until("No window", () => dialog.getByText("Take back 55 XLM?").isVisible());
+    const other = await page.context().newPage();
+    await other.goto("/board");
+    await other.locator(".chip[data-ready] .seat").click();
+    await other.getByRole("button", { name: "Sign out" }).click();
+    await v.until("The window stays", async () => !(await dialog.isVisible()));
+    await other.close();
+    const { sent } = await fakeLedger(v);
+    assert.equal(sent.filter((kind) => kind === "withdraw").length, 1);
+  });
 }
 
 /** The stop does not take the box. It signs a report, and the money stays where it was. */

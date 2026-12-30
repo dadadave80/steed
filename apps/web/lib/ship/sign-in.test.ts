@@ -16,7 +16,15 @@ import {
   type SignInNext,
   type SignInStep,
 } from "./sign-in-types";
-import { askedForBackup, change, knownPasskeys, knowPasskeys, passkeyFor, stored } from "./store";
+import {
+  askedForBackup,
+  backupFirst,
+  change,
+  knownPasskeys,
+  knowPasskeys,
+  passkeyFor,
+  stored,
+} from "./store";
 import { ShipFault } from "./types";
 import { walletSeat } from "./wallet";
 
@@ -770,9 +778,20 @@ test("what a person was asked about passkeys stays through a sign-out, and only 
   const { address } = seat.signer;
   const own = await marksOf(address);
   expect([knownPasskeys(address), askedForBackup(address)]).toEqual([own, false]);
+  // So its first lock asks for a backup before anything else. A second passkey, or one no, and none does.
+  expect(backupFirst(address)).toBe(true);
+  knowPasskeys(address, ["another"]);
+  expect(backupFirst(address)).toBe(false);
+  change((store) => {
+    store.passkeys = { [address]: { known: own } };
+  });
+  expect(backupFirst(address)).toBe(true);
+  // A wallet's key is kept by the wallet.
+  expect(backupFirst("GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7")).toBe(false);
   askedForBackup(address, true);
   await p.signIn.signOut();
   expect([knownPasskeys(address), askedForBackup(address)]).toEqual([own, true]);
+  expect(backupFirst(address)).toBe(false);
   // An older note was a number. It does not say which passkeys, so it is worth nothing.
   for (const known of ["9", 2, { 0: "a" }, [2, null]]) {
     change((store) => {

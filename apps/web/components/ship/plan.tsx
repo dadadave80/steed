@@ -58,7 +58,7 @@ import {
   useOnline,
   usePolled,
 } from "../../lib/ship/office";
-import { askedForBackup, keepLinks, knownPasskeys, linksOf, saidNothing } from "../../lib/ship/store";
+import { askedForBackup, backupFirst, keepLinks, linksOf, saidNothing } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
 import { clock, day, hours, statusTone, statusWords, xlm } from "../../lib/ship/words";
@@ -1166,7 +1166,7 @@ function PlanDesk(props: PlanDeskProps) {
       );
     }
     if (does !== "lock") return;
-    if (passkey && knownPasskeys(address).length < 2 && !askedForBackup(address)) return setBackup(true);
+    if (backupFirst(address)) return setBackup(true);
     void lockNow();
   }
   return (

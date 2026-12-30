@@ -161,6 +161,9 @@ export function askedForBackup(address: string, asked = false): boolean {
     } catch {}
   return asked || stored().passkeys[address]?.asked === true;
 }
+/** Whether a lock asks for a backup first: the company opens with one passkey, and nobody was asked here before. */
+export const backupFirst = (address: string) =>
+  address.startsWith("C") && knownPasskeys(address).length < 2 && !askedForBackup(address);
 /** The invitation links of a shipment that this browser still has. */
 export const linksOf = (id: string): { [slot: string]: string } =>
   record(stored().links[id]) as { [slot: string]: string };
