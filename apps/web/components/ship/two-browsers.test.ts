@@ -524,6 +524,10 @@ for (const path of ["plan", "trip"] as const) {
     const [shipper, carrier] = [await d.device([1], d.world.kept), d.first];
     await carrier.refresh();
     expect(page(carrier.get(), 1)).toContain("The box is with Brine Line Marine.");
+    const me = d.seat(2).signer.address;
+    expect(workRows([await d.world.api.as(me).get(d.id)], me, 2)[0]?.line).toStartWith(
+      "You still have this box. Sign its pickup again with Alder Vale Medical by ",
+    );
     carrier.get().logger.keep(1, seedOf(await d.link(1)));
     expect(code(await d.pickup(1, shipper, carrier))).toBe("ok");
     expect(await d.deliver(1, carrier, d.hub)).toBe("ok");
@@ -545,6 +549,13 @@ for (const path of ["plan", "trip"] as const) {
     await lockFrom(d);
     const next = await d.device([9]);
     expect(next.get().logger.keep(1, seed)).toBe("kept");
+    // The new carrier is not shown the try before its own, and still reads where the box is.
+    expect(next.get().shipment.trips).toHaveLength(1);
+    expect(page(next.get(), 1)).toContain("The box is with Brine Line Marine.");
+    const me = d.seat(9).signer.address;
+    expect(workRows([await d.world.api.as(me).get(d.id)], me, 9)[0]?.line).toStartWith(
+      "Brine Line Marine still has this box and hands it to you by ",
+    );
     // The old carrier finds its part of it on its own list of work.
     const old = d.seat(2).signer.address;
     const rows = workRows([await d.world.api.as(old).get(d.id)], old, 2);

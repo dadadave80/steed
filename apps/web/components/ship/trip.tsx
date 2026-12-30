@@ -5,7 +5,7 @@ import type { Company, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type CSSProperties, Fragment, useEffect, useRef, useState } from "react";
 import { isOffset } from "../../lib/ship/agreed";
-import { holderOf, noMoreTries, noStopWords, stranded } from "../../lib/ship/board";
+import { boxWith, noMoreTries, noStopWords, stranded } from "../../lib/ship/board";
 import { loggerIn, loggerLink } from "../../lib/ship/office";
 import { type LivePlay, usePlay } from "../../lib/ship/play";
 import { SEATS } from "../../lib/ship/sample";
@@ -535,7 +535,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
         onward(`Nothing for ${carrier} yet.`, `The box is still on trip ${before.position}. `),
       );
     // After a missed delivery the box is with the carrier of the try before, and at no stop.
-    const holder = holderOf(shipment.trips, { position, attempt: trip.attempt - 1 });
+    const holder = boxWith(shipment, trip);
     return screen(
       holder ? `The box is with ${nameOf(holder)}.` : `The box is at ${giver}.`,
       `Look at the seal and read the logger first. If the new seal is open or the box is out of range, it counts against the carrier.${

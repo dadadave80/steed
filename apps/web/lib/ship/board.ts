@@ -317,6 +317,22 @@ export function holderOf(
     .sort((a, b) => b.attempt - a.attempt)[0];
   return last?.status === "refunded" && last.deliveredAt === null ? last.carrier : null;
 }
+/**
+ * The carrier that has the box before a later try starts, for any company that looks. A new carrier is not shown the
+ * try before its own, so for it the plan tells: the old carrier hands the box over itself, and the shipper hands over
+ * only a box that its carrier has kept.
+ */
+export function boxWith(
+  shipment: Pick<Shipment, "shipper" | "stops" | "trips">,
+  trip: Trip,
+): Company | null {
+  const { position, attempt, giver, carrier } = trip;
+  if (!attempt) return null;
+  const holder = holderOf(shipment.trips, { position, attempt: attempt - 1 });
+  const stop = shipment.stops.find((s) => s.position === position - 1)?.company;
+  if (holder || !giver || giver.address === stop?.address) return holder;
+  return giver.address === shipment.shipper.address ? carrier : giver;
+}
 /** Why no further try of a trip can be planned, with what is left to do. Null while there is room for one. */
 export function noMoreTries(shipment: Pick<Shipment, "trips">, trip: Trip): string | null {
   const why =

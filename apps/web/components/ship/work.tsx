@@ -4,7 +4,7 @@ import "./stops.css";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback } from "react";
-import { holderOf, stranded } from "../../lib/ship/board";
+import { boxWith, holderOf, stranded } from "../../lib/ship/board";
 import type { Step } from "../../lib/ship/next";
 import { proven, receiptHref } from "../../lib/ship/sent";
 import { saidNothing } from "../../lib/ship/store";
@@ -96,6 +96,17 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
   if (status === "open") {
     if (now >= terms.pickupBy) return done(expired);
     // A carrier sees only its own trips, so it knows the box is here only at the first stop or from its own delivery.
+    const holder = boxWith(shipment, trip);
+    if (holder)
+      return open(
+        "now",
+        "Go to the pickup",
+        `${
+          holder.address === trip.carrier?.address
+            ? `You still have this box. Sign its pickup again with ${called(trip.giver, "the shipper")}`
+            : `${called(holder, "The carrier before you")} still has this box and hands it to you`
+        } by ${clock(terms.pickupBy, now)}.`,
+      );
     const before = shipment.trips.find((t) => t.live && t.position === position - 1);
     const since = before?.deliveredAt;
     if (position === 1 || since)
