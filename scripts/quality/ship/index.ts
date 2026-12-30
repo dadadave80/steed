@@ -363,7 +363,7 @@ class Visitor {
     );
   }
   async layout() {
-    const { wide, part, moving } = await this.page.evaluate(() => ({
+    const { wide, part, moving, mark, over } = await this.page.evaluate(() => ({
       wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       // The part that reaches furthest to the right, for the message.
       part: [...document.querySelectorAll("body *")]
@@ -378,7 +378,16 @@ class Visitor {
         .filter(
           (one) => one.playState === "running" && Number(one.effect?.getComputedTiming().duration) > 50,
         ).length,
+      // The company's name takes no room from the mark beside it.
+      mark: document.querySelector(".top .home img")?.getBoundingClientRect().width ?? 32,
+      over:
+        (document.querySelector(".top .home")?.getBoundingClientRect().right ?? 0) -
+        (document.querySelector(".top .chip > *")?.getBoundingClientRect().left ?? 9999),
     }));
+    assert(
+      mark === 32 && over <= 0,
+      `The company's chip lies over the mark, or makes it ${mark} px wide`,
+    );
     assert(wide <= 0, `The page scrolls sideways by ${wide} px. Furthest right: ${part}`);
     if (this.way.still)
       assert.equal(moving, 0, "Something moves although the visitor asked for no motion");

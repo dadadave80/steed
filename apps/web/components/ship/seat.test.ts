@@ -150,7 +150,7 @@ test("the chip names the company, how it is played and its part", () => {
   expect(html).toContain('aria-current="true"');
   const wallet: Seat = { ...seat, n: 9, name: "", short: "", what: "" };
   const own = render(createElement(SeatChip, { seat: wallet, seats: [wallet], onLook() {} }));
-  expect(own).toContain("<span>Signed in</span>");
+  expect(own).toContain(`<span class="lg own">Signed in</span>`);
   expect(own).toContain("GCAT…I55U");
   expect(own).not.toContain("Demo");
   expect(own).not.toContain("The demo");
@@ -169,6 +169,10 @@ test("the chip names the company, how it is played and its part", () => {
     both.indexOf("Your wallet"),
   );
   expect(both).not.toContain("Sign in with your wallet");
+  // The demo's ninth company has no part in the order.
+  const ninth: Seat = { ...seat, ...(SEATS[8] as (typeof SEATS)[number]) };
+  const all = render(createElement(SeatChip, { seat, seats: [...seats, ninth], onLook() {} }));
+  expect(all).toContain("The demo: eight companies and one spare, one browser");
 });
 
 test("each row says what the company can do now", () => {

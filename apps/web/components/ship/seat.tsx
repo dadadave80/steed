@@ -112,6 +112,8 @@ export function SeatMenu({ seat, seats, onLook, shipment, close }: MenuProps & {
   // The demo's companies and a person's own company are two groups. Each is there only when it exists.
   const demo = seats.filter(isDemo);
   const own = seats.filter((s) => !isDemo(s));
+  /** The ninth only waits for a place that somebody else leaves empty. */
+  const eight = demo.filter((s) => s.n !== 9).length;
   const rows = (some: Seat[]) => (
     <ul>
       {some.map((s) => {
@@ -150,10 +152,8 @@ export function SeatMenu({ seat, seats, onLook, shipment, close }: MenuProps & {
         <>
           <h2>
             The demo:{" "}
-            {demo.length === 1
-              ? "one company"
-              : `${(counts[demo.length] ?? String(demo.length)).toLowerCase()} companies`}
-            , one browser
+            {eight === 1 ? "one company" : `${(counts[eight] ?? String(eight)).toLowerCase()} companies`}
+            {eight < demo.length && " and one spare"}, one browser
           </h2>
           {rows(demo)}
         </>
@@ -205,7 +205,8 @@ export function SeatChip(props: MenuProps) {
   return (
     <>
       <button type="button" className="seat" popoverTarget={id} aria-label={`${label}. Change company.`}>
-        <span>{how}</span>
+        {/* On a phone a company of the person's own needs the room for its name. */}
+        <span className={mine ? undefined : "lg own"}>{how}</span>
         <b>
           <span className="lg">{name}</span>
           <span className="sh">{seat.short || address}</span>

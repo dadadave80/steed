@@ -72,6 +72,7 @@
     padding: 0 var(--pad);
   }
   & a.home {
+    flex: none;
     min-height: 44px;
     display: inline-flex;
     align-items: center;
@@ -768,6 +769,10 @@
     & .top {
       gap: var(--s3);
     }
+    /* The mark stands without its word, so that the chip has room for the company's name. */
+    & .top:has(.seat > .own) a.home span {
+      display: none;
+    }
     & .network:not([data-silent]) {
       position: absolute;
       width: 1px;
@@ -859,11 +864,10 @@
     }
   }
 }
-/* The mark stands without its word, so that the chip keeps "Demo" and the company. */
+/* So does the chip that says "Demo" and the company. */
 @media (max-width: 379px) {
-  .ship a.home {
-    width: 32px;
-    overflow: hidden;
+  .ship a.home span {
+    display: none;
   }
 }
 @media print {

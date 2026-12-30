@@ -205,7 +205,7 @@ export function Chip({
         aria-label={`Signed in, ${own.name}. Your company.`}
         onClick={() => onOpen("mine")}
       >
-        <span>Signed in</span>
+        <span className="lg own">Signed in</span>
         <b>{own.name}</b>
       </button>
     );
@@ -347,7 +347,7 @@ export function ShipFrame({ children, apart }: { children?: ReactNode; apart?: s
       <Link className="home" href="/" aria-label="Steed, home">
         {/* biome-ignore lint/performance/noImgElement: a drawing of 600 bytes needs no other size */}
         <img src="/icon.svg" alt="" width="32" height="32" />
-        Steed
+        <span>Steed</span>
       </Link>
       <p className="network" data-silent={silent || undefined}>
         {silent ? "Stellar is not answering" : "Stellar Testnet"}
