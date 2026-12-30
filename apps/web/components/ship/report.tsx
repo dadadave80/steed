@@ -56,6 +56,7 @@ export const firstEntry = (refused: boolean, total: number): Entry => ({
 
 export function ReportView({
   trip,
+  now,
   carrier,
   shipper,
   expected,
@@ -67,6 +68,8 @@ export function ReportView({
   onChange,
 }: {
   trip: Trip;
+  /** The last closed ledger's time. */
+  now: number;
   carrier: string;
   shipper: string;
   expected: number;
@@ -137,7 +140,7 @@ export function ReportView({
           <p className="refuse">
             You sign a report, not a delivery. {carrier} keeps its {xlm(pickup)} for the pickup. The
             other {xlm(BigInt(trip.terms.deliveryFee) + BigInt(trip.terms.bonus))} stays locked until{" "}
-            {clock(trip.terms.deliverBy)}, then can go back to {shipper}.
+            {clock(trip.terms.deliverBy, now)}, then can go back to {shipper}.
           </p>
         )}
         <h2>Exactly what you will sign</h2>
@@ -234,6 +237,7 @@ export const ReportScreen = forgettable(function ReportScreen({
       <Standing online={online} ledger={shipment.ledger} />
       <ReportView
         trip={trip}
+        now={shipment.ledger.at ?? 0}
         carrier={shortName(session, trip.carrier)}
         shipper={called(shipment.shipper, "The shipper")}
         expected={total}

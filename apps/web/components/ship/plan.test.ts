@@ -463,7 +463,12 @@ test("the board shows the sums of what is on the ledger, and a returned refund l
     "Done as Alder Vale Medical: 80 XLM is back from trip 1.",
   );
   const after = await read();
-  expect(board(after)).toContain("Nothing needs you.");
+  expect(board(after)).not.toContain("can come back now");
+  // What is left to do is the trip itself.
+  expect(board(after)).toContain("One thing needs you.");
+  expect(board(after)).toContain(
+    "Trip 1 has to be planned again. Its money came back before the box arrived. The box is still at Sorrel Biologics.",
+  );
   expect(xlm(totalOf(moneyOf(after.trips)))).toBe("235");
   // Somebody pressing a page from before sends nothing at all.
   const sent = w.chain.sent.length;

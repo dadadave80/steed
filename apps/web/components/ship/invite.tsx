@@ -246,7 +246,8 @@ export function InviteView({
               <span>if the box stays sealed, and between 2 and 8 °C.</span>
             </li>
           </ul>
-          <p>{deadlines(terms)}</p>
+          {/* No ledger is read here, so a time always names its day. */}
+          <p>{deadlines(terms, 0)}</p>
           <p className="open">This money is not locked yet. You will see it locked before you move.</p>
           <p className="hint">
             Simulated logger. {shipper} made this logger’s key, so it could forge this trip’s record too.

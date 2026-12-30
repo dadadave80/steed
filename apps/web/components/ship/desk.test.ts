@@ -235,7 +235,9 @@ test("the strip map reads as an ordered list and says where the box is", () => {
     t.position === 1 ? ({ ...t, terms: locked, ...ends.cold } as Trip) : t,
   );
   const box = { with: SHIPMENT.stops[1]?.company?.address ?? "", since: START + 395 };
-  const html = render(createElement(StripMap, { stops: SHIPMENT.stops, trips, box, tripCount: 3 }));
+  const html = render(
+    createElement(StripMap, { stops: SHIPMENT.stops, trips, box, now: START, tripCount: 3 }),
+  );
   expect(html).toStartWith("<ol");
   expect(words(html)).toContain(
     "Stop 2 of 4, Pier 9 Cold Store, East dock. The box is here since 08:06.",
@@ -243,11 +245,14 @@ test("the strip map reads as an ordered list and says where the box is", () => {
   const moving = { with: SHIPMENT.trips[0]?.carrier?.address ?? "", since: START + 250 };
   const out = [live(1, { status: "moving", pickedAt: START + 250 }), ...SHIPMENT.trips.slice(1)];
   expect(
-    words(render(createElement(StripMap, { stops: SHIPMENT.stops, trips: out, box: moving }))),
+    words(
+      render(createElement(StripMap, { stops: SHIPMENT.stops, trips: out, box: moving, now: START })),
+    ),
   ).toContain("The box is on this trip since 08:04.");
 });
 
-const strip = (props: Parameters<typeof StripMap>[0]) => render(createElement(StripMap, props));
+const strip = (props: Omit<Parameters<typeof StripMap>[0], "now">) =>
+  render(createElement(StripMap, { ...props, now: START }));
 const times = (html: string, text: string) => html.split(text).length - 1;
 
 test("one box is drawn once, whoever has more than one trip or stop", () => {

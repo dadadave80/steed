@@ -163,7 +163,8 @@ test("with no ledger time the arrivals name none and count no minutes", async ()
   await w.press("deliver", 1);
   const html = await w.page(hub, true);
   expect(html).toContain('<p class="stale">Stellar is slow to answer.</p>');
-  expect(html).toContain("Here since 08:06.");
+  // Without a ledger's day the day is named too.
+  expect(html).toContain("Here since 08:06 on 15 January.");
   expect(html).not.toContain("00:00");
   expect(html).not.toContain("minutes.");
 });

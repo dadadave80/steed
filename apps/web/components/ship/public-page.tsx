@@ -19,7 +19,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { EXAMPLE_LINK } from "../../lib/ship/release";
 import { receiptHref } from "../../lib/ship/sent";
 import { type ShipApi, ShipFault } from "../../lib/ship/types";
-import { clock, statusWords, xlm } from "../../lib/ship/words";
+import { hours, statusWords, xlm } from "../../lib/ship/words";
 import {
   type Claim,
   Claims,
@@ -342,7 +342,7 @@ function whereabouts({ check, trips, copy, who, now, order }: Paper): string {
 }
 /** Hours and minutes, with the day when it is not the ledger's own. */
 const moment = (time: number, now: number) =>
-  sameDay(time, now) ? clock(time) : `${clock(time)} on ${onDay(time)}`;
+  sameDay(time, now) ? hours(time) : `${hours(time)} on ${onDay(time)}`;
 
 function headline(paper: Paper): { title: string; line: string | null; warning?: boolean } {
   const { view, open, check, trips, order } = paper;
@@ -422,7 +422,7 @@ function moneyWords({ trips }: Paper) {
 }
 
 /** One sentence of the check in this page's words: companies for addresses, clock times for seconds. */
-function plain(words: string, { who, trips }: Paper): string {
+function plain(words: string, { who, trips, now }: Paper): string {
   const gap =
     /^Gap before Trip (\d+), try \d+: the box was with ([CG]\w{55}), but ([CG]\w{55}) handed it over$/.exec(
       words,
@@ -443,7 +443,7 @@ function plain(words: string, { who, trips }: Paper): string {
   return `${words
     .replace(/\b[CG][A-Z2-7]{55}\b/g, (address) => who(address))
     .replace(/, try (\d+)/g, (_, nth) => `, ${attempt(Number(nth) - 1)},`)
-    .replace(/\b\d{10}\b/g, (time) => clock(Number(time)))
+    .replace(/\b\d{10}\b/g, (time) => moment(Number(time), now))
     .replace(/,?$/, "")}.`;
 }
 // What the check says about the walk from stop to stop. Its other faults are about which waybills belong.
@@ -773,7 +773,7 @@ function Held({ paper }: { paper: Paper }) {
   const first = walk[0]?.waybill.picked_at ?? 0;
   const last = walk.at(-1)?.waybill;
   const oneDay = sameDay(first, last ? last.delivered_at || last.picked_at : first);
-  const at = (time: number) => (oneDay ? clock(time) : `${onDay(time)}, ${clock(time)}`);
+  const at = (time: number) => (oneDay ? hours(time) : `${onDay(time)}, ${hours(time)}`);
   return (
     <section>
       <h2>Who held the box</h2>
@@ -872,7 +872,7 @@ function Goods({ paper }: { paper: Paper }) {
         <ol className="doc-list">
           {copy.reports.map(({ fields: f, note, index, passkey }) => (
             <li key={`${f.waybill}.${f.stop}.${f.role}.${f.time}.${f.counted}.${f.condition}.${f.note}`}>
-              <time>{clock(f.time)}</time>
+              <time>{moment(f.time, paper.now)}</time>
               <p>
                 <b>{who(f.stop)}</b> counted {f.counted} of {f.expected}, {conditions[f.condition]}.
                 {note && ` "${note}"`}
@@ -931,7 +931,7 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
         )}
         {view.stale && (
           <p className="doc-notice" role="status">
-            Stellar is slow to answer. This is what we saw at {clock(paper.now)} UTC.
+            Stellar is slow to answer. This is what we saw at {hours(paper.now)} UTC.
           </p>
         )}
         {check && !unread && (state === "down" || state === "none") && (

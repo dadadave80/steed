@@ -73,27 +73,23 @@ const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padSt
 const SPARE = 9;
 const marlow = SEATS[SPARE - 1]?.name;
 
-/** The nonce and the logger key that a trip's waybill must have, where this browser holds what makes them. */
+/**
+ * The nonce and the logger key that a trip's waybill must have, in the browser that wrote its order. A carrier's own
+ * logger seed is no part of this: a wrong one costs the bonus, and is no ground to refuse a count or a report.
+ */
 export function ownOf(
   {
     shipments,
-    loggers,
     made,
   }: {
     shipments: Stored["shipments"];
-    loggers: { [place: string]: string };
     /** The addresses of the companies this browser made. */
     made: string[];
   },
   ...[id, shipment, { position, attempt }]: Parameters<Session["own"]>
 ): Own {
   const held = shipments[id];
-  // An invitation's seed says nothing of its attempt, so it is only good for the first one.
-  const seed = held
-    ? loggerSeed(held.box, position, attempt)
-    : attempt === 0
-      ? loggers[`${id}/${position}`]
-      : undefined;
+  const seed = held && loggerSeed(held.box, position, attempt);
   // The shipper's own browser holds its key. Without it nothing tells this shipment from another of the same shipper.
   if (!held && made.includes(shipment.shipper.address)) return { nonce: "" };
   return {
@@ -283,10 +279,10 @@ export async function fakeSession(
     chain: noting(world.chain, world.chain.waybillId),
     waybillId: world.chain.waybillId,
     own: (...asked) => {
-      const { shipments, loggers } = stored();
+      const { shipments } = stored();
       const sample = { key: world.key, box: world.box, order: ORDER_FILE };
       const made = [...browserAddresses().values()];
-      return ownOf({ shipments: { ...shipments, [world.id]: sample }, loggers, made }, ...asked);
+      return ownOf({ shipments: { ...shipments, [world.id]: sample }, made }, ...asked);
     },
     signOut,
     close,

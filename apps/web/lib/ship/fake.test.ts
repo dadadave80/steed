@@ -942,7 +942,7 @@ test("only a refusal says refused", () => {
     { kind: "silent", why: "down", hash: "ab".repeat(32) },
     { kind: "silent", why: "timeout", hash: "ab".repeat(32) },
   ];
-  const said = quiet.map(answerWords);
+  const said = quiet.map((answer) => answerWords(answer));
   expect(new Set(said).size).toBe(quiet.length);
   for (const words of said) {
     expect(words).not.toMatch(/refused|—/i);
@@ -961,7 +961,7 @@ test("only a refusal says refused", () => {
     "The contract answered Early. A few more seconds.",
   );
   // A refund before its time is Early too, and a few seconds would not be true there.
-  expect(answerWords({ kind: "refused", code: 306 }, START + 1200)).toBe(
+  expect(answerWords({ kind: "refused", code: 306 }, START + 1200, START)).toBe(
     "The contract answered Early. This money cannot come back before 08:20.",
   );
   for (const refusal of [301, 302, 303, 304, 305, 307] as const)

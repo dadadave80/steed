@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
-import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import {
@@ -345,12 +345,12 @@ test("a later try's giver is the stop before it, the shipper, or a carrier the l
     return { id: waybillId(terms), terms, ...w, ...more } as Waybill;
   };
   /** Whether trip 2 may be locked for its try with this giver, beside these waybills. */
-  const asks = (attempt: number, giver: string, ledger: Waybill[]) => {
+  const asks = (attempt: number, giver: string, ledger: Waybill[], carrier: Company = other) => {
     const plan: Shipment = {
       ...withTrip(SHIPMENT, 2, (t) => ({
         ...t,
         attempt,
-        carrier: other,
+        carrier,
         giver: { address: giver, name: "Whoever the server names" },
       })),
       shipmentId: id,
@@ -385,6 +385,14 @@ test("a later try's giver is the stop before it, the shipper, or a carrier the l
   // The shipper may start a later try, and never the first.
   expect(asks(1, sponsor, [tried(0)])).toBe("go");
   expect(asks(0, sponsor, [])).toBe("giver");
+  // The carrier that still has the box goes on with it, and the shipper or the stop signs the pickup beside it.
+  const same = second.carrier as Company;
+  expect(asks(1, sponsor, [tried(0, picked)], same)).toBe("go");
+  expect(asks(1, stop, [tried(0, picked)], same)).toBe("go");
+  // It cannot take the box over from itself, and nobody else can start with a box that it still has.
+  expect(asks(1, old, [tried(0, picked)], same)).toBe("holder");
+  expect(asks(1, sponsor, [tried(0, picked)])).toBe("holder");
+  expect(asks(1, stop, [tried(0, picked)])).toBe("holder");
   // Anyone else is no giver.
   expect(asks(1, other.address, [tried(0, picked)])).toBe("giver");
 });

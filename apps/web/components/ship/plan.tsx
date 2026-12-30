@@ -4,30 +4,44 @@ import { LADDER, moneyOf, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Company, Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { signedBefore } from "../../lib/ship/agreed";
+import { ELSEWHERE, ONLY_HERE, seedToHand, signedBefore } from "../../lib/ship/agreed";
 import {
   capital,
+  carrierName,
   gaps,
+  holderOf,
+  inPlace,
   isClock,
   listed,
   liveTrips,
+  lockedNowWords,
   lockWords,
   MODES,
+  nextDays,
+  noMoreTries,
+  noStopWords,
   number,
   numberOf,
+  placeName,
   planFault,
-  plural,
+  planFirst,
+  removable,
   shortAddress,
+  span,
+  stranded,
   tries,
   tripTotal,
+  UNITS,
   unlocked,
 } from "../../lib/ship/board";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
 import { inPlay } from "../../lib/ship/next";
 import {
+  deleteDraft,
   giveBack,
-  inviteLink,
+  inviteTo,
   lockedWords,
+  loggerLink,
   type Office,
   pause,
   planAgain,
@@ -35,6 +49,7 @@ import {
   seatSpare,
   sorryWords,
   staleWords,
+  takeOff,
   useOffice,
   useOnline,
   usePolled,
@@ -47,7 +62,7 @@ import { promptsFor, SIGN_APART } from "./apart";
 import { Desk } from "./desk";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { orderLines } from "./order-text";
-import { Replace } from "./replace";
+import { CopyOrder, Replace } from "./replace";
 import { Field, TripForm } from "./trip-form";
 
 const NEW_STOP = { name: "New stop", place: "Place not set" };
@@ -62,10 +77,12 @@ export const draftOf = (shipment: Shipment): Draft => ({
 /** One more stop before the destination, and the trip that leaves it. Its deadlines follow the last trip's. */
 export function addTrip(draft: Draft): Draft {
   const last = draft.trips.at(-1);
-  const [pickupBy, deliverBy] = LADDER[draft.trips.length] ?? [
+  const [soon, later] = LADDER[draft.trips.length] ?? [
     (last?.pickupBy ?? 0) + 900,
     (last?.deliverBy ?? 0) + 900,
   ];
+  const times =
+    last && last.deliverBy >= UNITS.days ? nextDays(last) : { pickupBy: soon, deliverBy: later };
   const trip = {
     pickupFee: "100000000",
     deliveryFee: "500000000",
@@ -76,7 +93,7 @@ export function addTrip(draft: Draft): Draft {
   return {
     ...draft,
     stops: [...draft.stops.slice(0, -1), NEW_STOP, ...draft.stops.slice(-1)],
-    trips: [...draft.trips, { ...trip, ...last, pickupBy, deliverBy }],
+    trips: [...draft.trips, { ...trip, ...last, ...times }],
   };
 }
 export const dropTrip = (draft: Draft): Draft => ({
@@ -85,13 +102,12 @@ export const dropTrip = (draft: Draft): Draft => ({
   trips: draft.trips.slice(0, -1),
 });
 
-const minutes = (secs: number) => plural(Math.round(secs / 60), "minute");
 /** A plan's deadlines count from the lock. A locked trip's are the ledger's times. */
-export function deadlineWords({ terms }: Pick<Trip, "terms">): string {
-  const prove = `${minutes(terms.proveSecs)} to prove.`;
+export function deadlineWords({ terms }: Pick<Trip, "terms">, now: number): string {
+  const prove = `${span(terms.proveSecs)} to prove.`;
   return isClock(terms.pickupBy)
-    ? `Pick up by ${clock(terms.pickupBy)}. Deliver by ${clock(terms.deliverBy)}. ${prove}`
-    : `Pick up within ${minutes(terms.pickupBy)} of the lock. Deliver within ${minutes(terms.deliverBy)}. ${prove}`;
+    ? `Pick up by ${clock(terms.pickupBy, now)}. Deliver by ${clock(terms.deliverBy, now)}. ${prove}`
+    : `Pick up within ${span(terms.pickupBy)} of the lock. Deliver within ${span(terms.deliverBy)}. ${prove}`;
 }
 
 /** The headline and the line under it. locking: a press is on its way, so nothing has failed yet. */
@@ -104,7 +120,7 @@ export function planHead(shipment: Shipment, locking: boolean): [string, string]
   ];
   if (open.length === trips.length || locking) return plan;
   const fixed = "Locked terms cannot be edited. To change a trip that has not started, replace it.";
-  const gone = trips.filter((t) => t.status === "refunded" && t.pickedAt === null);
+  const gone = trips.filter(stranded);
   const named = (some: Trip[]) =>
     `Trip${some.length === 1 ? "" : "s"} ${listed(some.map((t) => t.position))} ${some.length === 1 ? "is" : "are"}`;
   if (open.length) {
@@ -120,8 +136,12 @@ export function planHead(shipment: Shipment, locking: boolean): [string, string]
     ];
   }
   if (gone.length) {
-    const back = gone.reduce((sum, t) => sum + tripTotal(t), 0n);
-    return [`${named(gone)} not locked now. ${xlm(back)} XLM came back.`, fixed];
+    const back = `${xlm(moneyOf(gone).back)} XLM came back.`;
+    const [only] = gone;
+    // The pickup is paid, and the box is with the carrier.
+    return only && gone.length === 1 && only.pickedAt !== null
+      ? [`Nobody signed for the box of trip ${only.position}. ${back}`, fixed]
+      : [`${named(gone)} not locked now. ${back}`, fixed];
   }
   if (trips.every((t) => t.status === "open"))
     return [
@@ -156,10 +176,11 @@ export type PlanState = {
   /** done also says why a trip was not locked. */
   wrong?: boolean;
 };
+const LOCK_THERE = "Lock it in the browser that wrote this order.";
 type PlanSlip = Omit<SlipProps, "onPress"> & { does: "lock" | "next" | null };
 /**
  * The slip under a plan: what a press would lock, or why nothing can be locked yet. signed: this browser's notes hold
- * a lock with the very terms of every trip that waits (signedBefore in agreed.ts).
+ * a lock with the very terms of every trip that waits (signedBefore in agreed.ts). here: this browser wrote the order.
  */
 export function planSlip(
   shipment: Shipment,
@@ -167,6 +188,7 @@ export function planSlip(
   now: number,
   at: PlanState,
   signed = false,
+  here = true,
 ): PlanSlip {
   const trips = liveTrips(shipment.trips);
   const open = trips.filter(unlocked);
@@ -188,16 +210,32 @@ export function planSlip(
       null,
     );
   if (!open.length) {
-    const back = trips.find((t) => t.status === "refunded" && t.pickedAt === null);
-    if (back)
+    const back = trips.find(stranded);
+    if (back) {
+      const full = noMoreTries(shipment, back);
+      if (full) return slip("", full, null);
+      if (!here) return slip(`Lock trip ${back.position} again`, LOCK_THERE, null);
       return slip(
         `Lock trip ${back.position} again`,
-        `Choose the carrier, the price and the deadlines for trip ${back.position} above first.`,
+        holderOf(trips, back)
+          ? `Say who has the box of trip ${back.position} above first.`
+          : `Choose the carrier, the price and the deadlines for trip ${back.position} above first.`,
         null,
       );
+    }
     return slip("Go to the next step", "Every trip is locked.", "next");
   }
   const lock = lockWords(open, open.length === trips.length);
+  if (!here) return slip(lock, LOCK_THERE, null);
+  // Money for the later trips would wait for a box that does not move.
+  const first = planFirst(trips);
+  if (first)
+    return slip(
+      lock,
+      noMoreTries(shipment, first) ??
+        `Plan trip ${first.position} again first. Its box has to arrive before the next trip starts.`,
+      null,
+    );
   const wrong = planFault(shipment, now);
   if (wrong) return slip(lock, wrong, null);
   const [gap] = gaps(shipment, now);
@@ -245,12 +283,23 @@ export const deskSlip = (
   now: number,
   at: PlanState,
 ) =>
-  planSlip(shipment, office.me, now, at, signedBefore(shipment, office.held(id), office.signed.all()));
+  planSlip(
+    shipment,
+    office.me,
+    now,
+    at,
+    signedBefore(shipment, office.held(id), office.signed.all()),
+    !!office.held(id)?.order,
+  );
 
 export type PlanActions = {
   /** Whether it was saved. The typed terms stay on the page until they are. */
   onDraft(draft: Draft): Promise<boolean>;
   onInvite(slot: string, label: string): Promise<void>;
+  /** Deletes a plan that was never sealed. */
+  onDelete?(): Promise<void>;
+  /** Takes the company, or the open invitation, off a place of the plan. */
+  onRemove?(slot: string): Promise<void>;
 };
 export type PlanProps = PlanActions & {
   shipment: Shipment;
@@ -264,6 +313,10 @@ export type PlanProps = PlanActions & {
   stale?: string;
   /** What a pickup between two devices takes (signTogether). */
   together?: string | null;
+  /** This browser did not write the order, so it can neither change the plan, nor invite, nor lock. */
+  elsewhere?: boolean;
+  /** The link that gives a trip's carrier on another device the key of its logger. Null where it needs none. */
+  hand?(trip: Trip): string | null;
   /** What a trip that has been locked offers under its terms. */
   extra?(trip: Trip): ReactNode;
 };
@@ -278,6 +331,28 @@ const Who = ({ company, here }: { company: Company; here?: string }) => (
   </>
 );
 
+/** A link that has to reach somebody else: its text, and a button that copies it. */
+export function CopyLink({ link, name, label }: { link: string; name: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <p className="copy">
+      <input readOnly value={link} aria-label={name} onFocus={(e) => e.target.select()} />
+      <button
+        type="button"
+        className="btn"
+        onClick={() =>
+          navigator.clipboard.writeText(link).then(
+            () => setCopied(true),
+            () => setCopied(false),
+          )
+        }
+      >
+        {copied ? "Copied" : label}
+      </button>
+    </p>
+  );
+}
+
 function Place(props: {
   slot: string;
   company: Company | null;
@@ -289,22 +364,39 @@ function Place(props: {
   now: number;
   fallback: string;
   busy: boolean;
-  onInvite: PlanActions["onInvite"];
+  /** Undefined in a browser that cannot invite. */
+  onInvite?: PlanActions["onInvite"];
+  /** Undefined where it is too late to take the company off the plan. */
+  onRemove?: PlanActions["onRemove"];
 }) {
-  const { slot, company, here, what, invite, link, now, fallback, busy, onInvite } = props;
+  const { slot, company, here, what, invite, link, now, fallback, busy, onInvite, onRemove } = props;
+  const off = (label: "Remove" | "Cancel", what: string) =>
+    onRemove && (
+      <button
+        type="button"
+        className="link off"
+        aria-label={what}
+        aria-disabled={busy}
+        onClick={() => !busy && onRemove(slot)}
+      >
+        {label}
+      </button>
+    );
   const [label, setLabel] = useState(invite?.label ?? fallback);
-  const [copied, setCopied] = useState(false);
   if (company)
     return (
       <p className="holder">
-        <Who company={company} here={here} /> <span className="yes">Accepted</span>
+        <Who company={company} here={here} /> <span className="yes">Accepted</span>{" "}
+        {off(
+          "Remove",
+          `Remove ${company.name ?? shortAddress(company.address)} from ${placeName(slot)}`,
+        )}
       </p>
     );
   const over = !!invite && invite.expiresAt <= now;
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    setCopied(false);
-    if (!busy && label.trim()) onInvite(slot, label.trim());
+    if (!busy && label.trim()) onInvite?.(slot, label.trim());
   };
   return (
     <div className="empty">
@@ -312,28 +404,15 @@ function Place(props: {
         {invite ? (
           <>
             <b>{invite.label}</b>{" "}
-            <span className="no">{over ? "The invitation ran out" : "Invited, not accepted yet"}</span>
+            <span className="no">{over ? "The invitation ran out" : "Invited, not accepted yet"}</span>{" "}
+            {!over && off("Cancel", `Cancel the invitation for ${invite.label}`)}
           </>
         ) : (
           <span className="no">{what}</span>
         )}
       </p>
-      {link && !over ? (
-        <p className="copy">
-          <input readOnly value={link} aria-label="Invitation link" onFocus={(e) => e.target.select()} />
-          <button
-            type="button"
-            className="btn"
-            onClick={() =>
-              navigator.clipboard.writeText(link).then(
-                () => setCopied(true),
-                () => setCopied(false),
-              )
-            }
-          >
-            {copied ? "Copied" : "Copy the invitation link"}
-          </button>
-        </p>
+      {!onInvite ? null : link && !over ? (
+        <CopyLink key={link} link={link} name="Invitation link" label="Copy the invitation link" />
       ) : (
         <form className="asks" onSubmit={submit}>
           <Field label="Company" value={label} onChange={setLabel} max={60} />
@@ -378,23 +457,92 @@ function StopForm(props: {
   );
 }
 
+/** How long the server keeps what is not on the ledger. */
+export const KEEPS =
+  "Steed deletes a draft after 7 days, and a shipment 30 days after its last deadline. The ledger keeps the payments.";
+/** What ends a plan or starts it again. sure: the first of the two presses that delete has been made. */
+export function PlanEnds(props: {
+  shipment: Shipment;
+  busy: boolean;
+  sure?: boolean;
+  /** Undefined where nothing can be deleted from. */
+  onDelete?(): Promise<void>;
+}) {
+  const { shipment, busy, onDelete } = props;
+  const [sure, setSure] = useState(!!props.sure);
+  return (
+    <div className="ends">
+      {/* A sealed plan may have waybills on the ledger, so it is kept. */}
+      {onDelete && !shipment.shipmentId && !sure && (
+        <button type="button" className="link delete" onClick={() => setSure(true)}>
+          Delete this draft
+        </button>
+      )}
+      {onDelete && !shipment.shipmentId && sure && (
+        <div className="sure" role="alert">
+          <p>
+            Delete order {numberOf(shipment)}? Its invitations stop working. Nothing was locked, so no
+            money moves.
+          </p>
+          <p className="ways">
+            <button
+              type="button"
+              className="btn delete"
+              aria-disabled={busy}
+              onClick={() => !busy && void onDelete()}
+            >
+              Yes, delete it
+            </button>
+            <button type="button" className="link" onClick={() => setSure(false)}>
+              Keep it
+            </button>
+          </p>
+        </div>
+      )}
+      <CopyOrder id={shipment.id} />
+      <p className="quiet keeps">{KEEPS}</p>
+    </div>
+  );
+}
+
 /** The plan as a list: a stop, the trip that leaves it, the next stop. */
 export function PlanView(props: PlanProps) {
-  const { shipment, me, now, at, links, sorry, stale, together, extra, onDraft, onInvite } = props;
+  const { shipment, me, now, at, links, sorry, stale, together, extra, onDraft } = props;
+  const { elsewhere, hand } = props;
+  const onInvite = elsewhere ? undefined : props.onInvite;
+  /** For a place whose company can still be taken off, or whose invitation nobody has answered yet. */
+  const remover = (slot: string) =>
+    elsewhere || at.locking || (inPlace(shipment, slot) && !removable(shipment, slot))
+      ? undefined
+      : props.onRemove;
   const [editing, setEditing] = useState<string | null>(null);
   const trips = liveTrips(shipment.trips);
   const [head, line] = planHead(shipment, at.locking);
   const order = orderLines(shipment);
   // Prices and stops can be typed over until the first waybill is made.
   const draft =
-    !shipment.shipmentId && trips.every((t) => t.status === "planned" && t.attempt === 0) && !at.locking;
+    !elsewhere &&
+    !shipment.shipmentId &&
+    trips.every((t) => t.status === "planned" && t.attempt === 0) &&
+    !at.locking;
   const asked = !!shipment.invites?.length || shipment.stops.some((s) => s.company);
+  const accepted = [...shipment.stops.map((s) => s.company), ...trips.map((t) => t.carrier)].some(
+    Boolean,
+  );
+  const unsent = trips.every((t) => t.status === "planned") && !at.locking;
   const most = mostTrips(me);
   const invite = (slot: string) => shipment.invites?.find((i) => i.slot === slot && !i.acceptedBy);
   const change = async (to: Draft) => {
     if (await onDraft(to)) setEditing(null);
   };
   const plan = draftOf(shipment);
+  // Said before the lock, because after the pickup it is too late to know it.
+  const waiting = trips.filter(unlocked);
+  const noStop =
+    waiting.length === 1
+      ? noStopWords(waiting[0] as Trip, now)
+      : waiting.length > 1 &&
+        "Nobody can stop a trip after its pickup. If its box is not signed for in time, the money for the delivery and the bonus comes back.";
   return (
     <div className="office plan" data-still={(!at.locking && !at.busy) || undefined}>
       {stale && <Stale>{stale}</Stale>}
@@ -405,10 +553,24 @@ export function PlanView(props: PlanProps) {
           <p key={words}>{words}</p>
         ))}
       </div>
+      {elsewhere && <p className="you elsewhere">{ELSEWHERE}</p>}
       {together && <p className="you">{together}</p>}
       {sorry && (
         <p className="fault" role="alert">
           {sorry}
+        </p>
+      )}
+      {!elsewhere && unsent && accepted && (
+        <p className="you wrong-one">
+          Is one of them wrong? Remove it now and invite again. After the lock you cannot.
+          {shipment.shipmentId &&
+            " The first and the last stop cannot change, because the plan is sealed."}
+        </p>
+      )}
+      {!elsewhere && trips.some((t) => t.status === "open" || t.status === "waiting") && (
+        <p className="you too-late">
+          It is too late to remove a company from a locked trip. Take back the trip's money before the
+          pickup to change its carrier.
         </p>
       )}
       <ol className="route" aria-label="Stops and trips, in order">
@@ -443,6 +605,7 @@ export function PlanView(props: PlanProps) {
                     fallback={stop.name === NEW_STOP.name ? "" : stop.name}
                     busy={at.busy}
                     onInvite={onInvite}
+                    onRemove={remover(here)}
                   />
                   {draft && !stop.company && (
                     <button type="button" className="link" onClick={() => setEditing(here)}>
@@ -470,6 +633,7 @@ export function PlanView(props: PlanProps) {
                   <TripForm
                     terms={trip.terms}
                     mode={trip.mode}
+                    now={now}
                     save={`Save trip ${trip.position}`}
                     busy={at.busy}
                     onCancel={() => setEditing(null)}
@@ -495,6 +659,7 @@ export function PlanView(props: PlanProps) {
                       fallback=""
                       busy={at.busy}
                       onInvite={onInvite}
+                      onRemove={remover(there)}
                     />
                     {trip.giver && trip.giver.address !== stop.company?.address && (
                       <p className="holder">
@@ -508,7 +673,10 @@ export function PlanView(props: PlanProps) {
                       <b>{xlm(BigInt(trip.terms.bonus))}</b> if it stays sealed and cold ={" "}
                       <strong>{xlm(tripTotal(trip))} XLM</strong>
                     </p>
-                    <p className="dues">{deadlineWords(trip)}</p>
+                    <p className="dues">{deadlineWords(trip, now)}</p>
+                    {unlocked(trip) && lockedNowWords(trip.terms, now) && (
+                      <p className="dues lock-times">{lockedNowWords(trip.terms, now)}</p>
+                    )}
                     {!draft && (
                       <p className="stand" data-tone={statusTone(trip, now)}>
                         {statusWords({ ...trip, attempt: 0 }, now)}
@@ -518,6 +686,19 @@ export function PlanView(props: PlanProps) {
                       <button type="button" className="link" onClick={() => setEditing(there)}>
                         Change the price or the deadlines
                       </button>
+                    )}
+                    {hand?.(trip) && (
+                      <div className="logger-link">
+                        <CopyLink
+                          link={hand(trip) as string}
+                          name={`The link for ${carrierName(trip)}`}
+                          label={`Copy the link for ${carrierName(trip)}`}
+                        />
+                        <small>
+                          The link carries the key of this trip's logger. Send it only to{" "}
+                          {carrierName(trip)}.
+                        </small>
+                      </div>
                     )}
                     {extra?.(trip)}
                   </div>
@@ -573,6 +754,9 @@ export function PlanView(props: PlanProps) {
           cancel the next one unless it fails.
         </p>
       )}
+      {noStop && <p className="quiet no-stop">{noStop}</p>}
+      {!elsewhere && trips.some(unlocked) && <p className="quiet only-here">{ONLY_HERE}</p>}
+      <PlanEnds shipment={shipment} busy={at.busy || at.locking} onDelete={props.onDelete} />
     </div>
   );
 }
@@ -759,14 +943,16 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
     setBusy(false);
     return fine;
   };
-  async function invite({ api, secrets }: Office, whole: Shipment, slot: string, label: string) {
-    const { box } = secrets(id, whole);
-    for (const made of await api.invite(id, [{ slot, label }]))
-      setLinks((last) => ({
-        ...last,
-        [made.slot]: inviteLink(location.origin, made.token, made.slot, whole, box),
-      }));
+  async function invite(at: Office, whole: Shipment, slot: string, label: string) {
+    const made = await inviteTo(at, location.origin, id, whole, slot, label);
+    setLinks((last) => ({ ...last, ...made }));
   }
+  const elsewhere = !office.held(id)?.order;
+  /** What a trip's carrier on another device needs, once the trip is locked. */
+  const hand = (trip: Trip) => {
+    const seed = seedToHand(trip, office.held(id), office.seats);
+    return seed && loggerLink(location.origin, id, trip.position, seed);
+  };
   async function back(trip: Trip) {
     const press = busy || locking ? null : giveBack(office as Office, id, shipment, trip);
     if (!press) return;
@@ -790,9 +976,35 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
         links={links}
         sorry={sorry}
         stale={shipment.ledger.stale ? staleWords(shipment.ledger) : undefined}
-        together={signTogether(shipment, office.seats)}
+        together={elsewhere ? null : signTogether(shipment, office.seats)}
+        elsewhere={elsewhere}
+        hand={hand}
         onDraft={(draft) => run(({ api }) => api.savePlan(id, shipment.revision, draft))}
         onInvite={async (slot, label) => void (await run((at) => invite(at, shipment, slot, label)))}
+        onDelete={async () => {
+          if (busy || locking) return;
+          setBusy(true);
+          setSorry(undefined);
+          try {
+            await deleteDraft(office, id);
+            router.push("/board");
+          } catch (error) {
+            const { head, line } = sorryWords(error, who, online);
+            setSorry(`${head} ${line}`.trim());
+            setBusy(false);
+          }
+        }}
+        onRemove={async (slot) => {
+          let words = "";
+          const gone = await run(async (at) => {
+            words = await takeOff(at, id, shipment, slot);
+            // Its link opens nothing any more, so the page does not offer it.
+            setLinks(({ [slot]: _, ...rest }) => rest);
+          });
+          if (!gone) return;
+          setWrong(false);
+          setDone(words);
+        }}
         extra={(trip) =>
           shipment.shipmentId && (
             <Replace
@@ -804,11 +1016,13 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
               busy={busy || locking || !online || returning !== null}
               returning={returning === trip.position}
               said={said[trip.position]}
+              elsewhere={elsewhere}
               onTakeBack={back}
               onAgain={(from, to) =>
                 run(async (at) => {
                   const carrier = await planAgain(at, id, shipment, from, to);
-                  if (typeof carrier === "string") return;
+                  if (typeof carrier === "string")
+                    return setLinks(({ [`carrier:${from.position}`]: _, ...rest }) => rest);
                   // The new try has its own logger, so its link is made from the plan as it is now.
                   const again = await at.api.get(id);
                   await invite(at, again, `carrier:${from.position}`, carrier.label);

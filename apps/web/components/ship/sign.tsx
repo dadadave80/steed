@@ -180,7 +180,7 @@ export function signSlip({
     return {
       kind: "report",
       action: "Sign a report",
-      small: `Too late to sign for this box. The deadline was ${clock(deliverBy)}. You can still sign a report.`,
+      small: `Too late to sign for this box. The deadline was ${clock(deliverBy, now)}. You can still sign a report.`,
     };
   if (now < trip.pickedAt + 15)
     return wait(
@@ -354,8 +354,8 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
             <p className="refuse">
               <Link href={reportHref(id, position, "receiver", true)}>Refuse the box</Link>
               You sign a report, not a delivery. {short} keeps its {xlm(pickup)} for the pickup. The
-              other {xlm(delivery + bonus)} stays locked until {clock(trip.terms.deliverBy)}, then can go
-              back to {called(shipment.shipper, "the shipper")}.
+              other {xlm(delivery + bonus)} stays locked until {clock(trip.terms.deliverBy, now)}, then
+              can go back to {called(shipment.shipper, "the shipper")}.
             </p>
           )}
         </div>

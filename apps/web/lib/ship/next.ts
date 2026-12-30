@@ -7,9 +7,12 @@ import {
   listed,
   liveTrips,
   lockedNow,
+  noMoreTries,
   numberOf,
+  planFirst,
   refundWaiting,
   shortAddress,
+  stranded,
   tripTotal,
   unlocked,
 } from "./board";
@@ -38,8 +41,8 @@ const called = (company: Company | null, nobody: string) =>
 const over = (trip: Trip) => ["cold", "warm", "refunded"].includes(trip.status);
 
 /** What follows a trip whose carrier chose to file no proof. */
-export const goesBack = ({ position, deliveredAt, terms }: Trip, shipper: string) =>
-  `Next: after ${clock((deliveredAt ?? 0) + terms.proveSecs)} the ${xlm(BigInt(terms.bonus))} XLM of trip ${position} can go back to ${shipper}.`;
+export const goesBack = ({ position, deliveredAt, terms }: Trip, shipper: string, now: number) =>
+  `Next: after ${clock((deliveredAt ?? 0) + terms.proveSecs, now)} the ${xlm(BigInt(terms.bonus))} XLM of trip ${position} can go back to ${shipper}.`;
 /** The trip whose turn it is. One whose carrier said nothing holds nobody back, so it comes last. */
 export function inPlay(trips: readonly Trip[], silent = saidNothing): Trip | undefined {
   const going = liveTrips(trips).filter((t) => !over(t));
@@ -79,12 +82,12 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
     if (!refundWaiting(trip, now)) continue;
     const { position, terms } = trip;
     if (trip.status === "open")
-      return back(trip, `Nobody picked up trip ${position} by ${clock(terms.pickupBy)}.`);
+      return back(trip, `Nobody picked up trip ${position} by ${clock(terms.pickupBy, now)}.`);
     if (trip.status === "moving")
-      return back(trip, `Nobody signed for trip ${position} by ${clock(terms.deliverBy)}.`);
+      return back(trip, `Nobody signed for trip ${position} by ${clock(terms.deliverBy, now)}.`);
     return back(
       trip,
-      `No proof came for trip ${position} by ${clock((trip.deliveredAt ?? 0) + terms.proveSecs)}.`,
+      `No proof came for trip ${position} by ${clock((trip.deliveredAt ?? 0) + terms.proveSecs, now)}.`,
     );
   }
   // A carrier that was replaced before its pickup still holds a funded offer.
@@ -98,6 +101,22 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
       old.terms.pickupBy,
     );
 
+  const again = (trip: Trip) => {
+    const { position } = trip;
+    return noMoreTries(s, trip)
+      ? step(
+          shipper,
+          `writes a new order for the box. Trip ${position} has no tries left.`,
+          `${home}/plan#trip-${position}`,
+          "Open the plan",
+        )
+      : step(
+          shipper,
+          `plans trip ${position} again. Its money came back before the box arrived.`,
+          `${home}/plan#trip-${position}`,
+          `Plan trip ${position} again`,
+        );
+  };
   let left: Next | undefined;
   for (const trip of live) {
     const { position, terms, status } = trip;
@@ -112,6 +131,8 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
           `${home}/plan`,
           "Open the plan",
         );
+      const first = planFirst(live);
+      if (first) return again(first);
       const started = live.some((t) => t.pickedAt !== null);
       // The plan locks every trip that is not locked yet with one press.
       const each = live.filter(unlocked);
@@ -131,7 +152,7 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
       return {
         ...step(
           carrier,
-          `picks up the box by ${clock(terms.pickupBy)}.`,
+          `picks up the box by ${clock(terms.pickupBy, now)}.`,
           screen,
           "Go to the pickup",
           terms.pickupBy,
@@ -142,7 +163,7 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
     if (status === "moving")
       return step(
         called(trip.receiver, stop(position)),
-        `signs for the box by ${clock(terms.deliverBy)}.`,
+        `signs for the box by ${clock(terms.deliverBy, now)}.`,
         `${screen}/sign`,
         "Sign for the box",
         terms.deliverBy,
@@ -153,7 +174,7 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
         // The carrier has chosen, so it is not asked again. What is left is the shipper's: the money, after the deadline.
         left ??= {
           who: shipper,
-          line: goesBack(trip, shipper.name),
+          line: goesBack(trip, shipper.name, now),
           href: home,
           action: "Open the shipment",
           by,
@@ -162,20 +183,14 @@ export function nextStep(s: Shipment, now: number, silent = saidNothing): Next {
       }
       return step(
         carrier,
-        `files the proof for trip ${position} by ${clock(by)}.`,
+        `files the proof for trip ${position} by ${clock(by, now)}.`,
         screen,
         "File the proof",
         by,
       );
     }
     // The money went back and the box never reached the next stop. Only a new try moves it on.
-    if (status === "refunded" && trip.deliveredAt === null)
-      return step(
-        shipper,
-        `plans trip ${position} again. Its money came back before the box arrived.`,
-        `${home}/plan#trip-${position}`,
-        `Plan trip ${position} again`,
-      );
+    if (stranded(trip)) return again(trip);
   }
   if (left) return left;
   const end = (line: string): Next => ({

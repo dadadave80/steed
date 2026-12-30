@@ -32,6 +32,12 @@ export const NOT_KEPT =
 /** What both screens say when this browser kept no order for the shipment. Only the browser that wrote an order locks it. */
 export const NO_ORDER_HERE =
   "This order was written in another browser. Lock it there. Nothing was signed and nothing was sent.";
+/** What the plan says in a browser that did not write the order, in place of every press that needs its secrets. */
+/** Said wherever an order starts: which browser can lock it, and what clearing that browser costs. */
+export const ONLY_HERE =
+  "Lock and invite from this browser. If you clear it, money still comes back, but this order cannot be locked.";
+export const ELSEWHERE =
+  "This order was written in another browser. Invite and lock from there. Here you can watch, take money back and share.";
 /** What the trip screen says when a company on a waiting trip is not one this browser holds. It shows names only. */
 export const NO_SEAT_HERE =
   "This browser does not hold every company on these trips. Lock from the plan, where each address is shown. Nothing was signed and nothing was sent.";
@@ -40,6 +46,9 @@ export const LATE_PLAN = "The plan's times have passed. Nothing was signed and n
 /** What the page says when a new try's giver is none of the three that a server can be asked for. */
 export const NO_SUCH_GIVER =
   "This trip's giver is not the stop before it, the shipper or the carrier before it. Nothing was signed and nothing was sent.";
+/** What the page says when a new try does not start with the carrier that the ledger shows still has the box. */
+export const NOT_THE_HOLDER =
+  "The carrier of the try before still has this box. Plan the trip again and say who has it. Nothing was signed and nothing was sent.";
 /** A trip has at most this many tries, 0 to 15 (protocol/shipments.md, limits). A reader looks for every one. */
 export const TRIES = 16;
 
@@ -131,6 +140,25 @@ const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padSt
 /** A simulated logger's public key, from its seed. */
 export const loggerKey = (seed: string) =>
   hex(Keypair.fromRawEd25519Seed(rawDigest(seed) as Buffer).rawPublicKey());
+/** A trip whose waybill still holds money: its carrier can still need its logger's key. */
+const running = (trip: Trip) =>
+  trip.live && (trip.status === "open" || trip.status === "moving" || trip.status === "delivered");
+/**
+ * The logger's seed that the shipper hands to a trip's carrier on another device. Only the browser that wrote the order
+ * has it, and only a locked trip gets one, so it can be compared with the ledger's key. Null for a carrier whose key is
+ * among seats: that company needs no link.
+ */
+export function seedToHand(
+  trip: Trip,
+  held: Pick<Held, "box" | "order"> | undefined,
+  seats: readonly { signer: { address: string } }[],
+): string | null {
+  const { carrier } = trip;
+  if (!held?.order || !running(trip) || !carrier) return null;
+  if (seats.some((seat) => seat.signer.address === carrier.address)) return null;
+  const seed = loggerSeed(held.box, trip.position, trip.attempt);
+  return trip.logger === null || loggerKey(seed) === trip.logger ? seed : null;
+}
 /** Whether these terms hash to this id. Terms that cannot be read do not. */
 const sound = (id: string, terms: WaybillTerms) => {
   try {
@@ -509,10 +537,14 @@ export type Verdict =
   /**
    * Sign nothing. shipment: the answer is about another shipment. plan: it is not the plan on the screen. sealed: it
    * is not the shipment this browser sealed. ledger: it does not fit what the ledger holds. note: it does not fit
-   * what this browser signed before. giver: a trip's giver is not one that may hold its box. order: this browser did
-   * not write the order.
+   * what this browser signed before. giver: a trip's giver is not one that may hold its box. holder: the carrier of
+   * the try before still has the box, and the new try starts with neither its carrier nor its hand. order: this
+   * browser did not write the order.
    */
-  | { kind: "stop"; with: "shipment" | "plan" | "sealed" | "ledger" | "note" | "giver" | "order" }
+  | {
+      kind: "stop";
+      with: "shipment" | "plan" | "sealed" | "ledger" | "note" | "giver" | "holder" | "order";
+    }
   /** This browser signed other terms for this trip, and they may still land until their pickup time. */
   | { kind: "pending"; position: number; until: number };
 
@@ -597,6 +629,9 @@ export function lockable({ route, saw, answer, sponsor, held, now }: Asked, seen
         last.w.terms.carrier;
       const givers = [at(trip.position - 1), ...(trip.attempt > 0 ? [sponsor, holder] : [])];
       if (!giver || !givers.includes(giver)) return stop("giver");
+      // While a carrier still has the box, the shared page follows two next tries and no other: that carrier goes on,
+      // or it hands the box to another one itself.
+      if (holder && (trip.carrier?.address === holder) === (giver === holder)) return stop("holder");
       const terms = termsOf(trip, sponsor, held, id);
       const waybill = terms && waybillId(terms);
       // Other deadlines under the same nonce would be a second lock, if the first one still lands.
