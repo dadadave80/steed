@@ -6,8 +6,8 @@ import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
 import type { Ledger, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Answer, Chain, Landed, Waybill } from "@steed/sdk/waybill-types";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { actingNow, askedSeat, SIGN_IN_ENDED, seatedNow, wayBack } from "./acting";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { actingNow, askedSeat, SIGN_IN_ENDED, seatedNow, signInTurn, wayBack } from "./acting";
 import {
   agreed,
   type Held,
@@ -184,14 +184,24 @@ async function browserOffice(): Promise<Office | null> {
 /** undefined while it loads, null when no company is signed in. */
 export function useOffice(): Office | null | undefined {
   const [office, setOffice] = useState<Office | null>();
+  // The old office stays on the screen until the new one is there, so a half-written order is not lost.
+  const turn = useSyncExternalStore(signInTurn.watch, signInTurn.now, () => 0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a sign-in or a sign-out opens the office again.
   useEffect(() => {
+    let gone = false;
+    const show = (found: Office | null) => {
+      if (!gone) setOffice(found);
+    };
     // Only a fake build loads the fake. The test is written out here so every other build drops the import.
     const load =
       process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1"
         ? import("./fake").then(fakeOffice)
         : browserOffice();
-    load.then(setOffice, () => setOffice(null));
-  }, []);
+    load.then(show, () => show(null));
+    return () => {
+      gone = true;
+    };
+  }, [turn]);
   return office;
 }
 
@@ -483,7 +493,12 @@ export function lockedWords(
       parts.push(
         `The contract did not accept these terms. This is our mistake, not yours. Nothing was locked for trip ${left[0]}.`,
       );
-    else parts.push(parts.length ? why.replace(/Nothing (moved|was signed|was sent)\./, not) : why);
+    else
+      parts.push(
+        parts.length
+          ? why.replace(/(Nothing (moved|was signed|was sent)|Your company's money did not move)\./, not)
+          : why,
+      );
   }
   if (!read && now.length)
     parts.push("The result could not be read again, so this page may still show the trips from before.");

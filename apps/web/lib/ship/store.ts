@@ -16,6 +16,11 @@ export type Store = Stored & {
    * server. passkey: what a company with a C address signs with. All of it is public.
    */
   wallet: { address: string; name: string | null; passkey?: Passkey } | null;
+  /**
+   * The secret of the small ordinary account that pays network fees for a company with a passkey, or null until one is
+   * needed. It is never a company. A sign-out leaves it here.
+   */
+  feeKey: string | null;
 };
 /** Which passkey signs for a company: its id, its public key and the account's rule for it. No secret is in it. */
 export type Passkey = { credentialId: string; publicKey: string; ruleId: number };
@@ -68,6 +73,7 @@ function parse(text: string | null): Store {
     receipts: record(kept.receipts) as Store["receipts"],
     acting: seatNumber(kept.acting),
     wallet: walletOf(kept.wallet),
+    feeKey: /^[0-9a-f]{64}$/.test(String(kept.feeKey)) ? String(kept.feeKey) : null,
   };
 }
 // Reaching for localStorage throws where the browser blocks it, and there is none on the server.
@@ -98,6 +104,11 @@ export function stored(): Store {
   const text = read();
   if (text !== last.text) last = { text, store: parse(text) };
   return last.store;
+}
+/** The passkey this browser has for a company, so that it can sign as it. */
+export function passkeyFor(address: string): Passkey | undefined {
+  const { wallet } = stored();
+  return wallet?.address === address ? wallet.passkey : undefined;
 }
 let runs = () => stored().runs;
 /** The fake build keeps its notes about waybills in the tab, and says here where. */

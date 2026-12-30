@@ -13,7 +13,8 @@ import { JoinFault } from "./join";
 import { ORDER_FILE, SEATS } from "./sample";
 import { noting } from "./sent";
 import { mySeats, onTestnet } from "./setup";
-import { change, StoreFault, stored } from "./store";
+import { change, passkeyFor, StoreFault, stored } from "./store";
+import { askFaucet } from "./testnet";
 import { type Seat, type ShipApi, ShipFault, type Stored } from "./types";
 import {
   browserAddresses,
@@ -66,7 +67,7 @@ export type Ground = Pick<Session, "api" | "preview" | "chain" | "waybillId" | "
   /** The companies this browser made. */
   made(): Promise<Seat[]>;
   signIn(seat: Seat): Promise<void>;
-  /** The address signed in to seat 9, if any. Throws when the server does not answer. */
+  /** The address signed in to seat 9, if any, of a company that this browser can sign as. Throws when the server does not answer. */
   ninth(): Promise<string | null>;
   /** Asks the wallet for its address. */
   connect(): Promise<string>;
@@ -133,9 +134,10 @@ export async function seatsOf(
   try {
     const address = await ground.ninth();
     if (address && address !== spare?.signer.address) {
-      const name = await nameOf(walletSeat(address, null)).catch(() => null);
+      const passkey = passkeyFor(address);
+      const name = await nameOf(walletSeat(address, null, passkey)).catch(() => null);
       keepWallet({ address, name: name || null });
-      return { seats: [...eight, walletSeat(address, name)] };
+      return { seats: [...eight, walletSeat(address, name, passkey)] };
     }
     // The server answered, and no wallet holds the seat any more.
     keepWallet(null);
@@ -248,6 +250,12 @@ export async function openSession(ground: Ground, _kind: Kind, asked: number): P
 /** The companies this browser can act as now, on Testnet: the ones it made, and a wallet that is signed in. */
 export const seatsHere = () => seatsOf({ made: mySeats, api: shipApi, ninth });
 
+/**
+ * The company a session of seat 9 is for, if this browser can sign as it. A company with a passkey counts only where
+ * the browser knows which passkey: nobody is shown as signed in who cannot sign.
+ */
+export const ninthOf = (principal: string | null | undefined): string | null =>
+  principal && (/^G[A-Z2-7]{55}$/.test(principal) || passkeyFor(principal)) ? principal : null;
 /** Who holds seat 9's session. The client can only ask that for an address it already knows. */
 async function ninth(): Promise<string | null> {
   let guest: Guest | null;
@@ -264,8 +272,7 @@ async function ninth(): Promise<string | null> {
   } catch {
     throw new ShipFault(0, "NO_ANSWER", "Steed is not answering.", true);
   }
-  const address = guest?.principalId ?? "";
-  return /^G[A-Z2-7]{55}$/.test(address) ? address : null;
+  return ninthOf(guest?.principalId);
 }
 
 /** Stellar Testnet, the Steed server and the companies of this browser. */
@@ -284,14 +291,7 @@ export async function browserSession(kind: Kind, asked: number): Promise<Session
       ninth,
       connect: connectWallet,
       onTestnet,
-      async faucet(address) {
-        const response = await fetch(`https://friendbot.stellar.org/?addr=${address}`, {
-          credentials: "omit",
-          referrerPolicy: "no-referrer",
-          signal: AbortSignal.timeout(20_000),
-        });
-        if (!response.ok) throw Error("The faucet did not pay.");
-      },
+      faucet: askFaucet,
       wait: (ms) => new Promise((done) => setTimeout(done, ms)),
     },
     kind,

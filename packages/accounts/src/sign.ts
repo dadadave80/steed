@@ -14,6 +14,8 @@ import {
   TESTNET,
 } from "./protocol";
 
+export type { BrowserPasskeys };
+
 const ORDER = BigInt("0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
 
 /** A device's DER signature as the 64 bytes Stellar takes: r and s, with s in the lower half. */

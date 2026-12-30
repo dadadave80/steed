@@ -9,6 +9,7 @@ import { faultWords, shipApi, signIn } from "./client";
 import { RELEASE } from "./release";
 import { DRAFT, SEATS, STOPS, TRIPS } from "./sample";
 import { canStore, change, isSolo, SOLO, StoreFault, stored } from "./store";
+import { askFaucet } from "./testnet";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { browserSeats } from "./wallet";
 
@@ -308,14 +309,7 @@ async function prepare(): Promise<Ground> {
     sign: keySigner,
     api: shipApi,
     signIn,
-    async faucet(address) {
-      const response = await fetch(`https://friendbot.stellar.org/?addr=${address}`, {
-        credentials: "omit",
-        referrerPolicy: "no-referrer",
-        signal: AbortSignal.timeout(20_000),
-      });
-      if (!response.ok) throw Error("The faucet did not pay.");
-    },
+    faucet: askFaucet,
     async exist(addresses) {
       const keyOf = (address: string) =>
         xdr.LedgerKey.account(

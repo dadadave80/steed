@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { moneyOf } from "@steed/sdk/shipment";
+import { heldHalf, readHalf } from "@steed/sdk/waybill";
 import type { Held } from "./agreed";
 import {
   FAKE_RUNS,
@@ -368,6 +369,7 @@ test.each(["trip screen", "plan"] as const)(
       const play = makePlay(
         {
           chain,
+          half: { read: readHalf, held: heldHalf },
           seats,
           api: (seat) => api.as(seat.signer.address),
           kept: storeKept,

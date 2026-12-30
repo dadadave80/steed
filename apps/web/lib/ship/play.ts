@@ -13,6 +13,7 @@ import {
   tripNonce,
 } from "@steed/sdk/shipment";
 import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { heldHalf, readHalf } from "@steed/sdk/waybill";
 import type {
   Act,
   Answer,
@@ -22,7 +23,8 @@ import type {
   Waybill,
   WaybillTerms,
 } from "@steed/sdk/waybill-types";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { signInTurn } from "./acting";
 import {
   agreed,
   isOffset,
@@ -129,6 +131,8 @@ export type Logger = {
 };
 export type PlayWorld = {
   chain: Chain;
+  /** What reads one company's half of a pickup, and what gives it back for the other company to send. */
+  half: { read: typeof readHalf; held: typeof heldHalf };
   seats: Seat[];
   /** The Steed server, asked as one company. Never called for a single trip. */
   api(seat: Seat): ShipApi;
@@ -227,6 +231,19 @@ const failed = (why: Extract<Answer<never>, { kind: "failed" }>["why"]) =>
   ({ kind: "failed", why }) as const;
 const closed = ["cold", "warm", "refunded"];
 const NO_PROOF = "No valid proof came in time.";
+const LATE_HALF = "The other company's half has run out. Ask it for a new link. Nothing was sent.";
+const NOT_THIS_HALF = "This link does not fit this pickup. Nothing was sent.";
+/** One company's half of a pickup, as the part of a link after "#". What follows "#" never reaches the server. */
+const HALF_LINK = /^#?h1\.[\w-]{100,8000}$/;
+const linkOf = (entry: string) =>
+  `h1.${entry.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")}`;
+function entryOf(link: string) {
+  const text = link
+    .replace(/^#?h1\./, "")
+    .replaceAll("-", "+")
+    .replaceAll("_", "/");
+  return text.padEnd(Math.ceil(text.length / 4) * 4, "=");
+}
 const LIES: readonly Lie[] = ["changeAnswer", "swapReadings"];
 /** Whether a box holds the whole signed record: all 16 readings, as the logger signed them. */
 const hasRecord = (box: Box | undefined): box is Box => !!box && box.signed && box.slots.length === 16;
@@ -440,7 +457,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   let ledger: number | null = null;
   let searched = false;
   let searchedOut: string | null = null;
-  let half = false;
+  let halfRead = false;
   let making = false;
   let offset = Number.NEGATIVE_INFINITY;
   let quiet = false;
@@ -455,6 +472,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   let elsewhere = false;
   let play = still(solo);
   let turn: Promise<unknown> = Promise.resolve();
+  /** The company that the server last answered. */
+  let reader: Seat | undefined;
 
   const seatOf = (company: Company | null | undefined) =>
     world.seats.find((s) => s.signer.address === company?.address);
@@ -536,15 +555,15 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const notes = desk.signed.all().filter((note) => note.terms?.nonce === nonce);
     own = (notes.find((note) => waybills.has(note.id)) ?? notes[0])?.id ?? searchedOut;
     if (!key || own || searched) {
-      half = false;
+      halfRead = false;
       return ok(null);
     }
     if (!search) return { kind: "silent", why: "busy" };
-    half = false;
+    halfRead = false;
     const opened = await chain.opened(base.shipper.address);
     if (opened.kind !== "ok") return opened;
     if (!opened.value.complete) {
-      half = true;
+      halfRead = true;
       return { kind: "silent", why: "busy" };
     }
     const read = opened.value.ids.length ? await chain.read(opened.value.ids) : ok([]);
@@ -628,6 +647,27 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     moneyOf(answer.trips);
     base = answer;
   }
+  /**
+   * The shipment as the server has it. A demo's company and a person's own one each have shipments that the other
+   * cannot see, so every company of this browser may ask. The shipper's seat asks in the end when it is here, because
+   * only the shipper is shown the whole of it.
+   */
+  async function fromServer(): Promise<Shipment> {
+    const acting = world.seats.find((s) => s.n === stored().acting);
+    let fault: unknown = new ShipFault(401, "NO_SESSION", "Sign in to see this.");
+    for (const seat of new Set([reader, shipperSeat(), acting, ...world.seats])) {
+      if (!seat || !world.seats.includes(seat)) continue;
+      try {
+        const answer = await world.api(seat).get(id);
+        reader = seatOf(answer.shipper) ?? seat;
+        return reader === seat ? answer : await world.api(reader).get(id);
+      } catch (error) {
+        fault = error;
+        if (!(error instanceof ShipFault && error.status === 404)) break;
+      }
+    }
+    throw fault;
+  }
   /** One read of the ledger, and of the server when asked. Nothing is sent. */
   async function look(server: boolean): Promise<Answer<unknown>> {
     if (solo) {
@@ -636,10 +676,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       base = oneTrip(world.seats);
       base = { ...base, trips: base.trips.map((trip) => ({ ...trip, waybillId: own })) };
     } else if (server || !loaded) {
-      const reader = shipperSeat() ?? world.seats[0];
       try {
-        if (!reader) throw new ShipFault(401, "NO_SESSION", "Sign in to see this.");
-        take(await world.api(reader).get(id));
+        take(await fromServer());
         loaded = true;
         fault = null;
       } catch (error) {
@@ -700,11 +738,20 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     // The company whose turn it is, if its key is here. If not, a company of this browser that the trip names, and
     // never a seat that only has the usual number.
     const at = trips.find((t) => t.live && t.position === next?.position);
+    // A company of a trip that this browser holds, where the shipper is somebody else's.
+    const named = loaded
+      ? trips
+          .flatMap((t) => [t.carrier, t.giver, t.receiver])
+          .map(seatOf)
+          .find(Boolean)
+      : undefined;
     const me =
       (next && !next.away ? world.seats.find((s) => s.n === next.seat) : undefined) ??
       (next?.away ? [at?.carrier, at?.giver, at?.receiver].map(seatOf).find(Boolean) : undefined) ??
       seatOf(base.shipper) ??
+      named ??
       (next?.away ? world.seats[0] : shipperSeat()) ??
+      world.seats[0] ??
       sampleSeat(1);
     play = {
       shipment,
@@ -735,7 +782,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       playItself,
       refresh,
       told,
-      half: noHalf,
+      half: { sign: signHalf, read: readLink, finish: finishHalf },
     };
     for (const hear of heard) hear(play);
   }
@@ -981,6 +1028,67 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     }
   }
 
+  /** Why a pickup has to wait: the box is still on the trip before it. */
+  function boxElsewhere(position: number): string | null {
+    const before = liveTrips().find((x) => x.position === position - 1);
+    return before && before.deliveredAt === null ? `The box is still on trip ${before.position}.` : null;
+  }
+  /** What a link's half is worth on this trip, by the page's last read of the ledger. Signs and sends nothing. */
+  function readLink(position: number, link: string): ReturnType<LivePlay["half"]["read"]> {
+    const t = liveTrips().find((x) => x.position === position);
+    if (!ready || !HALF_LINK.test(link) || t?.status !== "open" || !t.waybillId || ledger === null)
+      return null;
+    const half = world.half.read(entryOf(link));
+    const from = [t.carrier, t.giver].find((company) => company?.address === half?.address);
+    // The company that signed on another device is never one whose key is here.
+    if (half?.id !== t.waybillId || !from || seatOf(from)) return "other";
+    return half.until > ledger ? { from, until: endOf(half.until) } : "late";
+  }
+  /** When a ledger closes (ms), counted from the last one this page read. */
+  const endOf = (at: number) => (now + (at - (ledger ?? at)) * 5) * 1000;
+  /** Asks one company's key for its half of a pickup. Nothing is sent. */
+  async function signHalf(position: number): Promise<Answer<{ hash: string; until: number }>> {
+    if (busy || pagePlays !== null || stopped) return failed("other");
+    busy = "pickup";
+    emit();
+    const says = <A extends Answer<unknown>>(answer: A, words: string) => {
+      done = words;
+      wrong = answer.kind !== "ok";
+      return answer;
+    };
+    try {
+      const read = await sync();
+      if (read.kind !== "ok") return says(read, answerWords(read));
+      const t = liveTrips().find((x) => x.position === position);
+      const planned = base.trips.find((x) => x.live && x.position === position);
+      const w = t?.waybillId ? waybills.get(t.waybillId) : undefined;
+      const two = [seatOf(t?.carrier), seatOf(t?.giver)].filter((s) => s !== undefined);
+      const me = two.find((s) => s.n === stored().acting) ?? two[0];
+      if (!t || !planned || !w || !me || w.state !== "Open")
+        return says(failed("other"), answerWords(failed("other")));
+      const as = me.signer.address === w.terms.carrier ? "carrier" : "giver";
+      const signs = { [as]: me.signer.address };
+      if (agreed(planned, base.shipper.address, w, world.waybillId, { ...ownOf(planned), signs }))
+        return says(failed("other"), NOT_THE_LEDGER);
+      const elsewhere = boxElsewhere(position);
+      if (elsewhere) return says(failed("other"), elsewhere);
+      const signed = await chain.half({ kind: "pickup", id: w.id }, me.signer);
+      if (signed.kind !== "ok") return says(signed, answerWords(signed));
+      const { entry, until } = signed.value;
+      return says(
+        ok({ hash: linkOf(entry), until: endOf(until) }),
+        `Done as ${me.name}: half of the pickup is signed. Nothing was sent.`,
+      );
+    } catch (error) {
+      return says(failed("other"), faultLine(error));
+    } finally {
+      busy = null;
+      emit();
+    }
+  }
+  const finishHalf = (position: number, link: string): Promise<Answer<null>> =>
+    pagePlays === null && !stopped ? run("pickup", position, link) : Promise.resolve(failed("other"));
+
   /** said: what the slip says, whatever the answer. after: what a refused lie still has to do once the slip is back. */
   type Step = { answer: Answer<unknown>; said?: string; after?: () => Promise<void> };
   /** One press, after a fresh read. release lets the slip move on while a send that needs no one is still on its way. */
@@ -989,11 +1097,12 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     position: number,
     release: (said?: string) => void,
     saw: Shipment,
+    link?: string,
   ): Promise<Step> {
     const read = await sync(p === "lock");
     // Half an answer about the shipper's waybills is not silence, and it is no ground for a lock either.
     if (read.kind !== "ok")
-      return half ? { answer: failed("other"), said: NOT_ALL_READ } : { answer: read };
+      return halfRead ? { answer: failed("other"), said: NOT_ALL_READ } : { answer: read };
     const as = (who: (string | null | undefined)[], what: string) => `Done as ${and(who)}: ${what}`;
     if (p === "lock") {
       return lock(saw).catch((error): Step => {
@@ -1006,12 +1115,20 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     if (!t || !w) return { answer: failed("other") };
     const wid = w.id;
     const carrier = seatOf(t.carrier);
+    const half = link === undefined ? null : readLink(position, link);
+    if (link !== undefined && (half === null || typeof half === "string"))
+      return { answer: failed("signature"), said: half === "late" ? LATE_HALF : NOT_THIS_HALF };
+    const held = link === undefined ? null : world.half.held(entryOf(link));
+    /** The key that signs for a company: one of this browser's, or the half that came with the link. */
+    const signerOf = (company: Company | null) =>
+      seatOf(company)?.signer ?? (held && held.address === company?.address ? held : undefined);
+    const [gives, takes] = [signerOf(t.giver), signerOf(t.carrier)];
     // The server only says which waybill is this trip's. Before any key signs, the ledger's own terms must be this
     // trip: the same companies and money, the nonce of this browser's key, and the key that signs in its own role.
     const planned = base.trips.find((x) => x.live && x.position === position);
     const signs =
       p === "pickup"
-        ? { carrier: carrier?.signer.address, giver: seatOf(t.giver)?.signer.address }
+        ? { carrier: takes?.address, giver: gives?.address }
         : p === "deliver"
           ? { receiver: seatOf(t.receiver)?.signer.address }
           : {};
@@ -1057,14 +1174,14 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       return { answer: ok(null), said: as([t.carrier?.name], "box opened. The seal is broken.") };
     }
     if (p === "pickup") {
-      const before = liveTrips().find((x) => x.position === position - 1);
-      if (w.state === "Open" && before && before.deliveredAt === null)
-        return { answer: failed("other"), said: `The box is still on trip ${before.position}.` };
-      const giver = seatOf(t.giver);
-      if (!carrier || !giver) return { answer: failed("signature") };
+      const elsewhere = w.state === "Open" ? boxElsewhere(position) : null;
+      if (elsewhere) return { answer: failed("other"), said: elsewhere };
+      if (!takes || !gives) return { answer: failed("signature") };
+      // The carrier pays the fee, but for a carrier who signed on another device.
+      const [payer, other] = takes === held ? [gives, takes] : [takes, gives];
       const answer = await sendOnce(
         { kind: "pickup", id: wid },
-        { payer: carrier.signer, signers: [giver.signer] },
+        { payer, signers: [other] },
         "Open",
         (x) => x.picked_at > 0,
       );
@@ -1235,7 +1352,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     return { answer: asked, said, after };
   }
 
-  async function run(p: Press, position: number): Promise<Answer<null>> {
+  /** link: the part after "#" of a link with the other company's half of this pickup. */
+  async function run(p: Press, position: number, link?: string): Promise<Answer<null>> {
     // One press sends once. A second press while the first is on its way sends nothing.
     if (busy) return failed("other");
     elsewhere = false;
@@ -1266,7 +1384,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     let step: Step | null = null;
     try {
       step = await world.alone(`steed.ship/${solo ? SOLO : id}/${p === "lock" ? p : position}`, () =>
-        act(p, position, release, saw),
+        act(p, position, release, saw, link),
       );
       // The trip's lock has ended here, so the next press on this trip is taken while the lie is still on its way.
       await step?.after?.();
@@ -1336,8 +1454,13 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     );
     return play.next;
   }
+  /** Whether a person has to say yes to a step of this trip: a company in a wallet or with a passkey is on it. */
+  const needsAPerson = (position: number) => {
+    const [own, t] = [stored().wallet?.address, trip(position)];
+    return !!own && [t?.carrier, t?.giver, t?.receiver].some((company) => company?.address === own);
+  };
   async function playItself(position: number) {
-    if (pagePlays !== null || busy) return;
+    if (pagePlays !== null || busy || needsAPerson(position)) return;
     pagePlays = position;
     pagePlayed.add(position);
     // The trip still says who played it after a reload, and the cheat stays on the next one.
@@ -1446,9 +1569,9 @@ let real: Promise<PlayWorld> | undefined;
 async function browserWorld(): Promise<PlayWorld> {
   const [
     { TESTNET },
-    { keySigner, waybillChain, waybillId },
+    { heldHalf, keySigner, readHalf, waybillChain, waybillId },
     { shipApi },
-    { browserSeats },
+    { signingSeats },
     { logger },
   ] = await Promise.all([
     import("@steed/accounts/protocol"),
@@ -1460,12 +1583,13 @@ async function browserWorld(): Promise<PlayWorld> {
   let made: { of: string; seats: Seat[] } | undefined;
   return {
     chain: waybillChain(TESTNET.rpcUrl),
-    // Companies can be made after the play starts, so they are read again whenever the store's list changes.
+    half: { read: readHalf, held: heldHalf },
+    // Companies can be made after the play starts, and one can sign in or out, so they are read again whenever the
+    // store's list changes. Seat 9 is one session: the company that is signed in to it holds it.
     get seats() {
-      const of = stored()
-        .companies.map((company) => `${company.seat}${company.secret}`)
-        .join();
-      if (made?.of !== of) made = { of, seats: browserSeats(keySigner) };
+      const { companies, wallet } = stored();
+      const of = JSON.stringify([companies, wallet]);
+      if (made?.of !== of) made = { of, seats: signingSeats(keySigner) };
       return made.seats;
     },
     api: shipApi,
@@ -1503,10 +1627,13 @@ function browser() {
  */
 export function usePlay(id: string, solo = false): LivePlay {
   const [play, setPlay] = useState(() => still(solo));
+  // Another company signed in, or nobody is any more. The play opens again, and the old one stays on the screen until
+  // the new one has read the shipment.
+  const turn = useSyncExternalStore(signInTurn.watch, signInTurn.now, () => 0);
   useEffect(() => {
     let stop = () => {};
     let gone = false;
-    const name = solo ? SOLO : `shipment ${id}`;
+    const name = `${turn} ${solo ? SOLO : `shipment ${id}`}`;
     let engine = engines.get(name);
     if (!engine) {
       // Only a fake build loads the fake. The test is written out here so every other build drops the import.
@@ -1517,16 +1644,16 @@ export function usePlay(id: string, solo = false): LivePlay {
       engines.set(name, engine);
       engine.catch(() => engines.delete(name));
     }
-    engine.then(
-      (found) => {
+    engine
+      .then(async (found) => {
+        if (turn) await found.ready;
         if (!gone) stop = found.watch(setPlay);
-      },
-      () => {},
-    );
+      })
+      .catch(() => {});
     return () => {
       gone = true;
       stop();
     };
-  }, [id, solo]);
+  }, [id, solo, turn]);
   return play;
 }

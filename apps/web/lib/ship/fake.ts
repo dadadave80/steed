@@ -22,6 +22,7 @@ import type {
   Terms,
   Trip,
 } from "@steed/sdk/shipment-wire";
+import { heldHalf, readHalf } from "@steed/sdk/waybill";
 import {
   type Act,
   type Answer,
@@ -363,7 +364,8 @@ export function fakeChain(
             return failed("signature");
         } else if (!signer.entry && signer !== signers[0]) await signer.authorize("");
       }
-      await signers[0]?.transaction("");
+      // A fee account signs without asking anybody, and there is no envelope here for it to sign.
+      if (!signers[0]?.feePayer) await signers[0]?.transaction("");
     } catch {
       return failed("wallet");
     }
@@ -702,7 +704,7 @@ export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}): FakeApi {
   }
   function routesOf(me: string): ShipApi {
     const isCompany = () => {
-      if (!StrKey.isValidEd25519PublicKey(me))
+      if (!StrKey.isValidEd25519PublicKey(me) && !StrKey.isValidContract(me))
         throw fault(403, "NOT_AUTHORIZED", "This account cannot act as a company.");
     };
     /** Shipper routes look for the shipper alone, so a member gets the same answer as a stranger. */
@@ -1132,9 +1134,9 @@ type WorldState = Pick<World, "id" | "key" | "box"> & {
 export async function fakeWorld(
   clock: Clock = () => Math.floor(Date.now() / 1000),
   keep: Keep<WorldState> = {},
+  seats: Seat[] = fakeSeats(),
 ): Promise<World> {
   const changed = keep.changed ?? (() => {});
-  const seats = fakeSeats();
   const chain = fakeChain(clock, undefined, { state: keep.state?.chain, changed });
   const api = fakeApi(chain, { state: keep.state?.api, changed });
   const state: KeptState = keep.state?.kept ?? { shipments: {}, runs: {} };
@@ -1324,6 +1326,7 @@ export function playWorld(world: World): PlayWorld {
   const { chain, kept, logger, locks } = world;
   return {
     chain,
+    half: { read: readHalf, held: heldHalf },
     get seats() {
       return world.seats;
     },
