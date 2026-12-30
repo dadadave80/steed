@@ -655,7 +655,10 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
             ? settles
             : `It pays you ${amount(bonus)} XLM if the seal stayed closed and all 16 readings were inside 2 to 8 °C.`,
         does: press("prove"),
-        link: busy ? null : { label: "or try to cheat first", does: { cheat: position } },
+        link:
+          busy || play.cheat === null
+            ? null
+            : { label: "or try to cheat first", does: { cheat: position } },
         quiet,
       },
       { box: boxWords(box) },

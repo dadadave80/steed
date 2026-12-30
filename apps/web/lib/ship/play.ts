@@ -24,7 +24,7 @@ import type {
   WaybillTerms,
 } from "@steed/sdk/waybill-types";
 import { useEffect, useState } from "react";
-import { signInTurn } from "./acting";
+import { isDemo, signInTurn } from "./acting";
 import {
   agreed,
   isOffset,
@@ -188,8 +188,8 @@ export type LivePlay = Play & {
   recording: { [position: number]: Lie[] };
   /** This browser is making a proof. Nothing has been asked or sent yet. */
   making: boolean;
-  /** The trip whose cheat is on the slip. */
-  cheat: number;
+  /** The trip whose cheat is on the slip. Null where the shipper is not a company of the demo. */
+  cheat: number | null;
   /** Trips whose proof is on its way while the next trip goes ahead. */
   proving: number[];
   /** Delivered trips whose carrier chose to say nothing. The next trip does not wait for them. */
@@ -722,9 +722,12 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       const going = LIES.filter((lie) => sending.has(`${trip.waybillId}/${lie}`));
       if (going.length) recording[trip.position] = going;
     }
-    const cheat = cheating ?? chosen ?? (pagePlayed.has(1) ? 2 : 1);
+    // Only the demo asks its visitor to lie. A real carrier is asked for its proof.
+    const shipper = seatOf(base.shipper);
+    const cheat =
+      shipper && isDemo(shipper) ? (cheating ?? chosen ?? (pagePlayed.has(1) ? 2 : 1)) : null;
     // A lie needs the record. A browser that does not hold all 16 readings is offered none.
-    const record = boxes[cheat];
+    const record = cheat === null ? undefined : boxes[cheat];
     const next =
       stopped || pagePlays !== null || !ready
         ? null
@@ -732,9 +735,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
             seats: world.seats.map((s) => ({ n: s.n, address: s.signer.address })),
             proving,
             unsaid: silent,
-            cheat: hasRecord(record)
-              ? { position: cheat, opened: record.opened, lies: lies[cheat] ?? [] }
-              : undefined,
+            cheat:
+              cheat !== null && hasRecord(record)
+                ? { position: cheat, opened: record.opened, lies: lies[cheat] ?? [] }
+                : undefined,
           });
     // The company whose turn it is, if its key is here. If not, a company of this browser that the trip names, and
     // never a seat that only has the usual number.

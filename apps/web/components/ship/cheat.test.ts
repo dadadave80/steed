@@ -172,6 +172,31 @@ test("swap the readings invents 16 cold readings with the seal closed, and the c
   expect(chain.held()).toBe(175n * XLM);
 });
 
+test("a_real_carrier_is_asked_for_its_proof_and_never_for_a_lie", async () => {
+  // The same trip, by companies that are not the demo's.
+  const real = (world: PlayWorld) => ({
+    seats: world.seats.map((seat) => ({ ...seat, name: `${seat.name} Ltd` })),
+  });
+  for (const open of [null, 5]) {
+    const { play, chain, carrier } = await signedFor(open, real);
+    const now = tripWords(play.get(), 1);
+    expect(now.cheat).toBeNull();
+    expect(now.slip).toMatchObject({
+      who: "You are Brine Line Marine, the carrier.",
+      action: "File the proof",
+      does: { press: "prove", position: 1 },
+      link: null,
+      quiet: open === null ? null : { label: "or say nothing" },
+    });
+    expect(play.get().next).toEqual({ press: "prove", position: 1, seat: 2 });
+    // Not even a note of the demo's puts the lie on the slip.
+    play.get().cheatOn(1);
+    expect(play.get().next?.press).toBe("prove");
+    expect(code(await play.get().press("prove", 1))).toBe("ok");
+    expect(chain.balance(carrier)).toBe((open === null ? 80n : 60n) * XLM);
+  }
+});
+
 test("a box left shut earns all 80, and the shipper's two lies are refused first", async () => {
   const { play, chain, carrier } = await signedFor(null);
   const start = tripWords(play.get(), 1);
