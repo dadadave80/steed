@@ -57,3 +57,25 @@ export async function unsaid(page: Page, sentences: readonly string[]): Promise<
   }
   return wrong;
 }
+
+/**
+ * What the keyboard is on, if something else lies over its middle, as a foot that stays in the window can. A window or a
+ * link that still slides in is not yet where it stays, so it gets a second.
+ */
+export async function covered(page: Page): Promise<string | null> {
+  for (let n = 0; ; n++) {
+    const found = await page.evaluate(() => {
+      const one = document.activeElement;
+      const box = one?.getClientRects()[0];
+      if (!one || one === document.body || !box || box.width < 4 || box.height < 4) return null;
+      const over = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      const own =
+        over && (one.contains(over) || over.contains(one) || over.closest("label")?.contains(one));
+      return own
+        ? null
+        : `${one.tagName} ${one.getAttribute("aria-label") ?? one.textContent}`.slice(0, 80);
+    });
+    if (!found || n === 20) return found;
+    await page.waitForTimeout(50);
+  }
+}

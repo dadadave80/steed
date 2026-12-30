@@ -121,6 +121,24 @@ export function actingHere(
   return whoActs(held, 0, store.acting);
 }
 
+/**
+ * The next press can stay at the foot of the window, over the rest of the page. No browser counts that as hidden, so a
+ * field that the keyboard reaches under it is brought up here. A CSS margin does this in Chrome and not in Safari.
+ */
+function clearOfFoot({ target }: FocusEvent) {
+  requestAnimationFrame(() => {
+    if (!(target instanceof Element) || !target.matches(":focus-visible") || target.closest("dialog"))
+      return;
+    // A form inside the page has a foot of its own. One that stands where it belongs lies below the field.
+    for (const foot of document.querySelectorAll("main .act")) {
+      const [field, over] = [target.getBoundingClientRect(), foot.getBoundingClientRect()];
+      const beside = field.right <= over.left || field.left >= over.right;
+      const after = foot.compareDocumentPosition(target) === Node.DOCUMENT_POSITION_PRECEDING;
+      if (after && !beside && field.bottom > over.top) scrollBy(0, field.bottom - over.top + 32);
+    }
+  });
+}
+
 /** Opens the sign-in over the page. The header has it as long as the person's own company is not signed in. */
 function SignInButton({ className, onOpen }: { className?: string; onOpen(): void }) {
   // The one-trip release has no company to sign in as.
@@ -289,6 +307,10 @@ export function ShipFrame({ children, apart }: { children?: ReactNode; apart?: s
   useEffect(() => {
     if (stored().wallet?.unread) void signIn.open("mine");
   }, [signIn]);
+  useEffect(() => {
+    document.addEventListener("focusin", clearOfFoot);
+    return () => document.removeEventListener("focusin", clearOfFoot);
+  }, []);
   // A seat in an address becomes the acting company on every screen, also on the ones that read no seat themselves.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the address is read again on every new path
   useEffect(() => {

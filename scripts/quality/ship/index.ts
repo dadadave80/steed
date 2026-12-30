@@ -9,7 +9,7 @@ import { EXAMPLE_RECEIPT, RELEASE } from "../../../apps/web/lib/ship/release";
 import { PLAY, SEATS, TRIPS } from "../../../apps/web/lib/ship/sample";
 import { STATE_WORDS, sealWords, xlm } from "../../../apps/web/lib/ship/words";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
-import { unsaid } from "./says";
+import { covered, unsaid } from "./says";
 import { filesWith, readBuild, type Site, withSite } from "./serve";
 
 type Money = { toLock: string; locked: string; carriers: string; back: string };
@@ -297,6 +297,7 @@ class Visitor {
         assert(tabs < 90, "The Tab key does not reach the button");
         // On a Mac, Safari passes over links and buttons with Tab alone.
         await this.page.keyboard.press(engine === webkit ? "Alt+Tab" : "Tab");
+        assert.equal(await covered(this.page), null, "The focus is hidden under another part");
       }
       assert(await target.evaluate((one) => one.matches(":focus-visible")), "The focus cannot be seen");
       await this.page.keyboard.press("Enter");

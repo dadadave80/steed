@@ -9,7 +9,7 @@ import { type BrowserContext, type CDPSession, chromium, type Locator, webkit } 
 import { hash, Keypair, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { balanceOf } from "../../../apps/web/lib/ship/testnet";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
-import { unsaid } from "./says";
+import { covered, unsaid } from "./says";
 import { throwawaySponsor, withSite } from "./serve";
 
 const usage =
@@ -1150,6 +1150,7 @@ async function enter({ page }: Person, target: Locator, key = "Enter") {
   for (let left = 120; !(await target.evaluate((one) => one === document.activeElement)); left--) {
     assert(left, `The Tab key does not reach ${target}`);
     await page.keyboard.press("Tab");
+    assert.equal(await covered(page), null, "The focus is hidden under another part");
   }
   assert(await target.evaluate((one) => one.matches(":focus-visible")), "The focus cannot be seen");
   await page.keyboard.press(key);
@@ -1406,6 +1407,13 @@ async function company(someone: Maker, origin: string) {
     "A passkey signed this. It owns the company's account today.",
   ])
     await stranger.page.getByText(words).first().waitFor();
+  // A stop keeps its name, although the shipper and Night Boats handed the box over at the second tries.
+  assert.deepEqual(await stranger.page.locator(".doc-stop b").allInnerTexts(), [
+    "Alder Vale",
+    "Pier Nine",
+    "Bayline Depot",
+    "Harbour Clinic",
+  ]);
   assert.equal(await stranger.wallet(), undefined);
   await shot(stranger, "79-shared-page");
   for (const [name, p] of [["Alder Vale", a] as const, ...people])
