@@ -7,7 +7,15 @@ import type { Trip } from "./shipment-wire";
 import { WAYBILL_PIN } from "./waybill-types";
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-const account = (address: string) => new Uint8Array(StrKey.decodeEd25519PublicKey(address));
+/** A passkey company's address starts with C and an ordinary one's with G. Both are 32 bytes inside. */
+const isSmart = (address: string) => address.startsWith("C");
+const account = (address: string) =>
+  new Uint8Array(
+    isSmart(address) ? StrKey.decodeContract(address) : StrKey.decodeEd25519PublicKey(address),
+  );
+/** Which of the three are passkey companies: 1 for the shipper, 2 for the first stop and 4 for the last one. */
+const kindsOf = (p: { sponsor: string; origin: string; destination: string }) =>
+  [p.sponsor, p.origin, p.destination].reduce((sum, a, n) => sum + (isSmart(a) ? 1 << n : 0), 0);
 
 /** SHA-256 of the order file's bytes, exactly as stored. */
 export function orderHash(file: Uint8Array): string {
@@ -20,8 +28,11 @@ export function shipmentId(p: {
   destination: string;
   orderHash: string;
 }): string {
+  // With ordinary addresses alone the id is what it was before there were passkey companies.
+  const kinds = kindsOf(p);
   return hashParts(
-    "steed/shipment/id/1",
+    kinds ? "steed/shipment/id/2" : "steed/shipment/id/1",
+    ...(kinds ? [Uint8Array.of(kinds)] : []),
     rawDigest(p.key),
     account(p.sponsor),
     account(p.origin),
@@ -86,12 +97,17 @@ function bytesOf(text: string) {
   return base64url(bytes) === text ? bytes : null;
 }
 
-/** The part of a shared link after the "#": "s1." and base64url, without the "#". */
+/**
+ * The part of a shared link after the "#", without the "#": "s1." and base64url. With a passkey company in it, it is
+ * "s2." and one more byte that says which of the three they are.
+ */
 export function encodeLink(link: ShipmentLink): string {
   const count = link.waybillIds.length;
   if (count < 1 || count > 64) throw Error("A link lists 1 to 64 waybills");
+  const kinds = kindsOf(link);
+  const head = kinds ? Uint8Array.of(2, kinds) : Uint8Array.of(1);
   const parts = [
-    Uint8Array.of(1),
+    head,
     new Uint8Array(StrKey.decodeContract(link.contract)),
     rawDigest(link.key),
     account(link.sponsor),
@@ -101,13 +117,13 @@ export function encodeLink(link: ShipmentLink): string {
     Uint8Array.of(count),
     ...link.waybillIds.map(rawDigest),
   ];
-  const payload = new Uint8Array(194 + 32 * count);
+  const payload = new Uint8Array(head.length + 193 + 32 * count);
   let at = 0;
   for (const part of parts) {
     payload.set(part, at);
     at += part.length;
   }
-  return `s1.${base64url(payload)}`;
+  return `s${head[0]}.${base64url(payload)}`;
 }
 /** contract is the reader's own pin. The link's contract is compared with it and never adopted. */
 export function decodeLink(
@@ -117,19 +133,25 @@ export function decodeLink(
   const text = fragment.startsWith("#") ? fragment.slice(1) : fragment;
   if (!text) return { fault: "missing" };
   const version = /^s(\d+)\./.exec(text);
-  if (version && version[1] !== "1") return { fault: "version" };
+  if (version && version[1] !== "1" && version[1] !== "2") return { fault: "version" };
   const payload = version && bytesOf(text.slice(3));
-  if (!payload || payload.length < 226) return { fault: "damaged" };
-  if (payload[0] !== 1) return { fault: "version" };
-  const count = payload[193]!;
-  if (count < 1 || count > 64 || payload.length !== 194 + 32 * count) return { fault: "damaged" };
-  const cut = (from: number) => payload.subarray(from, from + 32);
+  // The second kind has one more byte in front, so everything after it stands one further on.
+  const more = version?.[1] === "2" ? 1 : 0;
+  if (!payload || payload.length < 226 + more) return { fault: "damaged" };
+  if (payload[0] !== 1 + more) return { fault: "version" };
+  const kinds = more ? payload[1]! : 0;
+  if (more && (kinds < 1 || kinds > 7)) return { fault: "damaged" };
+  const count = payload[193 + more]!;
+  if (count < 1 || count > 64 || payload.length !== 194 + more + 32 * count) return { fault: "damaged" };
+  const cut = (from: number) => payload.subarray(from + more, from + more + 32);
+  const company = (from: number, kind: number) =>
+    kinds & kind ? StrKey.encodeContract(cut(from)) : StrKey.encodeEd25519PublicKey(cut(from));
   const link: ShipmentLink = {
     contract: StrKey.encodeContract(cut(1)),
     key: hex(cut(33)),
-    sponsor: StrKey.encodeEd25519PublicKey(cut(65)),
-    origin: StrKey.encodeEd25519PublicKey(cut(97)),
-    destination: StrKey.encodeEd25519PublicKey(cut(129)),
+    sponsor: company(65, 1),
+    origin: company(97, 2),
+    destination: company(129, 4),
     orderHash: hex(cut(161)),
     waybillIds: Array.from({ length: count }, (_, n) => hex(cut(194 + 32 * n))),
   };
@@ -147,7 +169,7 @@ export type ReportFields = {
   time: number;
 };
 const iso = (time: number) => new Date(time * 1000).toISOString().replace(".000Z", "Z");
-/** The ten lines a stop signs, as a Stellar signed message. It moves no money. */
+/** The ten lines a stop signs: an ordinary key as a Stellar signed message, a passkey as statement.ts says. It moves no money. */
 export function reportText(f: ReportFields): string {
   return [
     "Steed stop report 1",
@@ -167,7 +189,7 @@ const reportLines = new RegExp(
     "^Steed stop report 1",
     "This message moves no money\\.",
     "Waybill ([a-f0-9]{64})",
-    "Stop (G[A-Z2-7]{55})",
+    "Stop ([CG][A-Z2-7]{55})",
     "Role (giver|receiver)",
     "Expected (0|[1-9]\\d{0,9})",
     "Counted (0|[1-9]\\d{0,9})",
@@ -182,7 +204,7 @@ export function parseReport(text: string): ReportFields | null {
   if (!m) return null;
   const [expected, counted, time] = [Number(m[4]), Number(m[5]), Date.parse(m[8]!) / 1000];
   if (expected > 4294967295 || counted > 4294967295 || !Number.isInteger(time)) return null;
-  if (!StrKey.isValidEd25519PublicKey(m[2]!)) return null;
+  if (!StrKey.isValidEd25519PublicKey(m[2]!) && !StrKey.isValidContract(m[2]!)) return null;
   const fields: ReportFields = {
     waybill: m[1]!,
     stop: m[2]!,
