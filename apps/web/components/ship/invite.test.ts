@@ -54,7 +54,7 @@ async function open(slot: string) {
   const preview = await world.api.as(world.seats[0]!.signer.address).preview(invite!.token);
   return { world, preview, token: invite!.token };
 }
-const bare = (html: string) => html.replace(/<\/?(b|span)>/g, "");
+const bare = (html: string) => html.replace(/<\/?(b|span)( class="whole")?>/g, "");
 type Props = Parameters<typeof InviteView>[0];
 const view = (preview: Props["preview"], over: Partial<Props> = {}) =>
   render(
@@ -91,6 +91,33 @@ test("a carrier's invitation says the three amounts, the deadlines and that noth
     expect(html).toContain(words);
 });
 
+test("a carrier reads before it accepts that the shipper itself signs at the end", async () => {
+  const { preview } = await open("carrier:3");
+  const says = (shipperSigns: boolean | null | undefined) => bare(view({ ...preview, shipperSigns }));
+  const own =
+    "Alder Vale Medical also signs for the box at the end of this trip. It decides whether your delivery is paid.";
+  const nobody =
+    "Nobody has taken Harbor Street Clinic yet. Whoever does decides whether your delivery is paid.";
+  expect(says(true)).toContain(own);
+  // Before the buttons, because after the accept it is too late to know it.
+  expect(says(true).indexOf(own)).toBeLessThan(says(true).indexOf("Sign in to accept"));
+  expect(says(false)).not.toMatch(/decides whether your delivery is paid/);
+  expect(says(null)).toContain(nobody);
+  // A server that does not say is not put into words.
+  expect(says(undefined)).not.toMatch(/decides whether your delivery is paid/);
+  // What the server itself answers, before and after the shipper takes its own last stop.
+  const world = await fakeWorld(() => 1800000000);
+  const shipper = world.api.as(world.seats[0]!.signer.address);
+  const { id } = await shipper.create(DRAFT, "another");
+  const [carrier, stop] = await shipper.invite(id, [
+    { slot: "carrier:3", label: "them" },
+    { slot: "stop:3", label: "us" },
+  ]);
+  expect((await shipper.preview(carrier!.token)).shipperSigns).toBeNull();
+  await shipper.accept(stop!.token);
+  expect((await shipper.preview(carrier!.token)).shipperSigns).toBe(true);
+});
+
 test("a stop's invitation says what its signature does", async () => {
   const { preview } = await open("stop:1");
   const html = view(preview);
@@ -113,13 +140,13 @@ test("an invitation says before accepting that two companies sign a pickup", asy
 test("the one main button signs in, or accepts as the company that is signed in", async () => {
   const { preview } = await open("carrier:2");
   const main = (over: Partial<Props>) =>
-    [...view(preview, over).matchAll(/<button[^>]*class="go"[^>]*>([^<]*)</g)].map((m) => m[1]);
+    [...view(preview, over).matchAll(/<button[^>]*class="press main"[^>]*>([^<]*)</g)].map((m) => m[1]);
   const address = `C${"A".repeat(51)}WXYZ`;
   expect(main({})).toEqual(["Sign in to accept"]);
   expect(view(preview)).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>Sign in to accept/);
   expect(main({ own: { name: "North Pier Foods", address } })).toEqual(["Accept as North Pier Foods"]);
   // The name is only a name, so the whole address stands under it.
-  expect(view(preview, { own: { name: "North Pier Foods", address } })).toContain(address);
+  expect(bare(view(preview, { own: { name: "North Pier Foods", address } }))).toContain(address);
   expect(main({ own: { name: null, address } })).toEqual(["Accept as CAAA…WXYZ"]);
   // Once an accept was sent, no other company is offered.
   expect(main({ own: { name: "North Pier Foods", address }, sent: "key" })).toEqual([

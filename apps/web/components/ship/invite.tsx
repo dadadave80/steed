@@ -1,9 +1,10 @@
 "use client";
 
-import "./stops.css";
+import "./calm.css";
 import type { InvitePreview } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { tripTotal } from "../../lib/ship/board";
 import { faultWords } from "../../lib/ship/client";
 import { JoinFault } from "../../lib/ship/join";
 import { canStore, change, StoreFault } from "../../lib/ship/store";
@@ -21,7 +22,10 @@ import {
   useSeatHeader,
   useSession,
 } from "./company";
+import { useFits } from "./live-map";
+import { BESIDE, RouteArt } from "./route-art";
 import { calledOwn, useOwn, useSignIn } from "./sign-in";
+import { Whole } from "./windows";
 
 type Place = { pathname: string; search: string; hash: string };
 
@@ -205,21 +209,26 @@ export function InviteView({
   const { from, to, terms } = preview;
   const pair = together(preview);
   const still = !ready || !!busy;
+  const beside = useFits(BESIDE);
   if (accepted) {
     const carrier = preview.role === "carrier";
     return (
-      <div className="stops invite">
-        <h1>You are in.</h1>
-        <p className="lead">{shipper} will see your address before it locks any money.</p>
-        <Link className="go" href={carrier ? "/work" : "/arrivals"}>
-          {carrier ? "Go to your work" : "Go to your arrivals"}
-        </Link>
+      <div className="calm">
+        <div className="words alone">
+          <h1>You are in.</h1>
+          <p className="lead">{shipper} will see your address before it locks any money.</p>
+          <div className="act">
+            <Link className="press main" href={carrier ? "/work" : "/arrivals"}>
+              {carrier ? "Go to your work" : "Go to your arrivals"}
+            </Link>
+          </div>
+        </div>
       </div>
     );
   }
   return (
-    <div className="stops invite">
-      <header>
+    <div className="calm">
+      <div className="words">
         <h1>
           {shipper} invites you {role(preview)}.
         </h1>
@@ -230,78 +239,126 @@ export function InviteView({
         ) : (
           <p className="lead">{stopWords(preview)}</p>
         )}
-      </header>
-      {terms && from && to && (
-        <section className="pay" aria-label="What this trip pays">
-          <ul>
-            <li className="price">
-              <b>{xlm(BigInt(terms.pickupFee))} XLM</b>{" "}
-              <span>when you and {from.name} sign the pickup.</span>
-            </li>
-            <li className="price">
-              <b>{xlm(BigInt(terms.deliveryFee))} XLM</b> <span>when {to.name} signs for the box.</span>
-            </li>
-            <li className="price">
-              <b>{xlm(BigInt(terms.bonus))} XLM</b>{" "}
-              <span>if the box stays sealed, and between 2 and 8 °C.</span>
-            </li>
-          </ul>
-          {/* No ledger is read here, so a time always names its day. */}
-          <p>{deadlines(terms, 0)}</p>
-          <p className="open">This money is not locked yet. You will see it locked before you move.</p>
-          <p className="hint">
+        {terms && from && to && (
+          <section aria-label="What this trip pays">
+            <ul className="prices">
+              <li>
+                <b>{xlm(BigInt(terms.pickupFee))} XLM</b>{" "}
+                <span>when you and {from.name} sign the pickup.</span>
+              </li>
+              <li>
+                <b>{xlm(BigInt(terms.deliveryFee))} XLM</b>{" "}
+                <span>when {to.name} signs for the box.</span>
+              </li>
+              <li>
+                <b>{xlm(BigInt(terms.bonus))} XLM</b>{" "}
+                <span>if the box stays sealed, and between 2 and 8 °C.</span>
+              </li>
+            </ul>
+            {/* No ledger is read here, so a time always names its day. */}
+            <p>{deadlines(terms, 0)}</p>
+            <p className="note">This money is not locked yet. You will see it locked before you move.</p>
+            {preview.shipperSigns === true && (
+              <p className="note">
+                {shipper} also signs for the box at the end of this trip. It decides whether your
+                delivery is paid.
+              </p>
+            )}
+            {preview.shipperSigns === null && (
+              <p className="note">
+                Nobody has taken {to.name} yet. Whoever does decides whether your delivery is paid.
+              </p>
+            )}
+          </section>
+        )}
+        {pair && <p className="fine pair">{pair}</p>}
+        {terms && (
+          <p className="fine">
             Simulated logger. {shipper} made this logger’s key, so it could forge this trip’s record too.
           </p>
+        )}
+        <section className="asker" aria-label="Who asks you">
+          <h2>{shipper}</h2>
+          <Whole address={preview.shipper.address} />
+          <p className="fine">This name is what they call themselves. Check the address.</p>
         </section>
-      )}
-      {pair && <p className="open pair">{pair}</p>}
-      <div className="who-asks">
-        <p className="address">{preview.shipper.address}</p>
-        <p className="hint">This name is what they call themselves. Check the address.</p>
-        {sent !== "key" && (
-          <button
-            type="button"
-            className="go"
-            aria-disabled={still}
-            aria-haspopup={own ? undefined : "dialog"}
-            onClick={still ? undefined : own ? () => onAccept("own") : onSignIn}
-          >
-            {own ? `Accept as ${calledOwn(own)}` : "Sign in to accept"}
-          </button>
-        )}
-        {sent !== "key" && (
-          <p className={own ? "address mine" : "hint"}>
-            {own ? own.address : "With a passkey or with Varial. You stay on this page."}
-          </p>
-        )}
-        {sent !== "own" && (
-          <p className="or">
-            {sent ? "" : "or "}
+        <div className="act bar">
+          <div className="said" role="status">
+            {busy && (
+              <p>
+                {busy === "key"
+                  ? "Setting up your company. This takes a few seconds."
+                  : "Accepting the invitation."}
+              </p>
+            )}
+            {fault && (
+              <p>
+                <b>{fault[0]}</b> {fault[1]}
+              </p>
+            )}
+          </div>
+          {sent !== "key" && (
             <button
               type="button"
-              className={sent ? "go" : "link"}
-              aria-disabled={still}
+              className="press main"
+              aria-disabled={still || undefined}
+              aria-haspopup={own ? undefined : "dialog"}
+              onClick={still ? undefined : own ? () => onAccept("own") : onSignIn}
+            >
+              {own ? `Accept as ${calledOwn(own)}` : "Sign in to accept"}
+            </button>
+          )}
+          {sent !== "key" &&
+            (own ? (
+              <Whole address={own.address} />
+            ) : (
+              <p className="fine">With a passkey or with Varial. You stay on this page.</p>
+            ))}
+          {sent !== "own" && (
+            <button
+              type="button"
+              className={sent ? "press main" : "link"}
+              aria-disabled={still || undefined}
               onClick={still ? undefined : () => onAccept("key")}
             >
-              {sent ? "Try again with the key made here" : "accept with a key made in this browser"}
+              {sent ? "Try again with the key made here" : "Or accept with a key made in this browser"}
             </button>
-          </p>
-        )}
-        <div role="status">
-          {busy && (
-            <p>
-              {busy === "key"
-                ? "Setting up your company. This takes a few seconds."
-                : "Accepting the invitation."}
-            </p>
-          )}
-          {fault && (
-            <p className="open">
-              <b>{fault[0]}</b> {fault[1]}
-            </p>
           )}
         </div>
       </div>
+      {beside !== false && (
+        <div className="art">
+          <RouteArt
+            stops={
+              terms && from && to
+                ? [from, to]
+                : [from, { name: preview.label, place: "You sign here" }, to].filter((stop) => !!stop)
+            }
+            legs={
+              terms && from && to
+                ? [
+                    {
+                      who: "You",
+                      what: `Trip ${preview.position}, ${xlm(tripTotal({ terms }))} XLM`,
+                      way: "plan",
+                    },
+                  ]
+                : [from, to].flatMap((stop, n) =>
+                    stop
+                      ? [
+                          {
+                            who: `Trip ${preview.position + n}`,
+                            what: "Not locked yet",
+                            way: "plan" as const,
+                          },
+                        ]
+                      : [],
+                  )
+            }
+            caption={`The route as ${shipper} wrote it. Not a map.`}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -329,9 +386,11 @@ export const Invite = forgettable(function Invite() {
   }, []);
   if (link === null)
     return (
-      <div className="stops invite">
-        <h1>This link is not complete.</h1>
-        <p className="lead">Ask for it again, and copy all of it.</p>
+      <div className="calm">
+        <div className="words alone">
+          <h1>This link is not complete.</h1>
+          <p className="lead">Ask for it again, and copy all of it.</p>
+        </div>
       </div>
     );
   if (session === null) return <NoCompany session={session} />;
@@ -371,9 +430,11 @@ function Invitation({ link, session }: { link: Opened; session: Session | undefi
   if (fault && (!preview || over)) {
     const [head, line] = inviteFault(fault, preview ? nameOf(preview.shipper) : "the shipper");
     return over ? (
-      <div className="stops invite">
-        <h1>{head}</h1>
-        <p className="lead">{line}</p>
+      <div className="calm">
+        <div className="words alone">
+          <h1>{head}</h1>
+          <p className="lead">{line}</p>
+        </div>
       </div>
     ) : (
       <Fault fault={fault} name="you" />
