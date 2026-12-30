@@ -8,6 +8,7 @@ import { type BrowserContext, type CDPSession, chromium, webkit } from "@playwri
 import { hash, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
 import { askFaucet, balanceOf } from "../../../apps/web/lib/ship/testnet";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
+import { unsaid } from "./says";
 import { throwawaySponsor, withSite } from "./serve";
 
 const usage =
@@ -60,6 +61,15 @@ async function varial(context: BrowserContext, key: Keypair, prompted: () => voi
   });
 }
 
+/** A passkey of a virtual device, as the browser's own tools hand it over. */
+type Credential = {
+  credentialId: string;
+  isResidentCredential: boolean;
+  rpId?: string;
+  privateKey: string;
+  userHandle?: string;
+  signCount: number;
+};
 /** One person with one device: a page, and an authenticator or a wallet that says yes to every prompt. */
 async function person(context: BrowserContext, key?: Keypair) {
   let prompts = 0;
@@ -69,16 +79,20 @@ async function person(context: BrowserContext, key?: Keypair) {
   page.on("pageerror", (error) => errors.push(error.message));
   const cdp: CDPSession = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable");
-  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  });
+  const device = async (transport: "internal" | "usb") =>
+    (
+      await cdp.send("WebAuthn.addVirtualAuthenticator", {
+        options: {
+          protocol: "ctap2",
+          transport,
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
+      })
+    ).authenticatorId;
+  const authenticatorId = await device("internal");
   cdp.on("WebAuthn.credentialAsserted", () => void prompts++);
   cdp.on("WebAuthn.credentialAdded", () => void prompts++);
   return {
@@ -89,6 +103,25 @@ async function person(context: BrowserContext, key?: Keypair) {
     verified: (isUserVerified: boolean) =>
       cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified }),
     forget: () => cdp.send("WebAuthn.clearCredentials", { authenticatorId }),
+    /**
+     * Plugs in a second device for the next new passkey. Between the first use of the old passkey and the making of the
+     * new one nobody touches the first device. Answers a way to read what the second one holds.
+     */
+    async other() {
+      const id = await device("usb");
+      const touch = (enabled: boolean) =>
+        cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled });
+      cdp.once("WebAuthn.credentialAsserted", () => void touch(false));
+      cdp.once("WebAuthn.credentialAdded", () => void touch(true));
+      return async () => {
+        const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId: id });
+        assert.equal(credentials.length, 1, "The second device does not hold one passkey");
+        return credentials[0]!;
+      };
+    },
+    /** This device holds that passkey from now on. */
+    takes: (credential: Credential) =>
+      cdp.send("WebAuthn.addCredential", { authenticatorId, credential }),
     /** The transactions this browser kept a note of, for its receipts. */
     hashes: () =>
       page.evaluate(() => {
@@ -329,7 +362,7 @@ async function leaves(p: Person, origin: string) {
   for (const [path, there] of [
     ["/board", "Write an order"],
     ["/work", "Your work"],
-    ["/orders/new", "Order number"],
+    ["/orders/new", "What are you sending?"],
   ] as const) {
     await page.goto(`${origin}${path}`);
     await chip(p).getByText("North Pier Foods").waitFor();
@@ -461,10 +494,10 @@ async function moves(address: string, before: bigint, by: bigint) {
 
 const on = ({ page }: Person, name: string | RegExp) => page.getByRole("button", { name }).first();
 /**
- * One trip agreed through the pages, up to the lock. a ships, hands the box over and gets it. b carries it, on another
+ * An order agreed through the pages, up to the lock. a ships and is every stop. b carries every trip, on another
  * device. Both make their company with a passkey on the way.
  */
-async function agree(a: Person, b: Person, origin: string, pictures: string) {
+async function agree(a: Person, b: Person, origin: string, pictures: string, trips = 1) {
   await a.page.goto(`${origin}/orders/new`);
   await opener(a).click();
   const shipper = await create(a, "Alder Vale");
@@ -474,23 +507,31 @@ async function agree(a: Person, b: Person, origin: string, pictures: string) {
   await field("How many").fill("12");
   await field("Unit").fill("vials");
   await field("Deliver to").fill("Harbour clinic");
-  await field("Town").fill("Eastport");
+  await field("Town or place").fill("Eastport");
   await field("Needed by").fill(new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 16));
-  await on(a, "Plan the trips").click();
+  await on(a, "Next: the route").click();
+  await field("Stop 1, company").fill("Alder Vale");
+  await field("Stop 1, town or place").fill("Westport");
+  for (let n = 2; n <= trips; n++) {
+    await on(a, "Add a stop before the last").click();
+    await field(`Stop ${n}, company`).fill(`Depot ${n}`);
+    await field(`Stop ${n}, town or place`).fill("Midport");
+  }
+  await on(a, "Next: the companies").click();
   await a.page.waitForURL(/\/shipments\/[^/]+\/plan$/);
   const plan = a.page.url();
   say("an order written by a company with a passkey");
   const links: string[] = [];
-  for (const n of [0, 1, 2]) {
+  // A stop, its trip, and so on to the last stop.
+  const places = Array.from({ length: 2 * trips + 1 }, (_, n) => n);
+  for (const n of places) {
     const place = a.page.locator("ol.route > li").nth(n);
-    await place
-      .getByLabel("Company", { exact: true })
-      .fill(["Alder Vale", "Night Boats", "Harbour clinic"][n] as string);
+    await place.getByLabel("Company", { exact: true }).fill(n % 2 ? "Night Boats" : `Stop ${n / 2 + 1}`);
     await place.getByRole("button", { name: "Make an invitation link" }).click();
     links.push(await place.getByLabel("Invitation link").inputValue());
   }
   // Both in one tab: only what stands after the # changes, and the second one is an invitation of its own.
-  for (const n of [0, 2]) {
+  for (const n of places.filter((n) => n % 2 === 0)) {
     await a.page.goto(links[n] as string);
     await on(a, /^Accept as/).click();
     await a.page.getByRole("link", { name: "Go to your arrivals" }).waitFor();
@@ -515,10 +556,39 @@ async function agree(a: Person, b: Person, origin: string, pictures: string) {
   await shot(b, `${pictures}-invitation-signed-in`);
   await accept.click();
   await accepted.waitFor();
-  say(`${carrier} accepted the trip of ${shipper}`);
+  for (const n of places.filter((n) => n % 2 && n > 1)) {
+    await b.page.goto(links[n] as string);
+    await accept.click();
+    await accepted.waitFor();
+  }
+  say(`${carrier} accepted ${trips === 1 ? "the trip" : `${trips} trips`} of ${shipper}`);
 
   await a.page.goto(plan);
   return { plan, shipper, carrier };
+}
+
+/** The window that asks once for a backup, before the first lock of a company with a passkey. Its answer here is no. */
+async function noBackup(p: Person) {
+  if (p.key) return;
+  const words = [
+    "If you lose this passkey, nobody can open the company again, not even Steed.",
+    "Whatever comes back of it goes to this company, where nobody could reach it.",
+    "Your devices ask five times. It moves no money.",
+  ];
+  await dialog(p).getByText("Add a backup first?").waitFor();
+  assert.deepEqual(await unsaid(p.page, words), []);
+  await shot(p, "40-backup-first");
+  await press(p, "Lock without a backup");
+}
+/** The window that shows one trip before the device asks for it. A passkey shows no amount, so the window does. */
+async function approve(p: Person, amount: string) {
+  const yes = dialog(p).getByRole("button", { name: `Approve ${amount}` });
+  await yes.waitFor();
+  const words = p.key
+    ? `Check it here before you sign: ${amount} for Night Boats`
+    : `Your device does not show the amount. It is here: ${amount} for Night Boats`;
+  assert.deepEqual(await unsaid(p.page, [words]), []);
+  await yes.click();
 }
 
 /** The whole trip, and then a stranger who reads the shipment's link. */
@@ -529,6 +599,8 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   let before = start;
   let asked = a.prompts();
   await on(a, /^Lock 80 XLM/).click();
+  await noBackup(a);
+  await approve(a, "80 XLM");
   await moves(shipper, before, -80n);
   assert.equal(a.prompts() - asked, 1);
   say("80 XLM locked with one prompt");
@@ -591,21 +663,126 @@ async function back(a: Person, b: Person, origin: string) {
   const faucet = "https://friendbot.stellar.org/**";
   await a.page.route(faucet, (route) => route.abort());
   await on(a, /^Lock 80 XLM/).click();
+  await noBackup(a);
+  await approve(a, "80 XLM");
   await a.page.getByText(/The small account that pays network fees is empty/).waitFor();
   assert.deepEqual([await money(shipper), a.prompts()], [start, 3]);
   say("with no faucet the lock says why, and nothing was signed or sent");
   await a.page.unroute(faucet);
   await on(a, /^Lock 80 XLM/).click();
+  // The backup is asked for once, so the trip itself is next.
+  await approve(a, "80 XLM");
   await moves(shipper, start, -80n);
   await a.page.goto(plan);
   await on(a, "Replace this trip").click();
-  await a.page
-    .locator("ol.route li.ride")
-    .getByRole("button", { name: /80 XLM/ })
-    .click();
+  const words = "Your device does not show the amount. It is here: 80 XLM, back to you.";
+  await dialog(a).getByText(words).waitFor();
+  assert.deepEqual(await unsaid(a.page, [words]), []);
+  await shot(a, "30-take-back");
+  assert.equal(a.prompts(), 4);
+  await press(a, "Take back 80 XLM");
   await moves(shipper, start, 0n);
   assert.equal(a.prompts(), 5);
   say(`80 XLM locked and taken back, with one prompt each: ${(await a.hashes()).join(" ")}`);
+}
+
+/**
+ * Three trips and one prompt for each. A page that goes away, a window that is closed and a device that says no each
+ * leave what was not approved unlocked, and only that is asked for again.
+ */
+async function three(a: Person, b: Person, origin: string) {
+  const { plan, shipper } = await agree(a, b, origin, "50-three", 3);
+  const start = await money(shipper);
+  const asked = a.prompts();
+  const says = (words: string | RegExp) => a.page.locator("main").getByText(words).first().waitFor();
+  await on(a, /^Lock 240 XLM/).click();
+  await noBackup(a);
+  await dialog(a).getByRole("button", { name: "Approve 80 XLM" }).waitFor();
+  await a.page.goto(`${origin}/board`);
+  await a.page.waitForTimeout(3000);
+  assert.deepEqual([await money(shipper), a.prompts()], [start, asked]);
+  say("a page that went away during the approval signed nothing");
+
+  await a.page.goto(plan);
+  await on(a, /^Lock 240 XLM/).click();
+  await dialog(a).getByText("Trip 1 of 3.").waitFor();
+  await shot(a, "51-approve-1");
+  await approve(a, "80 XLM");
+  await dialog(a).getByText("Trip 2 of 3.").waitFor({ timeout: 60_000 });
+  await shot(a, "52-approve-2");
+  await press(a, "Close");
+  await says("80 XLM is locked in 1 waybill. You closed the approval. Trips 2 and 3 were not locked.");
+  await moves(shipper, start, -80n);
+  assert.equal(a.prompts() - asked, 1);
+  await shot(a, "53-one-of-three");
+  say("the second window closed: trip 1 is locked, trips 2 and 3 are not, and the page says so");
+
+  await a.verified(false);
+  await on(a, "Lock trips 2 and 3, 160 XLM").click();
+  await dialog(a).getByText("Trip 2 of 3.").waitFor();
+  await approve(a, "80 XLM");
+  await says(/The passkey prompt was closed|You closed the passkey prompt/);
+  await shot(a, "54-the-device-said-no");
+  await a.verified(true);
+  await moves(shipper, start, -80n);
+  say("a device that did not check its person locked nothing");
+
+  const before = a.prompts();
+  await on(a, "Lock trips 2 and 3, 160 XLM").click();
+  for (const n of [2, 3]) {
+    await dialog(a).getByText(`Trip ${n} of 3.`).waitFor({ timeout: 60_000 });
+    await approve(a, "80 XLM");
+  }
+  await moves(shipper, start, -240n);
+  assert.equal(a.prompts() - before, 2);
+  await shot(a, "55-three-locked");
+  say(`three trips, three prompts: ${(await a.hashes()).join(" ")}`);
+}
+
+/** The first lock asks for a backup, and here the answer is yes. Then the first device is gone, and the backup is enough. */
+async function backup(a: Person, b: Person, c: Person, origin: string) {
+  const { plan, shipper } = await agree(a, b, origin, "60-backup");
+  const start = await money(shipper);
+  await on(a, /^Lock 80 XLM/).click();
+  await dialog(a).getByText("Add a backup first?").waitFor();
+  await press(a, "Add a passkey on another device");
+  await dialog(a).getByText("You are asked five times.").waitFor();
+  await shot(a, "61-add-a-backup");
+  const asked = a.prompts();
+  const other = await a.other();
+  await press(a, "Add a passkey on another device");
+  await dialog(a).getByText("Your backup works.").waitFor({ timeout: 120_000 });
+  assert.equal(a.prompts() - asked, 5);
+  assert.equal(await money(shipper), start);
+  await shot(a, "62-the-backup-works");
+  say("a backup on another device: five prompts, and no money moved");
+  await press(a, "Continue");
+  await dialog(a).waitFor({ state: "hidden" });
+
+  await on(a, /^Lock 80 XLM/).click();
+  await approve(a, "80 XLM");
+  await moves(shipper, start, -80n);
+  assert.equal(a.prompts() - asked, 6);
+  say("then the lock asks for the trip and not for a backup again");
+
+  await c.takes(await other());
+  await c.page.goto(plan);
+  await opener(c).click();
+  await press(c, /^Continue with a passkey/);
+  await dialog(c).getByText("Another passkey can open this company too.").waitFor({ timeout: 60_000 });
+  await shot(c, "63-the-other-passkey");
+  await press(c, "Yes, I added it");
+  await press(c, "Continue");
+  await dialog(c).waitFor({ state: "hidden" });
+  assert.equal(await c.wallet(), shipper);
+  await c.page.getByText("This order was written in another browser.").first().waitFor();
+  const before = c.prompts();
+  await on(c, "Take this trip's money back").click();
+  await shot(c, "64-the-backup-takes-it-back");
+  await press(c, "Take back 80 XLM");
+  await moves(shipper, start, 0n);
+  assert.equal(c.prompts() - before, 1);
+  say(`the backup alone signed in and took 80 XLM back: ${(await c.hashes()).join(" ")}`);
 }
 
 type Maker = (key?: Keypair) => Promise<Person>;
@@ -622,6 +799,8 @@ const parts: Record<string, (someone: Maker, origin: string) => Promise<void>> =
     await trip(await someone(key), await someone(), await someone(), origin);
   },
   back: async (someone, origin) => back(await someone(), await someone(), origin),
+  three: async (someone, origin) => three(await someone(), await someone(), origin),
+  backup: async (someone, origin) => backup(await someone(), await someone(), await someone(), origin),
 };
 
 const { values } = parseArgs({

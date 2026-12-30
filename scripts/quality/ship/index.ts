@@ -9,6 +9,7 @@ import { EXAMPLE_RECEIPT, RELEASE } from "../../../apps/web/lib/ship/release";
 import { PLAY, SEATS, TRIPS } from "../../../apps/web/lib/ship/sample";
 import { STATE_WORDS, sealWords, xlm } from "../../../apps/web/lib/ship/words";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
+import { unsaid } from "./says";
 import { filesWith, readBuild, type Site, withSite } from "./serve";
 
 type Money = { toLock: string; locked: string; carriers: string; back: string };
@@ -94,6 +95,61 @@ const SAYS = {
     "If you lose this passkey, nobody can open the company again, not even Steed.",
     "Your passkey works only at",
   ],
+  "a company with no order": [
+    "Each carrier and each stop accepts by its own link. Then you lock each trip's money with your own key.",
+    "The demo plays Order 204 with eight companies that this browser makes. Yours stays as it is.",
+  ],
+  "a new order": [
+    "It travels sealed, at 2 to 8 °C. Each carrier proves that for its own trip.",
+    "Addresses, amounts and times are public on Stellar. The goods and names are not. Steed's server can read the order.",
+    "Anyone with the shipment link can read it too.",
+  ],
+  "a new route": [
+    "The first prices and times are only a start. Change them before you invite anybody.",
+    "Lock and invite from this browser. If you clear it, money still comes back, but this order cannot be locked.",
+    "Nothing is locked and nobody is asked yet.",
+    "Every stop signs for the box.",
+  ],
+  "inviting the companies": [
+    "Send each company its own link. Every company must accept before you can lock.",
+    "An invitation link works once, for 72 hours. Whoever opens it first gets the place.",
+    "Both companies sign the pickup. On two devices, one signs and sends the other a link.",
+    "Nobody can stop a trip after its pickup. If its box is not signed for in time, the money for the delivery and the bonus comes back.",
+    "Lock and invite from this browser. If you clear it, money still comes back, but this order cannot be locked.",
+  ],
+  "an invitation to carry": [
+    "This money is not locked yet. You will see it locked before you move.",
+    "decides whether your delivery is paid.",
+    "Simulated logger.",
+    "so it could forge this trip’s record too.",
+    "This name is what they call themselves. Check the address.",
+    "Both companies sign the pickup. On two devices, one signs and sends the other a link.",
+  ],
+  "an invitation to be a stop": [
+    "Your signature pays the carrier. A report you sign moves no money.",
+    "This name is what they call themselves. Check the address.",
+  ],
+  "check and lock": [
+    "Check the names and addresses above.",
+    "No price, company or deadline can change after that.",
+    "Until its pickup you can take a trip's money back.",
+    "Nobody can stop a trip after its pickup. If its box is not signed for in time, the money for the delivery and the bonus comes back.",
+    "Lock and invite from this browser. If you clear it, money still comes back, but this order cannot be locked.",
+  ],
+  "one approval": [
+    "Check it here before you sign:",
+    "and no other trip",
+    "The key that may prove this trip.",
+    "The logger is simulated.",
+    "Not in the signature, but fixed in the contract: money that is not earned can only go back to you. The contract is not audited.",
+    "Until the pickup you can take it back.",
+  ],
+  "taking a trip back": [
+    "Nobody has picked up the box yet, so you can still take the money back.",
+    "Withdraw first. If the new waybill were opened first, two carriers would hold a funded offer for one trip.",
+    "All of it goes back to you, and to nobody else.",
+    "After that anybody can send it back to you.",
+  ],
 } as const;
 
 /** One visitor in one browser profile. Each check is told as it ends, and a failed one is kept for the end. */
@@ -146,51 +202,12 @@ class Visitor {
   }
   /** Every sentence is on the screen in both themes, in a colour that can be read on what lies behind it. */
   async says(screen: keyof typeof SAYS) {
-    for (const colorScheme of ["light", "dark"] as const) {
-      await this.page.emulateMedia({ colorScheme });
-      const wrong = await this.page.evaluate((sentences) => {
-        const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext(
-          "2d",
-          { willReadFrequently: true },
-        )!;
-        const channels = (colour: string) => {
-          pen.clearRect(0, 0, 1, 1);
-          pen.fillStyle = colour;
-          pen.fillRect(0, 0, 1, 1);
-          return [...pen.getImageData(0, 0, 1, 1).data] as [number, number, number, number];
-        };
-        const light = ([red, green, blue]: readonly number[]) => {
-          const [r, g, b] = [red, green, blue].map((one) => {
-            const c = (one ?? 0) / 255;
-            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-          }) as [number, number, number];
-          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        };
-        const flat = (words: string | null) => (words ?? "").replace(/\s+/g, " ");
-        return sentences.flatMap((sentence) => {
-          const at = [...document.querySelectorAll<HTMLElement>(".ship *")]
-            .filter((one) => flat(one.textContent).includes(sentence))
-            .filter((one) => one.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
-            .at(-1);
-          if (!at) return [`not shown: ${sentence}`];
-          let behind: Element | null = at;
-          while (behind && channels(getComputedStyle(behind).backgroundColor)[3] < 255)
-            behind = behind.parentElement;
-          const [a, b] = [
-            light(channels(getComputedStyle(at).color)),
-            light(channels(getComputedStyle(behind ?? document.body).backgroundColor)),
-          ];
-          const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-          return ratio < 4.5 ? [`contrast ${ratio.toFixed(1)}: ${sentence}`] : [];
-        });
-      }, SAYS[screen]);
-      assert.deepEqual(wrong, [], `In ${colorScheme}`);
-    }
+    assert.deepEqual(await unsaid(this.page, SAYS[screen]), []);
   }
   /** The headline and the slip, for a failure's message. */
   async words() {
     const parts = await this.page
-      .locator("h1, .slip, [role=alert]")
+      .locator("h1, [aria-label='What you can do'], [role=alert]")
       .allInnerTexts()
       .catch(() => []);
     return parts.join(" | ").replace(/\s+/g, " ").slice(0, 400);
@@ -216,8 +233,36 @@ class Visitor {
     this.presses++;
     this.firstPress ||= Date.now();
   }
+  /**
+   * What the shipper's own screens say of the money: one bar for what is on the ledger, and by itself what is planned.
+   * Null on a screen that has neither.
+   */
+  async barred(): Promise<Money | null> {
+    return this.page.evaluate(() => {
+      const flat = (one: Element | null | undefined) => (one?.textContent ?? "").replace(/\s+/g, " ");
+      const main = document.querySelector("main .calm");
+      const bar = [...(main?.querySelectorAll(".money dl > div") ?? [])].map((row) => [
+        flat(row.querySelector("dt")),
+        flat(row.querySelector("dd")),
+      ]);
+      const lines = [...(main?.querySelectorAll(".money .fine, .terms tfoot th") ?? [])].map(flat);
+      const plan = lines
+        .map((line) => /^(?:You lock )?([\d,.]+) XLM(?: is planned and not locked\.)?$/.exec(line)?.[1])
+        .find(Boolean);
+      if (!bar.length && !plan) return null;
+      const of = (label: string) => bar.find(([name]) => name === label)?.[1] ?? "0";
+      return {
+        toLock: plan ?? "0",
+        locked: of("Locked"),
+        carriers: of("Paid to carriers"),
+        back: of("Back to you"),
+      };
+    });
+  }
   /** The money line as the visitor reads it, in XLM. own: whether it says that the money is the reader's own. */
   async money(): Promise<Money & { own: boolean }> {
+    const barred = await this.barred();
+    if (barred) return { ...barred, own: false };
     const rows = await this.page
       .locator("dl.tally > div")
       .evaluateAll((all) =>
@@ -375,7 +420,7 @@ const agrees = (v: Visitor, when: string) =>
       const trip = Number(/\/trips\/(\d)/.exec(v.path())?.[1] ?? 1);
       return (
         opens.every((nonce) => waybills.includes(nonce)) &&
-        (await v.page.locator("dl.tally").count()) > 0 &&
+        ((await v.barred()) !== null || (await v.page.locator("dl.tally").count()) > 0) &&
         locked === (own ? heldFor[trip - 1] : held)
       );
     }),
@@ -421,7 +466,7 @@ async function play(v: Visitor, steps: readonly Step[], id: string) {
       await v.until("The press did nothing", async () => !(await v.button(step.button).isVisible()));
       await v.until(
         "The press never ended",
-        async () => !(await page.locator(".slip[data-busy]").count()),
+        async () => !(await v.slip().and(page.locator("[data-busy]")).count()),
       );
       assert(!(await v.button(step.button).isVisible()), `The press was dropped. ${await v.words()}`);
     };
@@ -1313,6 +1358,8 @@ async function wrongCompany(v: Visitor) {
   await v.must("Try the demo opens a plan that can be locked", () => setUp(v));
   const plan = v.path();
   await v.must("a wrong company is taken off the plan", async () => {
+    await v.press(v.page.locator("summary", { hasText: "Change a company or the route" }));
+    await says(v, "Is one of them wrong? Remove it now and invite again. After the lock you cannot.");
     await pressed(v, "button", "Remove Kestrel Freight from trip 2");
     await says(v, "Kestrel Freight is off this plan. Invite a company for trip 2.");
     await says(v, "Trip 2's carrier has not accepted yet.");
@@ -1341,7 +1388,11 @@ async function wrongCompany(v: Visitor) {
     assert.equal(await v.page.getByLabel("Deliver to").inputValue(), "Harbor Street Clinic");
     await v.page.getByLabel("Needed by").fill("2031-01-15T09:00");
     await number.fill("205");
-    await pressed(v, "button", "Plan the trips");
+    await pressed(v, "button", "Next: the route");
+    assert.equal(await v.page.getByLabel("Stop 1, company").inputValue(), "Sorrel Biologics");
+    await v.check("the layout of a copied route", () => v.layout());
+    await v.picture("order-copied-route");
+    await pressed(v, "button", "Next: the companies");
     await says(v, "Order 205. Three trips, three prices.");
     assert.notEqual(v.path(), plan);
     await v.check("the layout of a copied plan", () => v.layout());
@@ -1364,6 +1415,189 @@ async function wrongCompany(v: Visitor) {
     await v.page.goto(draft);
     await says(v, "There is no shipment here for Alder Vale Medical.");
   });
+}
+
+/**
+ * A person's own company, from making it to money that is locked and comes back. Every trip is approved by itself, and
+ * what was closed is never signed.
+ */
+async function ownCompany(v: Visitor) {
+  const { page } = v;
+  const dialog = page.getByRole("dialog");
+  const seen = async (screen: keyof typeof SAYS, picture: string) => {
+    await v.check(`the layout: ${screen}`, () => v.layout());
+    await v.check(`${screen} says what it must, in both themes`, () => v.says(screen));
+    await v.picture(picture);
+  };
+  const write = (label: string, words: string) => page.getByLabel(label, { exact: true }).fill(words);
+  await v.must("a company is made and named", async () => {
+    await page.goto("/start");
+    await v.press(dialog.getByRole("button", { name: "Create a passkey" }));
+    await dialog.getByLabel("Company name").fill("North Pier Foods");
+    await v.press(dialog.getByRole("button", { name: "Save the name" }));
+    await v.until("The dialog is still open", async () => !(await dialog.isVisible()));
+  });
+  await v.must("its board offers a first order, and the demo beside it", async () => {
+    await page.goto("/board");
+    await v.until("No headline", async () => (await v.headline()) === "Nothing shipped yet.");
+    assert(await page.getByRole("button", { name: "Try the demo" }).isVisible());
+    await seen("a company with no order", "own-nothing-yet");
+    await pressed(v, "link", "Write an order");
+  });
+  await v.must("what is missing is said at its own field", async () => {
+    await v.until("No first step", async () => (await v.headline()) === "What are you sending?");
+    await seen("a new order", "own-order-1");
+    await pressed(v, "button", "Next: the route");
+    await says(v, "Say what it is.");
+    assert.equal(await v.headline(), "What are you sending?");
+  });
+  await v.must("the goods, the place and the date lead to the route", async () => {
+    await write("What", "Insulin");
+    await write("How many", "1200");
+    await write("Unit", "pens");
+    await write("Deliver to", "Harbor Street Clinic");
+    await write("Town or place", "North point");
+    await page.getByLabel("Needed by").fill("2031-01-18T09:00");
+    await write("Order number", "205");
+    await pressed(v, "button", "Next: the route");
+    await v.until("No second step", async () => (await v.headline()) === "Which way does it go?");
+    await seen("a new route", "own-order-2");
+  });
+  await v.must("a stop is added, and trip 2 gets a price of its own", async () => {
+    await write("Stop 1, company", "Sorrel Biologics");
+    await write("Stop 1, town or place", "West pier");
+    await pressed(v, "button", "Add a stop before the last");
+    await write("Stop 2, company", "Bayline Depot");
+    await write("Stop 2, town or place", "East shore");
+    await pressed(v, "button", "Change trip 2");
+    await write("At delivery", "35");
+    await write("Sealed and cold", "10");
+    await v.check("the layout of a trip's price and deadlines", () => v.layout());
+    await v.picture("own-order-2-trip");
+    // An open form is not lost by going on.
+    assert.equal(
+      await page.getByRole("button", { name: "Next: the companies" }).getAttribute("aria-disabled"),
+      "true",
+    );
+    await pressed(v, "button", "Save trip 2");
+    await says(v, "Trip 2, 55 XLM");
+  });
+  await v.must("Back in the browser keeps what was written", async () => {
+    await page.goBack();
+    await v.until("Not the first step", async () => (await v.headline()) === "What are you sending?");
+    assert.equal(await page.getByLabel("Order number").inputValue(), "205");
+    await page.goForward();
+    await v.until("Not the second step", async () => (await v.headline()) === "Which way does it go?");
+    assert.equal(await page.getByLabel("Stop 2, company").inputValue(), "Bayline Depot");
+    await pressed(v, "button", "Next: the companies");
+    await v.until("No plan", async () => (await v.headline()) === "Invite the companies.");
+  });
+  const plan = v.path();
+  const links: string[] = [];
+  await v.must("every company gets a link of its own", async () => {
+    await seen("inviting the companies", "own-order-3");
+    const places = page.locator("ol.route > li");
+    for (const [n, name] of [
+      "Sorrel Biologics",
+      "Kestrel Freight",
+      "Bayline Depot",
+      "Swift Wing Air",
+      "Harbor Street Clinic",
+    ].entries()) {
+      await places.nth(n).getByLabel("Company").fill(name);
+      await v.press(places.nth(n).getByRole("button", { name: "Make an invitation link" }));
+      links.push(await places.nth(n).getByLabel("Invitation link").inputValue());
+    }
+    assert.equal(new Set(links).size, 5);
+    await v.check("the layout with every link", () => v.layout());
+    await v.picture("own-invited");
+  });
+  await v.must("a carrier reads what is paid, and that nothing is locked yet", async () => {
+    await page.goto("about:blank");
+    await page.goto(links[1]!);
+    await v.until("No invitation", async () =>
+      (await v.headline()).startsWith("North Pier Foods invites you to carry trip 1 of 2"),
+    );
+    for (const words of ["10 XLM", "50 XLM", "20 XLM", "Nobody has taken Bayline Depot yet."])
+      await says(v, words);
+    await seen("an invitation to carry", "own-invitation");
+    await page.goto("about:blank");
+    await page.goto(links[2]!);
+    await v.until("No invitation", async () => (await v.headline()).includes("to be the stop"));
+    await seen("an invitation to be a stop", "own-invitation-stop");
+  });
+  await v.must("every company accepts, and the plan can be checked", async () => {
+    await page.goto("/work");
+    await world(v);
+    // Each company has a browser of its own. Here the fake server is told what theirs would send.
+    await page.evaluate(
+      async (tokens) => {
+        type Own = {
+          seats: { signer: { address: string } }[];
+          api: { as(address: string): { accept(token: string): Promise<unknown> } };
+        };
+        const { seats, api } = (window as unknown as { steedShip: Own }).steedShip;
+        for (const [n, token] of tokens.entries())
+          await api.as(seats[n + 1]!.signer.address).accept(token);
+      },
+      links.map((link) => new URL(link).hash.slice(1).split(".")[0]!),
+    );
+    await page.goto(plan);
+    await v.until("No Lock button", () => v.button("Lock 135 XLM").isVisible());
+    assert(await v.holds(money(0, 0, 0, 135)), "The page does not say 135 XLM");
+    await seen("check and lock", "own-check-and-lock");
+  });
+  const opens = async () => (await fakeLedger(v)).opens.length;
+  await v.must("the first approval closed locks nothing", async () => {
+    await v.press(v.button("Lock 135 XLM"));
+    await v.until("No approval", () => dialog.getByText("Trip 1 of 2. Lock 80 XLM?").isVisible());
+    await seen("one approval", "own-approval-1");
+    await page.keyboard.press("Escape");
+    await v.until("The window stays", async () => !(await dialog.isVisible()));
+    await says(v, "You closed the approval. Nothing was signed.");
+    assert.equal(await opens(), 0);
+  });
+  await v.must("the second approval closed leaves one trip locked", async () => {
+    await v.press(v.button("Lock 135 XLM"));
+    await v.press(dialog.getByRole("button", { name: "Approve 80 XLM" }));
+    await v.until("No second approval", () => dialog.getByText("Trip 2 of 2. Lock 55 XLM?").isVisible());
+    assert.equal(await opens(), 1);
+    assert.match(await dialog.innerText(), /Trip 1 is locked\. Closing this leaves it locked/);
+    await v.picture("own-approval-2");
+    await v.press(dialog.getByRole("button", { name: "Close" }));
+    await v.until("Not one lock", () => v.holds(money(80, 0, 0, 55)));
+    await says(v, "80 XLM is locked in 1 waybill. You closed the approval. Trip 2 was not locked.");
+    assert.equal(await opens(), 1);
+    await v.check("the layout with one of two trips locked", () => v.layout());
+    await v.picture("own-one-of-two");
+  });
+  await agrees(v, "with one of two trips locked");
+  await v.must("the board says which trip has no money", async () => {
+    await page.goto("/board");
+    await v.until("No headline", async () => (await v.headline()) === "Trip 2 is not locked.");
+    assert(await v.holds(money(80, 0, 0, 55)), "The board's money is wrong");
+    await v.check("the layout of a board with a trip to lock", () => v.layout());
+    await v.picture("own-board");
+  });
+  await v.must("only the missing trip is asked for and locked", async () => {
+    await page.goto(plan);
+    await v.press(v.button("Lock trip 2, 55 XLM"));
+    await v.press(dialog.getByRole("button", { name: "Approve 55 XLM" }));
+    await v.until("The money line is wrong", () => v.holds(money(135, 0)));
+  });
+  await lockedOnce(v, 2);
+  await v.must("trip 1 is taken back before its pickup", async () => {
+    await page.goto(plan);
+    await v.press(page.locator("#trip-1").getByRole("button", { name: "Replace this trip" }));
+    await v.until("No window", () => dialog.getByText("Take back 80 XLM?").isVisible());
+    await seen("taking a trip back", "own-take-back");
+    assert(await v.holds(money(135, 0)), "The money moved before the press");
+    await v.press(dialog.getByRole("button", { name: "Take back 80 XLM" }));
+    await v.until("The money line is wrong", () => v.holds(money(55, 0, 80)));
+    await says(v, "Plan trip 1, second try");
+    await v.picture("own-taken-back");
+  });
+  await agrees(v, "after a trip was taken back");
 }
 
 /** Nobody signs for the box. The plan asks who has it, the same carrier goes on, and the shared page finds no gap. */
@@ -1489,6 +1723,12 @@ async function fake(site: Site) {
     journey(open("go on as the next company", {}), goOnAs),
     journey(open("a wrong company, desktop", {}), wrongCompany),
     journey(open("a wrong company, phone", { size: [390, 844], touch: true }), wrongCompany),
+    journey(open("a company of its own, desktop", {}), ownCompany),
+    journey(open("a company of its own, phone", { size: [390, 844], touch: true }), ownCompany),
+    journey(
+      open("a company of its own, low phone, keyboard", { size: [390, 664], keyboard: true }),
+      ownCompany,
+    ),
     journey(open("a missed delivery, desktop", {}), missedDelivery),
     journey(open("a missed delivery, phone", { size: [390, 844], touch: true }), missedDelivery),
     journey(open("sign in over the page, keyboard, still", { keyboard: true, still: true }), signInOver),
