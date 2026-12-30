@@ -42,13 +42,29 @@ export function createTestnetSponsor(options: {
   );
   const server = options.server ?? new rpc.Server(TESTNET.rpcUrl, { timeout: 12_000 });
   let queue = Promise.resolve();
+  /** What was sent last. Until it lands or runs out, the next number of the payer is still its own. */
+  let last: { hash: string; sequence: bigint; maxTime: number } | undefined;
+
+  /**
+   * The payer, with a number that nothing else can take. Two transactions with one number would leave the second person
+   * waiting for a transaction that never lands. So it waits, and if that takes too long nothing is sent for them.
+   */
+  async function payer() {
+    const read = () => server.getAccount(feePayer.publicKey());
+    const source = await read();
+    if (!last || BigInt(source.sequenceNumber()) >= last.sequence) return source;
+    const found = await server.pollTransaction(last.hash, { attempts: 10 });
+    const now = await read();
+    const lost =
+      found.status === rpc.Api.GetTransactionStatus.NOT_FOUND &&
+      Number(found.latestLedgerCloseTime) > last.maxTime;
+    requireAccount(lost || BigInt(now.sequenceNumber()) >= last.sequence, "BUSY");
+    return now;
+  }
 
   async function send(request: SponsorRequest) {
     requireAccount(request[validated], "SCOPE");
-    const [network, source] = await Promise.all([
-      server.getNetwork(),
-      server.getAccount(feePayer.publicKey()),
-    ]);
+    const [network, source] = await Promise.all([server.getNetwork(), payer()]);
     requireAccount(network.passphrase === TESTNET.networkPassphrase, "WRONG_NETWORK");
     requireAccount(source.accountId() === feePayer.publicKey(), "SCOPE");
     const tx = new TransactionBuilder(source, {
@@ -100,6 +116,11 @@ export function createTestnetSponsor(options: {
       payer: prepared.source,
       sequence: prepared.sequence,
     });
+    last = {
+      hash,
+      sequence: BigInt(prepared.sequence),
+      maxTime: Number(prepared.timeBounds?.maxTime),
+    };
     const result = await server.sendTransaction(prepared);
     requireAccount(
       result.hash === hash && (result.status === "PENDING" || result.status === "DUPLICATE"),
