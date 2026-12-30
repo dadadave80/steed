@@ -84,15 +84,23 @@ export async function ownsNow(owner: PasskeyOwner, server = node()): Promise<"ye
 
 /** Rules are looked for under this many numbers. Numbers only grow, so one of them can be past the last. */
 const RULES = 64;
+type Listed = { count: number; marks: string[] };
 /**
  * How many rules open this account, and each one that could be read, as one text that no other rule has. A rule for
  * one whole passkey reads as passkeyMark writes it. Fewer marks than the count: somebody is there who cannot be
- * shown. Null only when Stellar did not even say how many there are.
+ * shown. That is asked twice, so that one lost answer is no alarm. Null only when Stellar did not say how many there are.
  */
 export async function passkeysOf(
   address: string,
   server = node(),
-): Promise<{ count: number; marks: string[] } | null> {
+  pause = 1000,
+): Promise<Listed | null> {
+  const first = await listOf(address, server);
+  if (!first || first.marks.length >= first.count) return first;
+  await new Promise((done) => setTimeout(done, pause));
+  return (await listOf(address, server)) ?? first;
+}
+async function listOf(address: string, server: rpc.Server): Promise<Listed | null> {
   const said = await ask(server, address, "get_context_rules_count").catch(() => null);
   if (said?.type !== "scvU32") return null;
   const count = said.u32;

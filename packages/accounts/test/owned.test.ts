@@ -108,7 +108,7 @@ test("each passkey is listed as itself, also past a removed one, and one that ca
     sim.rules.clear();
     sim.rules.set(1, one);
     sim.rules.set(far, one);
-    expect(await passkeysOf(address)).toEqual({ count: 2, marks: [second] });
+    expect(await passkeysOf(address, undefined, 0)).toEqual({ count: 2, marks: [second] });
   }
 });
 
@@ -117,6 +117,7 @@ test("a rule that is counted and not read stays counted, and no count makes the 
   const { address } = accounts.owner;
   const first = passkeyMark(accounts.owner);
   await accounts.addBackup({ acceptFullOwnership: true });
+  const second = passkeyMark(accounts.owner);
   const node = new rpc.Server("https://node.invalid");
   let asked = 0;
   const server = (nth: (call: number, answer: { result: { retval: xdr.ScVal } }) => unknown) => {
@@ -126,20 +127,26 @@ test("a rule that is counted and not read stays counted, and no count makes the 
         nth(++asked, (await node.simulateTransaction(tx)) as never),
     }) as rpc.Server;
   };
-  // The count, the first rule, the second rule.
-  const cut = server((call, answer) => {
-    if (call === 3) throw Error("down");
-    return answer;
-  });
-  expect(await passkeysOf(address, cut)).toEqual({ count: 2, marks: [first] });
+  // The count, the first rule, the second rule. Then all of it once more, because it came up short.
+  const cut = (...calls: number[]) =>
+    server((call, answer) => {
+      if (calls.includes(call)) throw Error("down");
+      return answer;
+    });
+  const both = { count: 2, marks: [first, second] };
+  expect(await passkeysOf(address, cut(), 0)).toEqual(both);
+  expect(asked).toBe(3);
+  // One read that failed is no alarm, and one that fails again is.
+  expect(await passkeysOf(address, cut(3), 0)).toEqual(both);
+  expect(await passkeysOf(address, cut(3, 6), 0)).toEqual({ count: 2, marks: [first] });
+  // The count that was read is not forgotten when the second try says nothing.
+  expect(await passkeysOf(address, cut(3, 4), 0)).toEqual({ count: 2, marks: [first] });
   const many = server((call, answer) =>
-    call === 1 ? { ...answer, result: { retval: xdr.ScVal.scvU32(4_000_000_000) } } : answer,
+    call === 1 || call === 66
+      ? { ...answer, result: { retval: xdr.ScVal.scvU32(4_000_000_000) } }
+      : answer,
   );
-  expect((await passkeysOf(address, many))?.count).toBe(4_000_000_000);
-  expect(asked).toBe(65);
-  const silent = server((call, answer) => {
-    if (call === 1) throw Error("down");
-    return answer;
-  });
-  expect(await passkeysOf(address, silent)).toBeNull();
+  expect((await passkeysOf(address, many, 0))?.count).toBe(4_000_000_000);
+  expect(asked).toBe(130);
+  expect(await passkeysOf(address, cut(1), 0)).toBeNull();
 });
