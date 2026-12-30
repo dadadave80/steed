@@ -52,6 +52,8 @@ export type AuthOptions = {
   paused?: () => boolean;
   /** Gate new primary accounts independently of an existing owner's backup or replacement. */
   canCreate?: () => Promise<boolean>;
+  /** The caller's network address as a digest, made from the X-Forwarded-For header. Null when there is none. */
+  network?: (forwarded: string | undefined) => string | null;
   now?: () => number;
 };
 
@@ -215,10 +217,11 @@ export function createAuthRouter(options: AuthOptions) {
   const ledger = options.ledger ?? testnetLedger();
   const limits = { ...DEFAULT_LIMITS, ...options.limits };
   const enabled = () => Boolean(sponsor) && !options.paused?.();
+  const networkOf = (c: Context) => options.network?.(c.req.header("x-forwarded-for")) ?? null;
   /** Asked before the person's device makes a passkey, so that a full day leaves no useless one behind. */
-  const creationOpen = async (workspaceId: string) => {
+  const creationOpen = async (c: Context<AuthEnv>) => {
     try {
-      if (!(await store.room(workspaceId, limits, now()))) return false;
+      if (!(await store.room(c.get("actor").workspaceId, limits, now(), networkOf(c)))) return false;
       return !options.canCreate || (await options.canCreate()) === true;
     } catch {
       // No relay has been reserved yet, so return a definitive refusal, never a pending result.
@@ -265,7 +268,7 @@ export function createAuthRouter(options: AuthOptions) {
     c.json({
       origin,
       passkey: true,
-      sponsorship: enabled() && (await creationOpen(c.get("actor").workspaceId)),
+      sponsorship: enabled() && (await creationOpen(c)),
       external: true,
     }),
   );
@@ -276,8 +279,7 @@ export function createAuthRouter(options: AuthOptions) {
     const enrolled: string[] = [];
     if (ceremony.purpose !== "login" && ceremony.purpose !== "external") {
       requireAccount(enabled(), "DISABLED");
-      if (ceremony.purpose === "create")
-        requireAccount(await creationOpen(actor.workspaceId), "DISABLED");
+      if (ceremony.purpose === "create") requireAccount(await creationOpen(c), "DISABLED");
       else {
         const { owner, owners } = await resolveOwner(store, actor, ceremony);
         await ledger.verifyOwner(publicBinding(owner));
@@ -407,9 +409,9 @@ export function createAuthRouter(options: AuthOptions) {
     requireAccount(sponsor && enabled(), "DISABLED");
     const action = await prepare(origin, store, ledger, actor, challenge, body);
     // A valid challenge may predate a pause. Preserve the daily quota for existing owners.
-    if (action.type === "create") requireAccount(await creationOpen(actor.workspaceId), "DISABLED");
+    if (action.type === "create") requireAccount(await creationOpen(c), "DISABLED");
     requireAccount(challenge.expires > now() && actor.expiresAt > now(), "EXPIRED");
-    await store.reserve(action, limits, now(), actor.sessionId);
+    await store.reserve(action, limits, now(), networkOf(c), actor.sessionId);
     const { operationId, workspaceId, contractId, type } = action;
     const recordHash = (hash: string, prepared?: SubmissionWindow) =>
       store.submitted(operationId, hash, prepared && { ...action, prepared });

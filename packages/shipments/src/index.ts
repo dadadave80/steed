@@ -6,6 +6,7 @@ import { closedRoutes, shipmentRoutes } from "./routes.ts";
 import { migrateShipments } from "./schema.ts";
 import type { ShipmentOptions } from "./types.ts";
 
+export { networkOf } from "./limits.ts";
 export type { ActorEnv, ShipmentOptions } from "./types.ts";
 
 /** Opens shipments beside v1 in the same database. If its tables cannot be made, v1 still starts and every shipment

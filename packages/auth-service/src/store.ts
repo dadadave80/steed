@@ -54,8 +54,37 @@ export type ActionStatus = {
   ruleId?: number;
 };
 
-export type Limits = { globalPerDay: number; perWorkspacePerDay: number; concurrent: number };
-export const DEFAULT_LIMITS: Limits = { globalPerDay: 48, perWorkspacePerDay: 8, concurrent: 3 };
+export type Limits = {
+  /** Every change to a passkey, for everybody together. */
+  globalPerDay: number;
+  /** New accounts within that. What is left over is for the owners of the accounts that exist. */
+  createPerDay: number;
+  perNetworkPerDay: number;
+  perWorkspacePerDay: number;
+  concurrent: number;
+};
+export const DEFAULT_LIMITS: Limits = {
+  globalPerDay: 48,
+  createPerDay: 32,
+  perNetworkPerDay: 12,
+  perWorkspacePerDay: 8,
+  concurrent: 3,
+};
+
+/** What one change counts against. The shared counter is first, so that its row puts requests in a queue. */
+function buckets(
+  type: PendingAction["type"],
+  workspaceId: string,
+  network: string | null,
+  limits: Limits,
+): [bucket: string, cap: number][] {
+  return [
+    ["global", limits.globalPerDay],
+    ...(type === "create" ? [["create", limits.createPerDay] as [string, number]] : []),
+    ...(network ? [[`net|${network}`, limits.perNetworkPerDay] as [string, number]] : []),
+    [`workspace-${workspaceId}`, limits.perWorkspacePerDay],
+  ];
+}
 
 type OwnerRow = { binding: string; counter: number; verified: number };
 
@@ -203,13 +232,15 @@ export class AccountStore {
   }
 
   /** Whether today still has room for one more account. It counts nothing: reserve() does, and has the last word. */
-  async room(workspaceId: string, limits: Limits, now: number): Promise<boolean> {
+  async room(
+    workspaceId: string,
+    limits: Limits,
+    now: number,
+    network: string | null,
+  ): Promise<boolean> {
     await prepareAccountSchema(this.db);
     const day = Math.floor(now / 86400);
-    for (const [bucket, cap] of [
-      ["global", limits.globalPerDay],
-      [`workspace-${workspaceId}`, limits.perWorkspacePerDay],
-    ] as const) {
+    for (const [bucket, cap] of buckets("create", workspaceId, network, limits)) {
       const [row] = await this.db`SELECT spent FROM steed_auth_limits
         WHERE scope=${this.scope} AND bucket=${bucket} AND day=${day}`;
       if (Number(row?.spent ?? 0) >= cap) return false;
@@ -217,7 +248,14 @@ export class AccountStore {
     return true;
   }
 
-  async reserve(action: PendingAction, limits: Limits, now: number, sessionId?: string) {
+  /** network: the caller's network address as a digest, or null when no address came with the request. */
+  async reserve(
+    action: PendingAction,
+    limits: Limits,
+    now: number,
+    network: string | null,
+    sessionId?: string,
+  ) {
     await prepareAccountSchema(this.db);
     await this.retirePreparations(now);
     const day = Math.floor(now / 86400);
@@ -231,10 +269,7 @@ export class AccountStore {
         requireAccount(marker, "EXPIRED");
       }
       // Acquire the shared daily counter first, serializing concurrent budget checks.
-      for (const [bucket, cap] of [
-        ["global", limits.globalPerDay],
-        ["workspace-" + action.workspaceId, limits.perWorkspacePerDay],
-      ] as const) {
+      for (const [bucket, cap] of buckets(action.type, action.workspaceId, network, limits)) {
         requireAccount(Number.isSafeInteger(cap) && cap > 0, "DISABLED");
         const [spent] = await db`INSERT INTO steed_auth_limits(scope, bucket, day, spent)
           VALUES (${this.scope}, ${bucket}, ${day}, 1)
