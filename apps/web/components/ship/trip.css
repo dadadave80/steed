@@ -412,10 +412,13 @@
     flex-direction: column;
     align-items: flex-start;
     gap: var(--s3);
-    /* A little wider than the column, to cover the ring of a field that lies under it. */
-    margin: var(--s4) -4px 0;
-    padding: var(--s3) 4px var(--s4);
+    margin-top: var(--s4);
+    padding: var(--s3) 0 var(--s4);
     background: var(--ground);
+    /* It covers the ring of a field that lies under it too. */
+    box-shadow:
+      -4px 0 var(--ground),
+      4px 0 var(--ground);
 
     /* What it lies over fades, so nobody takes it for the end. */
     &::before {
