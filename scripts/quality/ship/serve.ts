@@ -12,6 +12,7 @@ import {
 import { openStore } from "@steed/db";
 import { Keypair } from "@stellar/stellar-sdk";
 import { SQL } from "bun";
+import deployment from "../../../apps/web/lib/samples/deployment.json";
 import { askFaucet } from "../../../apps/web/lib/ship/testnet";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
 import { openShipments } from "../../../packages/shipments/src/index";
@@ -51,7 +52,8 @@ export async function throwawaySponsor(): Promise<Sponsor> {
 
 /**
  * The Steed server on loopback: v1's API, the sign-in router and shipments, on a database that goes with the run.
- * port 0 takes a free one. Without a sponsor nobody can make a company with a passkey.
+ * port 0 takes a free one. Without a sponsor nobody can make a company with a passkey. With one the earlier demos can sign
+ * in too. They start no job here, because this server has no worker.
  */
 export async function steed(origin: string, port: number, sponsor?: Sponsor) {
   const folder = mkdtempSync(join(tmpdir(), "steed-ship-run-"));
@@ -67,6 +69,15 @@ export async function steed(origin: string, port: number, sponsor?: Sponsor) {
     store,
     origins: [origin],
     auth: createAuthRouter({ origin, db: accounts, epoch, sponsor }),
+    ...(sponsor && {
+      networkStatus: () => ({
+        network: "testnet",
+        fundingRoute: null,
+        admission: { mission: false, payments: false },
+        ...{ epoch: deployment.epoch, core: deployment.core, rails: [] },
+        ...{ paused: false, passkeys: true, wallet: true, now: store.now() },
+      }),
+    }),
     mount: ships.mount,
     shared: ships.shared,
   });
@@ -137,4 +148,22 @@ export async function withSite<T>(
     if (!up || died) console.error(await Promise.race([complaints, Bun.sleep(1000)]));
     await close();
   }
+}
+
+// Started by itself it serves the last build for a person, with passkeys, until Ctrl-C.
+if (import.meta.main) {
+  const sponsor = await throwawaySponsor();
+  await withSite(
+    true,
+    async ({ origin }) => {
+      console.info(`Steed is at ${origin}. A passkey does not work at 127.0.0.1.`);
+      console.info(
+        "Ctrl-C stops it. Companies and orders made here are gone then. The money is on Testnet.",
+      );
+      await new Promise((stop) => {
+        for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, stop);
+      });
+    },
+    sponsor,
+  );
 }

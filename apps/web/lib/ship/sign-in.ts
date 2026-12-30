@@ -70,7 +70,11 @@ const said: Record<Exclude<SignInCode, "CANCELLED" | "VARIAL" | "SERVER">, Said>
     "Today's test money is used up, or new companies are paused. A passkey you already have still works.",
     "ways",
   ],
-  BUSY: ["Steed is making other companies.", "Nothing was made. Try again in a minute.", "again"],
+  BUSY: [
+    "Steed is making other companies.",
+    "Yours was not made. Try again in a minute. Your device may keep a passkey that opens nothing. You can delete it.",
+    "again",
+  ],
   DUPLICATE: ["This passkey already has a company.", "Sign in with it.", "enter"],
   PENDING: [
     "Stellar has not confirmed your company yet.",

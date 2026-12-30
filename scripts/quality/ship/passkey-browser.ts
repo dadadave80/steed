@@ -1,19 +1,69 @@
-// Companies with a passkey through the real pages, in Chromium with the browser's own virtual authenticator, on the real
-// build and on Stellar Testnet: the sign-in over the page, a whole trip on two devices, and money taken back. The money
-// is read from Stellar and never from the page.
+// Signing in through the real pages, in Chromium with the browser's own virtual authenticator, on the real build and on
+// Stellar Testnet: the dialog over the page, what stays on a page after a sign-out, a whole trip on two devices as a
+// company with a passkey and with a wallet, money taken back, and the earlier demos' own sign-in. The money is read from
+// Stellar and never from the page.
 import assert from "node:assert/strict";
+import { parseArgs } from "node:util";
 import { type BrowserContext, type CDPSession, chromium } from "@playwright/test";
-import { balanceOf } from "../../../apps/web/lib/ship/testnet";
+import { hash, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
+import { askFaucet, balanceOf } from "../../../apps/web/lib/ship/testnet";
+import { TESTNET } from "../../../packages/accounts/src/protocol";
 import { throwawaySponsor, withSite } from "./serve";
 
 const usage =
-  "Usage: bun --no-env-file scripts/quality/ship/passkey-browser.ts --testnet [--shots <folder>]";
+  "Usage: bun --no-env-file scripts/quality/ship/passkey-browser.ts --testnet [--shots <folder>] [--only home,back]";
 const started = Date.now();
 const say = (words: string) =>
   console.info(`${((Date.now() - started) / 1000).toFixed(1).padStart(6)} s  ${words}`);
 
-/** One person with one device: a page, and an authenticator that says yes to every prompt. */
-async function person(context: BrowserContext) {
+/**
+ * What a page asks of the Varial extension, answered by a stand-in with this key. It speaks the extension's own messages,
+ * so the page runs the SDK it always runs. The key stays in this process.
+ */
+async function varial(context: BrowserContext, key: Keypair, prompted: () => void) {
+  type Asked = { type: string; blob?: string; entryXdr?: string; transactionXdr?: string };
+  await context.exposeFunction("steedStandIn", (asked: Asked) => {
+    const signerAddress = key.publicKey();
+    const signed = (raw: Uint8Array) => {
+      prompted();
+      return Buffer.from(raw).toString("base64");
+    };
+    if (asked.type === "SUBMIT_BLOB")
+      return { signedBlob: signed(key.signMessage(asked.blob as string)), signerAddress };
+    if (asked.type === "SUBMIT_AUTH_ENTRY")
+      return {
+        signedAuthEntry: signed(key.sign(hash(Buffer.from(asked.entryXdr as string, "base64")))),
+        signerAddress,
+      };
+    if (asked.type === "SUBMIT_TRANSACTION") {
+      const tx = TransactionBuilder.fromXdr(asked.transactionXdr as string, TESTNET.networkPassphrase);
+      tx.sign(key);
+      prompted();
+      return { signedTransaction: tx.toXdr(), signerAddress };
+    }
+    return {
+      publicKey: signerAddress,
+      isAllowed: true,
+      isConnected: true,
+      networkDetails: { network: "TESTNET", networkPassphrase: TESTNET.networkPassphrase },
+    };
+  });
+  await context.addInitScript(() => {
+    Object.assign(window, { freighter: true });
+    const { steedStandIn } = window as never as { steedStandIn(asked: unknown): Promise<object> };
+    window.addEventListener("message", async ({ data }) => {
+      if (data?.source !== "FREIGHTER_EXTERNAL_MSG_REQUEST") return;
+      const answer = await steedStandIn(data);
+      const source = "FREIGHTER_EXTERNAL_MSG_RESPONSE";
+      window.postMessage({ source, messagedId: data.messageId, ...answer }, location.origin);
+    });
+  });
+}
+
+/** One person with one device: a page, and an authenticator or a wallet that says yes to every prompt. */
+async function person(context: BrowserContext, key?: Keypair) {
+  let prompts = 0;
+  if (key) await varial(context, key, () => void prompts++);
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -29,15 +79,16 @@ async function person(context: BrowserContext) {
       automaticPresenceSimulation: true,
     },
   });
-  let prompts = 0;
   cdp.on("WebAuthn.credentialAsserted", () => void prompts++);
   cdp.on("WebAuthn.credentialAdded", () => void prompts++);
   return {
     page,
     errors,
+    key,
     prompts: () => prompts,
     verified: (isUserVerified: boolean) =>
       cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified }),
+    forget: () => cdp.send("WebAuthn.clearCredentials", { authenticatorId }),
     /** The transactions this browser kept a note of, for its receipts. */
     hashes: () =>
       page.evaluate(() => {
@@ -52,30 +103,83 @@ async function person(context: BrowserContext) {
   };
 }
 type Person = Awaited<ReturnType<typeof person>>;
+let folder: string | undefined;
+/** A picture of the page as it stands, on a computer and on a phone. */
+async function shot({ page }: Person, name: string) {
+  if (!folder) return;
+  const was = page.viewportSize();
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: `${folder}/${name}-${width}.png` });
+  }
+  if (was) await page.setViewportSize(was);
+}
 const dialog = ({ page }: Person) => page.getByRole("dialog");
 const press = (p: Person, name: string | RegExp) =>
   dialog(p).getByRole("button", { name }).first().click();
 const opener = ({ page }: Person) => page.getByRole("button", { name: "Sign in", exact: true }).first();
 
-/** Makes a company in the open dialog, and presses what the words lead to when Testnet is busy. */
-async function create(p: Person, name?: string) {
-  await press(p, /^Create a passkey/);
-  const asks = dialog(p).getByLabel("Company name");
-  for (let left = 6; ; left--) {
-    const words = dialog(p).getByRole("button", {
-      name: /^(Try again|Check again|Sign in with the passkey|Create a passkey)/,
-    });
-    await asks.or(words).first().waitFor({ timeout: 90_000 });
-    if (await asks.isVisible()) break;
-    assert(left, await dialog(p).innerText());
-    say(`the dialog says: ${(await dialog(p).innerText()).replace(/\s+/g, " ").slice(0, 160)}`);
-    await p.page.waitForTimeout(4000);
-    await words.first().click();
+/** The company in the header. A press opens what it says of itself. */
+const chip = ({ page }: Person) => page.locator("header.top .chip button.seat").first();
+/** Signs out from whatever page is open, and says when the dialog is gone. */
+async function signOut(p: Person) {
+  await chip(p).click();
+  await p.page.getByRole("button", { name: "Sign out" }).first().click();
+  await dialog(p).waitFor({ state: "hidden" });
+}
+
+let free = 3;
+const waiting: (() => void)[] = [];
+/** Steed makes three accounts at a time, for everybody together. So the people here wait for each other. */
+async function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  if (free) free--;
+  else await new Promise<void>((go) => waiting.push(go));
+  try {
+    return await work();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else free++;
   }
+}
+
+/** Opens a company in the open dialog, up to its name, and gives it one. */
+async function create(p: Person, name?: string) {
+  const asks = dialog(p).getByLabel("Company name");
+  if (p.key) await press(p, /^Connect Varial/);
+  else await inTurn(() => make(p));
+  await asks.waitFor();
   if (name) await asks.fill(name);
   await press(p, name ? "Save the name" : "Skip");
   await dialog(p).waitFor({ state: "hidden" });
   return (await p.wallet()) as string;
+}
+/**
+ * Makes a passkey and its company, and presses what the words lead to when Testnet is busy. A transaction that got lost
+ * runs out after 45 seconds, and only then the dialog says to create the company again.
+ */
+async function make(p: Person) {
+  const asks = dialog(p).getByLabel("Company name");
+  await press(p, /^Create a passkey/);
+  for (let left = 25; ; left--) {
+    const words = dialog(p).getByRole("button", {
+      name: /^(Try again|Check again|Sign in with the passkey|Create a passkey)/,
+    });
+    await asks.or(words).first().waitFor({ timeout: 90_000 });
+    if (await asks.isVisible()) return;
+    const head = (await dialog(p).innerText()).replace(/\s+/g, " ").slice(0, 100);
+    assert(left, head);
+    say(`the dialog says: ${head}`);
+    await p.page.waitForTimeout(4000);
+    const next = await words.first().innerText();
+    // The virtual device has room for three passkeys, and one that opens nothing keeps its place.
+    if (/^(Try again|Create)/.test(next)) await p.forget();
+    await words.first().click();
+  }
 }
 
 async function signIn(p: Person, origin: string) {
@@ -131,8 +235,186 @@ async function signIn(p: Person, origin: string) {
   say("a cleared browser came back to the same company with one prompt");
 }
 
+/** From Home: a company is made, and comes back after a reload and after a sign-out, always on the same page. */
+async function home(p: Person, origin: string) {
+  const { page } = p;
+  await page.goto(origin);
+  const address = page.url();
+  await shot(p, "01-home-signed-out");
+  await opener(p).click();
+  await dialog(p).waitFor();
+  await dialog(p)
+    .getByRole("button", { name: /^Create a passkey/ })
+    .waitFor();
+  assert.deepEqual(
+    (await dialog(p).getByRole("button").allInnerTexts()).filter((name) => /passkey|Varial/.test(name)),
+    ["Continue with a passkey", "Create a passkey", "Connect Varial"],
+  );
+  await shot(p, "02-the-ways-to-sign-in");
+  const company = await create(p, "North Pier Foods");
+  assert.equal(page.url(), address);
+  await chip(p).getByText("North Pier Foods").waitFor();
+  await page.getByRole("link", { name: "Write an order" }).first().waitFor();
+  await page.getByRole("link", { name: /board/i }).first().waitFor();
+  await shot(p, "04-home-signed-in");
+  await page.reload();
+  await chip(p).getByText("North Pier Foods").waitFor();
+  await chip(p).click();
+  await dialog(p).getByText(company).waitFor();
+  await dialog(p).getByText("10,000 XLM").or(dialog(p).getByText("10000 XLM")).first().waitFor();
+  await shot(p, "05-your-company");
+  await page.keyboard.press("Escape");
+  await signOut(p);
+  await opener(p).waitFor();
+  assert.equal(page.url(), address);
+  assert.equal(await p.wallet(), undefined);
+  const before = p.prompts();
+  await opener(p).click();
+  await press(p, /^Continue with a passkey/);
+  // The company has its name already, so the dialog closes by itself.
+  await dialog(p).waitFor({ state: "hidden", timeout: 60_000 });
+  await chip(p).getByText("North Pier Foods").waitFor();
+  assert.deepEqual([await p.wallet(), p.prompts() - before], [company, 1]);
+  assert.equal(page.url(), address);
+  say("Home: made, named, reloaded, signed out and in again with the same passkey, on one address");
+  await leaves(p, origin);
+}
+
+/** After a sign-out nothing of the company stays, before anything else has answered, in this tab and in another one. */
+async function leaves(p: Person, origin: string) {
+  const { page } = p;
+  const session = "**/api/v1/session";
+  const main = (one = page) => one.locator("main").innerText();
+  const back = async () => {
+    await opener(p).click();
+    await press(p, /^Continue with a passkey/);
+    await dialog(p).waitFor({ state: "hidden", timeout: 60_000 });
+  };
+  for (const [path, there] of [
+    ["/board", "Write an order"],
+    ["/work", "Your work"],
+    ["/orders/new", "Order number"],
+  ] as const) {
+    await page.goto(`${origin}${path}`);
+    await chip(p).getByText("North Pier Foods").waitFor();
+    await page.locator("main").getByText(there).first().waitFor();
+    if (path === "/orders/new") await page.getByLabel("Order number").fill("SECRET-7");
+    let held = 0;
+    const waits: (() => void)[] = [];
+    await page.route(session, async (route) => {
+      // The dialog's own calls go through. What the page asks after the sign-out has to wait.
+      if (await p.wallet()) return route.continue();
+      held++;
+      await new Promise<void>((go) => waits.push(go));
+      await route.continue();
+    });
+    await signOut(p);
+    await opener(p).waitFor();
+    assert(!(await main()).includes(there), `${path} went on as the last company: ${await main()}`);
+    assert(held, `${path} did not ask who is signed in now`);
+    for (const go of waits) go();
+    await page.unrouteAll({ behavior: "wait" });
+    await page
+      .getByText(/Sign in to see|Sign in to/)
+      .first()
+      .waitFor();
+    await shot(p, `06-signed-out${path.replaceAll("/", "-")}`);
+    await back();
+    await page.locator("main").getByText(there).first().waitFor();
+    assert.equal(page.url(), `${origin}${path}`);
+    if (path === "/orders/new") assert.equal(await page.getByLabel("Order number").inputValue(), "");
+  }
+  say("a sign-out took the company off the board, the work list and a half-written order at once");
+
+  const other = await page.context().newPage();
+  await other.goto(`${origin}/board`);
+  await other.locator("header.top .chip").getByText("North Pier Foods").waitFor();
+  await signOut(p);
+  await other.getByRole("button", { name: "Sign in", exact: true }).first().waitFor();
+  assert(!(await main(other)).includes("Write an order"));
+  await other.close();
+  say("and off another tab");
+}
+
+/** The faucet is silent, so there is something to read. Only Continue says that it was read. */
+async function warned(p: Person, origin: string) {
+  const { page } = p;
+  const faucet = "https://friendbot.stellar.org/**";
+  await page.route(faucet, (route) => route.abort());
+  await page.goto(`${origin}/board`);
+  await opener(p).click();
+  await inTurn(() => make(p));
+  const go = dialog(p).getByRole("button", { name: "Continue", exact: true });
+  await shot(p, "03-the-name");
+  await page.keyboard.press("Escape");
+  await go.waitFor();
+  assert(await dialog(p).evaluate((box) => box.matches(":modal")), "Escape skipped what has to be read");
+  await shot(p, "07-something-to-read");
+  await page.keyboard.press("Escape");
+  await dialog(p).waitFor({ state: "hidden" });
+  await chip(p).click();
+  await page
+    .getByRole("button", { name: /^Address/ })
+    .first()
+    .click();
+  await go.click();
+  await dialog(p).waitFor({ state: "hidden" });
+  await chip(p).click();
+  await page
+    .getByRole("button", { name: /^Address/ })
+    .first()
+    .click();
+  await dialog(p).getByRole("button", { name: "Sign out" }).waitFor();
+  assert.equal(await go.count(), 0);
+  await page.unroute(faucet);
+  await press(p, "Get test XLM");
+  await dialog(p)
+    .getByText(/10,?000 XLM/)
+    .first()
+    .waitFor();
+  say("what a sign-in had to say stayed until Continue was pressed, and then the faucet paid");
+}
+
+/** The passkey sign-in of the earlier demos, which has a dialog and a session of its own. */
+async function earlier(p: Person, origin: string) {
+  const { page } = p;
+  await page.goto(`${origin}/app`);
+  const account = page.getByRole("button", { name: /^Account/ }).first();
+  await account.click();
+  const address = dialog(p)
+    .getByText(/^C[A-Z2-7]{55}$/)
+    .first();
+  await inTurn(async () => {
+    await dialog(p).getByRole("button", { name: "Create a passkey" }).click();
+    await address.waitFor({ timeout: 90_000 });
+  });
+  const made = await address.innerText();
+  await dialog(p)
+    .getByRole("button", { name: /Sign out|Disconnect/ })
+    .first()
+    .click();
+  await dialog(p).waitFor({ state: "hidden" });
+  await account.click();
+  await dialog(p).getByRole("button", { name: "Sign in with a passkey" }).click();
+  await address.waitFor({ timeout: 60_000 });
+  assert.equal(await address.innerText(), made);
+  say(`the earlier demos made an account, signed out and in again: ${made}`);
+}
+
 const XLM = 10_000_000n;
-const money = async (address: string) => (await balanceOf(address)) ?? 0n;
+/** What an account that starts with G paid in fees so far. A company with a passkey pays none itself. */
+async function fees(address: string) {
+  if (!address.startsWith("G")) return 0n;
+  const list = `https://horizon-testnet.stellar.org/accounts/${address}/transactions?limit=200&include_failed=true`;
+  const { _embedded } = (await (await fetch(list)).json()) as {
+    _embedded: { records: { fee_account: string; fee_charged: string }[] };
+  };
+  return _embedded.records
+    .filter((tx) => tx.fee_account === address)
+    .reduce((sum, tx) => sum + BigInt(tx.fee_charged), 0n);
+}
+/** A company's XLM on Stellar, with the network fees that it paid put back, so that only the trip's money is left. */
+const money = async (address: string) => ((await balanceOf(address)) ?? 0n) + (await fees(address));
 /** Waits until Stellar shows a company's balance move by exactly this. */
 async function moves(address: string, before: bigint, by: bigint) {
   for (let left = 60; (await money(address)) - before !== by * XLM; left--) {
@@ -146,7 +428,7 @@ const on = ({ page }: Person, name: string | RegExp) => page.getByRole("button",
  * One trip agreed through the pages, up to the lock. a ships, hands the box over and gets it. b carries it, on another
  * device. Both make their company with a passkey on the way.
  */
-async function agree(a: Person, b: Person, origin: string) {
+async function agree(a: Person, b: Person, origin: string, pictures: string) {
   await a.page.goto(`${origin}/orders/new`);
   await opener(a).click();
   const shipper = await create(a, "Alder Vale");
@@ -171,19 +453,31 @@ async function agree(a: Person, b: Person, origin: string) {
     await place.getByRole("button", { name: "Make an invitation link" }).click();
     links.push(await place.getByLabel("Invitation link").inputValue());
   }
+  // Both in one tab: only what stands after the # changes, and the second one is an invitation of its own.
   for (const n of [0, 2]) {
     await a.page.goto(links[n] as string);
     await on(a, /^Accept as/).click();
-    await a.page.getByRole("link", { name: "Go to your arrivals" }).click();
-    await a.page.waitForURL(/\/arrivals$/);
+    await a.page.getByRole("link", { name: "Go to your arrivals" }).waitFor();
   }
+  await a.page.getByRole("link", { name: "Go to your arrivals" }).click();
+  await a.page.waitForURL(/\/arrivals$/);
   await b.page.goto(links[1] as string);
-  await on(b, /^Sign in/).click();
+  await on(b, "Sign in to accept").waitFor();
+  await shot(b, `${pictures}-invitation-signed-out`);
+  await on(b, "Sign in to accept").click();
   const carrier = await create(b, "Night Boats");
   const accepted = b.page.getByRole("link", { name: "Go to your work" });
-  const accept = on(b, /^Accept as/);
-  await accepted.or(accept).first().waitFor();
-  if (await accept.isVisible()) await accept.click();
+  const accept = on(b, "Accept as Night Boats");
+  await accept.waitFor();
+  await b.page.locator("main").getByText(carrier).waitFor();
+  // Signing in is no yes to the invitation.
+  await b.page.waitForTimeout(2500);
+  assert.equal(await accepted.count(), 0);
+  await a.page.goto(plan);
+  await a.page.getByText("Harbour clinic").first().waitFor();
+  assert(!(await a.page.locator("main").innerText()).includes(carrier.slice(-4)), "Signing in accepted");
+  await shot(b, `${pictures}-invitation-signed-in`);
+  await accept.click();
   await accepted.waitFor();
   say(`${carrier} accepted the trip of ${shipper}`);
 
@@ -193,13 +487,16 @@ async function agree(a: Person, b: Person, origin: string) {
 
 /** The whole trip, and then a stranger who reads the shipment's link. */
 async function trip(a: Person, b: Person, stranger: Person, origin: string) {
-  const { plan, shipper, carrier } = await agree(a, b, origin);
-  let before = await money(shipper);
+  const pictures = a.key ? "20-wallet" : "10-passkey";
+  const { plan, shipper, carrier } = await agree(a, b, origin, pictures);
+  const start = await money(shipper);
+  let before = start;
   let asked = a.prompts();
   await on(a, /^Lock 80 XLM/).click();
   await moves(shipper, before, -80n);
   assert.equal(a.prompts() - asked, 1);
   say("80 XLM locked with one prompt");
+  await shot(a, `${pictures}-locked`);
 
   const screen = plan.replace(/plan$/, "trips/1");
   await a.page.goto(screen);
@@ -212,6 +509,7 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   await moves(carrier, before, 10n);
   assert.equal(b.prompts() - asked, 1);
   say("the pickup is signed on two devices, and the carrier has 10 XLM");
+  await shot(b, `${pictures}-picked-up`);
 
   await b.page.waitForTimeout(16_000);
   await a.page.goto(`${screen}/sign`);
@@ -226,22 +524,29 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   say(
     `the proof is on Stellar, and the carrier has 80 XLM. The receiver was asked ${a.prompts() - asked} times`,
   );
+  await shot(b, `${pictures}-proven`);
+  // The shipper paid for the trip and got nothing back.
+  assert.equal((await money(shipper)) - start, -80n * XLM);
   await a.page.goto(plan.replace(/\/plan$/, ""));
   const share = await a.page.getByLabel(/link/i).inputValue();
   await stranger.page.goto(share);
-  await stranger.page.getByText("A passkey signed this. It owns the company's account today.").waitFor();
-  await stranger.page
-    .getByText(/with a passkey/)
-    .first()
-    .waitFor();
+  if (!a.key) {
+    const owns = "A passkey signed this. It owns the company's account today.";
+    await stranger.page.getByText(owns).waitFor();
+    await stranger.page
+      .getByText(/with a passkey/)
+      .first()
+      .waitFor();
+    say("a stranger's page checked the receiver's count against its account on Stellar");
+  } else await stranger.page.getByText("Proven sealed and cold.").first().waitFor();
   assert.equal(await stranger.wallet(), undefined);
-  say("a stranger's page checked the receiver's count against its account on Stellar");
+  await shot(stranger, `${pictures}-shared-page`);
   for (const one of [a, b]) say(`sent by one device: ${(await one.hashes()).join(" ")}`);
 }
 
 /** The faucet is silent when the small account that pays the fees needs it. Then the money is locked and taken back. */
 async function back(a: Person, b: Person, origin: string) {
-  const { plan, shipper } = await agree(a, b, origin);
+  const { plan, shipper } = await agree(a, b, origin, "30-back");
   const start = await money(shipper);
   const faucet = "https://friendbot.stellar.org/**";
   await a.page.route(faucet, (route) => route.abort());
@@ -263,8 +568,31 @@ async function back(a: Person, b: Person, origin: string) {
   say(`80 XLM locked and taken back, with one prompt each: ${(await a.hashes()).join(" ")}`);
 }
 
-const [flag, shots, folder] = process.argv.slice(2);
-if (flag !== "--testnet" || (shots && (shots !== "--shots" || !folder))) {
+type Maker = (key?: Keypair) => Promise<Person>;
+const parts: Record<string, (someone: Maker, origin: string) => Promise<void>> = {
+  dialog: async (someone, origin) => signIn(await someone(), origin),
+  home: async (someone, origin) => home(await someone(), origin),
+  warned: async (someone, origin) => warned(await someone(), origin),
+  earlier: async (someone, origin) => earlier(await someone(), origin),
+  passkey: async (someone, origin) => trip(await someone(), await someone(), await someone(), origin),
+  async wallet(someone, origin) {
+    const key = Keypair.random();
+    await askFaucet(key.publicKey());
+    await trip(await someone(key), await someone(), await someone(), origin);
+  },
+  back: async (someone, origin) => back(await someone(), await someone(), origin),
+};
+
+const { values } = parseArgs({
+  options: {
+    testnet: { type: "boolean" },
+    shots: { type: "string" },
+    only: { type: "string", default: Object.keys(parts).join() },
+  },
+});
+folder = values.shots;
+const chosen = values.only.split(",");
+if (!values.testnet || chosen.some((name) => !parts[name])) {
   console.error(usage);
   process.exit(2);
 }
@@ -273,22 +601,28 @@ try {
   await withSite(
     true,
     async ({ origin }) => {
-      const people = await Promise.all(
-        Array.from({ length: 6 }, async () => person(await chrome.newContext())),
+      const people: [string, Person][] = [];
+      const ends = await Promise.allSettled(
+        chosen.map((name) =>
+          parts[name]?.(async (key) => {
+            const one = await person(await chrome.newContext(), key);
+            people.push([name, one]);
+            return one;
+          }, origin),
+        ),
       );
-      const [p, a, b, stranger, c, d] = people as [Person, Person, Person, Person, Person, Person];
-      const ends = await Promise.allSettled([
-        signIn(p, origin),
-        trip(a, b, stranger, origin),
-        back(c, d, origin),
-      ]);
-      for (const [n, { page, errors }] of people.entries()) {
-        if (folder) await page.screenshot({ path: `${folder}/person-${n + 1}.png` });
-        if (errors.length) console.error(`Person ${n + 1} saw`, errors);
+      let broken = false;
+      for (const [n, end] of ends.entries()) {
+        if (end.status === "fulfilled") continue;
+        broken = true;
+        console.error(`${chosen[n]} did not hold:`, end.reason);
       }
-      const broken = ends.flatMap((end) => (end.status === "rejected" ? [end.reason] : []));
-      for (const error of broken) console.error(error);
-      assert(!broken.length && people.every((one) => !one.errors.length), "Something did not hold");
+      for (const [n, [name, { page, errors }]] of people.entries()) {
+        if (folder && broken) await page.screenshot({ path: `${folder}/99-${name}-${n + 1}.png` });
+        if (errors.length) console.error(`A page of ${name} saw`, errors);
+        broken ||= errors.length > 0;
+      }
+      assert(!broken, "Something did not hold");
     },
     await throwawaySponsor(),
   );
