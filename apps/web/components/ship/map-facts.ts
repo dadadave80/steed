@@ -3,7 +3,7 @@ import { moneyOf } from "@steed/sdk/shipment";
 import type { Mode, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { boxAt, MODES } from "../../lib/ship/board";
 import { SHIPMENT, START, STOPS } from "../../lib/ship/sample";
-import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
+import { clock, STATE_WORDS, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { nameOf, shortOf } from "./ticket";
 
 /** How a trip's line is drawn. The words beside it say the same. */
@@ -12,11 +12,13 @@ export type MapLeg = {
   position: number;
   mode: Mode;
   plate: string;
+  carrier: string;
   way: Way;
   /** Where the vehicle stands: at the stop it leaves, on the way, or at the stop that signed. Never a point between. */
   at: "from" | "way" | "to";
-  /** One short line for the picture, and the full line for a screen reader. */
+  /** One short line for the picture, and the full line for a screen reader. end is one of the three results. */
   tag: string;
+  end: string;
   words: string;
 };
 export type MapFacts = {
@@ -57,6 +59,11 @@ export const BENDS: { readonly [position: number]: readonly (readonly [number, n
   3: [],
 };
 
+const ENDS: { readonly [way in Way]?: string } = {
+  cold: STATE_WORDS.cold,
+  warm: STATE_WORDS.warm,
+  unproven: STATE_WORDS.noProof,
+};
 function wayOf(trip: Trip, now: number): Way {
   const { status } = trip;
   if (status === "planned" || status === "waiting") return "plan";
@@ -114,9 +121,11 @@ export function mapFacts(given: {
         position: trip.position,
         mode: trip.mode,
         plate: `${MODES[trip.mode]} · ${carrier}`,
+        carrier: carrier === "no carrier yet" ? "No carrier yet" : carrier,
         way,
         at: trip.pickedAt === null ? "from" : trip.deliveredAt === null ? "way" : "to",
         tag: tagOf(trip, way),
+        end: ENDS[way] ?? "",
         words: `Trip ${trip.position}, ${MODES[trip.mode].toLowerCase()}, ${carrier}. ${said}`,
       };
     });
