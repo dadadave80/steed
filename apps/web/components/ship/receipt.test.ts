@@ -7,6 +7,7 @@ import { scValToNative, xdr } from "@stellar/stellar-sdk";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { EXAMPLE_RECEIPT, EXAMPLE_RECEIPTS, RELEASE } from "../../lib/ship/release";
+import { SIMULATED } from "../../lib/ship/words";
 import { checkLimit, checkLinkedProof, ReceiptPaper, type ReceiptView, readReceipt } from "./receipt";
 import {
   decodeReceiptLink,
@@ -196,6 +197,12 @@ test("our own sample is a whole receipt and says whose it is", async () => {
   for (const id of [path.slice(9), ...Object.keys(EXAMPLE_RECEIPTS)])
     expect(page({ ...view, id })).toContain(words);
   expect(page({ ...view, id: "constructor" })).not.toContain(words);
+});
+
+test("a receipt says that the seal and the logger are simulated, once there is a waybill to read", async () => {
+  const view = await receipt(coldBox);
+  expect(page(view)).toContain(SIMULATED);
+  expect(page({ ...view, reading: { kind: "missing" as const } })).not.toContain(SIMULATED);
 });
 
 test("the end of a receipt offers what this release has", async () => {

@@ -5,11 +5,9 @@ import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import {
   arrived,
-  boxAt,
-  boxLeft,
   CONDITIONS,
   capital,
   carrierName,
@@ -42,13 +40,10 @@ import { saidNothing } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Seat, SlipProps } from "../../lib/ship/types";
 import { clock, hours, STATE_WORDS, xlm } from "../../lib/ship/words";
-import { MoneyLine, Slip } from "./desk";
-import { LiveMap } from "./live-map";
-import { mapFacts } from "./map-facts";
+import { MoneyLine } from "./desk";
+import { Act, Chart, Copy, TripRow } from "./journey";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { goodsOf, orderLines } from "./order-text";
-import { StripMap } from "./strip-map";
-import { Ticket } from "./ticket";
 
 const nameOf = (company: Company | null | undefined, none = "Somebody") =>
   company ? (company.name ?? shortAddress(company.address)) : none;
@@ -297,7 +292,8 @@ export function shipmentSlip(
   );
 }
 
-function TripRow({ trip, shipment, of }: { trip: Trip; shipment: Shipment; of: number }) {
+/** One try of a trip: how it stands, its money and its receipt. */
+function ShipmentTrip({ trip, shipment, now }: { trip: Trip; shipment: Shipment; now: number }) {
   const money = moneyOf([trip]);
   const planned = trip.planned && tripTotal({ terms: trip.planned });
   // The log's last word on this trip says whether its waybill was turned away.
@@ -305,27 +301,28 @@ function TripRow({ trip, shipment, of }: { trip: Trip; shipment: Shipment; of: n
     (l) => l.position === trip.position && l.kind.startsWith("waybill."),
   );
   return (
-    <li className={trip.live ? undefined : "old"}>
-      <Ticket trip={trip} folded={!trip.live} />
+    <TripRow trip={trip} now={now}>
       {!trip.live && (
-        <p className="note">
+        <p>
           {capital(tries(trip.attempt))} try of trip {trip.position}. It was replaced.
         </p>
       )}
+      <p>
+        {money.toLock
+          ? `${xlm(money.toLock)} to lock.`
+          : `${xlm(money.carriers)} paid, ${xlm(money.back)} back, ${xlm(money.locked)} locked.`}
+      </p>
       {planned && (
-        <p className="note">
+        <p>
           Planned {xlm(planned)} XLM. Locked {xlm(tripTotal(trip))} XLM. The ledger is what counts.
         </p>
       )}
       {trip.live && trip.status === "planned" && last?.kind === "waybill.refused" && (
-        <p className="note hot">
+        <p className="hot">
           Trip {trip.position}'s waybill did not match this shipment, so it is not shown. Lock trip{" "}
           {trip.position} again.
         </p>
       )}
-      <span className="heard">
-        Trip {trip.position} of {of}: {xlm(money.locked)} XLM locked.
-      </span>
       <p className="ways">
         {trip.waybillId && trip.status !== "waiting" && (
           <Link className="link" href={receiptHref(trip.waybillId, proven(trip.status))}>
@@ -338,7 +335,7 @@ function TripRow({ trip, shipment, of }: { trip: Trip; shipment: Shipment; of: n
           </Link>
         )}
       </p>
-    </li>
+    </TripRow>
   );
 }
 
@@ -351,13 +348,12 @@ export type ShipmentProps = {
   stale?: string;
   sorry?: string;
   link: string | null;
-  /** Nothing is on its way, so a grey button is not a press that waits. */
-  still?: boolean;
+  /** The one thing to do, under the money. */
+  children?: ReactNode;
 };
-export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, still }: ShipmentProps) {
+export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, children }: ShipmentProps) {
   const shipper = shipment.role === "shipper";
   const live = liveTrips(shipment.trips);
-  const box = boxLeft(shipment) ? null : boxAt(shipment);
   const moving = live.find((t) => t.status === "moving" && now < t.terms.deliverBy);
   const late = stale ? undefined : needsYou([shipment], now).find((n) => n.kind === "late");
   const counts = [...shipment.reports].sort((a, b) => a.createdAt - b.createdAt);
@@ -372,141 +368,116 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, stil
   }
   const atOnce = [...most.values()].reduce((sum, m) => sum + m, 0n);
   const again = shipment.trips.some((t) => !t.live);
+  const said =
+    live.every(unlocked) && shipper
+      ? `Order ${numberOf(shipment)} is planned. Nothing is locked.`
+      : shipmentWords(shipment, now);
+  // What came of the trips stands under the headline, as strong as the warning it can be.
+  const [, title = said, result = ""] = /^(.+ arrived\.) (.+)$/.exec(said) ?? [];
   const minutes = late?.by ? Math.max(1, Math.ceil((late.by - now) / 60)) : 0;
-  const holder = box?.stop ? box.stop.company?.address : box?.trip.carrier?.address;
   return (
-    <div className="office shipment" data-still={still || undefined}>
-      {stale && <Stale>{stale}</Stale>}
-      <h1>
-        {live.every(unlocked) && shipper
-          ? `Order ${numberOf(shipment)} is planned. Nothing is locked.`
-          : shipmentWords(shipment, now)}
-      </h1>
-      {late && (
-        <p className="you hot">
-          Trip {late.position} is due in {plural(minutes, "minute")}.
-        </p>
-      )}
-      <p className="you">{orderLines(shipment).join(" ")}</p>
-      {shipper && moving && (
-        <p className="you">
-          You are watching as the shipper. You cannot see the seal or the temperature. Only{" "}
-          {carrierName(moving)} can.
-        </p>
-      )}
-      {!shipper && (
-        <p className="you">
-          You see your own trips. {nameOf(shipment.shipper)} sees all of it.
-          {shipment.stops.some(
-            (s) => s.position === shipment.tripCount && s.company?.address === shipment.me,
-          ) &&
-            ` Whether every trip stayed sealed and cold is on the shipper's link. Ask ${nameOf(shipment.shipper)} for it.`}
-        </p>
-      )}
-      {sorry && (
-        <p className="fault" role="alert">
-          {sorry}
-        </p>
-      )}
-      <div className="map">
-        <LiveMap className="ship-map" facts={mapFacts({ ...shipment, now })} credit />
-        <StripMap
-          stops={shipment.stops}
-          trips={shipment.trips}
-          box={box && holder ? { with: holder, since: box.since } : null}
-          now={now}
-        />
-      </div>
-      <section aria-labelledby="trips">
-        <h2 id="trips" className="part">
-          Trips
-        </h2>
-        <ol className="tickets">
+    <div className="journey shipment">
+      <section className="say" aria-label="The shipment">
+        {stale && <Stale>{stale}</Stale>}
+        <h1>{title}</h1>
+        {result && (
+          <p className="lead">
+            <strong>{result}</strong>
+          </p>
+        )}
+        {late && (
+          <p className="saved hot">
+            Trip {late.position} is due in {plural(minutes, "minute")}.
+          </p>
+        )}
+        <p className="lead">{orderLines(shipment).join(" ")}</p>
+        {shipper && moving && (
+          <p className="aside">
+            You are watching as the shipper. You cannot see the seal or the temperature. Only{" "}
+            {carrierName(moving)} can.
+          </p>
+        )}
+        {!shipper && (
+          <p className="aside">
+            You see your own trips. {nameOf(shipment.shipper)} sees all of it.
+            {shipment.stops.some(
+              (s) => s.position === shipment.tripCount && s.company?.address === shipment.me,
+            ) &&
+              ` Whether every trip stayed sealed and cold is on the shipper's link. Ask ${nameOf(shipment.shipper)} for it.`}
+          </p>
+        )}
+        {sorry && (
+          <p className="saved" role="alert">
+            {sorry}
+          </p>
+        )}
+      </section>
+      <Chart shipment={shipment} now={now} />
+      <section className="rest" aria-labelledby="trips">
+        <h2 id="trips">Trips</h2>
+        <ol className="rows tickets">
           {shipment.trips.map((trip) => (
-            <TripRow
+            <ShipmentTrip
               key={`${trip.position}.${trip.attempt}`}
               trip={trip}
               shipment={shipment}
-              of={shipment.tripCount}
+              now={now}
             />
           ))}
         </ol>
       </section>
-      <div className="halves">
-        <section aria-labelledby="money">
-          <h2 id="money" className="part">
-            Money
-          </h2>
-          <ul className="list">
-            {shipment.trips.map((trip) => {
-              const m = moneyOf([trip]);
-              const parts = m.toLock
-                ? `${xlm(m.toLock)} to lock.`
-                : `${xlm(m.carriers)} paid, ${xlm(m.back)} back, ${xlm(m.locked)} locked.`;
-              return (
-                <li key={`${trip.position}.${trip.attempt}`}>
-                  Trip {trip.position}
-                  {trip.attempt > 0 && `, ${tries(trip.attempt)} try`}, {carrierName(trip)}:{" "}
-                  <b>{parts}</b>
-                </li>
-              );
-            })}
-          </ul>
-          {again && shipper && (
-            <p className="quiet">
-              {xlm(total)} XLM locked in all. Never more than {xlm(atOnce)} at one time.
-            </p>
-          )}
-        </section>
-        <section aria-labelledby="goods">
-          <h2 id="goods" className="part">
-            Goods
-          </h2>
-          <ul className="list">
-            {(goodsOf(shipment) ?? []).map((g) => (
-              <li key={`${g.name}/${g.unit}`}>
-                <b>
-                  {g.quantity.toLocaleString("en-GB")} {g.unit}
-                </b>
-                , {g.name}
-              </li>
-            ))}
-          </ul>
-          <p className="quiet">Counts are each stop's own statement. They move no money.</p>
-          <ul className="list counts">
-            {counts.map((report) => {
-              const count = readReport(shipment, report);
-              if (!count) return null;
-              const problem = count.condition !== "intact" || count.counted < count.expected;
-              return (
-                <li key={report.id} id={`report-${report.id}`} data-hot={problem || undefined}>
-                  <details>
-                    <summary>
-                      {nameOf(count.by)} counted {count.counted} of {count.expected},{" "}
-                      {CONDITIONS[count.condition]}.
-                    </summary>
-                    {report.note && <p>“{report.note}”</p>}
-                    <p>
-                      Signed at {clock(count.time, now)} for trip {count.trip.position}. This is what the
-                      stop signed:
-                    </p>
-                    <pre>{report.text}</pre>
-                  </details>
-                </li>
-              );
-            })}
-            {!counts.length && <li>No stop has counted yet.</li>}
-          </ul>
-        </section>
-      </div>
+      <MoneyLine money={moneyOf(shipment.trips)} as={shipper ? "shipper" : undefined} />
+      {again && shipper && (
+        <p className="simulated">
+          {xlm(total)} XLM locked in all. Never more than {xlm(atOnce)} at one time.
+        </p>
+      )}
+      {children}
       {shipper && <Share link={link} />}
-      <section aria-labelledby="activity">
-        <h2 id="activity" className="part">
-          Activity
-        </h2>
+      <section className="more" aria-labelledby="goods">
+        <h2 id="goods">Goods</h2>
+        <ul className="list">
+          {(goodsOf(shipment) ?? []).map((g) => (
+            <li key={`${g.name}/${g.unit}`}>
+              <b>
+                {g.quantity.toLocaleString("en-GB")} {g.unit}
+              </b>
+              , {g.name}
+            </li>
+          ))}
+        </ul>
+        <p className="quiet">Counts are each stop's own statement. They move no money.</p>
+        <ul className="list counts">
+          {counts.map((report) => {
+            const count = readReport(shipment, report);
+            if (!count) return null;
+            const problem = count.condition !== "intact" || count.counted < count.expected;
+            return (
+              <li key={report.id} id={`report-${report.id}`} data-hot={problem || undefined}>
+                <details>
+                  <summary>
+                    {nameOf(count.by)} counted {count.counted} of {count.expected},{" "}
+                    {CONDITIONS[count.condition]}.
+                  </summary>
+                  {report.note && <p>“{report.note}”</p>}
+                  <p>
+                    Signed at {clock(count.time, now)} for trip {count.trip.position}. This is what the
+                    stop signed:
+                  </p>
+                  <pre>{report.text}</pre>
+                </details>
+              </li>
+            );
+          })}
+          {!counts.length && <li>No stop has counted yet.</li>}
+        </ul>
+      </section>
+      <section className="more" aria-labelledby="activity">
+        <h2 id="activity">Activity</h2>
         <ol className="list lines">
-          {lines.map((line) => (
-            <li key={`${line.at}/${line.who}/${line.what}`}>
+          {lines.map((line, n) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: counted from the oldest, so a new line moves no other
+            <li key={lines.length - n}>
               <time dateTime={new Date(line.at * 1000).toISOString()}>{clock(line.at, now)}</time>
               <span>
                 <b>{line.who}</b> {line.what} {line.you && <em>You</em>}
@@ -515,7 +486,7 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, stil
           ))}
         </ol>
       </section>
-      <p className="quiet">
+      <p className="simulated">
         {me.name === nameOf(shipment.shipper) ? "" : `You are ${me.name}. `}Times are the ledger's, in
         UTC.
       </p>
@@ -523,40 +494,20 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, stil
   );
 }
 
-function Share({ link }: { link: string | null }) {
-  const [copied, setCopied] = useState<boolean>();
-  return (
-    <section aria-labelledby="share">
-      <h2 id="share" className="part">
-        Share
-      </h2>
-      <p className="you">
-        Anyone with this link sees every trip, every price and the order. The key in it cannot be changed
-        later. Send it only to people who may see all of it.
-      </p>
-      {link ? (
-        <p className="copy">
-          <input readOnly value={link} aria-label="Shipment link" onFocus={(e) => e.target.select()} />
-          <button
-            type="button"
-            className="btn"
-            onClick={() =>
-              navigator.clipboard.writeText(link).then(
-                () => setCopied(true),
-                () => setCopied(false),
-              )
-            }
-          >
-            {copied ? "Copied" : "Copy the shipment link"}
-          </button>
-          {copied === false && <small className="fault">Copy it from the field.</small>}
-        </p>
-      ) : (
-        <p className="quiet">There is a link once the first trip is locked.</p>
-      )}
-    </section>
-  );
-}
+const Share = ({ link }: { link: string | null }) => (
+  <section className="more" aria-labelledby="share">
+    <h2 id="share">Share</h2>
+    <p>
+      Anyone with this link sees every trip, every price and the order. The key in it cannot be changed
+      later. Send it only to people who may see all of it.
+    </p>
+    {link ? (
+      <Copy value={link} label="Shipment link" button="Copy the shipment link" />
+    ) : (
+      <p className="quiet">There is a link once the first trip is locked.</p>
+    )}
+  </section>
+);
 
 /** One shipment, as far as this company may see it. */
 export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: string }) {
@@ -607,37 +558,22 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
     : `You are offline. Nothing is sent while you are.${ledger.at === null ? "" : ` This is what the page had at ${hours(ledger.at)}.`}`;
   const old = fault ? sorryWords(fault, office.me.name, online).head : undefined;
   return (
-    <>
-      <ShipmentView
-        shipment={shipment}
-        me={office.me}
-        now={now}
-        mine={office.seats.map((s) => s.signer.address)}
-        stale={offline ?? old ?? (ledger.stale ? staleWords(ledger) : undefined)}
-        sorry={sorry}
-        link={link}
-        still={!returning}
+    <ShipmentView
+      shipment={shipment}
+      me={office.me}
+      now={now}
+      mine={office.seats.map((s) => s.signer.address)}
+      stale={offline ?? old ?? (ledger.stale ? staleWords(ledger) : undefined)}
+      sorry={sorry}
+      link={link}
+    >
+      <Act
+        {...slip}
+        busy={returning}
+        off={!returning && slip.busy}
+        onPress={press}
+        ways={late ? [{ label: late.label, onPress: () => router.push(late.href) }] : []}
       />
-      {/* The page above has every ticket already, so its foot is the money and the slip alone. */}
-      <section className="desk slim" aria-label="This shipment">
-        <MoneyLine
-          money={moneyOf(shipment.trips)}
-          as={shipment.role === "shipper" ? "shipper" : undefined}
-        />
-        <div className="deskrow">
-          <Slip
-            {...slip}
-            onPress={press}
-            more={
-              late && (
-                <button type="button" className="or-link" onClick={() => router.push(late.href)}>
-                  {late.label}
-                </button>
-              )
-            }
-          />
-        </div>
-      </section>
-    </>
+    </ShipmentView>
   );
 });

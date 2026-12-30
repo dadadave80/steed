@@ -121,7 +121,6 @@ test("both lies give 307, trip 1 still holds 20 after each, and the true proof s
   expect(before.slip).toMatchObject({
     who: "You are Brine Line Marine, the carrier.",
     action: "Change the answer",
-    hot: true,
   });
   const holds = () => play.get().shipment.trips[0]!;
 
@@ -150,7 +149,6 @@ test("both lies give 307, trip 1 still holds 20 after each, and the true proof s
   expect(two.cheat?.moves.map((move) => move.stamped)).toEqual([true, true]);
   expect(two.slip).toMatchObject({
     action: "Settle with the real proof",
-    hot: false,
     small: "It sends 20 XLM back to the shipper now, not after 08:05 UTC.",
   });
   const text = page(play.get());
@@ -204,7 +202,6 @@ test("reading_past_the_proof_window_ends_in_no_proof_filed", async () => {
     who: "The proof deadline has passed",
     action: "Return the 20 XLM",
     small: "The deadline was 08:05 UTC. Anyone can press this.",
-    hot: false,
   });
   expect(late.cheat).toBeNull();
   expect(page(play.get())).toContain("Return the 20 XLM");
@@ -257,7 +254,6 @@ test("opening_the_box_breaks_the_seal", async () => {
     who: "You are Brine Line Marine, the carrier.",
     action: "Open the box",
     small: "This breaks the seal and lets warm air in. Or leave it shut and earn all 80.",
-    hot: true,
   });
   expect(shut.box).toMatchObject({ opened: false, word: "", bad: false });
   const closed = markup(play.get());
@@ -277,7 +273,6 @@ test("opening_the_box_breaks_the_seal", async () => {
   expect(open.slip).toMatchObject({
     action: "Close the box",
     small: "The seal stays broken in the record, even if you close the box now.",
-    hot: false,
   });
   expect(markup(play.get())).toMatch(/data-seal="opened"[^>]*>(<[^>]+>)*<\/svg>Seal opened/);
   // The readings on the way are not the record's, so their number is not said.
@@ -700,7 +695,6 @@ test("the button says Making the proof while this browser makes it", async () =>
   expect(tripWords(play.get(), 1).slip).toMatchObject({
     action: "Making the proof",
     small: "This browser makes it.",
-    hot: false,
     link: null,
   });
   made();

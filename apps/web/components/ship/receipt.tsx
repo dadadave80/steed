@@ -7,7 +7,8 @@ import Link from "next/link";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { EXAMPLE_RECEIPT, EXAMPLE_RECEIPTS } from "../../lib/ship/release";
 import { fragmentOf } from "../../lib/ship/sent";
-import { hours, STATE_WORDS, xlm } from "../../lib/ship/words";
+import { hours, SIMULATED, STATE_WORDS, xlm } from "../../lib/ship/words";
+import { Coins } from "./coins";
 import {
   Claims,
   CopyLink,
@@ -374,7 +375,7 @@ function Transactions({ reading, link, proof, seen }: ReceiptView) {
                 {!row.landed && <strong>Refused.</strong>} {words}
               </p>
               <a href={explorer + row.hash} target="_blank" rel="noreferrer">
-                <span className="sr-only">Ledger </span>
+                <span className="vh">Ledger </span>
                 {row.ledger.toLocaleString("en-US")}
               </a>
             </li>
@@ -477,7 +478,7 @@ function Finder() {
   return (
     <section>
       <h2>Check another one</h2>
-      <form className="doc-find" onSubmit={submit} noValidate>
+      <form className="doc-find entry" onSubmit={submit} noValidate>
         <label htmlFor="waybill-link">Waybill link or id</label>
         <input
           id="waybill-link"
@@ -487,12 +488,12 @@ function Finder() {
           aria-invalid={fault ? true : undefined}
           aria-describedby="waybill-fault"
         />
-        <button type="submit" className="doc-button">
-          Check it
-        </button>
         <p id="waybill-fault" role="alert">
           {fault}
         </p>
+        <button type="submit" className="press main">
+          Check it
+        </button>
       </form>
     </section>
   );
@@ -571,39 +572,30 @@ export function ReceiptPaper({ view, again }: { view: ReceiptView; again?: () =>
         )}
       </header>
       {!nothing && (
-        <ol
-          className={p ? "doc-torn is-read" : "doc-torn"}
-          aria-label={
-            p
-              ? `Where the ${xlm(p.paid + p.back + p.held)} XLM went`
-              : "Where the money went. Not read yet."
-          }
-        >
-          {(p?.stubs ?? (["pickup", "delivery", "bonus"] as const).map((key) => ({ key }))).map(
-            (stub) => (
-              <li key={stub.key} className={"at" in stub ? `is-${stub.at}` : undefined}>
-                {"at" in stub && p ? (
-                  <>
-                    <p className="doc-amount">
-                      <b>{xlm(stub.amount)}</b> XLM
-                    </p>
-                    <p>{stubWords(stub.key, stub.at, p.ending, passed)}</p>
-                    {stub.key === "delivery" && stub.at === "carrier" && (
-                      <div className="doc-signed" aria-hidden="true">
-                        <svg viewBox="0 0 150 46" aria-hidden="true">
-                          <path d="M8 40C12 20 18 4 24 6s-8 22-12 24 14-10 22-8-2 14 6 14 10-14 18-14 0 14 8 13 12-18 20-17-2 18 8 16 18-8 44-14" />
-                        </svg>
-                        <span>Receiver signed</span>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <p>Not read yet</p>
-                )}
-              </li>
-            ),
-          )}
-        </ol>
+        <section className="doc-money">
+          <Coins
+            label={
+              p
+                ? `Where the ${xlm(p.paid + p.back + p.held)} XLM went`
+                : "Where the money went. Not read yet."
+            }
+            coins={
+              p
+                ? p.stubs.map(({ key, amount, at }) => ({
+                    key,
+                    amount,
+                    is: at === "carrier" ? "paid" : at === "shipper" ? "back" : passed ? "late" : "due",
+                    words: stubWords(key, at, p.ending, passed),
+                  }))
+                : (["pickup", "delivery", "bonus"] as const).map((key) => ({
+                    key,
+                    is: "plan",
+                    words: "Not read yet",
+                  }))
+            }
+          />
+          <p className="doc-limits">{SIMULATED}</p>
+        </section>
       )}
       {reading.kind !== "not-an-id" && (
         <div className="doc-body">

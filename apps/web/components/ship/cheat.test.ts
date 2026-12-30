@@ -75,9 +75,8 @@ test("the_cheat_line_counts_every_failed_reading", async () => {
   const markup = renderToStaticMarkup(
     createElement(TripView, { play: play.get(), position: 1, go() {} }),
   );
-  expect(markup.match(/class="lamp"/g)?.length).toBe(2);
-  expect(markup).toContain('alt="The cold box. Seal opened."');
-  expect(text(markup)).toContain("2 of the 16 lamps are orange.");
+  expect(markup.match(/data-bad="true"/g)?.length).toBe(2);
+  expect(text(markup)).toContain("The 16 signed readings. Seal opened.");
 });
 
 test("the button, both headlines and both lies use the seal's words", () => {

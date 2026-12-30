@@ -25,6 +25,7 @@ import { makePlay } from "../../lib/ship/play";
 import { START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
+import { amountsFor } from "./apart";
 import { deskSlip, PlanView, planHead } from "./plan";
 import { Replace, type ReplaceProps, termsAgain } from "./replace";
 import { shareLink } from "./shipment";
@@ -196,7 +197,7 @@ test("a browser with no key may sign all the same, and the link still brings the
     does: { half: 1 },
   });
   // The stop's own page says nothing of a key that is not its business.
-  expect(page(factory.get(), 1)).not.toContain("logger's key");
+  expect(page(factory.get(), 1)).not.toContain("This browser has no key");
   expect(tripWords(factory.get(), 1).slip.action).toBe("Sign my half");
   expect(code(await d.pickup(1, factory, cleared))).toBe("ok");
   expect(page(cleared.get(), 1)).toContain(none);
@@ -570,3 +571,42 @@ for (const path of ["plan", "trip"] as const) {
     });
   });
 }
+
+test("the shipper reads before the pickup and on the way that nobody can stop the trip", async () => {
+  const d = await devices();
+  const [a, b, c] = [await d.device([1]), await d.device([2]), await d.device([5])];
+  const read = async () => {
+    await a.refresh();
+    return page(a.get(), 1);
+  };
+  const words =
+    /Nobody can stop this trip after the pickup\. If the box is not signed for by \d+ \w+, \d\d:\d\d UTC, 70 XLM comes back\./;
+  await d.lock();
+  expect(await read()).toMatch(words);
+  // Only the shipper's money comes back, so nobody else reads it.
+  await b.refresh();
+  expect(page(b.get(), 1)).not.toMatch(words);
+  expect(code(await d.pickup(1, c, b))).toBe("ok");
+  expect(await read()).toMatch(words);
+  // Trip 2 was never picked up in time. There is nothing on the way that could be stopped.
+  d.wait(24 * 3600);
+  await a.refresh();
+  expect(page(a.get(), 2)).toContain("Too late to pick up.");
+  expect(page(a.get(), 2)).not.toMatch(words);
+});
+
+test("the amount stands over the button only for a passkey, whose prompt shows none", () => {
+  const [passkey, key] = [`C${"A".repeat(55)}`, `G${"A".repeat(55)}`];
+  const pays = [
+    { stroops: 800_000_000n, to: "Brine Line Marine" },
+    { stroops: 1_150_000_000n, to: "Kestrel Freight" },
+    { stroops: 400_000_000n, to: "Swift Wing Air" },
+  ];
+  expect(amountsFor([key, passkey], pays.slice(1, 2))).toBe(
+    "Your device does not show the amount. It is here: 115 XLM for Kestrel Freight.",
+  );
+  expect(amountsFor([passkey], pays)).toBe(
+    "Your device does not show the amount. It is here: 80 XLM for Brine Line Marine, 115 XLM for Kestrel Freight and 40 XLM for Swift Wing Air.",
+  );
+  expect([amountsFor([key, undefined], pays), amountsFor([passkey], [])]).toEqual(["", ""]);
+});

@@ -21,6 +21,7 @@ import { fakeSeats } from "../../lib/ship/fake";
 import { passkeySigner } from "../../lib/ship/passkey";
 import { EXAMPLE_LINK } from "../../lib/ship/release";
 import { EXAMPLE, ORDER_FILE, SEATS, SHIPMENT, START, TRIPS } from "../../lib/ship/sample";
+import { NOT_INSIDE, SIMULATED } from "../../lib/ship/words";
 import type { Reader } from "./paper";
 import {
   checkReport,
@@ -516,6 +517,7 @@ test("the page says what it does not check, and whose names these are", async ()
     "For each proven trip the contract accepted a proof. This page does not check a proof again. A trip's receipt does, when its link carries one.";
   const html = page(await view(all));
   expect(html).toContain(proofs);
+  for (const words of [SIMULATED, NOT_INSIDE]) expect(html).toContain(words);
   expect(html).toContain("No company is signed in on this page. Names and places are Steed's copy.");
   const down = page(await view(all, { sent: "down" }));
   expect(down).toContain(proofs);
@@ -776,8 +778,8 @@ test("a company at two stops has the place of each of them", async () => {
   const html = page(await view([alone], { sent: copy({ stops, trips, reports: [] }) }));
   const [from, to] = stops as [(typeof stops)[0], (typeof stops)[0]];
   expect(from.place).not.toBe(to.place);
-  expect(html.split(`\n${one!.name}${from.place}\n`)).toHaveLength(2);
-  expect(html.split(`\n${one!.name}${to.place}\n`)).toHaveLength(2);
+  expect(html.split(`\n${one!.name} ${from.place}\n`)).toHaveLength(2);
+  expect(html.split(`\n${one!.name} ${to.place}\n`)).toHaveLength(2);
 });
 
 test("the link's receipts carry no key", async () => {

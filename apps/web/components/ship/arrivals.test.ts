@@ -121,7 +121,7 @@ test("a list with nothing to sign says who is next, with one press to be them", 
   const html = render(createElement(ArrivalsView, { shipments: [], me: "G", seat: 1, step }));
   expect(html).toContain("Next: Brine Line Marine picks up the box by 08:25.");
   expect(html).toContain(
-    '<a class="go" href="/shipments/a/trips/1?seat=2">Go on as Brine Line Marine</a>',
+    '<a class="press main" href="/shipments/a/trips/1?seat=2">Go on as Brine Line Marine</a>',
   );
   expect(html).not.toContain("A shipper invites you with a link.");
 });

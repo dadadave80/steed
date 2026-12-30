@@ -76,7 +76,7 @@ export function useSession(kind: Kind = "stop") {
 export const screenOf = (seat: Pick<Seat, "n" | "name">) => `${screenFor(seat)}?seat=${seat.n}`;
 
 /** Who is next and the one button, over a list or in place of an empty one. */
-export function NextLine({ step, button = "go" }: { step: Step; button?: string }) {
+export function NextLine({ step, button = "press main" }: { step: Step; button?: string }) {
   return (
     <div className="nextstep" role="status">
       <p>{step.line}</p>
@@ -180,13 +180,13 @@ export function ForgetView({
       </div>
       {left && (
         <div className="ways">
-          <button type="button" className="go" onClick={onRetry}>
+          <button type="button" className="press main" onClick={onRetry}>
             Try again
           </button>
-          <button type="button" className="go quiet" onClick={onDelete}>
+          <button type="button" className="press" onClick={onDelete}>
             Delete the keys anyway
           </button>
-          <button type="button" className="go quiet" onClick={onKeep}>
+          <button type="button" className="press" onClick={onKeep}>
             Keep them
           </button>
         </div>
@@ -403,12 +403,12 @@ export function Fault({ fault, name, onRetry }: { fault: unknown; name: string; 
       <h1>{head}</h1>
       {line && <p>{line}</p>}
       {link ? (
-        <WayOut className="go" to={link[1]}>
+        <WayOut className="press main" to={link[1]}>
           {link[0]}
         </WayOut>
       ) : (
         onRetry && (
-          <button type="button" className="go" onClick={onRetry}>
+          <button type="button" className="press main" onClick={onRetry}>
             Try again
           </button>
         )
