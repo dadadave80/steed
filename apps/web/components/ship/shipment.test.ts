@@ -138,8 +138,10 @@ test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () 
   expect(w.chain.held()).toBe(0n);
   const text = show(over, time());
   expect(text).toContain("355 XLM locked in all. Never more than 240 at one time.");
-  expect(text).toContain("Trip 2, Kestrel Freight: 0 paid, 115 back, 0 locked.");
-  expect(text).toContain("Trip 2, second try, Marlow Haulage: 120 paid, 0 back, 0 locked.");
+  expect(text).toMatch(/Trip 2, Kestrel Freight [^:]*? 0 paid, 115 back, 0 locked\./);
+  expect(text).toMatch(
+    /Trip 2, Marlow Haulage Trip 2, second try\. [^:]*? 120 paid, 0 back, 0 locked\./,
+  );
   expect(shipmentSlip(over, shipper, time(), at)).toMatchObject({
     who: "Order 204 has arrived.",
     action: "Open the shipment page",
@@ -183,7 +185,7 @@ test("all three withdrawn leaves 235 with the shipper and nothing in the contrac
   expect(planHead(await read(), false)[0]).toBe(
     "0 of 3 trips are locked. Trip 1 is not locked yet. Trips 2 and 3 are not locked. The money came back.",
   );
-  expect(show(shipment, time())).toContain("Trip 1, Brine Line Marine: 0 paid, 80 back, 0 locked.");
+  expect(show(shipment, time())).toMatch(/Trip 1, Brine Line Marine [^:]*? 0 paid, 80 back, 0 locked\./);
 });
 
 test("a withdrawal that Stellar never answered is read before it is sent again", async () => {

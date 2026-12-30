@@ -196,7 +196,7 @@ test("a browser with no key may sign all the same, and the link still brings the
     does: { half: 1 },
   });
   // The stop's own page says nothing of a key that is not its business.
-  expect(page(factory.get(), 1)).not.toContain("logger's key");
+  expect(page(factory.get(), 1)).not.toContain("This browser has no key");
   expect(tripWords(factory.get(), 1).slip.action).toBe("Sign my half");
   expect(code(await d.pickup(1, factory, cleared))).toBe("ok");
   expect(page(cleared.get(), 1)).toContain(none);

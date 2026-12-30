@@ -6,6 +6,13 @@ import { type Answer, WAYBILL_ERRORS } from "@steed/sdk/waybill-types";
 export const TEST_MONEY =
   "Test money. It has no value and stays in this company. Stellar can reset the test network, and then old shipments are gone.";
 
+/** What the page cannot promise of a test like this one. The trip, the shipment page and the receipt say it. */
+export const SIMULATED =
+  "The seal and the logger are simulated. The shipper made the logger's key, so on this test the proof shows how the rule works, not what happened to a real box.";
+/** What no proof covers. Said where somebody signs for a box, and where anyone checks the shipment. */
+export const NOT_INSIDE = "Steed does not check what is in the box.";
+export const NOT_AUDITED = "The contract is not audited. The proving key is a test key.";
+
 /** The contract's three endings, as the screens say them. The contract gives one answer: it cannot say which of the two failed a trip. */
 export const STATE_WORDS = {
   cold: "Proven sealed and cold",

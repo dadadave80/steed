@@ -9,8 +9,8 @@ import { useSay } from "./frame";
 import { Ticket } from "./ticket";
 
 type Said = Pick<SlipProps, "done" | "who" | "action">;
-/** hot turns the button orange, for the presses that cheat. more is a second, smaller way out, beside the small print. */
-export type SlipMore = SlipProps & { hot?: boolean; more?: ReactNode };
+/** more is a second, smaller way out, beside the small print. */
+export type SlipMore = SlipProps & { more?: ReactNode };
 
 const start = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 /** What the live region says after a press: what was done, who you are now, what is next. */
@@ -45,11 +45,16 @@ export function useWait(busy: boolean): string | null {
     : "Waiting for the next Stellar ledger. About 5 seconds.";
 }
 
-/** Who you are, the one thing you can do now, and what the last press did. An empty action has no button. */
-export function Slip({ who, action, small, done, wrong, busy, onPress, hot, more }: SlipMore) {
+/** Speaks what a press did and what is next, once for each change. Answers how often another company came to act. */
+export function useSpoken({
+  who,
+  action,
+  done,
+  busy,
+}: Pick<SlipProps, "who" | "action" | "done" | "busy">): number {
   const say = useSay();
-  const root = useRef<HTMLElement>(null);
   const last = useRef<Said>({ done, who, action });
+  const [turns, setTurns] = useState(0);
   useEffect(() => {
     // The button's words while it waits are not a next step.
     if (busy) return;
@@ -58,17 +63,27 @@ export function Slip({ who, action, small, done, wrong, busy, onPress, hot, more
     last.current = now;
     const text = spoken(before, now);
     if (text) say(text);
-    if (before.who !== who && !matchMedia("(prefers-reduced-motion: reduce)").matches)
-      root.current?.animate([{ translate: "0 100%" }, { translate: "0 0" }], {
-        duration: 380,
-        easing: "cubic-bezier(0.18, 0.8, 0.2, 1)",
-      });
+    if (before.who !== who) setTurns((n) => n + 1);
   }, [done, who, action, busy, say]);
   useEffect(() => {
     if (!busy) return;
     last.current = pressed(last.current);
     say(`${action}.`);
   }, [busy, action, say]);
+  return turns;
+}
+
+/** Who you are, the one thing you can do now, and what the last press did. An empty action has no button. */
+export function Slip({ who, action, small, done, wrong, busy, onPress, more }: SlipMore) {
+  const root = useRef<HTMLElement>(null);
+  const turns = useSpoken({ who, action, done, busy });
+  useEffect(() => {
+    if (turns && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+      root.current?.animate([{ translate: "0 100%" }, { translate: "0 0" }], {
+        duration: 380,
+        easing: "cubic-bezier(0.18, 0.8, 0.2, 1)",
+      });
+  }, [turns]);
   return (
     <section className="slip" aria-label="What you can do" data-busy={busy || undefined} ref={root}>
       {done && (
@@ -79,13 +94,7 @@ export function Slip({ who, action, small, done, wrong, busy, onPress, hot, more
       )}
       <p className="who">{who}</p>
       {action && (
-        <button
-          type="button"
-          className="go"
-          data-hot={hot || undefined}
-          aria-disabled={busy}
-          onClick={busy ? undefined : onPress}
-        >
+        <button type="button" className="go" aria-disabled={busy} onClick={busy ? undefined : onPress}>
           {action}
           {!busy && <ArrowRight aria-hidden="true" />}
         </button>

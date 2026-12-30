@@ -219,13 +219,15 @@ export function ArrivalsView({
                       act.href ? (
                         <Link
                           key={act.label}
-                          className={act.href === first && !(step && !step.mine) ? "go" : "go quiet"}
+                          className={
+                            act.href === first && !(step && !step.mine) ? "press main" : "press"
+                          }
                           href={act.href}
                         >
                           {act.label}
                         </Link>
                       ) : (
-                        <button key={act.label} type="button" className="go off" aria-disabled="true">
+                        <button key={act.label} type="button" className="press" aria-disabled="true">
                           {act.label}
                         </button>
                       ),

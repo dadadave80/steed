@@ -3,9 +3,9 @@
 import { type Money, moneyOf } from "@steed/sdk/shipment";
 import type { Company, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
-import { type CSSProperties, Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isOffset } from "../../lib/ship/agreed";
-import { boxWith, noMoreTries, noStopWords, stranded } from "../../lib/ship/board";
+import { boxWith, noMoreTries, noStopWords, stranded, tripTotal } from "../../lib/ship/board";
 import { loggerIn, loggerLink } from "../../lib/ship/office";
 import { type LivePlay, usePlay } from "../../lib/ship/play";
 import { SEATS } from "../../lib/ship/sample";
@@ -17,20 +17,18 @@ import {
   answerWords,
   clock,
   noLogger,
+  SIMULATED,
   sealWords,
-  statusWords,
   wrongLogger,
   xlm,
 } from "../../lib/ship/words";
-import { promptsFor, SIGN_APART } from "./apart";
+import { amountsFor, promptsFor, SIGN_APART } from "./apart";
 import { Cheat, type CheatWords, cheatWords } from "./cheat";
-import { Desk, Slip as SlipView, useWait } from "./desk";
+import { MoneyLine, useWait } from "./desk";
 import { useSay, useShipHeader } from "./frame";
-import { LiveMap } from "./live-map";
-import { mapFacts } from "./map-facts";
+import { Act, Chart, Copy, isRole, Pay, Role, TripRow } from "./journey";
 import { useOwn, useSignIn } from "./sign-in";
 import { LEAST_SECS, nameOf, shortOf } from "./ticket";
-import "./trip.css";
 
 export type TripScreenProps = { id: string; position: number; solo?: false } | { solo: true };
 
@@ -73,8 +71,6 @@ type Slip = {
   who: string;
   action: string;
   small: string;
-  /** Orange, for the presses that cheat. */
-  hot: boolean;
   does: Does | null;
   /** A second, smaller way out beside the small print. */
   link: Way | null;
@@ -105,6 +101,8 @@ export type TripWords = {
   hand: Company | null;
   /** What nobody can undo after the pickup, for the shipper. */
   stop: string | null;
+  /** How much the next prompt pays to whom, where a passkey's own prompt would not say it. */
+  device: string;
   slip: Slip;
   /** Whose words the money line uses. */
   as: "shipper" | "carrier" | undefined;
@@ -112,23 +110,12 @@ export type TripWords = {
   money: Money;
   /** The trip whose money that is, when it is one trip's. The sum says so. */
   only: number | undefined;
-  bay: {
-    caption: string;
-    from: [string, string];
-    to: [string, string];
-    plate: string;
-    way: Trip["mode"];
-    /** How far along the route the box is, 0 to 1. */
-    at: number;
-    summary: string;
-  } | null;
 };
 
 /** Small print that stands while the slip is busy, because nothing waits for a ledger yet. */
 const ASKED = "Its answer comes back before anything is sent to the ledger.";
 const MAKES = "This browser makes it.";
 const ways = { boat: "On the water", truck: "On the road", drone: "In the air", other: "On the way" };
-const modes = { boat: "Boat", truck: "Truck", drone: "Drone", other: "Other" };
 const amount = (...stroops: (string | bigint)[]) =>
   xlm(stroops.reduce<bigint>((n, s) => n + BigInt(s), 0n));
 const seconds = (n: number) => (n === 1 ? "1 second" : `${n} seconds`);
@@ -216,7 +203,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     : own.length
       ? moneyOf(own)
       : play.money;
-  const none: Slip = { who: "", action: "", small: "", hot: false, does: null, link: null, quiet: null };
+  const none: Slip = { who: "", action: "", small: "", does: null, link: null, quiet: null };
   const plain = {
     silent: play.quiet,
     box: null,
@@ -225,10 +212,10 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     running: null,
     hand: null,
     stop: null,
+    device: "",
     as,
     money,
     only,
-    bay: null,
   } as const;
   // Until the ledger has answered, the page says nothing about any trip or any money. Silence has its own words.
   if (!play.ready)
@@ -428,29 +415,25 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     };
   };
 
-  const stops = [shipment.stops[position - 1], shipment.stops[position]];
-  const leg = { from: stops[0]?.place ?? "", to: stops[1]?.place ?? "" };
-  // The route starts at the stop, also on a later try where another company hands the box over.
-  const start = nameOf(stops[0]?.company ?? null, giver);
-  const bay: TripWords["bay"] = {
-    caption: `${trips.length > 1 ? `Trip ${position} of ${trips.length}` : "One trip"}. The picture is illustrative.`,
-    from: [start, trip.pickedAt ? `${leg.from}. Left ${clock(trip.pickedAt, now)}` : leg.from],
-    to: [
-      receiver,
-      trip.deliveredAt
-        ? `${leg.to}. Signed for ${clock(trip.deliveredAt, now)}`
-        : status === "open" || status === "moving"
-          ? `${leg.to}. Due by ${clock(terms.deliverBy, now)}`
-          : leg.to,
-    ],
-    plate: `${modes[trip.mode]} · ${carrier}`,
-    way: trip.mode,
-    at: trip.deliveredAt
-      ? 1
-      : trip.pickedAt
-        ? Math.min(1, Math.max(0, (now - trip.pickedAt) / LEAST_SECS))
-        : 0,
-    summary: `Trip ${position}, by ${modes[trip.mode].toLowerCase()} with ${carrier}, from ${start}, ${leg.from}, to ${receiver}, ${leg.to}. ${statusWords(trip, now)}`,
+  const pays = (does: Does | null): string => {
+    if (!does) return "";
+    const mine = [me.signer.address];
+    if ("half" in does || "finish" in does)
+      return amountsFor(mine, [{ stroops: BigInt(pickup), to: carrier }]);
+    if (!("press" in does)) return "";
+    if (does.press === "pickup")
+      return amountsFor(
+        [trip.giver?.address, trip.carrier?.address],
+        [{ stroops: BigInt(pickup), to: carrier }],
+      );
+    if (does.press === "deliver")
+      return amountsFor([trip.receiver?.address], [{ stroops: BigInt(delivery), to: carrier }]);
+    if (does.press !== "lock") return "";
+    const planned = trips.filter((t) => t.status === "planned");
+    return amountsFor(
+      mine,
+      planned.map((t) => ({ stroops: tripTotal(t), to: nameOf(t.carrier) })),
+    );
   };
   const screen = (
     title: string,
@@ -459,13 +442,13 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     more: Partial<Pick<TripWords, "box" | "cheat">> = {},
   ): TripWords => ({
     ...plain,
-    bay,
     // While Stellar is silent the screen says so, and never that anything was refused.
     title: play.quiet ? "Stellar is not answering." : title,
     lead: play.quiet
       ? "The money sits in the contract, not on this page. It stays there while we wait."
       : lead,
     slip,
+    device: busy || apart.busy ? "" : pays(slip.does),
     logger: keyless,
     running: status === "moving" && key === "here" && box ? LOGGER_RUNS : null,
     hand: hand && [slip.link, slip.quiet].some((way) => calls(way, hand)) ? null : hand,
@@ -621,7 +604,6 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
           : broken
             ? "The bonus is already lost. Every later reading says the seal was opened."
             : `This breaks the seal and lets warm air in.${keyless ? "" : ` Or leave it shut and earn all ${all}.`}`,
-        hot: !open && !broken,
         does: open ? { close: position } : press("openBox"),
       },
       { box: boxWords(box) },
@@ -735,7 +717,6 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
                   ? goesBack
                   : ""
                 : settles,
-          hot: lie && !busy,
           does: next ? press(next.press) : null,
           link: lie && !busy ? { label: "Or settle with the real proof.", does: press("prove") } : null,
           quiet: quiet && { ...quiet, label: "Or say nothing." },
@@ -817,25 +798,42 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       );
 }
 
-/** The seal's mark: a lock, shut or open. Its words always stand beside it. */
-function Lock({ opened }: { opened: boolean }) {
+/** The seal and the temperature, on the carrier's own screen only. */
+function Box({ box }: { box: NonNullable<TripWords["box"]> }) {
   return (
-    <svg
-      className="lock"
-      data-seal={opened ? "opened" : "closed"}
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-    >
-      <rect x="5" y="11" width="14" height="9" rx="1.5" />
-      <path d={opened ? "M8 11V7a4 4 0 0 1 7.6-1.7" : "M8 11V7a4 4 0 0 1 8 0v4"} />
-    </svg>
+    <section className="cold-box" aria-label="The box">
+      <dl>
+        <div className="seal">
+          <dt className="vh">The seal</dt>
+          <dd className={box.opened ? "bad" : undefined}>
+            <svg data-seal={box.opened ? "opened" : "closed"} viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5" y="11" width="14" height="9" rx="1.5" />
+              <path d={box.opened ? "M8 11V7a4 4 0 0 1 7.6-1.7" : "M8 11V7a4 4 0 0 1 8 0v4"} />
+            </svg>
+            {sealWords(box.opened)}
+          </dd>
+        </div>
+        <div className="reads">
+          <dt>The box reads</dt>
+          <dd className={box.bad ? "bad" : undefined}>
+            {box.reads} {box.word && <small>{box.word}</small>}
+          </dd>
+        </div>
+      </dl>
+      <svg className="readings" viewBox="0 0 400 74" preserveAspectRatio="none" aria-hidden="true">
+        <rect className="band" x="0" y="16" width="400" height="44" />
+        <line x1="0" y1="16" x2="400" y2="16" />
+        <line x1="0" y1="60" x2="400" y2="60" />
+        {box.dots.map((dot) => (
+          <circle key={dot.x} className={dot.bad ? "bad" : undefined} cx={dot.x} cy={dot.y} r="4" />
+        ))}
+      </svg>
+      <p>{box.note}</p>
+    </section>
   );
 }
 
-// The route on the picture, in hundredths of its width and height.
-const route = { x1: 15, y1: 33, x2: 85, y2: 16.5 };
-
-/** One trip of a play: the stage or the cheat, and the desk under it. It reads the play and holds nothing. */
+/** One trip of a play: what it is about, the map or the cheat, its money and the one thing to do. It holds nothing. */
 export function TripView({
   play,
   position,
@@ -853,188 +851,80 @@ export function TripView({
   go(does: Does): void;
 }) {
   const words = tripWords(play, position, solo, apart);
-  const { slip, box, bay } = words;
+  const { slip, box, hand } = words;
+  const { shipment, now, ready } = play;
   const busy = play.busy !== null || !!apart.busy;
-  const done = said?.words ?? play.done;
-  const wrong = said ? said.wrong : play.wrong;
   const wait = useWait(busy && slip.small !== ASKED && slip.small !== MAKES);
-  const ways = [slip.link, slip.quiet].filter((way) => way !== null);
-  const at = bay
-    ? {
-        x: route.x1 + (route.x2 - route.x1) * bay.at,
-        y: (route.y1 + (route.y2 - route.y1) * bay.at) * 2,
-      }
-    : null;
+  const trip = ready ? shipment.trips.findLast((t) => t.live && t.position === position) : undefined;
+  const others = ready ? shipment.trips.filter((t) => t !== trip) : [];
+  const count = shipment.tripCount;
+  const lead = words.cheat?.lede ?? words.lead;
   return (
-    <div className="run">
+    <div className="journey" data-lies={!!words.cheat || undefined}>
+      <section className="say" aria-label="The trip">
+        {isRole(slip.who) && <Role>{slip.who}</Role>}
+        <h1>{words.cheat?.title ?? words.title}</h1>
+        {lead && <p className="lead">{lead}</p>}
+        {words.logger && (
+          <p className="logger-key" role="note">
+            {words.logger}
+          </p>
+        )}
+        {words.running && <p className="logger-on">{words.running}</p>}
+        {words.stop && <p className="no-stop">{words.stop}</p>}
+        {hand && (
+          <div className="logger-link">
+            <p>{handWords(nameOf(hand))}</p>
+            <button type="button" className="press" onClick={() => go({ call: hand.address })}>
+              Copy the link for {nameOf(hand)}
+            </button>
+          </div>
+        )}
+      </section>
       {words.cheat ? (
-        <section className="stage lies" aria-label="The cheat">
+        <section className="lies" aria-label="The cheat">
           <Cheat words={words.cheat} />
         </section>
       ) : (
-        <section className="stage" aria-label="The trip">
-          <div className="say">
-            <h1>{words.title}</h1>
-            {words.lead && <p className="lead">{words.lead}</p>}
-            {slip.does && "copy" in slip.does && (
-              <input
-                className="half"
-                readOnly
-                value={slip.does.copy}
-                aria-label="The link with your half of the pickup"
-                onFocus={(event) => event.target.select()}
-              />
-            )}
-            {words.logger && (
-              <p className="logger-key" role="note">
-                {words.logger}
-              </p>
-            )}
-            {words.running && <p className="logger-on">{words.running}</p>}
-            {words.stop && <p className="no-stop">{words.stop}</p>}
-            {words.hand && (
-              <p className="logger-link">
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => words.hand && go({ call: words.hand.address })}
-                >
-                  Copy the link for {nameOf(words.hand)}
-                </button>{" "}
-                <small>{handWords(nameOf(words.hand))}</small>
-              </p>
-            )}
-            {apart.called && (
-              <input
-                className="half"
-                readOnly
-                value={apart.called.link}
-                aria-label={`The link for ${apart.called.name}`}
-                onFocus={(event) => event.target.select()}
-              />
-            )}
-          </div>
-          {box && (
-            <div className="temp">
-              <dl>
-                <div className="seal">
-                  <dt className="vh">The seal</dt>
-                  <dd className={box.opened ? "bad" : undefined}>
-                    <Lock opened={box.opened} />
-                    {sealWords(box.opened)}
-                  </dd>
-                </div>
-                <div className="reads">
-                  <dt>The box reads</dt>
-                  <dd className={box.bad ? "bad" : undefined}>
-                    {box.reads} {box.word && <small>{box.word}</small>}
-                  </dd>
-                </div>
-              </dl>
-              <svg viewBox="0 0 400 74" preserveAspectRatio="none" aria-hidden="true">
-                <rect className="band" x="0" y="16" width="400" height="44" />
-                <line className="limit" x1="0" y1="16" x2="400" y2="16" />
-                <line className="limit" x1="0" y1="60" x2="400" y2="60" />
-                {box.dots.map((dot) => (
-                  <circle
-                    key={dot.x}
-                    className={dot.bad ? "bad" : undefined}
-                    cx={dot.x}
-                    cy={dot.y}
-                    r="3.4"
-                  />
-                ))}
-              </svg>
-              <p>{box.note}</p>
-            </div>
-          )}
-          {bay && at && (
-            <div className="map">
-              <LiveMap
-                className="bay-live"
-                facts={mapFacts({ ...play.shipment, now: play.now, focus: position })}
-                note={bay.caption.replace(" The picture is illustrative.", "")}
-                credit
-              >
-                <figure className="bay" data-way={bay.way}>
-                  <img src="/ship/bay-wide.webp" alt="" width="2976" height="1020" />
-                  <svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true">
-                    <line {...route} />
-                    <circle cx={route.x1} cy={route.y1} r="1.1" />
-                    <circle cx={route.x2} cy={route.y2} r="1.1" />
-                  </svg>
-                  <figcaption>{bay.caption}</figcaption>
-                  <p className="vh">{bay.summary}</p>
-                  <p className="place from" aria-hidden="true">
-                    <b>{bay.from[0]}</b>
-                    <span>{bay.from[1]}</span>
-                  </p>
-                  <p className="place to" aria-hidden="true">
-                    <b>{bay.to[0]}</b>
-                    <span>{bay.to[1]}</span>
-                  </p>
-                  <p
-                    className="rider"
-                    aria-hidden="true"
-                    data-start={bay.at < 0.36 || undefined}
-                    data-end={bay.at > 0.55 || undefined}
-                    style={{ "--x": `${at.x}%`, "--y": `${at.y}%` } as CSSProperties}
-                  >
-                    <i />
-                    <span className="plate">{bay.plate}</span>
-                  </p>
-                </figure>
-              </LiveMap>
-              <p className="credit">
-                Map services and data available from U.S. Geological Survey, National Geospatial Program.
-              </p>
-            </div>
-          )}
-        </section>
+        trip && (
+          <Chart
+            shipment={shipment}
+            now={now}
+            focus={position}
+            note={count > 1 ? `Trip ${position} of ${count}.` : "One trip."}
+          />
+        )
       )}
-      {play.ready ? (
-        <Desk
-          money={words.money}
-          trips={play.shipment.trips}
-          as={words.as}
-          only={words.only}
-          at={position}
-          tripCount={play.shipment.tripCount}
-          slip={{
-            who: slip.who,
-            action: slip.action,
-            small: wait ?? slip.small,
-            done,
-            wrong,
-            busy,
-            hot: slip.hot,
-            onPress: () => slip.does && go(slip.does),
-            more:
-              ways.length > 0 &&
-              ways.map((way, n) => (
-                <Fragment key={way.label}>
-                  {n > 0 && " "}
-                  <button type="button" className="or-link" onClick={() => go(way.does)}>
-                    {way.label}
-                  </button>
-                </Fragment>
-              )),
-          }}
-        />
-      ) : (
-        // Before the ledger has answered there is no money line and no ticket. The page knows neither yet.
-        <section className="desk" aria-label="This shipment">
-          <div className="deskrow">
-            <SlipView
-              who={slip.who}
-              action={slip.action}
-              small={slip.small}
-              done={done}
-              wrong={wrong}
-              busy={busy}
-              onPress={() => slip.does && go(slip.does)}
-            />
-          </div>
+      {box && <Box box={box} />}
+      {trip && <Pay trip={trip} now={now} of={count} />}
+      {ready && <MoneyLine money={words.money} as={words.as} only={words.only} />}
+      <Act
+        who={slip.who}
+        action={slip.action}
+        small={wait ?? slip.small}
+        done={said?.words ?? play.done}
+        wrong={said ? said.wrong : play.wrong}
+        busy={busy}
+        onPress={() => slip.does && go(slip.does)}
+        ways={[slip.link, slip.quiet].flatMap((way) =>
+          way ? [{ label: way.label, onPress: () => go(way.does) }] : [],
+        )}
+      >
+        {slip.does && "copy" in slip.does && (
+          <Copy value={slip.does.copy} label="The link with your half of the pickup" />
+        )}
+        {apart.called && <Copy value={apart.called.link} label={`The link for ${apart.called.name}`} />}
+        {words.device && <p className="device">{words.device}</p>}
+      </Act>
+      {ready && <p className="simulated">{SIMULATED}</p>}
+      {others.length > 0 && (
+        <section className="rest">
+          <h2>{others.every((t) => t.position === position) ? "Earlier tries" : "The other trips"}</h2>
+          <ol className="rows">
+            {others.map((t) => (
+              <TripRow key={`${t.position}.${t.attempt}`} trip={t} now={now} />
+            ))}
+          </ol>
         </section>
       )}
     </div>
@@ -1124,16 +1014,16 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
       );
     heard.current = lies;
   }, [lies, action, play.ready, play.shipment.trips, position, say]);
-  // On a phone the desk can lie over the second lie, and a page that was scrolled to its foot has it above the window.
+  // On a phone the button can lie over the second lie, and a page that was scrolled to its foot has it above the window.
   // So the page goes to the newest refusal and to what it says.
   const told = words.cheat?.moves.map((move) => move.ledger ?? "").join("|");
   useEffect(() => {
     if (!told || told === "|") return;
     const lie = [...document.querySelectorAll(".moves > [data-stamped]")].at(-1);
-    const desk = document.querySelector(".desk");
-    if (!lie || !desk) return;
-    const { top, bottom } = lie.getBoundingClientRect();
-    const under = bottom - desk.getBoundingClientRect().top;
+    const act = document.querySelector(".act")?.getBoundingClientRect();
+    if (!lie || !act) return;
+    const { top, bottom, left } = lie.getBoundingClientRect();
+    const under = bottom - (left < act.right ? act.top : innerHeight);
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const by = under > 0 ? under : Math.min(0, top - 12);
     if (by) scrollBy({ top: by, behavior: still ? "auto" : "smooth" });

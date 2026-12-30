@@ -1,67 +1,212 @@
-/* The trip screen above the desk: the stage with the seal, the temperature and the bay, and the cheat. Every rule sits inside .ship. */
+/*
+ * The screens of a trip and after it. Words, money and the one press stand in a column on the left, and the way of the
+ * box fills the rest. On a phone the way stands between the words and the money, and the press stays at the foot.
+ */
 .ship {
-  & .stage {
-    flex: 1 0 auto;
-    display: grid;
-    grid-template:
-      "say map" auto
-      "temp map" 1fr / minmax(0, 1fr) auto;
-    gap: 0 clamp(28px, 4vw, 64px);
-    align-items: start;
-    padding: clamp(10px, 2.4svh, 26px) var(--pad) 12px;
+  & .journey {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: max(560px, calc(100svh - var(--bar)));
+    padding: clamp(8px, 4svh, 40px) var(--pad) var(--s6);
   }
-  & .say {
-    grid-area: say;
+  & .journey > * {
+    width: var(--column);
+    max-width: 100%;
+  }
 
-    & h1 {
-      text-wrap: balance;
+  /* Who is acting */
+  & .journey .role {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: var(--s4);
+    color: var(--soft);
+    font-size: var(--t-small);
+
+    & svg {
+      flex: none;
+      width: 22px;
+      height: 14px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.4;
     }
-    & .lead {
-      max-width: 44ch;
-      margin-top: 10px;
-      color: var(--soft);
+  }
+  & .journey .say h1 {
+    line-height: 1.04;
+    text-wrap: balance;
+    overflow-wrap: break-word;
+  }
+  & .journey .say .lead {
+    margin-top: var(--s4);
+    color: var(--soft);
+    font-size: var(--t-lead);
+    line-height: 1.42;
+    text-wrap: pretty;
+  }
+  /* What has to be known before the button is pressed */
+  & .journey .say :is(.logger-key, .logger-on, .no-stop, .logger-link) {
+    margin-top: var(--s4);
+    font-size: var(--t-small);
+    line-height: 1.45;
+  }
+  & .journey .say .logger-key,
+  & .journey .act .device,
+  & .journey .say .no-stop {
+    color: var(--ink);
+    font-weight: var(--w-strong);
+  }
+  & .journey .say .logger-on {
+    color: var(--soft);
+  }
+  & .journey .logger-link .press {
+    width: auto;
+    margin-top: var(--s3);
+  }
+
+  /* The way of the box */
+  & .journey > .chart {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: calc(var(--pad) + var(--column) + var(--apart));
+    width: auto;
+    max-width: none;
+
+    & > div {
+      position: sticky;
+      top: 0;
+      height: min(100svh, 1100px);
+      max-height: 100%;
+    }
+    & canvas {
+      mask-image: linear-gradient(90deg, transparent, #000 88px);
+    }
+    /* It turns by hand. Its buttons come for the keyboard, and once somebody has turned it. */
+    & .live-map:not([data-turned]) .live-map-keys:not(:has(:focus-visible)) {
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    & figcaption {
+      text-shadow:
+        0 0 3px var(--ground),
+        0 0 3px var(--ground),
+        0 0 6px var(--ground),
+        0 0 6px var(--ground);
+    }
+    /* Under the map the stops wait for a browser that cannot draw it. */
+    & .live-map:not([data-state="off"]) .route {
+      visibility: hidden;
+    }
+  }
+  /* The stops in order, for places the map does not know and for a browser that cannot draw it */
+  & .journey .route {
+    display: flex;
+    flex-direction: column;
+    width: min(420px, 100%);
+    height: min(100%, 640px);
+    margin: 0 auto;
+    padding: 48px 0 72px;
+
+    & li {
+      --way: 1.5px dashed var(--ink);
+      position: relative;
+      flex: 1 1 104px;
+      padding-left: 44px;
+    }
+    & li:last-child {
+      flex: none;
+    }
+    & li[data-way]::before {
+      content: "";
+      position: absolute;
+      top: 6px;
+      bottom: -6px;
+      left: 8px;
+      border-left: var(--way);
+    }
+    & li[data-way="cold"]::before,
+    & li[data-way="warm"]::before,
+    & li[data-way="unproven"]::before {
+      left: 5px;
+      width: 8px;
+      border: 1.5px solid var(--rim);
+      background: var(--back);
+    }
+    & li[data-way="cold"]::before {
+      background: var(--lime);
+    }
+    & li[data-way="warm"]::before {
+      background: var(--orange);
+    }
+    & li[data-way="moving"] {
+      --way: 1.5px solid var(--ink);
+    }
+    & .dot {
+      position: absolute;
+      top: 3px;
+      left: 0;
+      width: 17px;
+      height: 17px;
+      border: 1.5px solid var(--ink);
+      border-radius: 50%;
+      background: var(--ground);
+    }
+    /* The box is lime, wherever it is. */
+    & [data-here] .dot,
+    & .box {
+      border: 1.5px solid var(--rim);
+      background: var(--lime);
+    }
+    & .box {
+      position: absolute;
+      top: calc(50% + 4px);
+      left: 0;
+      width: 17px;
+      height: 17px;
+      border-radius: 4px;
+    }
+    & :is(.stop, .leg) :is(b, span) {
+      display: block;
+    }
+    & .stop b {
       font-size: var(--t-lead);
-      line-height: 1.36;
-      text-wrap: pretty;
+      font-weight: var(--w-strong);
+      line-height: 1.25;
     }
-    /* The link with one half of a pickup, for a browser that does not let the button copy it. */
-    & .half {
-      width: 100%;
-      max-width: 430px;
-      min-height: 44px;
-      margin-top: 14px;
-      padding: 6px 12px;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: var(--night);
-      color: var(--soft);
+    & :is(.stop, .leg) span,
+    & .leg {
+      color: var(--quiet);
       font-size: var(--t-small);
-      text-overflow: ellipsis;
+    }
+    & .leg {
+      margin: 14px 0 22px;
+    }
+    & .leg b {
+      color: var(--soft);
+      font-weight: var(--w-strong);
+    }
+    & .is {
+      color: var(--ink);
     }
   }
 
   /* The seal and the temperature. Only the carrier's screen has them. */
-  & .temp {
-    grid-area: temp;
-    max-width: 430px;
-    margin-top: clamp(14px, 2.6svh, 26px);
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
+  & .journey .cold-box {
+    margin-top: var(--s6);
+    padding-top: var(--s4);
+    border-top: 1px solid var(--line);
 
-    &:has(.bad) {
-      max-width: 490px;
-    }
     & dl {
       display: flex;
       flex-wrap: wrap;
-      align-items: baseline;
+      align-items: end;
       justify-content: space-between;
-      gap: 4px 22px;
-    }
-    & dl div {
-      display: flex;
-      align-items: baseline;
-      gap: 14px;
+      gap: var(--s2) var(--s5);
     }
     /* The seal is read first and stands second. */
     & .seal {
@@ -70,655 +215,829 @@
     & dt {
       color: var(--soft);
       font-size: var(--t-small);
-      font-weight: 560;
     }
     & dd {
-      color: var(--good);
-      font-size: 2.6rem;
-      font-weight: 800;
+      font-size: var(--t-figure);
+      font-weight: var(--w-large);
+      font-stretch: var(--wide);
       font-variant-numeric: tabular-nums;
-      line-height: 1;
-      letter-spacing: -0.04em;
+      line-height: 1.1;
+      letter-spacing: -0.032em;
       white-space: nowrap;
+    }
+    & dd small {
+      font-size: var(--t-small);
+      font-weight: var(--w-strong);
+      font-stretch: var(--plain);
+      letter-spacing: 0;
+    }
+    & .seal dd {
+      display: flex;
+      align-items: center;
+      gap: var(--s2);
+      font-size: var(--t-lead);
+      font-weight: var(--w-strong);
+      font-stretch: var(--plain);
+      line-height: 1.6;
+      letter-spacing: -0.012em;
     }
     & dd.bad {
       color: var(--bad);
     }
-    & dd small {
-      font-size: var(--t-small);
-      font-weight: 700;
-      letter-spacing: -0.012em;
-    }
-    /* With the seal open the temperature's word stands under the number, so the line keeps its height as the word changes. */
-    &:has(.seal .bad) .reads small {
-      display: block;
-      margin-top: 6px;
-    }
-    & .seal dd {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      font-size: var(--t-lead);
-      font-weight: 740;
-      line-height: 1.2;
-      letter-spacing: -0.02em;
-    }
-    & .lock {
-      width: 1.15em;
-      height: 1.15em;
+    & .seal svg {
+      width: 20px;
+      height: 20px;
       fill: none;
       stroke: currentColor;
-      stroke-width: 2.2;
+      stroke-width: 1.7;
       stroke-linecap: round;
       stroke-linejoin: round;
     }
-    & > svg {
+    & .readings {
       display: block;
       width: 100%;
       height: 74px;
-      margin-top: 10px;
+      margin-top: var(--s3);
       overflow: visible;
+
+      & .band {
+        fill: var(--hush);
+      }
+      & line {
+        stroke: var(--edge);
+        stroke-width: 1;
+        stroke-dasharray: 3 5;
+        vector-effect: non-scaling-stroke;
+      }
+      & circle {
+        fill: var(--lime);
+        stroke: var(--rim);
+        vector-effect: non-scaling-stroke;
+      }
+      & circle.bad {
+        fill: var(--orange);
+      }
     }
-    & .band {
-      fill: var(--lime);
-      opacity: 0.16;
-    }
-    & .limit {
-      stroke: var(--good);
-      stroke-width: 1;
-      stroke-dasharray: 3 5;
-      vector-effect: non-scaling-stroke;
-    }
-    & circle {
-      fill: var(--lime);
-      stroke: var(--rim);
-    }
-    & circle.bad {
-      fill: var(--orange);
-    }
-    & p {
-      margin-top: 8px;
-      color: var(--muted);
+    & > p {
+      margin-top: var(--s2);
+      color: var(--quiet);
       font-size: var(--t-tag);
       line-height: 1.4;
     }
   }
 
-  /* The bay, with this trip's two stops and the box's mark on the way between them. */
-  & .map {
-    grid-area: map;
-  }
-  & .bay {
-    position: relative;
-    width: min(56vw, calc((100svh - var(--nav) - var(--strip) - 190px) * 2));
-    min-width: 420px;
-    aspect-ratio: 2 / 1;
-    overflow: hidden;
-    border-radius: 6px;
-    background: var(--panel);
+  /* What one trip pays: a coin for each of the three parts, with a line from one to the next */
+  & .journey .pay {
+    margin-top: 40px;
 
-    & img {
-      position: absolute;
-      left: -31.5%;
-      top: -3%;
-      width: 155%;
-      max-width: none;
-      height: auto;
-      filter: saturate(0.74) brightness(0.72);
+    & h2 {
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
+      font-stretch: var(--plain);
+      line-height: 1.35;
+      letter-spacing: -0.012em;
     }
-    & svg {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-    }
-    & line {
-      stroke: var(--lime);
-      stroke-width: 3px;
-      stroke-dasharray: 2 5;
-      stroke-linecap: round;
-      vector-effect: non-scaling-stroke;
-    }
-    &[data-way="truck"] line {
-      stroke-dasharray: none;
-    }
-    &[data-way="drone"] line {
-      stroke-width: 2px;
-      stroke-dasharray: 9 7;
-    }
-    & circle {
-      fill: var(--text);
-    }
-    & figcaption,
-    & .place,
-    & .plate {
-      position: absolute;
-      padding: 5px 9px 6px;
-      border-radius: 5px;
-      background: color-mix(in srgb, var(--night), transparent 14%);
-      font-size: var(--t-tag);
-      font-weight: 620;
-      line-height: 1.25;
-      white-space: nowrap;
-    }
-    & figcaption {
-      left: 3%;
-      top: 6%;
+    & .state {
+      display: flex;
+      gap: 10px;
+      align-items: baseline;
+      margin-top: 6px;
       color: var(--soft);
+      font-size: var(--t-small);
+      font-weight: var(--w-text);
     }
-    & .place b {
-      display: block;
-      font-weight: 760;
-    }
-    & .place span {
+  }
+  & .journey .now[data-tone="orange"] {
+    color: var(--bad);
+  }
+  & .journey .parts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0 var(--s3);
+    margin-top: 22px;
+
+    & li {
+      position: relative;
       color: var(--soft);
+      font-size: var(--t-small);
+      line-height: 1.35;
     }
-    & .from {
-      left: 3%;
-      bottom: 5%;
-    }
-    & .to {
-      right: 3%;
-      top: 6%;
-    }
-    & .rider {
+    & li:not(:last-child)::before {
+      content: "";
       position: absolute;
-      left: var(--x);
-      top: var(--y);
+      top: 10px;
+      left: 30px;
+      right: -4px;
+      border-top: 1.5px solid var(--edge);
     }
-    & .rider i {
-      position: absolute;
-      left: -11px;
-      top: -11px;
+    & i {
+      display: grid;
+      place-items: center;
       width: 22px;
       height: 22px;
-      border: 3px solid var(--night);
+      margin-bottom: var(--s3);
+      border: 1.5px solid var(--edge);
       border-radius: 50%;
-      background: var(--lime);
     }
-    & .plate {
-      left: 0;
-      top: 20px;
-      background: var(--lime);
-      color: var(--on-lime);
-      font-weight: 720;
-    }
-    & .rider[data-end] .plate {
-      left: auto;
-      right: 0;
-    }
-  }
-  & .credit {
-    margin-top: 8px;
-    color: var(--muted);
-    font-size: var(--t-tag);
-    line-height: 1.3;
-  }
-  /* Once the map is drawn its own caption names the map's source. */
-  & .map:has(> .bay-live[data-state="on"]) > .credit {
-    display: none;
-  }
-  /* The live map takes the still picture's place and size. */
-  & .bay-live:is([data-state="trying"], [data-state="on"]) {
-    width: min(56vw, calc((100svh - var(--nav) - var(--strip) - 190px) * 2));
-    min-width: 420px;
-
-    & .bay {
-      width: 100%;
-      min-width: 0;
-    }
-  }
-
-  /* The cheat */
-  & .stage.lies {
-    display: flex;
-    /* The stamp lands from above its own size. It must not widen the page while it does. */
-    overflow-x: clip;
-  }
-  & .cheat {
-    flex: 1;
-    display: grid;
-    grid-template: auto 1fr / minmax(0, 1.42fr) minmax(0, 1fr);
-    gap: 0 clamp(28px, 4vw, 72px);
-
-    & header {
-      grid-column: 1 / -1;
-    }
-    & h1 {
-      font-size: var(--t-title);
+    & b {
+      display: block;
+      margin-bottom: 4px;
+      color: var(--ink);
+      font-size: var(--t-figure);
+      font-weight: var(--w-large);
+      font-stretch: var(--wide);
+      line-height: 1.05;
       letter-spacing: -0.032em;
     }
-    & h1 span {
-      display: inline-block;
+    & b[data-long] {
+      font-size: var(--t-lead);
+      line-height: 2;
+      letter-spacing: -0.02em;
+      overflow-wrap: anywhere;
     }
-    & .lede {
-      max-width: 62ch;
-      margin-top: clamp(6px, 1.4svh, 14px);
-      color: var(--soft);
-      text-wrap: pretty;
+    & small {
+      display: block;
+      color: var(--quiet);
+      font-size: var(--t-tag);
+      font-variant-numeric: tabular-nums;
+    }
+    & [data-is="paid"] i {
+      border-color: var(--ink);
+      background: var(--ink);
+      color: var(--ground);
+    }
+    & [data-is="paid"] svg {
+      width: 13px;
+      height: 13px;
+      stroke-width: 2.6;
+    }
+    & [data-is="back"] i {
+      border-color: var(--rim);
+      background: var(--back);
+    }
+    & :is([data-is="late"], [data-is="plan"]) i {
+      border: 1.5px dashed var(--quiet);
+    }
+    & :is([data-is="late"], [data-is="back"]) b {
+      color: var(--quiet);
     }
   }
-  /* The two lies share the height that is left, so the heading stays put when an answer comes back. */
-  & .moves {
-    display: grid;
-    grid-auto-rows: minmax(auto, 1fr);
-    max-height: 460px;
-    margin-top: clamp(10px, 2.2svh, 24px);
-    border-top: 1px solid var(--border);
-    list-style: none;
+
+  /* The money of the whole order, or of a carrier's own trips. It always adds up. */
+  & .journey > .tally {
+    gap: 0 10px;
+    margin-top: var(--s4);
+    color: var(--quiet);
+    font-size: var(--t-tag);
+    font-weight: var(--w-text);
+
+    & dt {
+      gap: 10px;
+    }
+    & dt > [aria-hidden] {
+      color: inherit;
+    }
+    & dd {
+      color: var(--soft);
+      font-weight: var(--w-strong);
+    }
+  }
+
+  /* The one thing to do. It stays in the window while the column is longer than it. */
+  & .journey .act {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s3);
+    margin-top: var(--s4);
+    padding: var(--s3) 0 var(--s4);
+    background: var(--ground);
+
+    /* What it lies over fades, so nobody takes it for the end. */
+    &::before {
+      content: "";
+      position: absolute;
+      inset: auto 0 100%;
+      height: 28px;
+      background: linear-gradient(transparent, var(--ground));
+      pointer-events: none;
+    }
+    & .press.main {
+      width: 100%;
+    }
+    & .done {
+      display: flex;
+      gap: 10px;
+      padding: 0;
+      border: 0;
+      font-size: var(--t-small);
+      font-weight: var(--w-strong);
+      line-height: 1.4;
+
+      & svg {
+        flex: none;
+        width: 20px;
+        height: 1.4em;
+        stroke-width: 1.8;
+      }
+    }
+    & .who {
+      color: var(--ink);
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
+    }
+    & :is(.device, .before) {
+      font-size: var(--t-small);
+      line-height: 1.45;
+    }
+    & .before {
+      color: var(--soft);
+
+      & strong {
+        color: var(--ink);
+        font-weight: var(--w-strong);
+      }
+    }
+    & .fine {
+      margin: 0;
+      color: var(--quiet);
+      font-size: var(--t-small);
+      font-weight: var(--w-text);
+      line-height: 1.45;
+    }
+    & .ways {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 var(--s5);
+      margin-block: -6px;
+    }
+  }
+  & .journey .simulated {
+    margin-top: var(--s3);
+    color: var(--quiet);
+    font-size: var(--t-small);
+    line-height: 1.45;
+  }
+
+  /* An address to copy */
+  & .journey .copy {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s3);
+    width: 100%;
+
+    & input {
+      flex: 1 1 200px;
+      min-width: 0;
+      min-height: var(--press);
+      padding: 6px 14px;
+      border: 1px solid var(--edge);
+      border-radius: var(--r-press);
+      background: var(--paper);
+      color: var(--soft);
+      font: inherit;
+      font-size: var(--t-small);
+      text-overflow: ellipsis;
+    }
+    & .press {
+      flex: 1 0 auto;
+      width: auto;
+    }
+    & small {
+      font-size: var(--t-small);
+    }
+  }
+
+  /* Trips in a list: a piece of the line, the words, the money */
+  & .journey .rest {
+    margin-top: var(--s6);
+  }
+  & .journey .rest h2 {
+    font-size: var(--t-body);
+    font-weight: var(--w-strong);
+    font-stretch: var(--plain);
+    letter-spacing: -0.012em;
+  }
+  & .journey .rows {
+    margin-top: var(--s3);
+    border-bottom: 1px solid var(--line);
 
     & > li {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 224px;
-      align-items: center;
-      gap: 4px 32px;
-      min-height: clamp(112px, 16.4svh, 150px);
-      padding: clamp(9px, 1.7svh, 18px) 0;
-      border-bottom: 1px solid var(--border);
+      grid-template-columns: 22px minmax(0, 1fr) auto;
+      gap: 0 var(--s4);
+      padding: 14px 0;
+      border-top: 1px solid var(--line);
     }
-    & h2 {
-      line-height: 1.15;
-      letter-spacing: -0.03em;
+    & .way {
+      margin-top: 8px;
     }
-    & p {
-      max-width: 58ch;
-      margin-top: 4px;
+    & .way.plan {
+      margin-top: 11px;
+    }
+    & .what {
       color: var(--soft);
       font-size: var(--t-small);
-      line-height: 1.36;
+      line-height: 1.45;
     }
-    & .why {
-      color: var(--text);
-      font-weight: 640;
+    & .what b {
+      display: block;
+      color: var(--ink);
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
     }
-  }
-  & .or {
-    max-width: 92ch;
-    margin-top: clamp(7px, 1.4svh, 14px);
-    color: var(--soft);
-    font-size: var(--t-small);
-  }
-  /* The forged slip. It comes back from the contract stamped. */
-  & .forged {
-    --stamp: var(--bad);
-    position: relative;
-    justify-self: end;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    width: 224px;
-    height: clamp(80px, 11.6svh, 100px);
-    padding: 0 18px;
-    border-radius: 3px;
-    background: var(--slip);
-    color: var(--ink);
-    rotate: -1.2deg;
-
-    & .lie {
-      display: flex;
-      flex-direction: column;
-      margin: 0;
-      color: inherit;
+    & .sum {
+      color: var(--quiet);
+      font-size: var(--t-small);
+      line-height: 1.45;
+      text-align: right;
+    }
+    & .sum b {
+      display: block;
+      color: var(--ink);
       font-size: var(--t-lead);
-      font-weight: 760;
-      line-height: 1.16;
-      letter-spacing: -0.03em;
-    }
-    & s {
-      color: var(--slip-soft);
-      font-size: var(--t-small);
-      font-weight: 560;
-      letter-spacing: -0.01em;
-      text-decoration-thickness: 2.5px;
-      text-decoration-color: var(--ink);
-    }
-    & .bars {
-      display: grid;
-      grid-template-columns: repeat(16, 1fr);
-      align-items: end;
-      gap: 3px;
-      height: 34px;
-      margin-bottom: 7px;
-    }
-    & .bars b {
-      border-radius: 1px;
-      background: var(--ink);
-    }
-    & small {
-      font-size: var(--t-tag);
-      font-weight: 640;
-      letter-spacing: -0.015em;
-    }
-    &:has(.stamp) .lie {
-      opacity: 0.26;
-    }
-    &[data-asking] .lie {
-      opacity: 0.6;
+      font-weight: var(--w-strong);
+      line-height: 1.24;
     }
   }
-  & .moves > li:nth-child(2) .forged {
-    rotate: 1.1deg;
-  }
-  & .stamp {
+
+  /* The cheat: the record as it was signed, and the two lies about it, where the map is on every other screen */
+  & .journey > .lies {
     position: absolute;
-    left: 50%;
-    top: 50%;
-    padding: 6px 12px 7px;
-    border: 4px solid var(--stamp);
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--slip), transparent 10%);
-    color: var(--stamp);
-    font-size: 1.8rem;
-    font-weight: 850;
-    line-height: 1;
-    letter-spacing: -0.02em;
-    text-align: center;
-    white-space: nowrap;
-    translate: -50% -50%;
-    rotate: -6deg;
+    top: 0;
+    right: var(--pad);
+    left: calc(var(--pad) + var(--column) + 2 * var(--apart));
+    width: auto;
+    max-width: 720px;
+    padding-top: clamp(8px, 4svh, 40px);
+  }
+  & .journey[data-lies] {
+    min-height: max(700px, calc(100svh - var(--bar)));
+  }
+  & .journey .signed {
+    margin: 0;
 
-    & em {
-      display: block;
-      margin-top: 3px;
-      font-size: var(--t-tag);
-      font-style: normal;
-      font-weight: 700;
-      line-height: 1.1;
-      letter-spacing: 0;
-    }
-  }
-  /* The box, with a lamp for every reading. An orange lamp lies over each one that fails. */
-  & .evid {
-    align-self: center;
-    justify-self: center;
-    width: min(100%, clamp(250px, 54svh, 540px));
-    pointer-events: none;
-
-    & > div {
-      position: relative;
-    }
-    & img {
-      display: block;
-      width: 100%;
-      height: auto;
-    }
-    & .lamp {
-      position: absolute;
-      left: calc(818 / 1160 * 100%);
-      top: calc(394 / 840 * 100%);
-      width: calc(130 / 1160 * 100%);
-      height: calc(220 / 840 * 100%);
-      background: url("/ship/box-lamps.webp") 0 0 / 100% 100%;
-    }
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .ship {
-    /* The box's mark moves with the ledger's clock, one read at a time. */
-    & .bay .rider {
-      transition:
-        left 3s linear,
-        top 3s linear;
-    }
-    & .temp circle {
-      transition: cy 0.6s var(--ease);
-    }
-    & .stamp {
-      animation: ship-stamp 0.32s var(--ease) both;
-    }
-  }
-}
-@keyframes ship-stamp {
-  from {
-    opacity: 0;
-    rotate: -13deg;
-    scale: 1.7;
-  }
-  to {
-    opacity: 1;
-    rotate: -6deg;
-    scale: 1;
-  }
-}
-
-/* A wide and low window. Both answers and the box stay above the desk. */
-@media (min-width: 1161px) and (max-height: 800px) {
-  .ship {
-    & .cheat {
-      grid-template-columns: minmax(0, 1fr) clamp(220px, 21vw, 290px);
-      gap: 0 32px;
-    }
-    & .cheat h1 {
-      font-size: 2.3rem;
-    }
-    & .cheat .lede {
-      max-width: 84ch;
-      margin-top: 6px;
+    & figcaption {
+      color: var(--soft);
       font-size: var(--t-small);
     }
-    & .moves {
-      margin-top: 10px;
-    }
-    & .moves > li {
-      grid-template-columns: minmax(0, 1fr) 190px;
-      min-height: 0;
-      padding: 8px 0;
-    }
-    & .moves p {
-      max-width: none;
-      margin-top: 2px;
-    }
-    & .forged {
-      width: 190px;
-      height: 74px;
-      padding: 0 14px;
-    }
-    & .forged .lie {
-      font-size: var(--t-body);
-    }
-    & .stamp {
-      font-size: 1.5rem;
-    }
-  }
-}
-
-@media (max-width: 1160px) {
-  .ship {
-    & .cheat {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    & .evid {
-      display: none;
-    }
-    & .cheat h1 span {
-      display: block;
-    }
-  }
-}
-
-@media (max-width: 759px) {
-  .ship {
-    /* The credit stands last, so the seal and the temperature stay above the desk. */
-    & .stage {
-      grid-template: "say" "bay" "temp" "credit" / minmax(0, 1fr);
-      align-content: start;
-      gap: 12px;
-      padding: 8px var(--pad);
-    }
-    & .map {
-      display: contents;
-    }
-    & .say h1 {
-      font-size: 1.5rem;
-    }
-    & .say .lead {
-      margin-top: 6px;
-      font-size: var(--t-body);
-    }
-    & .bay {
-      grid-area: bay;
-      width: 100%;
-      min-width: 0;
-    }
-    & .bay figcaption {
-      display: none;
-    }
-    /* The map takes the still picture's room, and its caption stands last where the credit stood, so the seal and the temperature stay above the desk. */
-    & .bay-live:is([data-state="trying"], [data-state="on"]),
-    & .bay-live .live-map-scene {
-      display: contents;
-    }
-    & .bay-live .live-map-view {
-      --map-shape-small: 2 / 1;
-      grid-area: bay;
-    }
-    & .bay-live :is(figcaption, fieldset.live-map-keys) {
-      grid-area: credit;
-      margin: 0;
-    }
-    & .bay-live figcaption {
-      min-height: 44px;
-      padding-right: 118px;
-    }
-    & .bay-live[data-state="trying"] :is(figcaption, .live-map-keys) {
-      display: none;
-    }
-    & .stage:not(:has(.temp)) .bay-live :is(figcaption, fieldset.live-map-keys) {
-      grid-area: temp;
-    }
-    & .bay .rider i {
-      left: -8px;
-      top: -8px;
-      width: 16px;
-      height: 16px;
-      border-width: 2px;
-    }
-    /* Near its start the plate stands over the mark, clear of the first stop's name under it. */
-    & .bay .plate {
-      top: 13px;
-    }
-    & .bay .rider[data-start] .plate {
-      top: auto;
-      bottom: 13px;
-    }
-    & .temp {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
-      column-gap: 18px;
-      max-width: none;
-      margin-top: 0;
-      padding-top: 10px;
-    }
-    & .temp dl {
-      display: contents;
-    }
-    & .temp dl div {
-      flex-direction: column;
-      gap: 4px;
-    }
-    & .temp .reads {
-      grid-area: 1 / 1 / 3 / 2;
-    }
-    & .temp .seal {
-      grid-area: 1 / 2;
-    }
-    & .temp dd {
-      font-size: 2.1rem;
-    }
-    & .temp:has(.seal .bad) .reads small {
-      display: inline;
-    }
-    & .temp .seal dd {
-      font-size: var(--t-body);
-    }
-    & .temp > svg {
-      grid-area: 2 / 2;
-      height: 38px;
-      margin-top: 0;
-    }
-    & .temp p {
-      grid-column: 1 / -1;
-      margin-top: 6px;
-    }
-    & .credit {
-      grid-area: credit;
-      margin-top: 0;
-    }
-    /* With no seal and no temperature on the screen, the credit stands right under the picture. */
-    & .stage:not(:has(.temp)) .credit {
-      grid-area: temp;
-    }
-
-    & .stage.lies {
-      padding: 12px var(--pad) 10px;
-    }
-    & .cheat {
+    & p {
       display: flex;
-      flex-direction: column;
-      gap: 0;
+      gap: 4px;
+      margin-top: var(--s3);
     }
-    & .cheat .lede {
-      margin-top: 7px;
-      font-size: var(--t-small);
-      line-height: 1.36;
+    & i {
+      flex: 1;
+      height: 28px;
+      border: 1px solid var(--rim);
+      border-radius: 5px;
+      background: var(--lime);
     }
-    & .moves {
-      grid-auto-rows: auto;
-      max-height: none;
-      margin-top: 10px;
+    & i[data-bad] {
+      background: var(--orange);
     }
-    & .moves > li {
-      grid-template-columns: minmax(0, 1fr) 130px;
+  }
+  & .journey .moves {
+    margin-top: var(--s5);
+
+    & > li {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0 var(--s5);
       align-items: start;
-      gap: 0 14px;
-      min-height: clamp(92px, 15.4svh, 132px);
-      padding: 9px 0;
+      padding: var(--s5) 0;
+      border-top: 1px solid var(--line);
     }
-    & .moves p {
-      margin-top: 2px;
-      line-height: 1.3;
-    }
-    /* The reason and the ledger line run under the slip at full width, so the second lie stays above the desk. */
-    & .moves > li > div:first-child {
-      display: contents;
-    }
-    & .moves h2,
-    & .moves h2 + p {
+    & > li > * {
       grid-column: 1;
     }
-    & .moves .why,
-    & .moves .led {
-      grid-column: 1 / -1;
-      max-width: none;
+    & p {
+      margin-top: var(--s2);
+      color: var(--soft);
+      line-height: 1.45;
+      text-wrap: pretty;
     }
     & .forged {
-      grid-area: 1 / 2 / span 2;
-      width: 130px;
-      height: auto;
-      min-height: 78px;
-      padding: 9px 11px;
+      color: var(--ink);
+      font-size: var(--t-lead);
+
+      & b {
+        font-weight: var(--w-strong);
+      }
+      & s {
+        color: var(--quiet);
+      }
+      &[data-asking] {
+        color: var(--quiet);
+      }
     }
-    & .forged .lie {
+    & .led {
+      color: var(--quiet);
       font-size: var(--t-small);
     }
-    & .forged s {
-      font-size: var(--t-tag);
-      line-height: 1.2;
-    }
-    & .forged .bars {
-      gap: 2px;
-      height: 24px;
-      margin-bottom: 5px;
-    }
     & .stamp {
-      padding: 5px 6px;
-      border-width: 3px;
-      font-size: 1.2rem;
+      grid-column: 2;
+      grid-row: 1 / span 3;
+      display: grid;
+      padding: 10px 14px;
+      border-radius: var(--r-chip);
+      background: var(--ink);
+      color: var(--ground);
+      font-size: var(--t-lead);
+      font-weight: var(--w-strong);
+      line-height: 1.2;
+
+      & em {
+        font-size: var(--t-tag);
+        font-style: normal;
+        font-weight: var(--w-text);
+      }
     }
-    & .or {
-      margin-top: 8px;
-      line-height: 1.32;
+  }
+  & .journey .or {
+    padding-top: var(--s4);
+    border-top: 1px solid var(--line);
+    color: var(--quiet);
+    font-size: var(--t-small);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ship {
+    & .journey .parts i {
+      transition:
+        background-color 300ms,
+        border-color 300ms;
+    }
+    & .journey .stamp {
+      animation: ship-rise 420ms var(--ease);
+    }
+  }
+}
+/* No room for two columns: the way of the box stands between the words and the money. */
+@media (max-width: 939px) {
+  .ship {
+    & .journey {
+      padding-top: var(--s3);
+    }
+    & .journey > * {
+      width: min(560px, 100%);
+    }
+    & .journey .role {
+      margin-bottom: var(--s3);
+    }
+    & .journey > .chart {
+      position: relative;
+      left: auto;
+      width: auto;
+      margin: var(--s4) calc(-1 * var(--pad)) 0;
+
+      & > div {
+        position: relative;
+        height: auto;
+        max-height: none;
+      }
+      & > div:has(> .live-map) {
+        height: clamp(196px, 34svh, 340px);
+        margin-bottom: 24px;
+      }
+      & canvas {
+        mask-image: linear-gradient(transparent, #000 24px calc(100% - 24px), transparent);
+      }
+      & figcaption {
+        right: var(--pad);
+        bottom: -22px;
+        left: var(--pad);
+        text-align: left;
+      }
+      & fieldset.live-map-keys {
+        bottom: 12px;
+      }
+      /* Two fingers zoom and one turns. */
+      & .live-map:has([data-state="off"]),
+      &:has(.live-map[data-state="off"]) > div {
+        height: auto;
+        margin: 0;
+      }
+    }
+    & .journey .chart .live-map[data-state="off"] {
+      position: static;
+
+      & :is(.live-map-scene, .live-map-view) {
+        position: static;
+      }
+      & .live-map-keys {
+        display: none;
+      }
+      & figcaption {
+        position: static;
+        padding: 0 var(--pad);
+      }
+    }
+    & .journey .route {
+      width: auto;
+      height: auto;
+      padding: var(--s2) var(--pad) 0;
+
+      & li {
+        flex-basis: auto;
+      }
+      & .leg {
+        margin: 6px 0 14px;
+      }
+    }
+    & .journey .cold-box {
+      margin-top: var(--s5);
+    }
+    & .journey .pay {
+      margin-top: var(--s5);
+    }
+    & .journey .act {
+      align-items: stretch;
+      width: auto;
+      max-width: none;
+      margin-inline: calc(-1 * var(--pad));
+      padding: var(--s3) var(--pad) calc(var(--s3) + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line);
+
+      & .fine {
+        font-size: var(--t-tag);
+      }
+    }
+    & .journey[data-lies] {
+      min-height: calc(100svh - var(--bar));
+    }
+    & .journey > .lies {
+      position: static;
+      padding-top: var(--s5);
+    }
+    & .journey .moves {
+      margin-top: var(--s4);
+    }
+    & .journey .moves > li {
+      padding: var(--s4) 0;
+    }
+    & .journey .moves .stamp {
+      grid-column: 1;
+      grid-row: auto;
+      justify-self: start;
+      margin-top: var(--s3);
+    }
+  }
+}
+/* A short window, or a page at 200%: the button scrolls with the rest, so it never covers it. */
+@media (max-height: 599px) {
+  .ship .journey .act {
+    position: static;
+  }
+}
+@media (scripting: none) {
+  .ship .journey .chart .route {
+    visibility: visible;
+  }
+}
+@media print {
+  .ship .journey .act {
+    position: static;
+  }
+}
+/* Sign for the box and report a problem: how it is, how many, and what the signature does. */
+.ship .journey {
+  & .stale,
+  & .saved {
+    margin-top: var(--s4);
+    font-size: var(--t-small);
+    line-height: 1.45;
+  }
+  & .stale {
+    color: var(--bad);
+  }
+  & .saved {
+    font-weight: var(--w-strong);
+    scroll-margin: 120px;
+
+    &:empty {
+      display: none;
+    }
+    & p + p {
+      margin-top: 6px;
+      font-weight: var(--w-text);
+    }
+  }
+  & .form {
+    margin-top: var(--s6);
+  }
+  & .form .all {
+    display: grid;
+    gap: var(--s5);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  & .form .hint {
+    color: var(--quiet);
+    font-size: var(--t-small);
+    line-height: 1.45;
+  }
+  & .choose .hint {
+    flex: 1 0 100%;
+    margin-bottom: var(--s3);
+  }
+  & .choose legend {
+    margin-bottom: 4px;
+  }
+  & .count {
+    display: flex;
+    align-items: center;
+    gap: var(--s4);
+    color: var(--soft);
+    font-size: var(--t-lead);
+
+    & input {
+      width: 5.4em;
+      min-height: 60px;
+      font-size: 1.75rem;
+      font-stretch: var(--wide);
+      letter-spacing: -0.02em;
+    }
+  }
+  & .over {
+    color: var(--bad);
+    font-weight: var(--w-strong);
+
+    &:empty {
+      display: none;
+    }
+  }
+  & .entry textarea {
+    padding-block: 12px;
+    font-size: var(--t-body);
+    line-height: 1.4;
+    resize: vertical;
+  }
+  & .does {
+    margin-top: var(--s6);
+    padding-top: var(--s4);
+    border-top: 1px solid var(--line);
+    color: var(--soft);
+    font-size: var(--t-small);
+    line-height: 1.5;
+
+    & h2 {
+      color: var(--ink);
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
+      font-stretch: var(--plain);
+      letter-spacing: -0.012em;
+    }
+    & li,
+    & li + li {
+      margin-top: var(--s2);
+    }
+    & strong {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+    & p {
+      margin-top: var(--s3);
+    }
+    & pre {
+      margin: var(--s3) 0 var(--s2);
+      padding: 14px 18px;
+      border: 1px solid var(--line);
+      border-radius: var(--r-press);
+      background: var(--paper);
+      color: var(--ink);
+      font: inherit;
+      font-size: var(--t-tag);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+@media (max-width: 939px) {
+  /* Here the count is the subject, and the map would stand between it and the button. */
+  .ship .signing > .chart {
+    display: none;
+  }
+  .ship .journey :is(.form, .does) {
+    margin-top: var(--s5);
+  }
+  /* Five choices fit in one row. */
+  .ship .journey .choose label {
+    padding: 0 2px;
+    font-size: var(--t-tag);
+  }
+}
+/* The whole shipment: its trips in a list, and under the money what else is known of it */
+.ship .journey {
+  & .saved.hot,
+  & .rows .hot,
+  & [data-hot] summary {
+    color: var(--bad);
+  }
+  & .aside {
+    margin-top: var(--s3);
+    color: var(--soft);
+    font-size: var(--t-small);
+    line-height: 1.5;
+  }
+  & .rows .old {
+    & .what b,
+    & .sum b {
+      color: var(--soft);
+      font-weight: var(--w-text);
+    }
+  }
+  & .rows .ways {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--s5);
+  }
+  & .more {
+    margin-top: var(--s6);
+    padding-top: var(--s5);
+    border-top: 1px solid var(--line);
+    color: var(--soft);
+    font-size: var(--t-small);
+    line-height: 1.5;
+
+    & h2 {
+      color: var(--ink);
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
+      font-stretch: var(--plain);
+      letter-spacing: -0.012em;
+    }
+    & :is(p, ul, ol, .copy) {
+      margin-top: var(--s2);
+    }
+    & .copy {
+      margin-top: var(--s4);
+    }
+    & .quiet {
+      color: var(--quiet);
+    }
+    & :is(b, summary) {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+    & summary {
+      display: flex;
+      align-items: center;
+      gap: var(--s2);
+      min-height: 44px;
+      cursor: pointer;
+    }
+    & summary::before {
+      content: "";
+      flex: none;
+      width: 7px;
+      height: 7px;
+      margin: 0 3px;
+      border: solid currentColor;
+      border-width: 0 1.5px 1.5px 0;
+      rotate: -45deg;
+    }
+    & [open] > summary::before {
+      rotate: 45deg;
+    }
+    & pre {
+      margin: var(--s2) 0;
+      padding: 14px 18px;
+      border: 1px solid var(--line);
+      border-radius: var(--r-press);
+      background: var(--paper);
+      color: var(--ink);
+      font: inherit;
+      font-size: var(--t-tag);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    & :target {
+      background: var(--hush);
+    }
+    & .lines > li {
+      display: grid;
+      grid-template-columns: 3.4em minmax(0, 1fr);
+      gap: 0 var(--s3);
+      padding: 7px 0;
+    }
+    & time {
+      color: var(--quiet);
+    }
+    & em {
+      margin-left: 4px;
+      padding: 1px 7px;
+      border-radius: 6px;
+      background: var(--hush);
+      color: var(--ink);
+      font-size: var(--t-tag);
+      font-style: normal;
     }
   }
 }

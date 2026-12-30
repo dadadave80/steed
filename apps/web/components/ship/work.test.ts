@@ -127,7 +127,7 @@ test("a list with nothing to do now says who is next, with one press to be them"
   const html = render(createElement(WorkView, { shipments: [], me: "G", seat: 1, step }));
   expect(html).toContain("Next: Pier 9 Cold Store signs for the box by 08:40.");
   expect(html).toContain(
-    '<a class="go" href="/shipments/a/trips/1/sign?seat=6">Go on as Pier 9 Cold Store</a>',
+    '<a class="press main" href="/shipments/a/trips/1/sign?seat=6">Go on as Pier 9 Cold Store</a>',
   );
   // The demo's next step stands in place of the words about an invitation.
   expect(html).not.toContain("A shipper invites you with a link.");

@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 import type { Run } from "../../lib/ship/play";
 import type { Press } from "../../lib/ship/types";
 import { STATE_WORDS, xlm } from "../../lib/ship/words";
@@ -20,7 +19,6 @@ export type Move = {
 };
 export type CheatWords = {
   opened: boolean;
-  /** Two sentences. On a wide screen each keeps to its own line. */
   title: string;
   lede: string;
   moves: [Move, Move];
@@ -103,88 +101,47 @@ export function cheatWords(p: {
   };
 }
 
-// Where each lamp sits on the lamp picture, which is 130 by 220. The panel is seen from the side, so the rows lean.
-const lampAt = (n: number): CSSProperties => {
-  const [row, column] = [Math.floor(n / 4), n % 4];
-  const x = ((43.5 + 21 * column - row) / 130) * 100;
-  const y = ((57.5 + 39.2 * row - 3.4 * column) / 220) * 100;
-  return { clipPath: `ellipse(8.4% 5% at ${x.toFixed(1)}% ${y.toFixed(1)}%)` };
-};
-const bars = [58, 62, 55, 66, 60, 57, 63, 59, 64, 56, 61, 65, 58, 62, 57, 60];
-
-/** The two lies, what the contract said to each, and the box with a lamp for every reading. */
+/** The two lies, what the contract said to each, and the 16 readings as the logger signed them. */
 export function Cheat({ words }: { words: CheatWords }) {
-  const [first, second] = words.title.split(/(?<=\.) /);
   const [from, to] = words.opened ? [warm, cold] : [cold, warm];
-  const orange = words.lamps.filter(Boolean).length;
   return (
-    <div className="cheat">
-      <header>
-        <h1>
-          <span>{first}</span> <span>{second}</span>
-        </h1>
-        <p className="lede">{words.lede}</p>
-      </header>
-      <div>
-        <ol className="moves">
-          {words.moves.map((move) => (
-            <li key={move.press} data-stamped={move.stamped || undefined}>
-              <div>
-                <h2>{move.name}</h2>
-                <p>{move.stamped ? move.sent : move.how}</p>
-                {move.stamped && <p className="why">{move.why}</p>}
-                {move.ledger && <p className="led">{move.ledger}</p>}
-              </div>
-              <div className="forged" data-asking={move.asking || undefined}>
-                <p className="lie" aria-hidden="true">
-                  {move.press === "changeAnswer" ? (
-                    <>
-                      <s>{from}</s>
-                      <span>{to}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="bars">
-                        {bars.map((height, n) => (
-                          // biome-ignore lint/suspicious/noArrayIndexKey: sixteen bars that never move
-                          <b key={n} style={{ height: `${height}%` }} />
-                        ))}
-                      </span>
-                      <small>16 invented readings</small>
-                    </>
-                  )}
-                </p>
-                {move.stamped && (
-                  <strong className="stamp">
-                    REFUSED <em>Proof, error 307</em>
-                  </strong>
-                )}
-              </div>
-            </li>
+    <>
+      <figure className="signed" data-opened={words.opened || undefined}>
+        <figcaption>The 16 signed readings. {words.opened ? "Seal opened." : "Seal closed."}</figcaption>
+        <p aria-hidden="true">
+          {words.lamps.map((fails, n) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a mark is its reading's number
+            <i key={n} data-bad={fails || undefined} />
           ))}
-        </ol>
-        {words.note && <p className="or">{words.note}</p>}
-      </div>
-      <figure className="evid">
-        <div>
-          <img
-            src={words.opened ? "/ship/box-seal-broken.webp" : "/ship/box-sealed.webp"}
-            alt={words.opened ? "The cold box. Seal opened." : "The cold box. Seal closed."}
-            width="1160"
-            height="840"
-          />
-          {words.lamps.map(
-            (bad, n) =>
-              bad && (
-                // biome-ignore lint/suspicious/noArrayIndexKey: a lamp is its reading's number
-                <i key={n} className="lamp" style={lampAt(n)} />
-              ),
-          )}
-        </div>
-        <figcaption className="vh">
-          {orange === 1 ? "1 of the 16 lamps is orange." : `${orange} of the 16 lamps are orange.`}
-        </figcaption>
+        </p>
       </figure>
-    </div>
+      <ol className="moves">
+        {words.moves.map((move) => (
+          <li key={move.press} data-stamped={move.stamped || undefined}>
+            <h2>{move.name}</h2>
+            <p>{move.stamped ? move.sent : move.how}</p>
+            <p className="forged" data-asking={move.asking || undefined} aria-hidden="true">
+              {move.press === "changeAnswer" ? (
+                <>
+                  <s>{from}</s> <b>{to}</b>
+                </>
+              ) : (
+                <b>16 invented readings</b>
+              )}
+            </p>
+            {move.stamped && (
+              <>
+                <strong className="stamp">
+                  REFUSED <em>Proof, error 307</em>
+                </strong>
+                <p className="why">{move.why}</p>
+              </>
+            )}
+            {move.ledger && <p className="led">{move.ledger}</p>}
+          </li>
+        ))}
+      </ol>
+      {words.note && <p className="or">{words.note}</p>}
+    </>
   );
 }

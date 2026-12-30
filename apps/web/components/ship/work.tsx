@@ -242,7 +242,7 @@ export function WorkView({ shipments, me, seat, step }: WorkProps) {
                   <div className="act">
                     {row.money && <p className="money">{row.money}</p>}
                     <Link
-                      className={row.key === first && !(step && !step.mine) ? "go" : "go quiet"}
+                      className={row.key === first && !(step && !step.mine) ? "press main" : "press"}
                       href={row.href}
                     >
                       {row.action}

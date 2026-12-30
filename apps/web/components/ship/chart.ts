@@ -914,7 +914,9 @@ export async function start(stage: Stage): Promise<Handle> {
     for (const leg of legs.values()) {
       const { position, carrier, end, tag, mode, way } = leg.facts;
       const given = pose?.names?.legs?.[position];
-      if (pose?.names ? !given || !fit(given) : small && leg !== main) continue;
+      // A screen about one trip names that one. The others stand in the words beside the map.
+      if (pose?.names ? !given || !fit(given) : (small || facts.focus !== null) && leg !== main)
+        continue;
       const spots = mode === "drone" ? over : under;
       // On Home the trip that failed is the answer to the headline, so its name is the largest.
       const kind = pose?.intro && way === "warm" ? "answer" : "";

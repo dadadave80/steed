@@ -3,7 +3,7 @@
 import "./stops.css";
 import { moneyOf, parseReport } from "@steed/sdk/shipment";
 import type { Report, Trip } from "@steed/sdk/shipment-wire";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
   clockFault,
   draftReport,
@@ -32,7 +32,8 @@ import {
   useTrip,
   whoYouAre,
 } from "./company";
-import { Desk } from "./desk";
+import { MoneyLine } from "./desk";
+import { Act, Chart, Role } from "./journey";
 import { SignForm, validCount } from "./sign";
 
 const copy = ({ text, signature, note }: Report) =>
@@ -66,6 +67,7 @@ export function ReportView({
   mine,
   message,
   onChange,
+  children,
 }: {
   trip: Trip;
   /** The last closed ledger's time. */
@@ -81,6 +83,8 @@ export function ReportView({
   mine: Report[];
   message: string;
   onChange(entry: Entry): void;
+  /** Who reports, over the headline. */
+  children?: ReactNode;
 }) {
   const last = mine[mine.length - 1];
   const line = useSeen(message);
@@ -88,8 +92,9 @@ export function ReportView({
   const pickup = BigInt(trip.terms.pickupFee);
   const fullName = called(trip.carrier, carrier);
   return (
-    <div className="signfor">
-      <div className="head">
+    <>
+      <section className="say" aria-label="The report">
+        {children}
         <h1>Report a problem with trip {trip.position}.</h1>
         <div role="status">
           {message && (
@@ -125,7 +130,11 @@ export function ReportView({
                 </p>
               )}
               <p>
-                <a href={copy(last)} download={`steed-report-trip-${trip.position}.json`}>
+                <a
+                  className="link"
+                  href={copy(last)}
+                  download={`steed-report-trip-${trip.position}.json`}
+                >
                   Save a copy
                 </a>
               </p>
@@ -133,9 +142,9 @@ export function ReportView({
             </div>
           )}
         </div>
-      </div>
+      </section>
       <SignForm expected={expected} unit={unit} entry={entry} refusal onChange={onChange} />
-      <div className="does">
+      <section className="does">
         {entry.how === "refused" && trip.status === "moving" && (
           <p className="refuse">
             You sign a report, not a delivery. {carrier} keeps its {xlm(pickup)} for the pickup. The
@@ -154,8 +163,8 @@ export function ReportView({
           <li>Nobody else can change a word of it. You cannot take it back, but you can add another.</li>
           <li>The time on it is your own clock. Nothing on the ledger fixes it.</li>
         </ul>
-      </div>
-    </div>
+      </section>
+    </>
   );
 }
 
@@ -233,8 +242,7 @@ export const ReportScreen = forgettable(function ReportScreen({
   }
 
   return (
-    <div className="stops sign">
-      <Standing online={online} ledger={shipment.ledger} />
+    <div className="journey signing">
       <ReportView
         trip={trip}
         now={shipment.ledger.at ?? 0}
@@ -247,23 +255,26 @@ export const ReportScreen = forgettable(function ReportScreen({
         mine={mine}
         message={message}
         onChange={setEntry}
+      >
+        <Standing online={online} ledger={shipment.ledger} />
+        <Role>{whoYouAre(seat)}</Role>
+      </ReportView>
+      <Chart
+        shipment={{ ...shipment, trips }}
+        now={shipment.ledger.at ?? 0}
+        focus={position}
+        note={`Trip ${position} of ${shipment.tripCount}.`}
       />
-      <div className="deskslot">
-        <Desk
-          money={moneyOf(trips)}
-          trips={trips}
-          at={position}
-          tripCount={shipment.tripCount}
-          slip={{
-            who: whoYouAre(seat),
-            action: busy ? "Signing the report" : online ? "Sign the report" : "Needs a connection",
-            small: "This report moves no money.",
-            done: null,
-            busy: busy || !ready,
-            onPress: () => once(sign),
-          }}
-        />
-      </div>
+      <MoneyLine money={moneyOf(trips)} />
+      <Act
+        who={whoYouAre(seat)}
+        action={busy ? "Signing the report" : online ? "Sign the report" : "Needs a connection"}
+        small={busy ? "" : "This report moves no money."}
+        done={null}
+        busy={busy}
+        off={!ready}
+        onPress={() => once(sign)}
+      />
     </div>
   );
 });

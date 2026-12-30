@@ -11,11 +11,10 @@ import { fakePlay, fakeSigner, fakeWorld } from "../../lib/ship/fake";
 import * as playing from "../../lib/ship/play";
 import { draftReport } from "../../lib/ship/report";
 import { SHIPMENT, START } from "../../lib/ship/sample";
-import type { SlipProps } from "../../lib/ship/types";
 import { answerWords } from "../../lib/ship/words";
 import { Arrivals, ArrivalsView } from "./arrivals";
 import * as company from "./company";
-import * as desk from "./desk";
+import * as journey from "./journey";
 import { encodeReceiptLink } from "./receipt-link";
 import { ReportScreen } from "./report";
 import { ShipmentView } from "./shipment";
@@ -105,7 +104,7 @@ function open(
       },
     }),
   } as unknown as company.Session;
-  let slip: SlipProps | undefined;
+  let slip: ComponentProps<typeof journey.Act> | undefined;
   stubs.push(
     spyOn(company, "useTrip").mockReturnValue({
       session,
@@ -118,8 +117,8 @@ function open(
       refresh: async () => void steps.push("the trip screen reads the ledger"),
       told: (words: string) => void steps.push(words),
     } as unknown as ReturnType<typeof playing.usePlay>),
-    spyOn(desk, "Desk").mockImplementation((props) => {
-      slip = props.slip;
+    spyOn(journey, "Act").mockImplementation((props) => {
+      slip = props;
       return createElement("div");
     }),
   );
@@ -142,8 +141,10 @@ function open(
 const settle = () => new Promise((done) => setTimeout(done, 20));
 
 test("the link to refuse the box is the receiver's", () => {
-  const { html, shipment } = open(SignFor);
-  expect(html).toContain(`href="/shipments/${shipment.id}/trips/1/report?refused&amp;as=receiver"`);
+  const { slip, shipment } = open(SignFor);
+  expect(slip.ways).toEqual([
+    { label: "Refuse the box", href: `/shipments/${shipment.id}/trips/1/report?refused&as=receiver` },
+  ]);
 });
 
 const signedCount = (now: number): Report => {

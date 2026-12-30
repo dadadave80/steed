@@ -17,7 +17,8 @@ function way(trip: Trip | undefined): string {
 
 /**
  * The stops in order, the trips between them, and where the box is. box.with is a company's address.
- * mini draws the line only, for a row in a list. A screen reader still hears every stop.
+ * mini draws the line only, for a row in a list. A screen reader still hears every stop. tall draws it from top to
+ * bottom, for a screen that has room for it.
  * tripCount is the shipment's own count, because a member gets only its own trips' stops.
  */
 export function StripMap({
@@ -26,8 +27,9 @@ export function StripMap({
   box,
   now,
   mini = false,
+  tall = false,
   tripCount,
-}: StripMapProps & { mini?: boolean; tripCount?: number }) {
+}: StripMapProps & { mini?: boolean; tall?: boolean; tripCount?: number }) {
   // One company can carry two trips or keep two stops. The box is in one place.
   const live = trips.filter((trip) => trip.live);
   const held =
@@ -43,7 +45,7 @@ export function StripMap({
   const theirs = box && !held ? stops.filter((stop) => stop.company?.address === box.with) : [];
   const rest = theirs.find((stop) => stop.position === reached) ?? theirs[0];
   return (
-    <ol className={mini ? "strip mini" : "strip"} aria-label="The way the box travels">
+    <ol className={tall ? "route" : mini ? "strip mini" : "strip"} aria-label="The way the box travels">
       {stops.map((stop, n) => {
         const out = live.find((trip) => trip.position === stop.position + 1);
         const last = n === stops.length - 1;
