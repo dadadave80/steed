@@ -208,6 +208,11 @@ export async function lock(
     const trip = waiting[0] && timed(waiting[0], now);
     const terms = trip && termsOf(trip, sponsor, held, verdict.id);
     if (trip && !terms) return stopped({ kind: "unmatched", with: "plan" });
+    // Nothing to approve, though the screen offers a trip that the ledger does not hold. The answer hides it.
+    const { steps } = verdict.kind === "go" ? verdict : { steps: [] };
+    const here = (position: number) => steps.some((step) => step.trip.position === position);
+    if (!trip && saw.trips.some((t) => t.live && waits(t) && !here(t.position)))
+      return stopped({ kind: "unmatched", with: "plan" });
     if (trip && terms) {
       if (!(await ask({ trip, terms, locked: [] }))) return stopped({ kind: "closed" });
       approved = { trip, waybill: waybillId(terms) };
@@ -224,8 +229,8 @@ export async function lock(
       if (verdict.kind !== "go" && verdict.kind !== "seal") return no(verdict);
     }
   }
-  /** Whether this press is about a trip: every one, or the one that was approved. */
-  const wanted = (trip: Trip) => !approved || trip.position === approved.trip.position;
+  /** Whether this press is about a trip: every one, or with ask only the one that was approved. */
+  const wanted = (trip: Trip) => !ask || trip.position === approved?.trip.position;
 
   // The shipment id and its number of stops are fixed in this browser, and read back, before the server is asked to
   // seal a new order and before anything is written or sent for a lock.
@@ -276,8 +281,7 @@ export async function lock(
   for (const step of verdict.kind === "go" ? verdict.steps : []) {
     if (step.kind === "locked" || !step.waybill || !wanted(step.trip)) continue;
     // What is registered and signed is what the person was shown, to the last field.
-    if (approved && step.waybill !== approved.waybill)
-      return stopped({ kind: "unmatched", with: "plan" });
+    if (ask && step.waybill !== approved?.waybill) return stopped({ kind: "unmatched", with: "plan" });
     if (step.trip.waybillId === step.waybill) continue;
     answer = await api.link(route, step.trip.position, step.trip.attempt, step.waybill);
     const after = judge();
@@ -291,10 +295,18 @@ export async function lock(
     if (kind === "locked" || !wanted(trip)) continue;
     if (!("terms" in step) || !step.terms || trip.waybillId !== step.waybill)
       return stopped({ kind: "unmatched", with: "plan" });
-    if (approved && step.waybill !== approved.waybill)
-      return stopped({ kind: "unmatched", with: "plan" });
+    if (ask && step.waybill !== approved?.waybill) return stopped({ kind: "unmatched", with: "plan" });
     opens.push({ position: trip.position, terms: step.terms });
   }
+
+  // A yes that no lock came of, or a trip that waits though nobody was asked about it, is another plan than the one
+  // that was shown.
+  const others = verdict.steps.some(({ kind, trip }) => kind !== "locked" && !wanted(trip));
+  const taken = verdict.steps.some(
+    ({ kind, trip }) => kind === "locked" && trip.position === approved?.trip.position,
+  );
+  if (ask && (approved ? !opens.length && !taken : others))
+    return stopped({ kind: "unmatched", with: "plan" });
 
   const locked: number[] = [];
   let look = false;
@@ -307,7 +319,6 @@ export async function lock(
     } else return { answer: landed, locked, already };
   }
   const all = { answer: { kind: "ok", value: null }, locked, already } as const;
-  const others = verdict.steps.some(({ kind, trip }) => kind !== "locked" && !wanted(trip));
   return approved && others ? { ...all, next: saw } : all;
 }
 

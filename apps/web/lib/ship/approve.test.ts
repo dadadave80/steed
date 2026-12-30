@@ -249,3 +249,151 @@ test("a ledger that is a moment behind does not stop the next trip", async () =>
     [1, 2, 3],
   );
 });
+
+const waiting = (trip: Trip) => trip.status === "planned" || trip.status === "waiting";
+/** The honest server, whose named routes hide the named trips as locked elsewhere, and whose others tell the truth. */
+const hiding = (api: ShipApi, on: string[], trips: number[]): ShipApi =>
+  new Proxy(api, {
+    get(real, name) {
+      const call = (real as unknown as Record<PropertyKey, unknown>)[name];
+      if (typeof call !== "function" || !on.includes(String(name))) return call;
+      return async (...given: unknown[]) => {
+        const answer = structuredClone(await call.apply(real, given)) as Shipment;
+        for (const trip of answer.trips)
+          if (trips.includes(trip.position) && waiting(trip)) trip.status = "open";
+        return answer;
+      };
+    },
+  });
+
+test("trips that a server hides until its next answer are never signed for without an approval", async () => {
+  // Trip 1 is on the ledger and the server says it still waits. Its newest answer hides the others, and linking trip 1
+  // brings them back into the answer that decides.
+  // Trip 2 was approved once and its prompt closed on the device, so its times are fixed and its lock is ready to sign.
+  const { w, api, id, desk, closes, prompts, opens, asked, yes } = await ground();
+  closes.add(2);
+  await lockTrips(desk, id, await api.get(id), yes, quick);
+  const before = [opens().length, prompts.length, 0, w.chain.sent.length];
+  asked.length = 0;
+  const behind = (answer: Shipment) => {
+    Object.assign(answer.trips[0] as Trip, { status: "waiting", waybillId: null });
+    return answer;
+  };
+  const stale = new Proxy(api, {
+    get(real, name) {
+      const call = (real as unknown as Record<PropertyKey, unknown>)[name];
+      if (typeof call !== "function") return call;
+      return async (...given: unknown[]) =>
+        behind(structuredClone(await call.apply(real, given)) as Shipment);
+    },
+  });
+  const shown = behind(structuredClone(await api.get(id)));
+  const lies = hiding(hiding(stale, ["get"], [2]), ["get", "link"], [3]);
+  const lock = await lockTrips({ ...desk, api: lies }, id, shown, yes, quick);
+  expect([opens().length, prompts.length, asked.length, w.chain.sent.length]).toEqual(before);
+  expect(lock).toEqual({ answer: { kind: "unmatched", with: "plan" }, locked: [], already: [] });
+});
+
+test("a new order whose later trips the server hides is locked as far as it was approved, and says so", async () => {
+  const { api, id, desk, prompts, opens, asked, yes } = await ground();
+  const shown = await api.get(id);
+  const lock = await lockTrips({ ...desk, api: hiding(api, ["get"], [1, 2, 3]) }, id, shown, yes, quick);
+  expect(asked.map(({ trip }) => trip.position)).toEqual([1]);
+  expect(asked.map(({ terms }) => terms)).toEqual(opens());
+  expect(prompts.length).toBe(1);
+  expect(lock).toEqual({ answer: { kind: "unmatched", with: "plan" }, locked: [1], already: [] });
+});
+
+test("a trip shown again by link, seal or saveTrip after its approval was refused is not signed for", async () => {
+  for (const on of [
+    ["get"],
+    ["get", "seal"],
+    ["get", "saveTrip"],
+    ["get", "seal", "link", "saveTrip"],
+  ]) {
+    const { api, id, desk, prompts, opens, asked, until } = await ground();
+    const lock = await lockTrips(
+      { ...desk, api: hiding(api, on, [2, 3]) },
+      id,
+      await api.get(id),
+      until(1),
+      quick,
+    );
+    expect(lock).toEqual({ answer: { kind: "closed" }, locked: [], already: [] });
+    expect([opens(), prompts, asked.length]).toEqual([[], [], 1]);
+  }
+});
+
+test("whichever answer hides whichever trip after a yes, nothing is signed that was not approved", async () => {
+  for (const on of [
+    ["get"],
+    ["seal"],
+    ["saveTrip"],
+    ["link"],
+    ["get", "seal"],
+    ["get", "seal", "saveTrip", "link"],
+  ])
+    for (const trips of [[1], [2], [3], [1, 2], [2, 3], [1, 2, 3]]) {
+      const { api, id, desk, prompts, opens, asked, yes } = await ground();
+      const lies = hiding(api, on, trips);
+      const turned = new Proxy(api, {
+        get: (_, name) => (asked.length ? lies : api)[name as keyof ShipApi],
+      });
+      const lock = await lockTrips({ ...desk, api: turned }, id, await api.get(id), yes, quick);
+      const signed = opens();
+      expect(asked.map(({ terms }) => terms).slice(0, signed.length)).toEqual(signed);
+      expect([prompts.length, lock?.locked.length]).toEqual([signed.length, signed.length]);
+      // Trip 1 hidden by every answer: the yes comes to nothing, and the page says that the plan is another one.
+      if (on.length > 2 && trips.includes(1))
+        expect(lock).toEqual({ answer: { kind: "unmatched", with: "plan" }, locked: [], already: [] });
+    }
+});
+
+test("a press that stops after its first lock never says that nothing was signed", async () => {
+  const { api, id, desk, until, asked, opens } = await ground();
+  const shown = await api.get(id);
+  let lying = false;
+  const lock = await lockTrips(
+    {
+      ...desk,
+      api: new Proxy(api, {
+        get: (real, name) =>
+          name !== "get"
+            ? real[name as keyof ShipApi]
+            : async (at: string) => {
+                const answer = structuredClone(await real.get(at));
+                if (lying) (answer.trips[1] as Trip).terms.deliveryFee = "900000000";
+                return answer;
+              },
+      }),
+    },
+    id,
+    shown,
+    async (approval) => {
+      const yes = await until(9)(approval);
+      lying = asked.length === 2;
+      return yes;
+    },
+    quick,
+  );
+  expect(lock).toEqual({ answer: { kind: "unmatched", with: "plan" }, locked: [1], already: [] });
+  expect(opens().length).toBe(1);
+  const said = lockedWords(lock as never, shown.trips, "Alder Vale Medical");
+  expect(said).toBe(
+    "80 XLM is locked in 1 waybill. The server's answer does not match the plan on this page. Nothing more was signed. Load the page again.",
+  );
+  for (const answer of [
+    { kind: "unmatched", with: "ledger" },
+    { kind: "unmatched", with: "sealed" },
+    { kind: "unmatched", with: "shipment" },
+    { kind: "unmatched", with: "giver" },
+    { kind: "unmatched", with: "holder" },
+    { kind: "partial" },
+    { kind: "pending", position: 2, until: START + 600, now: START },
+    { kind: "unkept" },
+  ]) {
+    const words = lockedWords({ ...lock, answer } as never, shown.trips, "Alder Vale Medical");
+    expect(words).toStartWith("80 XLM is locked in 1 waybill. ");
+    expect(words).not.toMatch(/[Nn]othing was (signed|sent)/);
+  }
+});

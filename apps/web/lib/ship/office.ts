@@ -454,12 +454,21 @@ export function giveBack(
  * What to say after a lock. trips are the ones the press was for. read: the page has seen the result since. What did
  * lock always comes before why the next trip did not.
  */
-export function lockedWords(
-  { answer, locked, already }: Lock,
-  trips: readonly Trip[],
-  who: string,
-  read = true,
-): string {
+export function lockedWords(lock: Lock, trips: readonly Trip[], who: string, read = true): string {
+  const { answer, locked, already } = lock;
+  // Most reasons to stop are found before the first signature, and say so. After a lock of this same press that is
+  // no longer true.
+  if (
+    locked.length &&
+    ["unmatched", "partial", "pending", "elsewhere", "unkept"].includes(answer.kind)
+  ) {
+    const now = trips.filter((t) => locked.includes(t.position));
+    const money = xlm(now.reduce((sum, t) => sum + tripTotal(t), 0n));
+    const why = lockedWords({ answer, locked: [], already: [] }, trips, who, read);
+    return `${money} XLM is locked in ${plural(now.length, "waybill")}. ${why
+      .replace("Nothing was signed and nothing was sent.", "Nothing more was signed.")
+      .replace("so nothing was signed and nothing was sent.", "so nothing more was signed.")}`;
+  }
   if (answer.kind === "unmatched") {
     if (answer.with === "ledger" || answer.with === "note") return NOT_THE_LEDGER;
     if (answer.with === "shipment") return NOT_THE_SHIPMENT;
