@@ -786,7 +786,8 @@ export function TripView({
   const busy = play.busy !== null || !!apart.busy;
   const done = said?.words ?? play.done;
   const wrong = said ? said.wrong : play.wrong;
-  const wait = useWait(busy && slip.small !== ASKED && slip.small !== MAKES);
+  const early = slip.small === ASKED || slip.small === MAKES ? slip.small : undefined;
+  const wait = useWait(busy, play.me, play.shipment.trips, early);
   const ways = [slip.link, slip.quiet].filter((way) => way !== null);
   const at = bay
     ? {

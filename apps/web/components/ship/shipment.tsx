@@ -42,7 +42,7 @@ import { saidNothing } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Seat, SlipProps } from "../../lib/ship/types";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
-import { MoneyLine, Slip } from "./desk";
+import { MoneyLine, Slip, useWait } from "./desk";
 import { LiveMap } from "./live-map";
 import { mapFacts } from "./map-facts";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
@@ -571,6 +571,7 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
   const [returning, setReturning] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [sorry, setSorry] = useState<string>();
+  const wait = useWait(returning, office?.me ?? null, data?.trips ?? []);
   useHeader(office, data ?? null, data?.ledger.stale);
   if (office === null) return <SignedOut />;
   if (!office || (!data && fault === undefined)) return <Loading />;
@@ -626,6 +627,7 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
         <div className="deskrow">
           <Slip
             {...slip}
+            small={wait ?? slip.small}
             onPress={press}
             more={
               late && (

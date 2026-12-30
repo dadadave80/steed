@@ -40,7 +40,7 @@ import {
   useTrip,
   whoYouAre,
 } from "./company";
-import { Desk } from "./desk";
+import { Desk, useWait } from "./desk";
 import { useSay } from "./frame";
 
 const choices = [
@@ -209,15 +209,9 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
   const [entry, setEntry] = useState<Entry>();
   const [busy, setBusy] = useState(false);
   const [once] = useState(single);
-  const [slow, setSlow] = useState(false);
   const [message, setMessage] = useState("");
   const line = useSeen(message);
-  useEffect(() => {
-    setSlow(false);
-    if (!busy) return;
-    const timer = setTimeout(() => setSlow(true), 10_000);
-    return () => clearTimeout(timer);
-  }, [busy]);
+  const wait = useWait(busy, data?.seat ?? null, data?.shipment.trips ?? []);
 
   useSeatHeader(session, data?.seat ?? session?.me, data?.shipment);
 
@@ -369,11 +363,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
           slip={{
             who: whoYouAre(seat),
             action: busy ? "Signing for the box" : online ? slip.action : "Needs a connection",
-            small: busy
-              ? slow
-                ? "This ledger is slow. You can close the tab. The shipment is saved."
-                : "Waiting for the next Stellar ledger. About 5 seconds."
-              : slip.small,
+            small: wait ?? slip.small,
             done: null,
             busy: busy || !online || slip.kind === "wait",
             onPress: () => once(press),

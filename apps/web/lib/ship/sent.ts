@@ -6,6 +6,7 @@ import type { Act, Answer, Chain, Landed, Signer, WaybillTerms } from "@steed/sd
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { TransactionBuilder } from "@stellar/stellar-sdk";
 import { encodeReceiptLink, type LinkedProof } from "../../components/ship/receipt-link";
+import { asking } from "./asking";
 import { EXAMPLE_RECEIPTS } from "./release";
 import { change, stored } from "./store";
 
@@ -34,7 +35,7 @@ function hashOf(envelope: string) {
 }
 
 /** The same chain, and this browser keeps what it sends through it for the receipts' links. */
-export function noting<C extends Pick<Chain, "send">>(
+export function noting<C extends Pick<Chain, "send"> & Partial<Pick<Chain, "half">>>(
   chain: C,
   waybillId: (terms: WaybillTerms) => string,
 ): C {
@@ -43,6 +44,7 @@ export function noting<C extends Pick<Chain, "send">>(
     by: By,
     send: (by: By) => Promise<Answer<Landed>>,
   ) {
+    asking.about(act);
     const id = act.kind === "open" ? waybillId(act.terms) : act.id;
     const payer: Signer = {
       ...by.payer,
@@ -71,6 +73,12 @@ export function noting<C extends Pick<Chain, "send">>(
     },
     recordRefusal: (act, by) =>
       sent(act, by, (given) => (chain as unknown as Chain).recordRefusal(act, given)),
+    ...(chain.half && {
+      half(act: Act, signer: Signer) {
+        asking.about(act);
+        return (chain as unknown as Chain).half(act, signer);
+      },
+    }),
   };
   return new Proxy(chain, {
     get: (real, name) => own[name as keyof Chain] ?? Reflect.get(real, name),

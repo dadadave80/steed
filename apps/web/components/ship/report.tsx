@@ -32,9 +32,10 @@ import {
   useTrip,
   whoYouAre,
 } from "./company";
-import { Desk } from "./desk";
+import { Desk, useWait } from "./desk";
 import { SignForm, validCount } from "./sign";
 
+const NO_MONEY = "This report moves no money.";
 const copy = ({ text, signature, note }: Report) =>
   `data:application/json,${encodeURIComponent(JSON.stringify({ text, signature, note }))}`;
 
@@ -147,7 +148,7 @@ export function ReportView({
           <p className="refuse">There is nothing to report on yet. This trip has no waybill.</p>
         )}
         <ul>
-          <li>This report moves no money.</li>
+          <li>{NO_MONEY}</li>
           <li>Nobody else can change a word of it. You cannot take it back, but you can add another.</li>
           <li>The time on it is your own clock. Nothing on the ledger fixes it.</li>
         </ul>
@@ -172,6 +173,7 @@ export const ReportScreen = forgettable(function ReportScreen({
   const [once] = useState(single);
   const [message, setMessage] = useState("");
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const wait = useWait(busy, data?.seat ?? null, data?.shipment.trips ?? [], NO_MONEY);
   useEffect(() => {
     setQuery(reportQuery(location.search));
     const timer = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
@@ -253,7 +255,7 @@ export const ReportScreen = forgettable(function ReportScreen({
           slip={{
             who: whoYouAre(seat),
             action: busy ? "Signing the report" : online ? "Sign the report" : "Needs a connection",
-            small: "This report moves no money.",
+            small: wait ?? NO_MONEY,
             done: null,
             busy: busy || !ready,
             onPress: () => once(sign),

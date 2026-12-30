@@ -4,6 +4,7 @@ import { LADDER, moneyOf, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Company, Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { isDemo } from "../../lib/ship/acting";
 import { signedBefore } from "../../lib/ship/agreed";
 import {
   capital,
@@ -44,7 +45,7 @@ import { eachTurn } from "../../lib/ship/turn";
 import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
 import { clock, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { promptsFor, SIGN_APART } from "./apart";
-import { Desk } from "./desk";
+import { Desk, useWait } from "./desk";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { orderLines } from "./order-text";
 import { Replace } from "./replace";
@@ -661,6 +662,9 @@ type PlanDeskProps = {
 function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault }: PlanDeskProps) {
   const router = useRouter();
   const { does, ...slip } = deskSlip(office, id, shipment, now, at);
+  // The demo's companies sign without asking anybody, so how long all the locks take is said at once.
+  const all = isDemo(office.me) ? slip.small : undefined;
+  const wait = useWait(at.locking, office.me, shipment.trips, all);
   async function press() {
     if (does === "next") {
       const next = inPlay(shipment.trips);
@@ -685,7 +689,7 @@ function PlanDesk({ office, id, shipment, now, at, onLocking, onLocked, onFault 
       money={moneyOf(shipment.trips)}
       trips={liveTrips(shipment.trips)}
       as="shipper"
-      slip={{ ...slip, onPress: press }}
+      slip={{ ...slip, small: wait ?? slip.small, onPress: press }}
     />
   );
 }
@@ -723,6 +727,8 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
     const timer = setInterval(reload, 1500);
     return () => clearInterval(timer);
   }, [locking, reload]);
+
+  const wait = useWait(returning !== null, office?.me ?? null, data?.trips ?? []);
 
   useHeader(office, data ?? null, data?.ledger.stale);
   if (office === null) return <SignedOut />;
@@ -803,7 +809,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
               spare={office.spare}
               busy={busy || locking || !online || returning !== null}
               returning={returning === trip.position}
-              said={said[trip.position]}
+              said={(returning === trip.position && wait) || said[trip.position]}
               onTakeBack={back}
               onAgain={(from, to) =>
                 run(async (at) => {
