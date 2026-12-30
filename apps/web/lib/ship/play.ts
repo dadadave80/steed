@@ -797,6 +797,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   }
   function emit() {
     const trips = withLedger(base, [...waybills.values()], now, ledger);
+    for (const trip of trips) if (closed.includes(trip.status)) proving.delete(trip.position);
     const shipment: Shipment = {
       ...base,
       trips,
@@ -1443,10 +1444,16 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         proving.add(position);
         release(`Sent as ${liar.name}: the proof of trip ${position}. Anyone can send one.`);
       }
-      const sent = await proof.finally(() => proving.delete(position));
+      const sent = await proof.catch((error) => {
+        proving.delete(position);
+        throw error;
+      });
       await sync();
       const state = waybills.get(wid)?.state;
       const settled = state === "Cold" || state === "Warm";
+      // Until a read shows the trip as over, a proof that the ledger took is still on its way. Else the screen would
+      // ask for it once more, and leave the trip that goes on.
+      if (settled || sent.kind !== "ok") proving.delete(position);
       if (!settled && late(sent)) return over;
       if (!settled && sent.kind !== "ok") return { answer: sent };
       return {

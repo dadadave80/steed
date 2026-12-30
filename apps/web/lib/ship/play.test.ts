@@ -266,6 +266,55 @@ test("the_next_pickup_waits_for_the_delivery", async () => {
   );
 });
 
+test("a proof that lands late does not take the screen away from the trip that goes on", async () => {
+  const { chain, tab, pass } = await browser();
+  let land = () => {};
+  const held = new Promise<void>((done) => {
+    land = done;
+  });
+  // The ledger that is read may be behind the one that took the proof.
+  let behind = 0;
+  let old: Awaited<ReturnType<Chain["read"]>> | null = null;
+  const play = tab({
+    chain: {
+      ...chain,
+      send: async (act, by) => {
+        if (act.kind !== "prove") return chain.send(act, by);
+        await held;
+        const answer = await chain.send(act, by);
+        behind = 2;
+        return answer;
+      },
+      read: async (ids) => {
+        if (old && behind-- > 0) return old;
+        old = structuredClone(await chain.read(ids));
+        return old;
+      },
+    },
+  });
+  await play.ready;
+  await play.get().press("lock", 1);
+  await play.get().press("pickup", 1);
+  pass(15);
+  await play.refresh();
+  await play.get().press("deliver", 1);
+  await play.get().press("changeAnswer", 1);
+  await play.get().press("swapReadings", 1);
+  const proof = play.get().press("prove", 1);
+  for (let n = 0; n < 50 && !play.get().proving.includes(1); n++) await tick();
+  await play.get().press("pickup", 2);
+  const seen: string[] = [];
+  const look = ({ me, next }: LivePlay) => seen.push(`${me.name}: ${next?.press} ${next?.position}`);
+  look(play.get());
+  play.watch(look);
+  land();
+  expect(code(await proof)).toBe("ok");
+  await play.refresh();
+  await play.refresh();
+  expect([...new Set(seen)]).toEqual(["Kestrel Freight: openBox 2"]);
+  expect([states(play.get()), play.get().proving]).toEqual([["cold", "moving", "open"], []]);
+});
+
 const presses: Record<string, Press> = {
   "Lock 235 XLM": "lock",
   "Sign the pickup": "pickup",
