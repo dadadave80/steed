@@ -1,0 +1,465 @@
+// The companies of one shipment on devices of their own. Each browser has its own store and its own keys, and the only
+// things that pass between them are the server, the ledger and a link that somebody sends.
+import { expect, test } from "bun:test";
+import { decodeLink, loggerSeed, moneyOf, type ShipmentLink } from "@steed/sdk/shipment";
+import { checkShipment } from "@steed/sdk/shipment-check";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Answer } from "@steed/sdk/waybill-types";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ELSEWHERE, type Held, notesOf, sealedOf, seedToHand } from "../../lib/ship/agreed";
+import { liveTrips, needsYou, planFault } from "../../lib/ship/board";
+import { fakeKept, fakeWorld, playWorld } from "../../lib/ship/fake";
+import { type Lock, lockTrips } from "../../lib/ship/lock";
+import { nextStep } from "../../lib/ship/next";
+import {
+  type Again,
+  inviteTo,
+  loggerIn,
+  loggerLink,
+  type Office,
+  planAgain,
+  takeBack,
+} from "../../lib/ship/office";
+import { makePlay } from "../../lib/ship/play";
+import { START } from "../../lib/ship/sample";
+import type { Seat } from "../../lib/ship/types";
+import { xlm } from "../../lib/ship/words";
+import { deskSlip, PlanView, planHead } from "./plan";
+import { Replace, type ReplaceProps, termsAgain } from "./replace";
+import { shareLink } from "./shipment";
+import { TripView, tripWords } from "./trip";
+import { workRows } from "./work";
+
+const ORIGIN = "https://steed.test";
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, " ")
+    .replace(/ ([.,:?])/g, "$1");
+const code = (answer: Answer<unknown> | undefined) =>
+  answer?.kind === "refused" ? answer.code : answer?.kind;
+
+/** The sample on many devices. Seat 1 is the shipper, 2 to 4 the carriers, 5 to 8 the stops, 9 one more carrier. */
+async function devices() {
+  let now = START;
+  const world = await fakeWorld(() => now);
+  const { id, box } = world;
+  const seat = (n: number) => world.seats[n - 1] as Seat;
+  const store = () => fakeKept({ shipments: {}, runs: {} }, () => {});
+  /** A device that holds these companies' keys. kept: its own storage. */
+  const device = async (seats: number[], kept = store()) => {
+    const play = makePlay({ ...playWorld(world), seats: seats.map(seat), kept }, id);
+    await play.ready;
+    return Object.assign(play, { kept });
+  };
+  const api = world.api.as(seat(1).signer.address);
+  const read = () => api.get(id);
+  const office = (kept = world.kept): Office => ({
+    me: seat(1),
+    seats: [seat(1)],
+    spare: null,
+    api,
+    chain: world.chain,
+    secrets: () => kept.shipment(id) as Held,
+    held: (route) => kept.shipment(route),
+    signed: notesOf(kept),
+    sealed: sealedOf(kept),
+  });
+  const shipper = office();
+  const live = async (n: number) =>
+    liveTrips((await read()).trips).find((t) => t.position === n) as Trip;
+  const lock = async () => (await lockTrips(shipper, id, await read())) as Lock;
+  const again = async (n: number, carrier: Again["carrier"], name?: number) => {
+    const [shipment, trip] = [await read(), await live(n)];
+    const made = await planAgain(shipper, id, shipment, trip, { ...termsAgain(trip, now), carrier });
+    if (typeof made !== "string" && name) {
+      const links = await inviteTo(shipper, ORIGIN, id, await read(), `carrier:${n}`, made.label);
+      const [, token = "", seed = ""] = /#([0-9a-f]{64})\.([0-9a-f]{64})$/.exec(
+        links[`carrier:${n}`] as string,
+      ) as string[];
+      await world.api.as(seat(name).signer.address).accept(token);
+      return seed;
+    }
+    return "";
+  };
+  /** One pickup on two devices: the giver signs its half, and the carrier finishes with the link. */
+  type Device = Awaited<ReturnType<typeof device>>;
+  const pickup = async (n: number, giver: Device, carrier: Device) => {
+    await giver.refresh();
+    const half = await giver.get().half.sign(n);
+    if (half.kind !== "ok") throw Error(giver.get().done ?? "no half");
+    await carrier.refresh();
+    return carrier.get().half.finish(n, half.value.hash);
+  };
+  /** The box is out for 20 seconds with the carrier's page open, and the stop signs on its own device. */
+  const deliver = async (n: number, carrier: Device, stop: Device) => {
+    for (let second = 0; second < 20; second++) {
+      now++;
+      await carrier.refresh();
+    }
+    await stop.refresh();
+    const signed = await stop.get().press("deliver", n);
+    await carrier.refresh();
+    return code(signed);
+  };
+  return {
+    world,
+    id,
+    box,
+    seat,
+    device,
+    store,
+    api,
+    read,
+    office,
+    shipper,
+    live,
+    lock,
+    again,
+    pickup,
+    deliver,
+    wait(seconds: number) {
+      now += seconds;
+    },
+    time: () => now,
+    back: async (n: number, by = shipper) => takeBack(by, id, await read(), await live(n)),
+    /** The link that the shipper's page copies for a trip's carrier. */
+    link: async (n: number, seats = [seat(1)]) => {
+      const seed = seedToHand(await live(n), world.kept.shipment(id), seats);
+      return seed && loggerLink(ORIGIN, id, n, seed);
+    },
+  };
+}
+type Devices = Awaited<ReturnType<typeof devices>>;
+const seedOf = (link: string | null) => loggerIn(new URL(link as string).hash) as string;
+const page = (play: ReturnType<Awaited<ReturnType<Devices["device"]>>["get"]>, position: number) =>
+  text(renderToStaticMarkup(createElement(TripView, { play, position, go() {} })));
+
+test("the same carrier's second try earns the bonus with the logger link, and is not signed with the old key", async () => {
+  const d = await devices();
+  await d.lock();
+  const [factory, hub] = [await d.device([5]), await d.device([6])];
+  const kept = d.store();
+  // What the invitation of the first try left in the carrier's browser.
+  kept.saveSeed(d.id, 1, loggerSeed(d.box, 1, 0));
+  const carrier = await d.device([2], kept);
+  expect(carrier.get().logger.keys).toEqual({ 1: "here" });
+  expect((await d.back(1)).answer.kind).toBe("ok");
+  await d.again(1, "same");
+  expect((await d.lock()).locked).toEqual([1]);
+
+  await carrier.refresh();
+  expect(carrier.get().logger.keys).toEqual({ 1: "other" });
+  const wrong =
+    "This trip was locked with another logger key, so you could not earn the bonus. Ask Alder Vale Medical for the logger link.";
+  expect(page(carrier.get(), 1)).toContain(wrong);
+  const words = tripWords(carrier.get(), 1);
+  expect([words.slip.action, words.slip.does]).toEqual(["", null]);
+  const sent = d.world.chain.sent.length;
+  expect(code(await carrier.get().half.sign(1))).toBe("failed");
+  expect(carrier.get().done).toBe(`${wrong} Nothing was signed.`);
+  // The other company's half does not open a way round it.
+  expect(code(await d.pickup(1, factory, carrier))).toBe("failed");
+  expect(carrier.get().done).toBe(`${wrong} Nothing was signed and nothing was sent.`);
+  expect(d.world.chain.sent).toHaveLength(sent);
+
+  // Another trip's link is refused, and what was there stays.
+  expect(carrier.get().logger.keep(1, seedOf(await d.link(2)))).toBe("other");
+  expect(kept.seed(d.id, 1, 1)).toBe(loggerSeed(d.box, 1, 0));
+
+  const link = await d.link(1);
+  expect(link).toBe(`${ORIGIN}/shipments/${d.id}/trips/1#l1.${loggerSeed(d.box, 1, 1)}`);
+  expect(link).not.toContain(d.box);
+  expect(carrier.get().logger.keep(1, seedOf(link))).toBe("kept");
+  expect(carrier.get().logger.keys).toEqual({ 1: "here" });
+  expect(tripWords(carrier.get(), 1)).toMatchObject({ logger: null, slip: { action: "Sign my half" } });
+  expect(code(await d.pickup(1, factory, carrier))).toBe("ok");
+  expect(await d.deliver(1, carrier, hub)).toBe("ok");
+  expect(code(await carrier.get().press("prove", 1))).toBe("ok");
+  expect(await d.live(1)).toMatchObject({ status: "cold", attempt: 1 });
+  expect(xlm(moneyOf([await d.live(1)]).carriers)).toBe("80");
+});
+
+test("a browser with no key may sign all the same, and the link still brings the bonus before the deadline", async () => {
+  const d = await devices();
+  await d.lock();
+  const [factory, hub] = [await d.device([5]), await d.device([6])];
+  const cleared = await d.device([2]);
+  const none =
+    "This browser has no key for this trip's logger. Without it you cannot earn the 20 XLM. Ask Alder Vale Medical for the logger link.";
+  expect(cleared.get().logger.keys).toEqual({ 1: "none" });
+  expect(page(cleared.get(), 1)).toContain(none);
+  expect(tripWords(cleared.get(), 1).slip).toMatchObject({
+    action: "Sign without the logger's key",
+    does: { half: 1 },
+  });
+  // The stop's own page says nothing of a key that is not its business.
+  expect(page(factory.get(), 1)).not.toContain("logger's key");
+  expect(tripWords(factory.get(), 1).slip.action).toBe("Sign my half");
+  expect(code(await d.pickup(1, factory, cleared))).toBe("ok");
+  expect(page(cleared.get(), 1)).toContain(none);
+  expect(page(cleared.get(), 1)).not.toContain("earn all");
+  expect(await d.deliver(1, cleared, hub)).toBe("ok");
+  const words = tripWords(cleared.get(), 1);
+  expect([words.logger, words.slip.action]).toEqual([none, ""]);
+  expect(code(await cleared.get().press("prove", 1))).toBe("failed");
+  expect(cleared.get().done).toBe(`${none} Nothing was sent.`);
+  expect(cleared.get().logger.keep(1, seedOf(await d.link(1)))).toBe("kept");
+  expect(tripWords(cleared.get(), 1).slip.action).toBe("File the proof");
+  expect(code(await cleared.get().press("prove", 1))).toBe("ok");
+  expect((await d.live(1)).status).toBe("cold");
+});
+
+test("a logger link is made only where the order is, for a locked trip whose carrier is on another device", async () => {
+  const d = await devices();
+  // Before the lock there is no key on the ledger to compare one with.
+  expect(await d.link(1)).toBeNull();
+  await d.lock();
+  expect(await d.link(2)).toContain("/trips/2#l1.");
+  // The carrier is one of this browser's own companies.
+  expect(await d.link(2, [d.seat(3)])).toBeNull();
+  const trip = await d.live(2);
+  expect(seedToHand(trip, undefined, [])).toBeNull();
+  expect(seedToHand(trip, { box: d.box, order: "" }, [])).toBeNull();
+  // Another box makes other loggers than the ones that were locked.
+  expect(seedToHand(trip, { box: "11".repeat(32), order: "x" }, [])).toBeNull();
+  expect(seedToHand({ ...trip, live: false }, d.world.kept.shipment(d.id), [])).toBeNull();
+  expect(seedToHand({ ...trip, status: "refunded" }, d.world.kept.shipment(d.id), [])).toBeNull();
+  // The shipper's own trip page offers it, and no other browser's does.
+  const desk = await d.device([1], d.world.kept);
+  expect(tripWords(desk.get(), 1).slip).toMatchObject({
+    quiet: { label: "Copy the link for Brine Line Marine", does: { call: d.seat(2).signer.address } },
+  });
+  expect(page(desk.get(), 2)).toContain("Copy the link for Kestrel Freight");
+  expect(page((await d.device([1])).get(), 2)).not.toContain("Kestrel Freight The link carries");
+  expect((await d.device([1])).get().logger.hand(2)).toBeNull();
+  // A link that is not whole is no key.
+  expect([loggerIn("#l1.ab"), loggerIn(`#h1.${"a".repeat(64)}`), loggerIn("")]).toEqual([
+    null,
+    null,
+    null,
+  ]);
+});
+
+test("no invitation leaves a browser without the order, and that browser can still take money back", async () => {
+  const d = await devices();
+  const other = d.office(d.store());
+  const before = await d.read();
+  const asked: unknown[] = [];
+  const api = {
+    ...other.api,
+    invite: async (...given: unknown[]) => {
+      asked.push(given);
+      return [];
+    },
+  };
+  const made = inviteTo({ ...other, api }, ORIGIN, d.id, before, "carrier:1", "Brine Line Marine");
+  expect(await made.catch((fault: Error) => fault.message)).toBe(ELSEWHERE);
+  expect(asked).toEqual([]);
+  const at = { locking: false, busy: false, online: true, done: null };
+  expect(deskSlip(other, d.id, before, START, at)).toMatchObject({
+    small: "Lock it in the browser that wrote this order.",
+    does: null,
+  });
+  expect(deskSlip(d.shipper, d.id, before, START, at).does).toBe("lock");
+  const draft: Shipment = {
+    ...before,
+    shipmentId: null,
+    stops: before.stops.map((s) => ({ ...s, company: null })),
+    trips: before.trips.map((t) => ({ ...t, carrier: null })),
+  };
+  const plan = (elsewhere: boolean) =>
+    text(
+      renderToStaticMarkup(
+        createElement(PlanView, {
+          shipment: draft,
+          me: { n: 9, name: "Alder Vale Medical" },
+          now: START,
+          at,
+          links: {},
+          elsewhere,
+          onDraft: async () => true,
+          onInvite: async () => {},
+        }),
+      ),
+    );
+  const presses = /Make an invitation link|Change this stop|Change the price|Add a trip/;
+  expect(plan(false)).toMatch(presses);
+  expect(plan(true)).not.toMatch(presses);
+  expect(plan(true)).toContain(ELSEWHERE);
+  await d.lock();
+  expect((await d.back(1, other)).answer.kind).toBe("ok");
+  expect((await d.live(1)).status).toBe("refunded");
+});
+
+/** Trip 1 is picked up, and nobody signs for the box. After the deadline the money that is left goes back. */
+async function missed() {
+  const d = await devices();
+  await d.lock();
+  const [factory, hub] = [await d.device([5]), await d.device([6])];
+  const first = await d.device([2]);
+  first.get().logger.keep(1, seedOf(await d.link(1)));
+  expect(code(await d.pickup(1, factory, first))).toBe("ok");
+  d.wait(1300);
+  expect((await d.back(1)).money).toBe(700_000_000n);
+  return { ...d, hub, first };
+}
+const asks = (shipment: Shipment, trip: Trip, now: number, more: Partial<ReplaceProps> = {}) =>
+  text(
+    renderToStaticMarkup(
+      createElement(Replace, {
+        shipment,
+        trip,
+        now,
+        spare: null,
+        busy: false,
+        returning: false,
+        onTakeBack() {},
+        onAgain: async () => true,
+        onSpare() {},
+        ...more,
+      }),
+    ),
+  );
+/** What a reader of the shipment's link finds, from the ledger alone. */
+async function check(d: Devices) {
+  const link = shareLink(await d.read(), ORIGIN) as string;
+  const parts = decodeLink(new URL(link).hash.slice(1)) as ShipmentLink;
+  const id = new URL(link).pathname.split("/").at(-1) as string;
+  return checkShipment(id, parts, d.world.chain);
+}
+
+test("after a missed delivery the plan asks who has the box, and locks nothing after it first", async () => {
+  const d = await missed();
+  const shipment = await d.read();
+  const trip = await d.live(1);
+  expect(planHead(shipment, false)[0]).toBe("Nobody signed for the box of trip 1. 70 XLM came back.");
+  const form = asks(shipment, trip, d.time());
+  for (const words of [
+    "Plan trip 1, second try",
+    "Who has the box now?",
+    "Brine Line Marine keeps it and tries again",
+    "Another carrier takes it from Brine Line Marine",
+    "You hand it over this time, so you and Brine Line Marine sign the pickup.",
+    "Steed cannot record a box that went back. Write a new order for it.",
+  ])
+    expect(form).toContain(words);
+  expect(needsYou([shipment], d.time()).find((need) => need.kind === "again")).toMatchObject({
+    what: "Trip 1 has to be planned again",
+    why: "Its money came back before the box arrived. Brine Line Marine still has the box.",
+    href: `/shipments/${d.id}/plan#trip-1`,
+  });
+  // Trip 2's money comes back too, and it is planned again first. It waits for trip 1.
+  expect((await d.back(2)).answer.kind).toBe("ok");
+  await d.again(2, "same");
+  const waiting = await d.read();
+  const at = { locking: false, busy: false, online: true, done: null };
+  expect(deskSlip(d.shipper, d.id, waiting, d.time(), at)).toMatchObject({
+    small: "Plan trip 1 again first. Its box has to arrive before the next trip starts.",
+    does: null,
+  });
+  expect(nextStep(waiting, d.time()).href).toBe(`/shipments/${d.id}/plan#trip-1`);
+  const desk = await d.device([1], d.world.kept);
+  expect(desk.get().next).toBeNull();
+  expect(tripWords(desk.get(), 1).slip).toMatchObject({
+    action: "Plan trip 1 again",
+    does: { go: `/shipments/${d.id}/plan#trip-1` },
+  });
+  expect(needsYou([waiting], d.time()).map((need) => need.kind)).not.toContain("unlocked");
+  await d.again(1, "holder");
+  expect(deskSlip(d.shipper, d.id, await d.read(), d.time(), at)).toMatchObject({ does: "lock" });
+});
+
+test("a sixth try is refused in words, and the plan says how the box goes on", async () => {
+  const d = await devices();
+  await d.lock();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    expect((await d.live(1)).attempt).toBe(attempt);
+    expect((await d.back(1)).answer.kind).toBe("ok");
+    if (attempt === 4) break;
+    await d.again(1, "same");
+    expect((await d.lock()).locked).toEqual([1]);
+  }
+  const [shipment, trip] = [await d.read(), await d.live(1)];
+  const why =
+    "This trip has had five tries, and that is the most. Take back the money of the trips after it, and write a new order for the box.";
+  const form = asks(shipment, trip, d.time());
+  expect(form).toContain(`${why} Copy into a new order`);
+  expect(form).not.toMatch(/sixth|Save trip/);
+  const at = { locking: false, busy: false, online: true, done: null };
+  expect(deskSlip(d.shipper, d.id, shipment, d.time(), at)).toMatchObject({ small: why, does: null });
+  expect(nextStep(shipment, d.time())).toMatchObject({ href: `/shipments/${d.id}/plan#trip-1` });
+  expect(needsYou([shipment], d.time())[0]).toMatchObject({
+    what: "Trip 1 cannot be planned again",
+    why,
+    action: "Open the plan",
+  });
+  const desk = await d.device([1], d.world.kept);
+  expect(tripWords(desk.get(), 1).slip).toMatchObject({ action: "Open the plan", small: why });
+  // The server refuses it too, whatever a page asks.
+  const { terms } = trip;
+  const asked = d.api.saveTrip(d.id, 1, { attempt: 5, terms, newCarrier: false, giver: "stop" });
+  expect(await asked.then(() => "saved").catch(() => "refused")).toBe("refused");
+  // With nothing locked after it, only the new order is left to do.
+  for (const n of [2, 3]) await d.back(n);
+  expect(asks(await d.read(), await d.live(1), d.time())).toContain(
+    "This trip has had five tries, and that is the most. Write a new order for the box.",
+  );
+});
+
+for (const path of ["plan", "trip"] as const) {
+  /** Locks from one of the two screens. The trip screen needs every company's key, as in the demo. */
+  const lockFrom = async (d: Awaited<ReturnType<typeof missed>>) => {
+    if (path === "plan") return expect((await d.lock()).locked).toEqual([1]);
+    const desk = await d.device([1, 2, 3, 4, 5, 6, 7, 8, 9], d.world.kept);
+    expect(desk.get().next).toMatchObject({ press: "lock", position: 1 });
+    expect(code(await desk.get().press("lock", 1))).toBe("ok");
+  };
+
+  test(`the carrier that has the box keeps it and tries again, locked from the ${path} screen`, async () => {
+    const d = await missed();
+    await d.again(1, "holder");
+    const trip = await d.live(1);
+    expect([trip.carrier?.name, trip.giver?.name]).toEqual(["Brine Line Marine", "Alder Vale Medical"]);
+    expect(planFault(await d.read(), d.time())).toBeNull();
+    await lockFrom(d);
+    const [shipper, carrier] = [await d.device([1], d.world.kept), d.first];
+    await carrier.refresh();
+    expect(page(carrier.get(), 1)).toContain("The box is with Brine Line Marine.");
+    carrier.get().logger.keep(1, seedOf(await d.link(1)));
+    expect(code(await d.pickup(1, shipper, carrier))).toBe("ok");
+    expect(await d.deliver(1, carrier, d.hub)).toBe("ok");
+    expect(code(await carrier.get().press("prove", 1))).toBe("ok");
+    expect(await check(d)).toMatchObject({
+      rows: { oneShipment: "holds", custody: "holds" },
+      faults: [],
+    });
+    // 10 for the pickup that was missed, and all 80 for the try that arrived.
+    const all = (await d.read()).trips.filter((t) => t.position === 1);
+    expect(xlm(moneyOf(all).carriers)).toBe("90");
+  });
+
+  test(`another carrier takes the box from the one that has it, locked from the ${path} screen`, async () => {
+    const d = await missed();
+    const seed = await d.again(1, { label: "Marlow Haulage" }, 9);
+    const trip = await d.live(1);
+    expect([trip.carrier?.name, trip.giver?.name]).toEqual(["Marlow Haulage", "Brine Line Marine"]);
+    await lockFrom(d);
+    const next = await d.device([9]);
+    expect(next.get().logger.keep(1, seed)).toBe("kept");
+    // The old carrier finds its part of it on its own list of work.
+    const old = d.seat(2).signer.address;
+    const rows = workRows([await d.world.api.as(old).get(d.id)], old, 2);
+    expect(rows[0]).toMatchObject({ group: "now", action: "Hand over the box" });
+    expect(rows[0]?.line).toStartWith("You still have this box. Marlow Haulage takes it from you by");
+    expect(code(await d.pickup(1, d.first, next))).toBe("ok");
+    expect(await d.deliver(1, next, d.hub)).toBe("ok");
+    expect(code(await next.get().press("prove", 1))).toBe("ok");
+    expect(await check(d)).toMatchObject({
+      rows: { oneShipment: "holds", custody: "holds" },
+      faults: [],
+    });
+  });
+}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
+import { tripNonce } from "@steed/sdk/shipment";
 import { fakeSigner, fakeWorld } from "./fake";
 import { JoinFault } from "./join";
 import { ORDER_FILE, SHIPMENT } from "./sample";
