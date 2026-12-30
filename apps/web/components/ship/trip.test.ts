@@ -65,6 +65,25 @@ async function delivered(b: Awaited<ReturnType<typeof browser>>, open: number | 
   expect(code(await play.get().press("deliver", 1))).toBe("ok");
 }
 
+test("a shipper without the other companies is sent to the plan, and never to a lock that cannot work here", async () => {
+  const { play } = await browser((world) => ({ seats: world.seats.filter((s) => s.n === 1) }));
+  const words = tripWords(play.get(), 1);
+  expect(words.slip).toMatchObject({
+    who: "You are Alder Vale Medical, the shipper.",
+    action: "Check it, then lock it",
+    small: "The plan shows each company's whole address before you sign.",
+    does: { go: `/shipments/${play.get().shipment.id}/plan` },
+  });
+  // No device is asked here, so nothing says what it will ask for.
+  expect(words.device).toBe("");
+  // The browser that holds all of them locks from this screen.
+  const all = await browser();
+  expect(tripWords(all.play.get(), 1).slip).toMatchObject({
+    action: "Lock 235 XLM",
+    does: { press: "lock" },
+  });
+});
+
 test("silence_is_never_refused", async () => {
   const b = await browser();
   const { play, chain, pass } = b;

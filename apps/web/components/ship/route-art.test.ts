@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SHIPMENT, START } from "../../lib/ship/sample";
-import { legsOf, RouteArt } from "./route-art";
+import { RouteArt, routeOf } from "./route-art";
 
 /** The names that the drawing of a route with so many stops writes. */
 const named = (count: number) => {
@@ -29,7 +29,37 @@ test("a drawing draws every stop, and names only as many as do not lie over each
 
 test("a trip that nobody took yet has its number for a name, and says so", () => {
   const [first, ...rest] = SHIPMENT.trips;
-  const legs = legsOf([{ ...first!, carrier: null }, ...rest], START);
+  const { legs, box } = routeOf({ ...SHIPMENT, trips: [{ ...first!, carrier: null }, ...rest] }, START);
   expect(legs[0]).toMatchObject({ who: "Trip 1 by boat", what: "Not taken yet, 80 XLM" });
   expect(legs[1]).toMatchObject({ who: "Kestrel Freight", what: "Trip 2 by truck, 115 XLM" });
+  // The box waits where the shipper wrote that it starts.
+  expect(box).toEqual({ stop: 0 });
+});
+
+test("a company sees its own trips in the drawing, and no line or box that it is not told of", () => {
+  const [one, two, three] = SHIPMENT.trips;
+  const seen = (positions: number[], more: object = {}) =>
+    routeOf(
+      {
+        ...{ role: "member" as const, tripCount: 3 },
+        stops: SHIPMENT.stops.filter((s) =>
+          positions.some((n) => s.position === n || s.position === n - 1),
+        ),
+        trips: [one!, two!, three!]
+          .filter((t) => positions.includes(t.position))
+          .map((t) => ({ ...t, ...more })),
+      },
+      START,
+      positions.at(-1),
+    );
+  const second = seen([2]);
+  expect(second.legs.map((leg) => leg?.who)).toEqual(["Kestrel Freight"]);
+  expect([second.box, second.focus]).toEqual([null, 0]);
+  // Between its first and its third trip somebody else carries the box.
+  const both = seen([1, 3]);
+  expect(both.legs.map((leg) => leg?.who)).toEqual(["Brine Line Marine", undefined, "Swift Wing Air"]);
+  expect(both.focus).toBe(2);
+  expect(seen([2], { status: "moving", pickedAt: START }).box).toEqual({ leg: 0 });
+  // The next stop signed for it, and where it went from there is not this company's to see.
+  expect(seen([2], { status: "delivered", pickedAt: START, deliveredAt: START + 9 }).box).toBeNull();
 });

@@ -98,12 +98,18 @@
         0 0 6px var(--ground),
         0 0 6px var(--ground);
     }
-    /* Under the map the stops wait for a browser that cannot draw it. */
-    & .live-map:not([data-state="off"]) .route {
+    /* Under the map the drawing waits for a browser that cannot show it. */
+    & .live-map:not([data-state="off"]) .drawn {
       visibility: hidden;
     }
   }
-  /* The stops in order, for places the map does not know and for a browser that cannot draw it */
+  /* A place the map does not know is drawn, and the list beside it is for whoever cannot see the drawing. */
+  & .journey .drawn {
+    position: relative;
+    /* Its words stand in the window from the start. The column begins under the header. */
+    height: calc(100% - var(--bar));
+  }
+  /* The stops in order, on a phone and for a screen reader */
   & .journey .route {
     display: flex;
     flex-direction: column;
@@ -680,10 +686,28 @@
   }
 }
 /* No room for two columns: the way of the box stands between the words and the money. */
+@media (min-width: 940px) {
+  .ship .journey {
+    & .drawn .route {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      padding: 0;
+      clip-path: inset(50%);
+    }
+    & .live-map[data-state="off"] .live-map-scene > figcaption {
+      display: none;
+    }
+  }
+}
 @media (max-width: 939px) {
   .ship {
     & .journey {
       padding-top: var(--s3);
+    }
+    & .journey .drawn .route-art {
+      display: none;
     }
     & .journey > * {
       width: min(560px, 100%);
@@ -798,7 +822,7 @@
   }
 }
 @media (scripting: none) {
-  .ship .journey .chart .route {
+  .ship .journey .chart .drawn {
     visibility: visible;
   }
 }

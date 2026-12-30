@@ -2,12 +2,13 @@
 
 import type { Mode, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { CSSProperties } from "react";
-import { boxAt, liveTrips, MODES, tripTotal } from "../../lib/ship/board";
+import { boxAt, boxLeft, liveTrips, MODES, tripTotal } from "../../lib/ship/board";
 import { xlm } from "../../lib/ship/words";
 import type { Pose } from "./chart";
 import { LiveMap, useFits } from "./live-map";
 import { mapFacts, type Way, wayOf } from "./map-facts";
 import { nameOf } from "./ticket";
+import "./route-art.css";
 
 /** How a trip's piece of line looks beside its words. The words say the same. */
 export const piece: Record<Way, string> = {
@@ -57,25 +58,29 @@ const at = ({ x, y }: Point): CSSProperties => ({ left: `${x}%`, top: `${y}%` })
 
 /**
  * An order's route as its shipper wrote it. It is a drawing and not a map: nothing says where these places are.
- * box: the stop or the trip that has the box, counted from 0.
+ * legs: the trip that leaves each stop, or null for one that its reader is not told of. box: the stop or the trip that
+ * has the box, counted from 0. focus: the one trip the screen is about, and the only one that gets its words here.
  */
 export function RouteArt({
   stops,
   legs,
   box,
+  focus,
   caption,
 }: {
   stops: readonly { name: string; place: string }[];
-  legs: readonly RouteLeg[];
+  legs: readonly (RouteLeg | null)[];
   box?: { stop: number } | { leg: number } | null;
+  focus?: number;
   caption: string;
 }) {
   const points = spots(stops.length);
   const lines = legs.flatMap((leg, n) => {
     const [from, to] = [points[n], points[n + 1]];
-    return from && to ? [{ leg, from, to, n, ...bend(from, to, n) }] : [];
+    return leg && from && to ? [{ leg, from, to, n, ...bend(from, to, n) }] : [];
   });
-  const boxed = box && ("stop" in box ? points[box.stop] : lines[box.leg]?.mid);
+  const boxed = box && ("stop" in box ? points[box.stop] : lines.find(({ n }) => n === box.leg)?.mid);
+  const told = focus === undefined ? lines : lines.filter(({ n }) => n === focus);
   return (
     <figure className="route-art">
       <div aria-hidden="true">
@@ -117,8 +122,8 @@ export function RouteArt({
             </p>
           );
         })}
-        {lines.length < 3 &&
-          lines.map(({ leg, mid, n }) => (
+        {told.length < 3 &&
+          told.map(({ leg, mid, n }) => (
             <p key={n} className="tag leg" data-under={n % 2 === 0 || undefined} style={at(mid)}>
               <b>{leg.who}</b>
               <span>{leg.what}</span>
@@ -147,9 +152,21 @@ export const BESIDE = "(min-width: 900px)";
 /** How a trip travels, after its number. Another way than these three has no name here. */
 export const byWords = (mode: Mode) => (mode === "other" ? "" : ` by ${MODES[mode].toLowerCase()}`);
 
-/** What a shipment's trips look like in the drawing: who carries each, how, and for how much. */
-export const legsOf = (trips: readonly Trip[], now: number): RouteLeg[] =>
-  liveTrips(trips).map((trip) => {
+/**
+ * What the drawing shows of a shipment: who carries each trip, how and for how much, and where the box is. A company
+ * that is given only its own trips sees no line between two stops that somebody else's trip joins.
+ */
+export function routeOf(
+  shipment: Pick<Shipment, "role" | "stops" | "trips" | "tripCount">,
+  now: number,
+  /** The position of the trip that the screen is about. */
+  focus?: number,
+): Omit<Parameters<typeof RouteArt>[0], "caption"> {
+  const stops = [...shipment.stops].sort((a, b) => a.position - b.position);
+  const trips = liveTrips(shipment.trips);
+  const legs = stops.slice(1).map((stop, n): RouteLeg | null => {
+    const trip = trips.find((t) => t.position === stop.position);
+    if (!trip || stops[n]?.position !== stop.position - 1) return null;
     const name = `Trip ${trip.position}${byWords(trip.mode)}`;
     return {
       who: trip.carrier ? nameOf(trip.carrier) : name,
@@ -157,28 +174,33 @@ export const legsOf = (trips: readonly Trip[], now: number): RouteLeg[] =>
       way: wayOf(trip, now),
     };
   });
+  const held = boxAt(shipment);
+  const to = held && stops.findIndex((stop) => stop.position === held.trip.position);
+  // Before the first pickup the box waits where the shipper wrote that it starts. Nobody draws it where no record says.
+  const box = !held
+    ? shipment.stops.some((stop) => stop.position === 0)
+      ? { stop: 0 }
+      : null
+    : to === null || to < 0 || boxLeft(shipment)
+      ? null
+      : held.trip.deliveredAt !== null
+        ? { stop: to }
+        : held.trip.status === "moving"
+          ? { leg: to - 1 }
+          : null;
+  const about = stops.findIndex((stop) => stop.position === focus) - 1;
+  return { stops, legs, box, focus: about < 0 ? undefined : about };
+}
 
 /** The drawing beside a shipper's screen: the bay for the demo's four places, and the written route for any other. */
 export function ShipmentArt({ shipment, now }: { shipment: Shipment; now: number }) {
   const beside = useFits(BESIDE);
   const { stops, role, tripCount } = shipment;
-  const trips = liveTrips(shipment.trips);
   const facts = mapFacts({ role, tripCount, stops, trips: shipment.trips, now });
-  const held = boxAt(shipment);
-  // Before the first pickup the box waits where the shipper wrote that it starts.
-  const box = !held
-    ? { stop: 0 }
-    : held.trip.deliveredAt !== null
-      ? { stop: held.trip.position }
-      : held.trip.status === "moving"
-        ? { leg: held.trip.position - 1 }
-        : null;
   const written = (
     <RouteArt
-      stops={stops}
-      legs={legsOf(trips, now)}
-      box={box}
-      caption="The route as you wrote it. Not a map."
+      {...routeOf(shipment, now)}
+      caption={facts ? "The demo's route. Not a map." : "The route as you wrote it. Not a map."}
     />
   );
   if (!facts) return written;

@@ -506,22 +506,30 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       );
     const toLock = xlm(play.money.toLock);
     return screen(
-      "Keep it sealed and cold across the bay.",
+      "Keep it sealed and cold on the way.",
       "A seal and a temperature logger travel with the box. In all 16 readings of a trip the seal has to be closed and the box between 2 and 8 °C.",
       mine && away.length
         ? waitsFor("lock the money")
-        : mine
+        : mine && next?.plan
           ? {
               ...none,
               who: `You are ${me.name}, the shipper.`,
-              action: busy === "lock" ? `Locking ${toLock} XLM` : `Lock ${toLock} XLM`,
-              small: solo
-                ? "You sign for all four companies. Their keys stay in this browser."
-                : (promptsFor(me, trips.filter((t) => t.status === "planned").length) ??
-                  "One waybill for each trip. Each trip has its own money."),
-              does: press("lock"),
+              action: "Check it, then lock it",
+              small: "The plan shows each company's whole address before you sign.",
+              does: { go: `/shipments/${shipment.id}/plan` },
             }
-          : onward(`Nothing for ${carrier} yet.`),
+          : mine
+            ? {
+                ...none,
+                who: `You are ${me.name}, the shipper.`,
+                action: busy === "lock" ? `Locking ${toLock} XLM` : `Lock ${toLock} XLM`,
+                small: solo
+                  ? "You sign for all four companies. Their keys stay in this browser."
+                  : (promptsFor(me, trips.filter((t) => t.status === "planned").length) ??
+                    "One waybill for each trip. Each trip has its own money."),
+                does: press("lock"),
+              }
+            : onward(`Nothing for ${carrier} yet.`),
     );
   }
 

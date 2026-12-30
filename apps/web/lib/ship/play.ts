@@ -177,8 +177,11 @@ export type Box = {
 };
 /** What a browser holds of a trip's logger key: the ledger's own, another one, or none. */
 export type LoggerKey = "here" | "other" | "none";
-/** The next press. away: the companies it needs whose keys are not in this browser. No seat stands in for them. */
-export type Next = NonNullable<Play["next"]> & { away?: Company[] };
+/**
+ * The next press. away: the companies it needs whose keys are not in this browser. No seat stands in for them. plan: the
+ * lock names companies that are not in this browser, and only the plan shows their addresses, so it is pressed there.
+ */
+export type Next = NonNullable<Play["next"]> & { away?: Company[]; plan?: true };
 /** The play, and what only this browser knows about it. */
 export type LivePlay = Play & {
   next: Next | null;
@@ -359,6 +362,9 @@ export function nextPress(
     unlocked && (isOffset(unlocked.terms.pickupBy) || now < unlocked.terms.pickupBy)
       ? by("lock", unlocked.position, 1, shipment.shipper)
       : null;
+  const held = (company: Company | null) => own.seats?.some((s) => s.address === company?.address);
+  if (lock && own.seats && !trips.every((t) => [t.carrier, t.giver, t.receiver].every(held)))
+    lock.plan = true;
   // Where nobody can lock it now, the trips before it go on: another company's browser, or a carrier has not accepted.
   if (lock && !lock.away && !gaps(shipment, now).length) return lock;
   let proof: Next | null = null;

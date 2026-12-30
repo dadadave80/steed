@@ -14,6 +14,7 @@ import { Coins, wayOf } from "./coins";
 import { useSpoken } from "./desk";
 import { LiveMap } from "./live-map";
 import { mapFacts } from "./map-facts";
+import { RouteArt, routeOf } from "./route-art";
 import { StripMap } from "./strip-map";
 import { LEAST_SECS, nameOf, type Stub, stubsOf } from "./ticket";
 import "./trip.css";
@@ -47,14 +48,23 @@ export function Chart({
   const facts = mapFacts({ ...shipment, now, focus });
   const box = boxLeft(shipment) ? null : boxAt(shipment);
   const holder = box?.stop ? box.stop.company?.address : box?.trip.carrier?.address;
-  const line = (
-    <StripMap
-      stops={shipment.stops}
-      trips={shipment.trips}
-      box={box && holder ? { with: holder, since: box.since } : null}
-      now={now}
-      tripCount={shipment.tripCount}
-    />
+  // The drawing is for the eye, beside the words. The list says the same, and on a phone it takes its place.
+  const drawn = (
+    <div className="drawn">
+      <RouteArt
+        {...routeOf(shipment, now, focus)}
+        caption={`${note ? `${note} ` : ""}${
+          facts ? "The demo's route. Not a map." : "The route as its shipper wrote it. Not a map."
+        }`}
+      />
+      <StripMap
+        stops={shipment.stops}
+        trips={shipment.trips}
+        box={box && holder ? { with: holder, since: box.since } : null}
+        now={now}
+        tripCount={shipment.tripCount}
+      />
+    </div>
   );
   return (
     <div className="chart">
@@ -65,10 +75,10 @@ export function Chart({
             full
             caption={`${note ? `${note} ` : ""}Invented places on a real bay. The picture is illustrative. Map data: U.S. Geological Survey.`}
           >
-            {line}
+            {drawn}
           </LiveMap>
         ) : (
-          line
+          drawn
         )}
       </div>
     </div>

@@ -1,0 +1,203 @@
+.ship .disc {
+  flex: none;
+  width: 22px;
+  fill: var(--map-body);
+  stroke: var(--map-pen);
+  stroke-width: 1.4;
+  overflow: visible;
+}
+
+/* Where the map cannot run, the written route stands in its place and speaks for itself. */
+.ship .route-map {
+  &:not([data-state="off"]) .route-art {
+    visibility: hidden;
+  }
+  &[data-state="off"] .live-map-scene > figcaption {
+    display: none;
+  }
+}
+/* The route as it was written. A drawing, and it says that it is no map. */
+.ship .route-art {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+
+  & > div {
+    position: absolute;
+    inset: 0 var(--pad) 40px 0;
+  }
+  & .lines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    fill: none;
+    stroke: var(--map-pen);
+    stroke-linecap: round;
+
+    & path {
+      vector-effect: non-scaling-stroke;
+      stroke-width: 7px;
+    }
+    & path.fill {
+      stroke: var(--map-body);
+      stroke-width: 4px;
+    }
+    & [data-way="plan"] path {
+      stroke-width: 1.5px;
+      stroke-dasharray: 4 5;
+    }
+    & :is([data-way="cold"], [data-way="warm"]) path {
+      stroke: var(--map-case);
+    }
+    & [data-way="cold"] path.fill {
+      stroke: var(--lime);
+    }
+    & [data-way="warm"] path.fill {
+      stroke: var(--orange);
+    }
+    & :is([data-way="unproven"], [data-way="ended"]) path.fill {
+      stroke: var(--map-none);
+    }
+  }
+  & .spot {
+    position: absolute;
+    width: 0;
+    height: 0;
+
+    & i {
+      position: absolute;
+      width: calc(var(--r) * 2);
+      height: calc(var(--r) * 1.16);
+      translate: -50% -50%;
+      border: 1px solid var(--map-contour);
+      border-radius: 50%;
+      --r: 34px;
+    }
+    & i:nth-child(2) {
+      --r: 56px;
+      opacity: 0.75;
+    }
+    & i:nth-child(3) {
+      --r: 84px;
+      opacity: 0.45;
+    }
+    & .disc {
+      position: absolute;
+      width: 38px;
+      translate: -50% -50%;
+    }
+  }
+  & .cube {
+    position: absolute;
+    width: 40px;
+    translate: -50% -78%;
+    fill: var(--lime);
+    stroke: var(--map-case);
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+
+    & .strap {
+      fill: var(--map-case);
+    }
+  }
+  /* A name on a thin post */
+  & .tag {
+    position: absolute;
+    translate: -14px calc(-100% - 46px);
+    width: max-content;
+    max-width: 200px;
+    margin: 0;
+    color: var(--soft);
+    font-size: var(--t-tag);
+    line-height: 1.35;
+
+    & :is(b, span) {
+      display: block;
+      width: fit-content;
+      background: var(--ground);
+      overflow-wrap: anywhere;
+    }
+    & b {
+      color: var(--ink);
+      font-size: var(--t-small);
+      font-weight: var(--w-strong);
+    }
+    &::after {
+      content: "";
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 14px;
+      width: 1px;
+      height: 32px;
+      background: var(--map-pen);
+    }
+    &[data-under] {
+      translate: -14px 42px;
+    }
+    &[data-under]::after {
+      top: -32px;
+      height: 28px;
+    }
+    &[data-end] {
+      translate: calc(-100% + 40px) calc(-100% - 46px);
+    }
+    &[data-end]::after {
+      right: 40px;
+      left: auto;
+    }
+  }
+  /* Over the line a trip's words grow to the left, away from the stop it goes to. Under it they grow to the right. */
+  & .tag.leg {
+    translate: calc(-100% + 40px) calc(-100% - 28px);
+
+    &::after {
+      right: 40px;
+      left: auto;
+      height: 20px;
+    }
+    &[data-under] {
+      translate: -14px 28px;
+    }
+    &[data-under]::after {
+      top: -20px;
+      right: auto;
+      left: 14px;
+      height: 16px;
+    }
+  }
+  & figcaption {
+    position: absolute;
+    right: var(--pad);
+    bottom: 12px;
+    color: var(--quiet);
+    font-size: var(--t-tag);
+  }
+}
+@media (max-width: 899px) {
+  .ship .route-art {
+    & > div {
+      inset: 0 var(--pad) 24px;
+    }
+    & figcaption {
+      right: auto;
+      left: var(--pad);
+      bottom: 0;
+    }
+  }
+}
+@media (max-width: 759px) {
+  .ship .route-art {
+    & .tag {
+      max-width: 136px;
+    }
+    /* There is no room here for the trips as well as the stops. The words beside the drawing name them. */
+    &:has(.leg ~ .leg) .leg {
+      display: none;
+    }
+    & .spot i:nth-child(3) {
+      --r: 68px;
+    }
+  }
+}
