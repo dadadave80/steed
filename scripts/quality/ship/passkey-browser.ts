@@ -1,12 +1,12 @@
 // Signing in through the real pages, in Chromium with the browser's own virtual authenticator, on the real build and on
-// Stellar Testnet: the dialog over the page, what stays on a page after a sign-out, a whole trip on two devices as a
-// company with a passkey and with a wallet, money taken back, and the earlier demos' own sign-in. The money is read from
-// Stellar and never from the page.
+// Stellar Testnet: the dialog over the page, what stays on a page after a sign-out, every way on where a sign-in stops,
+// an invitation, a whole trip on two devices as a company with a passkey and with a wallet, money taken back, and the
+// earlier demos' own sign-in. The money is read from Stellar and never from the page.
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
 import { type BrowserContext, type CDPSession, chromium, webkit } from "@playwright/test";
-import { hash, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
-import { askFaucet, balanceOf } from "../../../apps/web/lib/ship/testnet";
+import { hash, Keypair, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { balanceOf } from "../../../apps/web/lib/ship/testnet";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
 import { throwawaySponsor, withSite } from "./serve";
 
@@ -20,9 +20,15 @@ const say = (words: string) =>
  * What a page asks of the Varial extension, answered by a stand-in with this key. It speaks the extension's own messages,
  * so the page runs the SDK it always runs. The key stays in this process.
  */
-async function varial(context: BrowserContext, key: Keypair, prompted: () => void) {
+async function varial(
+  context: BrowserContext,
+  key: Keypair,
+  prompted: () => void,
+  answered: () => Promise<void>,
+) {
   type Asked = { type: string; blob?: string; entryXdr?: string; transactionXdr?: string };
-  await context.exposeFunction("steedStandIn", (asked: Asked) => {
+  await context.exposeFunction("steedStandIn", async (asked: Asked) => {
+    if (asked.type.startsWith("SUBMIT_")) await answered();
     const signerAddress = key.publicKey();
     const signed = (raw: Uint8Array) => {
       prompted();
@@ -63,7 +69,23 @@ async function varial(context: BrowserContext, key: Keypair, prompted: () => voi
 /** One person with one device: a page, and an authenticator or a wallet that says yes to every prompt. */
 async function person(context: BrowserContext, key?: Keypair) {
   let prompts = 0;
-  if (key) await varial(context, key, () => void prompts++);
+  // A prompt that the person has not answered yet. The page waits, as it does for a real device or a real wallet.
+  let answer = Promise.resolve();
+  if (key)
+    await varial(
+      context,
+      key,
+      () => void prompts++,
+      () => answer,
+    );
+  await context.exposeFunction("steedAnswered", () => answer);
+  await context.addInitScript(() => {
+    const { get } = CredentialsContainer.prototype;
+    CredentialsContainer.prototype.get = async function (options) {
+      await (window as never as { steedAnswered(): Promise<void> }).steedAnswered();
+      return get.call(this, options);
+    };
+  });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -86,6 +108,19 @@ async function person(context: BrowserContext, key?: Keypair) {
     errors,
     key,
     prompts: () => prompts,
+    /** From now on a prompt stays open, until what this returns is called. */
+    leavesPromptsOpen() {
+      let go = () => {};
+      answer = new Promise((done) => {
+        go = done;
+      });
+      return () => go();
+    },
+    /** What the device calls its passkeys. */
+    called: async () => {
+      const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+      return credentials.map((one) => (one as { userName?: string }).userName);
+    },
     verified: (isUserVerified: boolean) =>
       cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified }),
     forget: () => cdp.send("WebAuthn.clearCredentials", { authenticatorId }),
@@ -94,6 +129,16 @@ async function person(context: BrowserContext, key?: Keypair) {
       page.evaluate(() => {
         const { receipts = {} } = JSON.parse(localStorage.getItem("steed.ship.1") ?? "{}");
         return Object.values(receipts as Record<string, { hashes: string[] }>).flatMap((r) => r.hashes);
+      }),
+    /** The invitation this tab keeps for a reload. */
+    invitation: () => page.evaluate(() => sessionStorage.getItem("steed.invitation")),
+    /** The readings that this browser made up for a box: how many, and how many of them with the box open. */
+    readings: () =>
+      page.evaluate(() => {
+        const { runs = {} } = JSON.parse(localStorage.getItem("steed.ship.1") ?? "{}");
+        const all = Object.values(runs as Record<string, { readings: { opened: boolean }[] }>);
+        const readings = all.flatMap((run) => run.readings);
+        return { made: readings.length, opened: readings.filter((one) => one.opened).length };
       }),
     wallet: () =>
       page.evaluate(() => {
@@ -290,7 +335,8 @@ async function home(p: Person, origin: string) {
   assert.equal(page.url(), address);
   await chip(p).getByText("North Pier Foods").waitFor();
   await page.getByRole("link", { name: "Write an order" }).first().waitFor();
-  await page.getByRole("link", { name: /board/i }).first().waitFor();
+  await page.getByRole("link", { name: "Open Shipping" }).waitFor();
+  assert.deepEqual(await p.called(), ["North Pier Foods"]);
   await shot(p, "04-home-signed-in");
   await page.reload();
   await chip(p).getByText("North Pier Foods").waitFor();
@@ -350,7 +396,7 @@ async function leaves(p: Person, origin: string) {
     for (const go of waits) go();
     await page.unrouteAll({ behavior: "wait" });
     await page
-      .getByText(/Sign in to see|Sign in to/)
+      .getByText(/^Sign in to (see your shipments|see the trips you carry|write an order)\.$/)
       .first()
       .waitFor();
     await shot(p, `06-signed-out${path.replaceAll("/", "-")}`);
@@ -410,6 +456,136 @@ async function warned(p: Person, origin: string) {
   say("what a sign-in had to say stayed until Continue was pressed, and then the faucet paid");
 }
 
+/** Stellar says that two passkeys open the company. The warning stays, over a reload and in another tab, until Continue. */
+async function shared(p: Person, origin: string) {
+  const { page } = p;
+  await page.context().route("https://soroban-testnet.stellar.org/**", async (route) => {
+    const tx = /"transaction":"([^"]+)"/.exec(route.request().postData() ?? "")?.[1];
+    if (!tx || !Buffer.from(tx, "base64").includes("get_context_rules_count")) return route.continue();
+    const response = await route.fetch();
+    const json = await response.json();
+    if (json.result?.results?.[0]) json.result.results[0].xdr = xdr.ScVal.scvU32(2).toXdr("base64");
+    await route.fulfill({ response, json });
+  });
+  await page.goto(`${origin}/board`);
+  await opener(p).click();
+  await inTurn(() => make(p));
+  await dialog(p).getByLabel("Company name").fill("North Pier Foods");
+  await press(p, "Save the name");
+  const warning = (one = page) =>
+    one.getByRole("dialog").getByText("Another passkey can open this company too.");
+  await warning().waitFor();
+  await page.reload();
+  await warning().waitFor();
+  const other = await page.context().newPage();
+  await other.goto(`${origin}/work`);
+  await warning(other).waitFor();
+  await other.close();
+  await shot(p, "08-another-passkey-after-a-reload");
+  await press(p, "Continue");
+  await dialog(p).waitFor({ state: "hidden" });
+  await page.reload();
+  await chip(p).getByText("North Pier Foods").waitFor();
+  await page.waitForTimeout(2500);
+  assert.equal(await dialog(p).count(), 0);
+  await chip(p).click();
+  await page
+    .getByRole("button", { name: /^Address/ })
+    .first()
+    .click();
+  await warning().waitFor();
+  assert.equal(await dialog(p).getByRole("button", { name: "Continue", exact: true }).count(), 0);
+  say("a warning about another passkey came back after a reload and in another tab, until Continue");
+}
+
+/** Where a sign-in or an order stops, the page has the way on beside the words, and keeps what was typed. */
+async function stops(p: Person, origin: string) {
+  const { page } = p;
+  const names = async () =>
+    (await dialog(p).locator(".does").locator("button, a").allInnerTexts()).map((name) =>
+      name.replace(/\s+/g, " ").trim(),
+    );
+  for (const [path, words, here] of [
+    ["/docs", "Docs", "Docs"],
+    ["/verify", "Check a link", "Check a link"],
+  ] as const) {
+    await page.goto(`${origin}${path}`);
+    const menu = page.getByRole("navigation", { name: "Main" });
+    await menu.getByRole("link", { name: words }).waitFor();
+    assert.equal(await menu.locator("[aria-current]").innerText(), here);
+    await opener(p).click();
+    await dialog(p).getByRole("heading", { name: "Sign in" }).waitFor();
+    assert.equal(page.url(), `${origin}${path}`);
+    await page.keyboard.press("Escape");
+    await dialog(p).waitFor({ state: "hidden" });
+  }
+  await page.goto(`${origin}/orders/new`);
+  await page.locator("main").getByText("Sign in to write an order.").waitFor();
+  await page.locator("main").getByRole("button", { name: "Sign in", exact: true }).click();
+  await press(p, "Connect Varial");
+  await dialog(p).getByRole("heading", { name: "No Varial was found in this browser." }).waitFor();
+  assert.deepEqual(await names(), [
+    "Get Varial (opens a new tab)",
+    "Create a passkey",
+    "Other ways to sign in",
+  ]);
+  assert.equal(
+    await dialog(p)
+      .getByRole("link", { name: /^Get Varial/ })
+      .getAttribute("href"),
+    "https://varialwallet.com/",
+  );
+  await shot(p, "09-no-varial");
+  await press(p, "Other ways to sign in");
+  await page.context().setOffline(true);
+  const offline = "You are offline. Nothing is sent while you are.";
+  await dialog(p).getByText(offline).first().waitFor();
+  // One is for the eye and one is read aloud.
+  assert.equal(await dialog(p).getByText(offline).count(), 2);
+  assert.equal((await dialog(p).ariaSnapshot()).split(offline).length - 1, 1);
+  await shot(p, "09-offline");
+  await page.context().setOffline(false);
+  // This device has no passkey yet, so the prompt can only be closed.
+  await press(p, /^Continue with a passkey/);
+  await dialog(p).getByRole("heading", { name: "The passkey prompt was closed." }).waitFor();
+  assert.deepEqual(await names(), ["Try again", "Create a passkey", "Other ways to sign in"]);
+  await shot(p, "09-prompt-closed");
+  const company = await create(p, "North Pier Foods");
+  assert.deepEqual(await p.called(), ["North Pier Foods"]);
+  say(
+    "no wallet, no network and a closed prompt each had a way on, and the passkey has the company's name",
+  );
+
+  const field = (label: string) => page.getByLabel(label, { exact: true });
+  const wrong = () => page.locator("main form [aria-invalid=true]").count();
+  await page.getByRole("heading", { name: "Write an order" }).waitFor();
+  await on(p, "Plan the trips").click();
+  await page.waitForFunction(
+    () => document.querySelectorAll("main form [aria-invalid=true]").length > 1,
+  );
+  const before = await wrong();
+  await field("Order number").fill("9");
+  assert.equal(await wrong(), before - 1);
+  await order(p);
+  await field("Order number").fill("9");
+  assert.equal(await wrong(), 0);
+  await page.context().clearCookies();
+  await on(p, "Plan the trips").click();
+  const again = page.locator("main form").getByRole("button", { name: "Sign in", exact: true });
+  await again.waitFor();
+  await shot(p, "09-signed-out-while-writing");
+  await again.click();
+  await press(p, /^Continue with a passkey/);
+  await dialog(p).waitFor({ state: "hidden", timeout: 60_000 });
+  assert.equal(await p.wallet(), company);
+  assert.equal(await field("Order number").inputValue(), "9");
+  assert.equal(await field("What").inputValue(), "Vaccine vials");
+  await page.waitForTimeout(1500);
+  await on(p, "Plan the trips").click();
+  await page.waitForURL(/\/shipments\/[^/]+\/plan$/);
+  say("a sign-in that ran out while an order was written cost no word of it");
+}
+
 /** The passkey sign-in of the earlier demos, which has a dialog and a session of its own. */
 async function earlier(p: Person, origin: string) {
   const { page } = p;
@@ -459,15 +635,9 @@ async function moves(address: string, before: bigint, by: bigint) {
 }
 
 const on = ({ page }: Person, name: string | RegExp) => page.getByRole("button", { name }).first();
-/**
- * One trip agreed through the pages, up to the lock. a ships, hands the box over and gets it. b carries it, on another
- * device. Both make their company with a passkey on the way.
- */
-async function agree(a: Person, b: Person, origin: string, pictures: string) {
-  await a.page.goto(`${origin}/orders/new`);
-  await opener(a).click();
-  const shipper = await create(a, "Alder Vale");
-  const field = (label: string) => a.page.getByLabel(label, { exact: true });
+/** Fills in the order form. */
+async function order({ page }: Person) {
+  const field = (label: string) => page.getByLabel(label, { exact: true });
   await field("Order number").fill("7");
   await field("What").fill("Vaccine vials");
   await field("How many").fill("12");
@@ -475,19 +645,114 @@ async function agree(a: Person, b: Person, origin: string, pictures: string) {
   await field("Deliver to").fill("Harbour clinic");
   await field("Town").fill("Eastport");
   await field("Needed by").fill(new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 16));
+}
+/** Makes the shipper's company and writes its order, up to the plan. */
+async function orders(a: Person, origin: string) {
+  await a.page.goto(`${origin}/orders/new`);
+  await opener(a).click();
+  const shipper = await create(a, "Alder Vale");
+  await order(a);
   await on(a, "Plan the trips").click();
   await a.page.waitForURL(/\/shipments\/[^/]+\/plan$/);
-  const plan = a.page.url();
-  say("an order written by a company with a passkey");
-  const links: string[] = [];
-  for (const n of [0, 1, 2]) {
-    const place = a.page.locator("ol.route > li").nth(n);
-    await place
-      .getByLabel("Company", { exact: true })
-      .fill(["Alder Vale", "Night Boats", "Harbour clinic"][n] as string);
-    await place.getByRole("button", { name: "Make an invitation link" }).click();
-    links.push(await place.getByLabel("Invitation link").inputValue());
+  say("an order written by the person's own company");
+  return { plan: a.page.url(), shipper };
+}
+/** Makes the invitation link of a place on the plan: 0 and 2 are the stops, 1 is the carrier. */
+async function invites(a: Person, n: number) {
+  const place = a.page.locator("ol.route > li").nth(n);
+  await place
+    .getByLabel("Company", { exact: true })
+    .fill(["Alder Vale", "Night Boats", "Harbour clinic"][n] as string);
+  await place.getByRole("button", { name: "Make an invitation link" }).click();
+  return place.getByLabel("Invitation link").inputValue();
+}
+/** The shipper says of both stops that it is them. */
+async function takes(a: Person) {
+  const ours = a.page.locator("ol.route").getByRole("button", { name: /^This is us/ });
+  await ours.first().waitFor();
+  await shot(a, "40-this-is-us");
+  for (const left of [1, 0]) {
+    await ours.first().click();
+    for (let n = 0; (await ours.count()) !== left; n++) {
+      assert(n < 100, "The stop was not taken");
+      await a.page.waitForTimeout(100);
+    }
   }
+}
+
+/** One press accepts an invitation, and never one that was meant for something else. It goes with the person. */
+async function invited(a: Person, b: Person, origin: string) {
+  const { plan } = await orders(a, origin);
+  await takes(a);
+  const link = await invites(a, 1);
+  say("the shipper took both stops itself");
+  const { page } = b;
+  const accept = on(b, "Accept as Night Boats");
+  const accepted = page.getByRole("link", { name: "Go to your work" });
+  const none = page.getByText("No invitation is open here.");
+  const headline = () => page.waitForFunction(() => document.activeElement?.matches("main h1"));
+  await page.goto(link);
+  await on(b, "Sign in to accept").waitFor();
+  assert(!page.url().includes("#"), "The invitation stayed in the address");
+  await on(b, "Sign in to accept").click();
+  await inTurn(() => make(b));
+  await dialog(b).getByLabel("Company name").fill("Night Boats");
+  // Enter saves the name and is held down.
+  for (let n = 0; n < 40; n++) {
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(50);
+  }
+  await page.keyboard.up("Enter");
+  await accept.waitFor();
+  assert.equal(await accepted.count(), 0, "Enter held down accepted");
+  await headline();
+  await page.reload();
+  await accept.waitFor();
+  assert(await b.invitation(), "A reload lost the invitation");
+  await signOut(b);
+  await none.waitFor();
+  assert.equal(await b.invitation(), null);
+  await page.reload();
+  await none.waitFor();
+  await shot(b, "41-invitation-after-a-sign-out");
+  say(
+    "a name saved with Enter accepted nothing, a reload kept the invitation, and a sign-out took it away",
+  );
+
+  await page.goto(link);
+  await on(b, "Sign in to accept").click();
+  await press(b, /^Continue with a passkey/);
+  // The second click of a double press lands where the dialog was.
+  await accept.click({ timeout: 60_000 });
+  await page.waitForTimeout(2500);
+  assert.equal(await accepted.count(), 0, "A press right after the dialog accepted");
+  assert.equal(await dialog(b).count(), 0);
+  await accept.click();
+  await accepted.waitFor();
+  await headline();
+  assert.equal(await b.invitation(), null);
+  await shot(b, "42-accepted");
+  await page.reload();
+  await none.waitFor();
+  await page.goto(link);
+  await page.getByRole("heading", { name: "This invitation was already used" }).waitFor();
+  assert.equal(await b.invitation(), null);
+  await a.page.goto(plan);
+  await a.page
+    .getByRole("button", { name: /^Lock 80 XLM/ })
+    .first()
+    .waitFor();
+  say("one clear press accepted, and an invitation that is used is not kept");
+}
+
+/**
+ * One trip agreed through the pages, up to the lock. a ships, hands the box over and gets it. b carries it, on another
+ * device. Both make their company on the way.
+ */
+async function agree(a: Person, b: Person, origin: string, pictures: string) {
+  const { plan, shipper } = await orders(a, origin);
+  const links: string[] = [];
+  for (const n of [0, 1, 2]) links.push(await invites(a, n));
   // Both in one tab: only what stands after the # changes, and the second one is an invitation of its own.
   for (const n of [0, 2]) {
     await a.page.goto(links[n] as string);
@@ -527,7 +792,14 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   const start = await money(shipper);
   let before = start;
   let asked = a.prompts();
+  // While the prompt is open the page says what is asked, and nothing of the ledger.
+  const answers = a.leavesPromptsOpen();
   await on(a, /^Lock 80 XLM/).click();
+  const asks = `Your ${a.key ? "wallet" : "device"} asks now: lock 80 XLM for Night Boats.`;
+  await a.page.getByText(asks).first().waitFor();
+  assert(!/next Stellar ledger/.test(await a.page.locator("main").innerText()));
+  await shot(a, `${pictures}-the-prompt-is-open`);
+  answers();
   await moves(shipper, before, -80n);
   assert.equal(a.prompts() - asked, 1);
   say("80 XLM locked with one prompt");
@@ -540,19 +812,50 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   before = await money(carrier);
   asked = b.prompts();
   await b.page.goto(link);
-  await on(b, "Finish the pickup").click();
+  // Somebody who taps on at the same place, on a phone, while the page changes under the finger.
+  const was = b.page.viewportSize();
+  await b.page.setViewportSize({ width: 390, height: 844 });
+  await on(b, "Finish the pickup").scrollIntoViewIfNeeded();
+  const spot = await on(b, "Finish the pickup").boundingBox();
+  assert(spot);
+  let tapping = true;
+  const taps = (async () => {
+    for (; tapping; await b.page.waitForTimeout(250))
+      await b.page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
+  })();
   await moves(carrier, before, 10n);
+  await b.page.waitForTimeout(6000);
+  tapping = false;
+  await taps;
+  assert.equal(b.page.url(), link.split("#")[0]);
+  const { made, opened } = await b.readings();
+  assert(made > 0 && opened === 0, "Taps for the pickup opened the box");
+  if (was) await b.page.setViewportSize(was);
   assert.equal(b.prompts() - asked, 1);
   say("the pickup is signed on two devices, and the carrier has 10 XLM");
   await shot(b, `${pictures}-picked-up`);
 
   await b.page.waitForTimeout(16_000);
+  // The server's copy of the trip has not changed since the pickup. The seconds have.
+  await a.page.goto(plan.replace(/\/plan$/, ""));
+  await a.page.getByText("15 of 15 s").first().waitFor();
   await a.page.goto(`${screen}/sign`);
+  await a.page.getByText("You are Alder Vale, the receiver.").waitFor();
   asked = a.prompts();
   await a.page.getByLabel("How many did you count?").fill("12");
   await on(a, /^Sign for /).click();
   await moves(carrier, before, 60n);
   say("the box is signed for, and the carrier has 60 XLM");
+  // The box is the carrier's. The shipper's browser holds the logger's key and still makes up no reading of it.
+  await a.page.goto(screen);
+  await a.page
+    .getByText(/Night Boats/)
+    .first()
+    .waitFor();
+  await a.page.waitForTimeout(4000);
+  assert.equal(await a.page.getByRole("button", { name: /File the proof|Open the box/ }).count(), 0);
+  assert.equal((await a.readings()).made, 0, "The shipper's browser made up readings");
+  await shot(a, `${pictures}-the-shipper-waits-for-the-proof`);
   await b.page.goto(screen);
   // A real carrier is asked for its proof. The demo's lies are no part of its trip.
   await on(b, "File the proof").waitFor();
@@ -568,6 +871,18 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   assert.equal((await money(shipper)) - start, -80n * XLM);
   await a.page.goto(plan.replace(/\/plan$/, ""));
   const share = await a.page.getByLabel(/link/i).inputValue();
+  // The person's order is over. The next step is the next order, and the link is for the customer.
+  await a.page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  await on(a, "Copy the link for your customer").click();
+  await on(a, "Copied").waitFor();
+  assert.equal(await a.page.evaluate(() => navigator.clipboard.readText()), share);
+  assert(!/different box/.test(await a.page.locator("main").innerText()));
+  await shot(a, `${pictures}-the-order-is-over`);
+  await on(a, "Write the next order").click();
+  await a.page.waitForURL(/\/orders\/new$/);
+  // The page for anyone still knows who reads it.
+  await a.page.goto(share);
+  await chip(a).getByText("Alder Vale").waitFor();
   await stranger.page.goto(share);
   if (!a.key) {
     const owns = "A passkey signed this. It owns the company's account today.";
@@ -579,6 +894,7 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
     say("a stranger's page checked the receiver's count against its account on Stellar");
   } else await stranger.page.getByText("Proven sealed and cold.").first().waitFor();
   assert.equal(await stranger.wallet(), undefined);
+  assert(!/played every company/.test(await stranger.page.locator("main").innerText()));
   await shot(stranger, `${pictures}-shared-page`);
   for (const one of [a, b]) say(`sent by one device: ${(await one.hashes()).join(" ")}`);
 }
@@ -613,12 +929,14 @@ const parts: Record<string, (someone: Maker, origin: string) => Promise<void>> =
   closes: (_, origin) => closes(origin),
   home: async (someone, origin) => home(await someone(), origin),
   warned: async (someone, origin) => warned(await someone(), origin),
+  shared: async (someone, origin) => shared(await someone(), origin),
+  stops: async (someone, origin) => stops(await someone(), origin),
+  invited: async (someone, origin) => invited(await someone(), await someone(), origin),
   earlier: async (someone, origin) => earlier(await someone(), origin),
   passkey: async (someone, origin) => trip(await someone(), await someone(), await someone(), origin),
   async wallet(someone, origin) {
-    const key = Keypair.random();
-    await askFaucet(key.publicKey());
-    await trip(await someone(key), await someone(), await someone(), origin);
+    // The wallet is new on Testnet, so the sign-in gets it its test XLM.
+    await trip(await someone(Keypair.random()), await someone(), await someone(), origin);
   },
   back: async (someone, origin) => back(await someone(), await someone(), origin),
 };

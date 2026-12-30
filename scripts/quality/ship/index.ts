@@ -1009,7 +1009,7 @@ async function steedDown(v: Visitor) {
 
 /** Who the header says acts now: "Demo, Brine Line Marine, carrier of trip 1. Change company." */
 const acting = async (v: Visitor) =>
-  (await v.page.locator("header.top .chip .seat").getAttribute("aria-label")) ?? "";
+  (await v.page.locator("header.top .chip .seat").first().getAttribute("aria-label")) ?? "";
 /**
  * One acting company on every screen. A carrier acts, and Home's one button still opens the shipper's plan. Then the
  * board's "Go on as" opens the pickup as the company in the button, and the next plain link shows the same one.
@@ -1022,6 +1022,23 @@ async function goOnAs(v: Visitor) {
       (await acting(v)).startsWith("Demo, Brine Line Marine"),
     ),
   );
+  await v.check("a person can still sign in beside a company of the demo, also on a phone", async () => {
+    const dialog = v.page.getByRole("dialog", { name: "Sign in", exact: true });
+    const opens = async (inside: string) => {
+      await v.press(v.page.locator(inside).getByRole("button", { name: "Sign in", exact: true }));
+      await dialog.waitFor();
+      await v.page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(v.path(), "/work");
+    };
+    await opens("header.top .chip");
+    const size = v.page.viewportSize();
+    await v.page.setViewportSize({ width: 390, height: 844 });
+    await v.press(v.page.getByRole("button", { name: "Menu" }));
+    await v.picture("sign-in-in-the-menu");
+    await opens("#ship-menu");
+    if (size) await v.page.setViewportSize(size);
+  });
   await v.page.goto("/");
   await v.must("Carry on with Order 204 opens the plan while a carrier acts", async () => {
     const slip = v.page.locator(".home-slip").first();
