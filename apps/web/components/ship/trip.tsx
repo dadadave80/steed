@@ -959,8 +959,9 @@ export function TripView({
   const others = ready ? shipment.trips.filter((t) => t !== trip) : [];
   const count = shipment.tripCount;
   const lead = words.cheat?.lede ?? words.lead;
-  // An invitation carries the key of the first lock's logger. A new lock has a new logger, and its carrier no key yet.
-  const again = !!trip?.attempt && trip.status === "open" && !(slip.does && "copy" in slip.does);
+  // After a lock the carrier has no key yet, and this link is the only way it comes. A pickup link that waits to be sent
+  // is the one thing to do then, and the key is behind a line of its own.
+  const wanted = trip?.status === "open" && !(slip.does && "copy" in slip.does);
   const key = hand && (
     <>
       <p>{handWords(nameOf(hand))} Without the key it cannot earn the bonus.</p>
@@ -983,11 +984,11 @@ export function TripView({
         {words.running && <p className="logger-on">{words.running}</p>}
         {words.stop && <p className="no-stop">{words.stop}</p>}
         {hand &&
-          (again ? (
+          (wanted ? (
             <div className="logger-link">{key}</div>
           ) : (
             <details className="logger-link">
-              <summary className="link">The carrier changed its device?</summary>
+              <summary className="link">Does the carrier need the logger’s key?</summary>
               {key}
             </details>
           ))}

@@ -879,7 +879,7 @@ export function PlanView(props: PlanProps) {
                         />
                         <small className="fine">
                           The link carries the key of this trip's logger. Send it only to{" "}
-                          {carrierName(trip)}.
+                          {carrierName(trip)}. Without the key it cannot earn the bonus.
                         </small>
                       </div>
                     )}
@@ -1309,8 +1309,8 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
     setBusy(false);
     return fine;
   };
-  async function invite(at: Office, whole: Shipment, slot: string, label: string) {
-    const links = await inviteTo(at, location.origin, id, whole, slot, label);
+  async function invite(at: Office, slot: string, label: string) {
+    const links = await inviteTo(at, location.origin, id, slot, label);
     keepLinks(id, links);
     setMade((last) => ({ ...last, ...links }));
   }
@@ -1382,7 +1382,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
         elsewhere={elsewhere}
         hand={hand}
         onDraft={(draft) => run(({ api }) => api.savePlan(id, shipment.revision, draft))}
-        onInvite={async (slot, label) => void (await run((at) => invite(at, shipment, slot, label)))}
+        onInvite={async (slot, label) => void (await run((at) => invite(at, slot, label)))}
         onDelete={async () => {
           if (busy || locking) return;
           setBusy(true);
@@ -1425,9 +1425,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
                 run(async (at) => {
                   const carrier = await planAgain(at, id, shipment, from, to);
                   if (typeof carrier === "string") return forget(`carrier:${from.position}`);
-                  // The new try has its own logger, so its link is made from the plan as it is now.
-                  const again = await at.api.get(id);
-                  await invite(at, again, `carrier:${from.position}`, carrier.label);
+                  await invite(at, `carrier:${from.position}`, carrier.label);
                 })
               }
               onSpare={(from) => run((at) => seatSpare(at, id, from.position))}

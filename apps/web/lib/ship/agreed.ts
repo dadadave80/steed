@@ -2,7 +2,7 @@
 // much, for which trip or how many times. The plan and the trip screen both lock through lockable, and every other
 // press compares the ledger with the screen through agreed.
 import { rawDigest } from "@steed/schema";
-import { loggerSeed, orderHash, shipmentId, tripNonce } from "@steed/sdk/shipment";
+import { carrierSeed, loggerSeed, orderHash, shipmentId, tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
@@ -62,8 +62,8 @@ type Role = "sponsor" | (typeof PARTIES)[number];
 export type Own = {
   /** The waybill's nonce, when this browser holds the shipment's key. */
   nonce?: string;
-  /** The logger's public key, when this browser holds the logger's seed. */
-  logger?: string;
+  /** The logger keys that the waybill may name, when this browser can work them out. None of them: it agrees to none. */
+  loggers?: readonly string[];
   /** The address of each key that is about to sign, under the company it signs as. */
   signs?: Partial<Record<Role, string>>;
 };
@@ -88,7 +88,7 @@ export function agreed(
   if (String(terms.bonus) !== trip.terms.bonus) return "bonus";
   if (terms.prove_secs !== trip.terms.proveSecs) return "proof time";
   if (own.nonce !== undefined && own.nonce !== terms.nonce) return "nonce";
-  if (own.logger !== undefined && own.logger !== terms.logger) return "logger";
+  if (own.loggers && !own.loggers.includes(terms.logger)) return "logger";
   for (const role of ["sponsor", ...PARTIES] as const) {
     const signer = own.signs?.[role];
     if (signer !== undefined && signer !== terms[role]) return `${role}'s key`;
@@ -140,13 +140,33 @@ const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padSt
 /** A simulated logger's public key, from its seed. */
 export const loggerKey = (seed: string) =>
   hex(Keypair.fromRawEd25519Seed(rawDigest(seed) as Buffer).rawPublicKey());
+/** One try of one trip. */
+export type Place = Pick<Trip, "position" | "attempt">;
+/** The seeds that a waybill of this try may name: its carrier's own, then the one from before seeds named a carrier. */
+const seedsOf = (box: string, { position, attempt }: Place, carrier: string) => [
+  carrierSeed(box, position, attempt, carrier),
+  loggerSeed(box, position, attempt),
+];
+/** The logger keys that go with them. A new lock always signs for the first. */
+export const loggersOf = (box: string, place: Place, carrier: string): string[] =>
+  seedsOf(box, place, carrier).map(loggerKey);
+/** The seed whose key the ledger names, or undefined. logger null: not locked yet, so it is the carrier's own. */
+export function seedFor(
+  box: string,
+  place: Place,
+  carrier: string,
+  logger: string | null,
+): string | undefined {
+  const seeds = seedsOf(box, place, carrier);
+  return logger === null ? seeds[0] : seeds.find((seed) => loggerKey(seed) === logger);
+}
 /** A trip whose waybill still holds money: its carrier can still need its logger's key. */
 const running = (trip: Trip) =>
   trip.live && (trip.status === "open" || trip.status === "moving" || trip.status === "delivered");
 /**
  * The logger's seed that the shipper hands to a trip's carrier on another device. Only the browser that wrote the order
- * has it, and only a locked trip gets one, so it can be compared with the ledger's key. Null for a carrier whose key is
- * among seats: that company needs no link.
+ * has it, and only a locked trip gives one: a company that can still be taken off the plan is handed no key. Null for a
+ * carrier whose key is among seats: that company needs no link.
  */
 export function seedToHand(
   trip: Trip,
@@ -156,8 +176,7 @@ export function seedToHand(
   const { carrier } = trip;
   if (!held?.order || !running(trip) || !carrier) return null;
   if (seats.some((seat) => seat.signer.address === carrier.address)) return null;
-  const seed = loggerSeed(held.box, trip.position, trip.attempt);
-  return trip.logger === null || loggerKey(seed) === trip.logger ? seed : null;
+  return seedFor(held.box, trip, carrier.address, trip.logger) ?? null;
 }
 /** Whether these terms hash to this id. Terms that cannot be read do not. */
 const sound = (id: string, terms: WaybillTerms) => {
@@ -472,29 +491,43 @@ export function nextTry(asked: number, nonceOf: (attempt: number) => string, see
 }
 
 /** Whether the shipper, on the ledger or in this browser's notes, already has a waybill with one of this box's loggers. */
-function loggedBefore(box: string, stops: number, seen: Seen): boolean {
-  const loggers = new Set([
-    ...seen.ledger.flatMap((w) => (w && w.terms.sponsor === seen.sponsor ? w.terms.logger : [])),
-    ...seen.signed.flatMap((s) => (s.terms.sponsor === seen.sponsor ? s.terms.logger : [])),
-  ]);
+export function loggedBefore(
+  box: string,
+  stops: number,
+  seen: Pick<Seen, "sponsor" | "ledger" | "signed">,
+): boolean {
+  const mine = [...seen.ledger, ...seen.signed].flatMap((w) =>
+    w && w.terms.sponsor === seen.sponsor ? w.terms : [],
+  );
+  const loggers = new Set(mine.map((terms) => terms.logger));
   if (!loggers.size) return false;
+  // The waybills name their carriers, so one that was taken off the plan since is looked for too.
+  const carriers = [...new Set(mine.map((terms) => terms.carrier))];
   for (let position = 1; position < stops; position++)
-    for (let attempt = 0; attempt < TRIES; attempt++)
-      if (loggers.has(loggerKey(loggerSeed(box, position, attempt)))) return true;
+    for (let attempt = 0; attempt < TRIES; attempt++) {
+      const seeds = [
+        loggerSeed(box, position, attempt),
+        ...carriers.map((carrier) => carrierSeed(box, position, attempt, carrier)),
+      ];
+      if (seeds.some((seed) => loggers.has(loggerKey(seed)))) return true;
+    }
   return false;
 }
 
-/** The terms a lock signs for a trip of the shipment with this id. Null until the trip's deadlines are times. */
+/**
+ * The terms a lock signs for a trip of the shipment with this id. Null until the trip's deadlines are times and it has
+ * its three companies. The logger is always the carrier's own, whatever an earlier lock used.
+ */
 export function termsOf(trip: Trip, sponsor: string, held: Held, id: string): WaybillTerms | null {
-  const { terms: t } = trip;
-  if (isOffset(t.pickupBy) || isOffset(t.deliverBy)) return null;
+  const { terms: t, carrier, giver, receiver } = trip;
+  if (isOffset(t.pickupBy) || isOffset(t.deliverBy) || !carrier || !giver || !receiver) return null;
   return {
     nonce: tripNonce(held.key, id, trip.position, trip.attempt),
     sponsor,
-    carrier: trip.carrier?.address as string,
-    giver: trip.giver?.address as string,
-    receiver: trip.receiver?.address as string,
-    logger: loggerKey(loggerSeed(held.box, trip.position, trip.attempt)),
+    carrier: carrier.address,
+    giver: giver.address,
+    receiver: receiver.address,
+    logger: loggerKey(carrierSeed(held.box, trip.position, trip.attempt, carrier.address)),
     pickup_fee: BigInt(t.pickupFee),
     delivery_fee: BigInt(t.deliveryFee),
     bonus: BigInt(t.bonus),

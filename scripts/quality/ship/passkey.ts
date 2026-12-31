@@ -5,12 +5,13 @@ import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { proofRequest, type Raw, sealRecord, toFiling } from "@steed/mission/waybill";
 import { type ProvingAssets, prove } from "@steed/prover/engine";
-import { decodeLink, loggerSeed } from "@steed/sdk/shipment";
+import { carrierSeed, decodeLink, loggerSeed } from "@steed/sdk/shipment";
 import { checkShipment } from "@steed/sdk/shipment-check";
 import type { Trip } from "@steed/sdk/shipment-wire";
 import { reportSigner } from "@steed/sdk/statement";
 import { heldHalf, keySigner, readHalf, waybillChain, waybillId } from "@steed/sdk/waybill";
 import type { Act, Chain, Filing, Signer, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
+import { rpc, TransactionBuilder } from "@stellar/stellar-sdk";
 import { shareLink } from "../../../apps/web/components/ship/shipment";
 import { passkeyRecovery } from "../../../apps/web/lib/access";
 import { seedToHand } from "../../../apps/web/lib/ship/agreed";
@@ -36,7 +37,7 @@ import { draftReport } from "../../../apps/web/lib/ship/report";
 import { DRAFT } from "../../../apps/web/lib/ship/sample";
 import { makeSignIn } from "../../../apps/web/lib/ship/sign-in";
 import { type SignedIn, SignInFault } from "../../../apps/web/lib/ship/sign-in-types";
-import { change, type Passkey, passkeyFor, stored } from "../../../apps/web/lib/ship/store";
+import { type Passkey, passkeyFor, stored } from "../../../apps/web/lib/ship/store";
 import { askFaucet, balanceOf } from "../../../apps/web/lib/ship/testnet";
 import type { Seat } from "../../../apps/web/lib/ship/types";
 import { walletSeat } from "../../../apps/web/lib/ship/wallet";
@@ -49,7 +50,7 @@ import { loadProver } from "../../waybill-finish";
 import { steed, throwawaySponsor } from "./serve";
 
 const usage =
-  "Usage: bun --no-env-file scripts/quality/ship/passkey.ts --testnet [roles | mixed | back | again]";
+  "Usage: bun --no-env-file scripts/quality/ship/passkey.ts --testnet [roles | mixed | back | again | swap]";
 const XLM = 10_000_000n;
 const started = Date.now();
 const hex = (bytes = 32) => Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
@@ -237,6 +238,39 @@ async function filed(
 
 type Run = { api: string; part: Part; assets: ProvingAssets };
 
+/** What the shipper's own pages have to work with. */
+const officeOf = (shipper: Browser, { chain }: Part): Office => ({
+  me: shipper.seat(),
+  seats: [shipper.seat()],
+  spare: null,
+  api: shipper.api(),
+  chain,
+  secrets: keep,
+  held: (at) => stored().shipments[at],
+  signed: storeNotes,
+  sealed: storeSealed,
+});
+/** The token in an invitation's link. It is all that a link carries. */
+const tokenOf = (link?: string) => {
+  const token = /#([0-9a-f]{64})$/.exec(link ?? "")?.[1];
+  assert(token, "This is no invitation's link");
+  return token;
+};
+/** The key of trip 1's logger goes to its carrier in the link that the shipper's page copies after the lock. */
+async function hand(id: string, shipper: Browser, who: Browser) {
+  const link = await shipper.as(async () => {
+    const { trips } = await shipper.api().get(id);
+    const trip = trips.find((t) => t.live && t.position === 1) as Trip;
+    const seed = seedToHand(trip, stored().shipments[id], [shipper.seat()]);
+    return seed && loggerLink(ORIGIN, id, 1, seed);
+  });
+  assert(link, "The shipper's page has no logger link");
+  const play = await who.play(id);
+  const seed = loggerIn(new URL(link).hash) as string;
+  assert.equal(await who.as(async () => play.get().logger.keep(1, seed)), "kept");
+  return play;
+}
+
 /**
  * Four people on four devices, each with a passkey. One press locks two trips. The first goes from the order to the
  * stop's report, and the money of the second goes back.
@@ -250,19 +284,19 @@ async function roles({ api, part, assets }: Run) {
   await receiver.create();
   for (const [n, p] of people.entries())
     say(`${["shipper", "giver", "carrier", "receiver"][n]} is ${p.address()}`);
-  const { id, token, box } = await shipper.as(async () => {
+  const { id, token } = await shipper.as(async () => {
     const api = shipper.api();
     await api.nameCompany("Passkey shipper");
     const draft = { ...DRAFT, stops: DRAFT.stops.slice(0, 3), trips: DRAFT.trips.slice(0, 2) };
     const made = await api.create(draft, hex());
-    const { box } = keep(made.id, made, draft.orderFile);
+    keep(made.id, made, draft.orderFile);
     const slots = ["stop:0", "carrier:1", "stop:1", "carrier:2", "stop:2"];
     const invites = await api.invite(
       made.id,
       slots.map((slot) => ({ slot, label: slot })),
     );
     const token = (slot: string) => invites.find((i) => i.slot === slot)?.token as string;
-    return { id: made.id, token, box };
+    return { id: made.id, token };
   });
   await giver.as(() => giver.api().accept(token("stop:0")));
   await receiver.as(() => receiver.api().accept(token("stop:1")));
@@ -270,9 +304,6 @@ async function roles({ api, part, assets }: Run) {
   await carrier.as(async () => {
     await carrier.api().accept(token("carrier:1"));
     await carrier.api().accept(token("carrier:2"));
-    change((store) => {
-      store.loggers[`${id}/1`] = loggerSeed(box, 1, 0);
-    });
   });
 
   // The lock takes exactly the two trips' money, 80 and 115 XLM, from the smart account. The fees come from the
@@ -297,7 +328,7 @@ async function roles({ api, part, assets }: Run) {
   assert.equal(shipper.prompts() - asked, 2, "One prompt for each trip");
 
   // The carrier signs its half on its own device, and the giver's device sends the pickup.
-  const [drives, gives] = [await carrier.play(id), await giver.play(id)];
+  const [drives, gives] = [await hand(id, shipper, carrier), await giver.play(id)];
   before = await money(carrier.address());
   let count = sent.length;
   const half = await carrier.as(() => drives.get().half.sign(1));
@@ -559,18 +590,7 @@ async function again({ api, part, assets }: Run) {
   for (const p of people) await p.create();
   const terms = { ...(DRAFT.trips[0] as (typeof DRAFT.trips)[number]) };
   const { mode: _, ...times } = { ...terms, pickupBy: 90, deliverBy: 160, proveSecs: 600 };
-  const office = (): Office => ({
-    me: shipper.seat(),
-    seats: [shipper.seat()],
-    spare: null,
-    api: shipper.api(),
-    chain,
-    secrets: keep,
-    held: (at) => stored().shipments[at],
-    signed: storeNotes,
-    sealed: storeSealed,
-  });
-  const token = (link?: string) => /#([0-9a-f]{64})/.exec(link ?? "")?.[1] as string;
+  const office = () => officeOf(shipper, part);
   const id = await shipper.as(async () => {
     const at = office();
     await at.api.nameCompany("Passkey shipper");
@@ -586,13 +606,13 @@ async function again({ api, part, assets }: Run) {
       ["stop:1", stop],
       ["carrier:1", next],
     ] as const) {
-      const links = await inviteTo(at, ORIGIN, made.id, made, slot, slot);
-      await who.as(() => who.api().accept(token(links[slot])));
+      const links = await inviteTo(at, ORIGIN, made.id, slot, slot);
+      await who.as(() => who.api().accept(tokenOf(links[slot])));
     }
     // The wrong carrier was invited. It is taken off, and the right one takes its place.
     say(await takeOff(at, made.id, await at.api.get(made.id), "carrier:1"));
-    const links = await inviteTo(at, ORIGIN, made.id, made, "carrier:1", "carrier:1");
-    await first.as(() => first.api().accept(token(links["carrier:1"])));
+    const links = await inviteTo(at, ORIGIN, made.id, "carrier:1", "carrier:1");
+    await first.as(() => first.api().accept(tokenOf(links["carrier:1"])));
     return made.id;
   });
   const shown = () => shipper.as(() => shipper.api().get(id));
@@ -602,18 +622,6 @@ async function again({ api, part, assets }: Run) {
       const done = await lock(office(), id, await shipper.api().get(id));
       assert.deepEqual([done.answer.kind, done.locked], ["ok", [1]], JSON.stringify(done));
     });
-  /** The logger's key goes to a carrier in the link that the shipper's page copies. */
-  const hand = async (who: Browser) => {
-    const trip = await live();
-    const link = await shipper.as(async () => {
-      const seed = seedToHand(trip, stored().shipments[id], [shipper.seat()]);
-      return seed && loggerLink(ORIGIN, id, 1, seed);
-    });
-    const play = await who.play(id);
-    const seed = loggerIn(new URL(link as string).hash) as string;
-    assert.equal(await who.as(async () => play.get().logger.keep(1, seed)), "kept");
-    return play;
-  };
   const pickup = async (from: Browser, to: Browser, page: Awaited<ReturnType<Browser["play"]>>) => {
     const gives = await from.play(id);
     const half = await from.as(() => gives.get().half.sign(1));
@@ -643,7 +651,7 @@ async function again({ api, part, assets }: Run) {
     });
 
   await locks();
-  const page = await hand(first);
+  const page = await hand(id, shipper, first);
   await pickup(giver, first, page);
   await missed();
   say("nobody signed for the box, and 70 XLM came back");
@@ -657,22 +665,21 @@ async function again({ api, part, assets }: Run) {
   assert.equal((await first.as(() => page.get().half.sign(1))).kind, "failed");
   assert.equal(sent.length, count);
   say(page.get().done ?? "");
-  await pickup(shipper, first, await hand(first));
+  await pickup(shipper, first, await hand(id, shipper, first));
   await missed();
 
   // Another carrier takes the box from the first one, which signs for that.
   const made = await plan({ label: "carrier:1" });
   assert(typeof made !== "string");
   await shipper.as(async () => {
-    const now = await shipper.api().get(id);
-    const links = await inviteTo(office(), ORIGIN, id, now, "carrier:1", made.label);
-    await next.as(() => next.api().accept(token(links["carrier:1"])));
+    const links = await inviteTo(office(), ORIGIN, id, "carrier:1", made.label);
+    await next.as(() => next.api().accept(tokenOf(links["carrier:1"])));
   });
   await locks();
   const last = await live();
   assert.equal(last.giver?.address, first.address());
   const before = await money(next.address());
-  await pickup(first, next, await hand(next));
+  await pickup(first, next, await hand(id, shipper, next));
   // Its page is closed from here on. The stop signs on its own device.
   await longEnough(part, last.waybillId as string);
   await Bun.sleep(10_000);
@@ -700,7 +707,121 @@ async function again({ api, part, assets }: Run) {
   say("the shared link holds: three tries, one shipment, no gap");
 }
 
-const parts = { roles, mixed, back, again };
+/** What the ledger made of a call that is sent although it can only fail, and what the contract said to it. */
+async function refusedOnLedger(part: Part, act: Act, payer: Signer, limits: string) {
+  let sent = "";
+  const watched: Signer = {
+    ...payer,
+    transaction: (envelope) => {
+      sent = envelope;
+      return payer.transaction(envelope);
+    },
+  };
+  const answer = await part.chain.send(act, { payer: watched, signers: [], limits });
+  const node = new rpc.Server(TESTNET.rpcUrl);
+  const tx = TransactionBuilder.fromXDR(sent, TESTNET.networkPassphrase);
+  const hash = Buffer.from(tx.hash()).toString("hex");
+  const { status } = await node.pollTransaction(hash, { attempts: 30 });
+  const said = await node.simulateTransaction(tx);
+  assert(rpc.Api.isSimulationError(said), "The contract takes this call");
+  return { answer, hash, status, why: said.error.split("\n")[0] ?? "" };
+}
+
+/**
+ * A carrier is invited, takes the trip and is taken off again, and another one carries the box. The first one then files
+ * a proof about the other's waybill with each key it can ever have had: the one that an invitation carried in the
+ * releases before this one, and the one that would have been its own. The contract refuses both, and the carrier that
+ * drove earns the whole bonus.
+ */
+async function swap({ api, part, assets }: Run) {
+  const { say, chain } = part;
+  const people = Array.from({ length: 3 }, () => browser(api, part, assets));
+  const [shipper, gone, driver] = people as [Browser, Browser, Browser];
+  await Promise.all(people.map((p) => p.create()));
+  const { mode, ...terms } = DRAFT.trips[0] as (typeof DRAFT.trips)[number];
+  const office = () => officeOf(shipper, part);
+  const { id, box } = await shipper.as(async () => {
+    const at = office();
+    await at.api.nameCompany("Passkey shipper");
+    const trip = { ...terms, mode, pickupBy: 600, deliverBy: 1200, proveSecs: 600 };
+    const draft = { ...DRAFT, stops: DRAFT.stops.slice(0, 2), trips: [trip] };
+    const made = await at.api.create(draft, hex());
+    const { box } = keep(made.id, made, draft.orderFile);
+    const invite = async (slot: string, who: Browser) => {
+      const links = await inviteTo(at, ORIGIN, made.id, slot, slot);
+      await who.as(() => who.api().accept(tokenOf(links[slot])));
+    };
+    await invite("stop:0", shipper);
+    await invite("stop:1", shipper);
+    await invite("carrier:1", gone);
+    say(await takeOff(at, made.id, await at.api.get(made.id), "carrier:1"));
+    await invite("carrier:1", driver);
+    const done = await lock(at, made.id, await at.api.get(made.id));
+    assert.deepEqual([done.answer.kind, done.locked], ["ok", [1]], JSON.stringify(done));
+    return { id: made.id, box };
+  });
+  const { trips } = await shipper.as(() => shipper.api().get(id));
+  const at = trips[0]?.waybillId as string;
+  const logger = (await waybill(part, at)).terms.logger;
+  const right = carrierSeed(box, 1, 0, driver.address());
+  const wrong = {
+    "the key of an old invitation": loggerSeed(box, 1, 0),
+    "the key of its own name": carrierSeed(box, 1, 0, gone.address()),
+  };
+  assert.equal(logger, readings.key(right));
+  for (const seed of Object.values(wrong)) assert.notEqual(logger, readings.key(seed));
+
+  const before = await money(driver.address());
+  const [page, desk] = [await hand(id, shipper, driver), await shipper.play(id)];
+  const half = await shipper.as(() => desk.get().half.sign(1));
+  assert(half.kind === "ok", desk.get().done ?? "No half");
+  const picked = await driver.as(() => page.get().half.finish(1, half.value.hash));
+  assert.equal(picked.kind, "ok", page.get().done ?? "");
+  await longEnough(part, at);
+  const signed = await shipper.as(() => desk.get().press("deliver", 1));
+  assert.equal(signed.kind, "ok", desk.get().done ?? "");
+
+  /** A whole record and its proof about this trip, signed with this seed. Nobody but the logger's holder can tell. */
+  const { picked_at: pickedAt, delivered_at: deliveredAt } = await waybill(part, at);
+  const about = async (seed: string, cold: boolean): Promise<Act> => {
+    const trace = { id: at, seed, pickedAt, deliveredAt, salt: hex(31).padStart(64, "0") };
+    return { kind: "prove", id: at, ...(await filed(trace, invented(trace, cold), assets)) };
+  };
+  // Only the seed is different below. With the right one the contract would take either answer.
+  const limits: string[] = [];
+  for (const cold of [true, false]) {
+    const taken = await chain.ask(await about(right, cold));
+    assert(taken.kind === "ok", `The contract refuses the right key: ${JSON.stringify(taken)}`);
+    limits.push(taken.value.limits);
+  }
+  const bonusHeld = async () => {
+    const w = await waybill(part, at);
+    assert.deepEqual([w.state, w.closed_at, w.root], ["Delivered", 0, null]);
+  };
+  for (const [name, seed] of Object.entries(wrong))
+    for (const [n, cold] of [true, false].entries()) {
+      const lie = await about(seed, cold);
+      assert.equal((await chain.ask(lie)).kind, "failed");
+      const { answer, hash, status, why } = await gone.as(() =>
+        refusedOnLedger(part, lie, gone.signer(), limits[n] as string),
+      );
+      assert.equal(status, "FAILED");
+      assert.notEqual(answer.kind, "ok");
+      assert.match(why, /Error\(Crypto, InvalidInput\)/);
+      await bonusHeld();
+      say(`refused: a ${cold ? "cold" : "warm"} record signed with ${name}  ${hash}`);
+    }
+  await driver.as(() => page.get().refresh());
+  const proved = await driver.as(() => page.get().press("prove", 1));
+  assert.equal(proved.kind, "ok", page.get().done ?? "");
+  assert.equal((await waybill(part, at)).state, "Cold");
+  assert.equal((await money(driver.address())) - before, 80n * XLM);
+  say(
+    "the removed carrier's four proofs changed nothing, and the carrier that drove earned the whole 80 XLM",
+  );
+}
+
+const parts = { roles, mixed, back, again, swap };
 const [flag, ...asked] = process.argv.slice(2);
 const names = (asked.length ? asked : Object.keys(parts)) as (keyof typeof parts)[];
 if (flag !== "--testnet" || names.some((name) => !(name in parts))) {

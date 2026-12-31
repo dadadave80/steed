@@ -2,14 +2,7 @@
 // The chain follows the frozen Waybill contract's rules. The server follows the server plan's rules. Nothing leaves the page.
 
 import { hashParts, rawDigest, unsigned } from "@steed/schema";
-import {
-  loggerSeed,
-  orderHash,
-  parseReport,
-  readToken,
-  shipmentId,
-  tripNonce,
-} from "@steed/sdk/shipment";
+import { orderHash, parseReport, readToken, shipmentId, tripNonce } from "@steed/sdk/shipment";
 import type {
   Company,
   Draft,
@@ -38,6 +31,7 @@ import {
 } from "@steed/sdk/waybill-types";
 import { Address, Keypair, StrKey, xdr } from "@stellar/stellar-sdk";
 import type { LinkedProof, Seen } from "../../components/ship/receipt-link";
+import { seedFor } from "./agreed";
 import {
   alone,
   type Kept,
@@ -1098,11 +1092,11 @@ export function fakeKept(state: KeptState, changed: () => void): Kept {
       state.shipments[id] = secrets;
       changed();
     },
-    seed(id, position, attempt) {
+    seed(id, place) {
       const held = state.shipments[id];
       return held?.order
-        ? loggerSeed(held.box, position, attempt)
-        : state.loggers?.[`${id}/${position}`];
+        ? seedFor(held.box, place, place.carrier, place.logger)
+        : state.loggers?.[`${id}/${place.position}`];
     },
     saveSeed(id, position, seed) {
       state.loggers = { ...state.loggers, [`${id}/${position}`]: seed };

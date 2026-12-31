@@ -2,7 +2,7 @@
 
 // How the shipper's screens reach the server and the ledger: one company in the seat, its shipments, and its presses.
 import { TESTNET } from "@steed/accounts/protocol";
-import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
+import { tripNonce } from "@steed/sdk/shipment";
 import type { Ledger, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Answer, Chain, Landed, Waybill } from "@steed/sdk/waybill-types";
@@ -12,7 +12,7 @@ import {
   agreed,
   ELSEWHERE,
   type Held,
-  loggerKey,
+  loggersOf,
   NO_ORDER_HERE,
   NO_SUCH_GIVER,
   NOT_THE_HOLDER,
@@ -370,7 +370,7 @@ function isThisTrip(
     if (held && !mine) return false;
     const own = held && {
       nonce: tripNonce(held.key, mine as string, trip.position, trip.attempt),
-      logger: loggerKey(loggerSeed(held.box, trip.position, trip.attempt)),
+      loggers: loggersOf(held.box, trip, w.terms.carrier),
     };
     return (
       w.id === trip.waybillId &&
@@ -645,39 +645,27 @@ export async function planAgain(
     : carrier;
 }
 
-/** An invitation's link. A carrier's link also carries the seed of its trip's simulated logger, after a dot. */
-export function inviteLink(
-  origin: string,
-  token: string,
-  slot: string,
-  shipment: Shipment,
-  box: string,
-) {
-  const [kind, position] = slot.split(":");
-  const trip = shipment.trips.find((t) => t.live && t.position === Number(position));
-  const seed = kind === "carrier" && trip ? `.${loggerSeed(box, trip.position, trip.attempt)}` : "";
-  return `${origin}/invite#${token}${seed}`;
-}
+/**
+ * An invitation's link. It carries no logger's key, because an invited company can be taken off the plan again until the
+ * lock. The carrier that is on the ledger gets its key with loggerLink.
+ */
+export const inviteLink = (origin: string, token: string) => `${origin}/invite#${token}`;
 /** A trip's address with its logger's seed after the "#", which never reaches the server. For the trip's carrier alone. */
 export const loggerLink = (origin: string, route: string, position: number, seed: string) =>
   `${origin}/shipments/${encodeURIComponent(route)}/trips/${position}#l1.${seed}`;
 /** The seed in the part of an address after the "#", if it is a logger link's. */
 export const loggerIn = (hash: string) => /^#?l1\.([0-9a-f]{64})$/.exec(hash)?.[1] ?? null;
-/** Makes a place's invitation, and its link. A browser without the order makes neither: its loggers would be others. */
+/** Makes a place's invitation, and its link. A browser without the order makes neither: it cannot lock what it invites to. */
 export async function inviteTo(
   { api, held }: Pick<Office, "api" | "held">,
   origin: string,
   route: string,
-  shipment: Shipment,
   slot: string,
   label: string,
 ): Promise<Record<string, string>> {
-  const kept = held(route);
-  if (!kept?.order) throw new Astray(ELSEWHERE);
+  if (!held(route)?.order) throw new Astray(ELSEWHERE);
   const made = await api.invite(route, [{ slot, label }]);
-  return Object.fromEntries(
-    made.map((one) => [one.slot, inviteLink(origin, one.token, one.slot, shipment, kept.box)]),
-  );
+  return Object.fromEntries(made.map((one) => [one.slot, inviteLink(origin, one.token)]));
 }
 
 /**

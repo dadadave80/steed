@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { tripNonce } from "@steed/sdk/shipment";
+import { carrierSeed, loggerSeed, tripNonce } from "@steed/sdk/shipment";
+import type { Trip } from "@steed/sdk/shipment-wire";
+import { loggerKey } from "./agreed";
 import { fakeSigner, fakeWorld } from "./fake";
 import { JoinFault } from "./join";
 import { ORDER_FILE, SHIPMENT } from "./sample";
@@ -221,7 +223,8 @@ test("what stops a company says so, and nobody is signed in", async () => {
 test("this browser's own key and logger are asked of a trip only where it holds them", () => {
   const shipment = { ...SHIPMENT, shipmentId: "5a".repeat(32) };
   const { id } = shipment;
-  const trip = { position: 2, attempt: 1, waybillId: null };
+  const { carrier } = SHIPMENT.trips[1] as Trip;
+  const trip = { position: 2, attempt: 1, waybillId: null, carrier };
   const [key, box] = ["4b".repeat(32), "b0".repeat(32)];
   const none = { shipments: {}, runs: {}, made: [] };
   const sealed = shipment.shipmentId;
@@ -229,7 +232,13 @@ test("this browser's own key and logger are asked of a trip only where it holds 
   expect(ownOf(none, id, shipment, trip)).toEqual({});
   const own = ownOf(held, id, shipment, trip);
   expect(own.nonce).toBe(tripNonce(key, shipment.shipmentId, 2, 1));
-  expect(own.logger).toHaveLength(64);
+  // The carrier's own logger, and the one from before seeds named a carrier.
+  expect(own.loggers).toEqual([
+    loggerKey(carrierSeed(box, 2, 1, carrier?.address as string)),
+    loggerKey(loggerSeed(box, 2, 1)),
+  ]);
+  // Nobody carries it, so no waybill is this trip's.
+  expect(ownOf(held, id, shipment, { ...trip, carrier: null }).loggers).toEqual([]);
   // The id asked for finds the key, whatever the answer calls itself.
   expect(ownOf(held, id, { ...shipment, id: "another" } as typeof shipment, trip)).toEqual(own);
   // A shipment with no id, or with another order, agrees with no waybill.
@@ -250,7 +259,7 @@ test("a shipment of this browser's own shipper with no key here agrees with no w
   const session = await open();
   const shipment = { ...SHIPMENT, shipmentId: "5a".repeat(32) };
   const mine = { ...shipment, shipper: { address: session.me!.signer.address, name: null } };
-  const trip = { position: 1, attempt: 0, waybillId: null };
+  const trip = { position: 1, attempt: 0, waybillId: null, carrier: null };
   expect(session.own(shipment.id, mine, trip)).toEqual({ nonce: "" });
   expect(session.own(shipment.id, shipment, trip)).toEqual({});
 });

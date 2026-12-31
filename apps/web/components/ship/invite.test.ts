@@ -5,7 +5,8 @@ import { fakeSigner, fakeWorld } from "../../lib/ship/fake";
 import { openedIn } from "../../lib/ship/invitation";
 import { JoinFault } from "../../lib/ship/join";
 import { DRAFT } from "../../lib/ship/sample";
-import { ShipFault } from "../../lib/ship/types";
+import { StoreFault } from "../../lib/ship/store";
+import { type Seat, ShipFault } from "../../lib/ship/types";
 import type { Session } from "./company";
 import {
   acceptInvite,
@@ -13,13 +14,13 @@ import {
   inviteFault,
   isOver,
   type Joined,
-  keepSeed,
   NoInvitation,
   sentAs,
   takeToken,
 } from "./invite";
 
 const token = "ab".repeat(32);
+/** What a carrier's link had after a dot in the releases before this one: the seed of a logger. */
 const seed = "cd".repeat(32);
 
 test("the invite page reads the token from after the # and never puts it in a URL or a log", () => {
@@ -41,8 +42,8 @@ test("the invite page reads the token from after the # and never puts it in a UR
         history,
         openedIn(() => undefined),
       );
-    expect(at(place.hash)).toEqual({ token, seed });
-    expect(at(`#${token}`)).toEqual({ token, seed: null });
+    expect(at(place.hash)).toEqual({ token });
+    expect(at(`#${token}`)).toEqual({ token });
     expect(at("")).toBe("none");
     expect(at("#abc")).toBe("broken");
   } finally {
@@ -77,17 +78,22 @@ test("a page that is loaded again still has its invitation, and a new link takes
       openedIn(() => tab),
     );
   expect(at("")).toBe("none");
-  expect(at(`#${token}.${seed}`)).toEqual({ token, seed });
-  expect(at("")).toEqual({ token, seed });
+  // A link that was made before the seed left it opens too. Its seed is dropped at once and kept nowhere.
+  expect(at(`#${token}.${seed}`)).toEqual({ token });
+  expect([...kept.values()].join()).not.toContain(seed);
+  expect(at("")).toEqual({ token });
   // Half a link says so, and does not open the last one in its place.
-  expect(at("#abc")).toBe("broken");
-  expect(at(`#${seed}`)).toEqual({ token: seed, seed: null });
-  expect(at("")).toEqual({ token: seed, seed: null });
+  for (const half of ["#abc", `#${token}.`, `#${token}.abc`]) expect(at(half)).toBe("broken");
+  expect(at(`#${seed}`)).toEqual({ token: seed });
+  expect(at("")).toEqual({ token: seed });
+  // A tab that was open through the update still has the old link.
+  kept.set("steed.invitation", `#${token}.${seed}`);
+  expect(at("")).toEqual({ token });
   // A browser that keeps nothing still opens the link.
   const full = openedIn(() => {
     throw Error("no storage");
   });
-  expect(load(`#${token}`, full)).toEqual({ token, seed: null });
+  expect(load(`#${token}`, full)).toEqual({ token });
   const none = render(createElement(NoInvitation, { broken: false }));
   expect(none).toContain("It works until somebody accepts it.");
   expect(none).toContain('href="/work"');
@@ -132,7 +138,7 @@ test("a carrier's invitation says the three amounts, the deadlines and that noth
     "Pick up within 25 minutes of the lock. Deliver within 35 minutes.",
     "This money is not locked yet. You will see it locked before you move.",
     "This name is what they call themselves. Check the address.",
-    "Simulated logger. Alder Vale Medical made this logger’s key, so it could forge this trip’s record too.",
+    "Simulated logger. Alder Vale Medical makes this logger’s key and gives it to you after the lock, so it could forge this trip’s record too.",
     preview.shipper.address,
     "Sign in to accept",
     "With a passkey or with Varial. You stay on this page.",
@@ -288,41 +294,44 @@ test("an accepted carrier goes to its work and a stop to its arrivals", async ()
   }
 });
 
-test("a carrier's logger seed is kept under its shipment and trip, and a browser that keeps nothing says so", () => {
-  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const kept = new Map<string, string>();
-  const storage = (setItem: (key: string, value: string) => void) =>
-    Object.defineProperty(globalThis, "localStorage", {
-      configurable: true,
-      value: { getItem: (key: string) => kept.get(key) ?? null, setItem },
-    });
-  try {
-    storage((key, value) => void kept.set(key, value));
-    keepSeed("fake-2", 2, seed);
-    expect(JSON.parse(kept.get("steed.ship.1")!).loggers).toEqual({ "fake-2/2": seed });
-    storage(() => {
-      throw Error("full");
-    });
-    let fault: unknown;
-    try {
-      keepSeed("fake-2", 3, seed);
-    } catch (error) {
-      fault = error;
-    }
-    expect(inviteFault(fault, "Alder Vale Medical")[0]).toBe(
-      "This browser cannot keep this trip’s key.",
-    );
-  } finally {
-    if (before) Object.defineProperty(globalThis, "localStorage", before);
-    else Reflect.deleteProperty(globalThis, "localStorage");
-  }
+test("a browser that keeps nothing says so before it accepts", async () => {
+  const w = await joining([]);
+  const session = { ...w.session, join: () => Promise.reject(new StoreFault()) };
+  const joined = {};
+  expect(await go(w, { session, joined })).toEqual([
+    "This browser cannot keep keys.",
+    "Nothing was accepted. Try another browser.",
+  ]);
+  expect(joined).toEqual({});
+});
+
+test("a carrier's link that was made before the seed left it still opens and accepts", async () => {
+  const w = await joining([]);
+  const place = { pathname: "/invite", search: "", hash: `#${w.invite}.${seed}` };
+  const history = { state: null, replaceState() {} };
+  const link = takeToken(
+    place,
+    history,
+    openedIn(() => undefined),
+  );
+  if (typeof link === "string") throw Error(link);
+  expect((await w.session.preview(link.token)).position).toBe(2);
+  const joined: Joined = {};
+  expect(await go(w, { link, joined })).toBeNull();
+  const { signer } = joined.key as Seat;
+  const { shipments } = await w.api(signer.address).list();
+  expect(shipments.map((one) => one.trips.map((trip) => trip.carrier?.address))).toEqual([
+    [signer.address],
+  ]);
+  expect(JSON.stringify(joined)).not.toContain(seed);
 });
 
 /** A session whose join makes a new company each time, as a browser key does. */
 async function joining(lose: unknown[]) {
   const { world, token: invite } = await open("carrier:2");
   let made = 0;
-  const session: Pick<Session, "join" | "api"> = {
+  const session: Pick<Session, "join" | "api" | "preview"> = {
+    preview: world.api.as(world.seats[0]!.signer.address).preview,
     async join() {
       made++;
       const signer = fakeSigner(`${70 + made}`.repeat(32));
@@ -341,7 +350,7 @@ async function joining(lose: unknown[]) {
       };
     },
   };
-  return { session, invite, made: () => made };
+  return { session, invite, api: world.api.as, made: () => made };
 }
 
 const noAnswer = new ShipFault(0, "NO_ANSWER", "Steed is not answering.");
@@ -353,8 +362,7 @@ const go = (
     how: "key",
     joined: {},
     session: w.session,
-    link: { token: w.invite, seed: null },
-    position: 2,
+    link: { token: w.invite },
     shipper: "Alder Vale Medical",
     ...over,
   });
@@ -413,97 +421,26 @@ test("a company the invitation cannot take is not asked again", async () => {
   expect(joined).toEqual({});
 });
 
-test("a browser that loses the trip's key after the accept says it is in", async () => {
-  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const kept = new Map<string, string>();
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (key: string) => kept.get(key) ?? null,
-      // The check before the accept passes. Keeping the seed does not.
-      setItem: (key: string, value: string) => {
-        if (value.includes(seed)) throw Error("full");
-        kept.set(key, value);
-      },
-      removeItem: (key: string) => void kept.delete(key),
-    },
-  });
-  try {
-    const w = await joining([]);
-    expect(await go(w, { link: { token: w.invite, seed } })).toEqual([
-      "You are in, but this browser could not keep this trip’s key.",
-      "Try again.",
-    ]);
-  } finally {
-    if (before) Object.defineProperty(globalThis, "localStorage", before);
-    else Reflect.deleteProperty(globalThis, "localStorage");
-  }
+test("after an accept with no answer, the other button retries it as the same company", async () => {
+  const w = await joining([noAnswer]);
+  const joined = {};
+  expect((await go(w, { joined }))?.[0]).toBe("Steed did not answer.");
+  expect(await go(w, { joined, how: "own" })).toBeNull();
+  expect(w.made()).toBe(1);
 });
 
-/** Storage that works until the trip's key is first written, and never again after that. */
-async function breaking(run: () => Promise<void>) {
-  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const kept = new Map<string, string>();
-  let broken = false;
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (key: string) => kept.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        broken ||= value.includes(seed);
-        if (broken) throw Error("full");
-        kept.set(key, value);
-      },
-      removeItem: (key: string) => void kept.delete(key),
-    },
-  });
-  try {
-    await run();
-  } finally {
-    if (before) Object.defineProperty(globalThis, "localStorage", before);
-    else Reflect.deleteProperty(globalThis, "localStorage");
-  }
-}
-const inWithoutKey: [string, string] = [
-  "You are in, but this browser could not keep this trip’s key.",
-  "Try again.",
-];
+test("an accept with no answer, then a refusal to try, is retried as the same company", async () => {
+  // The first accept lands and only its answer is lost. The second never gets as far as the invitation.
+  const w = await joining([noAnswer, new ShipFault(429, "LIMIT", "")]);
+  const joined: Joined = {};
+  expect((await go(w, { joined }))?.[0]).toBe("Steed did not answer.");
+  expect((await go(w, { joined }))?.[0]).toBe("Too many tries.");
+  expect(sentAs(joined)).toBe("key");
+  expect(await go(w, { joined })).toBeNull();
+  expect(w.made()).toBe(1);
+});
 
-test("storage that stays broken after the accept never says nothing was accepted", () =>
-  breaking(async () => {
-    const w = await joining([]);
-    const over = { joined: {}, link: { token: w.invite, seed } };
-    expect(await go(w, over)).toEqual(inWithoutKey);
-    expect(await go(w, over)).toEqual(inWithoutKey);
-    expect(await go(w, { ...over, how: "own" })).toEqual(inWithoutKey);
-    expect(w.made()).toBe(1);
-  }));
-
-test("after an accept with no answer, a broken browser retries it as the same company", () =>
-  breaking(async () => {
-    const w = await joining([noAnswer]);
-    const over = { joined: {}, link: { token: w.invite, seed } };
-    expect((await go(w, over))?.[0]).toBe("Steed did not answer.");
-    // Storage breaks between the two presses.
-    expect(() => keepSeed("fake-9", 1, seed)).toThrow();
-    expect(await go(w, { ...over, how: "own" })).toEqual(inWithoutKey);
-    expect(w.made()).toBe(1);
-  }));
-
-test("an accept with no answer, then a refusal to try, never says nothing was accepted", () =>
-  breaking(async () => {
-    // The first accept lands and only its answer is lost. The second never gets as far as the invitation.
-    const w = await joining([noAnswer, new ShipFault(429, "LIMIT", "")]);
-    const over = { joined: {}, link: { token: w.invite, seed } };
-    expect((await go(w, over))?.[0]).toBe("Steed did not answer.");
-    expect((await go(w, over))?.[0]).toBe("Too many tries.");
-    // Storage breaks between the two presses.
-    expect(() => keepSeed("fake-9", 1, seed)).toThrow();
-    expect(await go(w, over)).toEqual(inWithoutKey);
-    expect(w.made()).toBe(1);
-  }));
-
-test("an invitation refused before anything was accepted still checks the browser first", async () => {
+test("an invitation refused before anything was accepted leaves the choice of a company open", async () => {
   const w = await joining([]);
   const joined = {};
   const refusing: typeof w.session = {
