@@ -18,7 +18,8 @@ export function useHeader(
   silent?: boolean,
 ) {
   useShipHeader({
-    seat: office?.me ?? null,
+    // The header and its menu are about the company, never about an address made for one order.
+    seat: office?.me.usual ?? office?.me ?? null,
     seats: office?.seats,
     shipment,
     silent,

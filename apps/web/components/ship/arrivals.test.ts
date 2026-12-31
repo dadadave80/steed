@@ -22,7 +22,7 @@ async function world() {
       const read = await allShipments(made.api.as(me));
       const ledger = { at: null, stale: true, reason: null, ledger: null };
       const shipments = silent ? read.map((s) => ({ ...s, ledger })) : read;
-      return render(createElement(ArrivalsView, { shipments, me, seat: n }));
+      return render(createElement(ArrivalsView, { shipments, seat: n }));
     },
   };
 }
@@ -108,9 +108,9 @@ test("a late carrier and the last stop", async () => {
 });
 
 test("nothing coming says how a box gets there", () => {
-  const own = render(createElement(ArrivalsView, { shipments: [], me: "G", seat: 9, own: true }));
+  const own = render(createElement(ArrivalsView, { shipments: [], seat: 9, own: true }));
   expect(own).toContain("<h1>Receiving</h1>");
-  const html = render(createElement(ArrivalsView, { shipments: [], me: "G", seat: 6 }));
+  const html = render(createElement(ArrivalsView, { shipments: [], seat: 6 }));
   expect(html).toContain("Nothing is coming.");
   expect(html).toContain(
     "A shipper invites you with a link. When you accept, boxes on their way to you show here.",
@@ -122,7 +122,7 @@ test("a list with nothing to sign says who is next, with one press to be them", 
     line: "Next: Brine Line Marine picks up the box by 08:25.",
     press: { label: "Go on as Brine Line Marine", href: "/shipments/a/trips/1?seat=2" },
   };
-  const html = render(createElement(ArrivalsView, { shipments: [], me: "G", seat: 1, step }));
+  const html = render(createElement(ArrivalsView, { shipments: [], seat: 1, step }));
   expect(html).toContain("Next: Brine Line Marine picks up the box by 08:25.");
   expect(html).toContain(
     '<a class="press main" href="/shipments/a/trips/1?seat=2">Go on as Brine Line Marine</a>',

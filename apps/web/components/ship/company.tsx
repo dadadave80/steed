@@ -17,6 +17,7 @@ import { about } from "../../lib/ship/asked";
 import { span } from "../../lib/ship/board";
 import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
 import { owes, type Step, stepOf } from "../../lib/ship/next";
+import { seatIn } from "../../lib/ship/private/stop";
 import type { Kind, Session } from "../../lib/ship/session";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import { forget } from "../../lib/ship/store";
@@ -259,7 +260,8 @@ export function useSeatHeader(
 ) {
   const start = useContext(Forget);
   useShipHeader({
-    seat: seat ?? null,
+    // The header and its menu are about the company, never about an address made for one order.
+    seat: seat?.usual ?? seat ?? null,
     seats: session?.seats,
     shipment,
     silent: silent ?? shipment?.ledger.stale,
@@ -441,7 +443,10 @@ export async function tripFor(
   roles: readonly ("receiver" | "giver")[],
   first = session.me,
 ) {
-  const seats = first ? [first, ...session.seats.filter((seat) => seat !== first)] : session.seats;
+  // A seat found in an earlier round can be a company as it signs in this order. That company is not asked twice.
+  const seats = first
+    ? [first, ...session.seats.filter((seat) => seat !== (first.usual ?? first))]
+    : session.seats;
   if (!seats.length) throw session.fault ?? new ShipFault(401, "NO_SESSION", "");
   for (const seat of seats) {
     const shipment = await session
@@ -453,8 +458,10 @@ export async function tripFor(
         throw error;
       });
     const trip = shipment?.trips.find((t) => t.live && t.position === position);
-    if (shipment && trip && roles.some((role) => trip[role]?.address === seat.signer.address))
-      return { seat, shipment, trip };
+    // A stop of a private order can sign with an address made for it. What signs is what the trip names.
+    const acting = seatIn(seat, id);
+    if (shipment && trip && roles.some((role) => trip[role]?.address === acting.signer.address))
+      return { seat: acting, shipment, trip };
   }
   throw new ShipFault(404, "NOT_FOUND", "There is no shipment here for this company.");
 }

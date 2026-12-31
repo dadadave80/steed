@@ -216,6 +216,8 @@ export const CLOSED = {
   head: "Private order. This device cannot open it.",
   shipper: "Open its full link here to read it. This device can still take the money of its trips back.",
   member: "Open your invitation link here to read it.",
+  /** The one button of its row in a carrier's or a stop's list. */
+  open: "Open the order",
 } as const;
 
 // A company's own page and its sign-out.

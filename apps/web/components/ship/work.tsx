@@ -5,11 +5,12 @@ import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback } from "react";
 import { isDemo } from "../../lib/ship/acting";
-import { boxWith, holderOf, stranded } from "../../lib/ship/board";
+import { boxWith, holderOf, rowWords, stranded } from "../../lib/ship/board";
 import type { Step } from "../../lib/ship/next";
+import { CLOSED } from "../../lib/ship/private/words";
 import { proven, receiptHref } from "../../lib/ship/sent";
 import { saidNothing } from "../../lib/ship/store";
-import { clock, statusTone, statusWords, type Tone, xlm } from "../../lib/ship/words";
+import { clock, day, statusTone, statusWords, type Tone, xlm } from "../../lib/ship/words";
 import {
   allShipments,
   called,
@@ -177,22 +178,43 @@ function handRow(shipment: Shipment, trip: Trip, seat: number): WorkRow {
     href: `/shipments/${shipment.id}/trips/${trip.position}?seat=${seat}`,
   };
 }
+/** A closed order's one row: what it is, its date and its state. Its goods and places are not known here. */
+function closedRow(shipment: Shipment, seat: number): WorkRow {
+  const { words, tone } = rowWords(shipment, shipment.ledger.at ?? 0);
+  const over = shipment.trips.every((t) => ["cold", "warm", "refunded"].includes(t.status));
+  return {
+    key: shipment.id,
+    group: over ? "done" : "coming",
+    title: CLOSED.head,
+    order: day(shipment.createdAt),
+    route: "",
+    state: words,
+    tone,
+    money: "",
+    terms: "",
+    line: words,
+    action: CLOSED.open,
+    href: `/shipments/${shipment.id}?seat=${seat}`,
+  };
+}
+
 /** The trips this company carries, the ones that need it first. */
-export function workRows(
-  shipments: Shipment[],
-  me: string,
-  seat: number,
-  silent = saidNothing,
-): WorkRow[] {
+export function workRows(shipments: Shipment[], seat: number, silent = saidNothing): WorkRow[] {
   const rank = { now: 0, coming: 1, done: 2 };
   return shipments
-    .flatMap((s) => [
-      ...s.trips
-        .filter((t) => t.live && t.giver?.address === me && t.pickedAt === null && !stranded(t))
-        .filter((t) => holderOf(s.trips, t)?.address === me)
-        .map((t) => handRow(s, t, seat)),
-      ...s.trips.filter((t) => t.carrier?.address === me).map((t) => workRow(s, t, seat, silent)),
-    ])
+    .flatMap((s) => {
+      // The address this company acts with in this order. It is another one in each private order.
+      const { me } = s;
+      const carried = s.trips.filter((t) => t.carrier?.address === me);
+      if (s.privacy === "closed") return carried.length ? [closedRow(s, seat)] : [];
+      return [
+        ...s.trips
+          .filter((t) => t.live && t.giver?.address === me && t.pickedAt === null && !stranded(t))
+          .filter((t) => holderOf(s.trips, t)?.address === me)
+          .map((t) => handRow(s, t, seat)),
+        ...carried.map((t) => workRow(s, t, seat, silent)),
+      ];
+    })
     .sort((a, b) => rank[a.group] - rank[b.group]);
 }
 
@@ -200,15 +222,14 @@ const groups = { now: "Do now", coming: "Coming", done: "Done" } as const;
 
 type WorkProps = {
   shipments: Shipment[];
-  me: string;
   seat: number;
   /** A company of the person's own. Its page has the name that the menu gives it. */
   own?: boolean;
   /** Who is next, when it is not this company. */
   step?: Step | null;
 };
-export function WorkView({ shipments, me, seat, own = false, step }: WorkProps) {
-  const rows = workRows(shipments, me, seat);
+export function WorkView({ shipments, seat, own = false, step }: WorkProps) {
+  const rows = workRows(shipments, seat);
   const stale = shipments.find((s) => s.ledger.stale);
   const first = rows.find((row) => row.group === "now")?.key;
   return (
@@ -235,7 +256,7 @@ export function WorkView({ shipments, me, seat, own = false, step }: WorkProps) 
                   <div className="what">
                     <h3>{row.title}</h3>
                     <p>{row.order}</p>
-                    <p>{row.route}</p>
+                    {row.route && <p>{row.route}</p>}
                   </div>
                   <div className="how">
                     <p className="line">{row.line}</p>
@@ -269,10 +290,7 @@ export const Work = forgettable(function Work() {
   const step = useStep(session?.seats, me);
   useSeatHeader(session, me, undefined, !!data?.some((s) => s.ledger.stale));
   if (session === null || (session && !me)) return <NoCompany session={session} />;
-  if (data && me)
-    return (
-      <WorkView shipments={data} me={me.signer.address} seat={me.n} own={!isDemo(me)} step={step} />
-    );
+  if (data && me) return <WorkView shipments={data} seat={me.n} own={!isDemo(me)} step={step} />;
   if (fault) return <Fault fault={fault} name={me?.name ?? "you"} onRetry={reload} />;
   return <Loading />;
 });

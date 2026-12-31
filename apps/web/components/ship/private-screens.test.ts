@@ -13,8 +13,10 @@ import {
   unreadReports,
 } from "../../lib/ship/private/words";
 import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
+import { ArrivalsView, arrivalRows } from "./arrivals";
 import { BoardView } from "./board";
 import { ARRIVED, closed, LOCKED, PLANNED, PRIVATE_TEXT } from "./private-samples";
+import { keptHere } from "./seat";
 import {
   ClosedOrder,
   madePlaces,
@@ -23,6 +25,7 @@ import {
   shareLink,
   shipmentSlip,
 } from "./shipment";
+import { WorkView, workRows } from "./work";
 
 const words = (html: string) =>
   html
@@ -200,4 +203,50 @@ test("beside a closed order, an open one keeps its row and is the one drawn", ()
   expect(words(html)).toContain("Order 204");
   expect(words(html)).toContain(CLOSED.head);
   expect(html).toContain('class="art"');
+});
+
+test("a carrier's and a stop's lists read the address the answer was made for, in each order its own", () => {
+  const carrier = LOCKED.trips[0]!.carrier!.address;
+  const stop = LOCKED.trips[0]!.receiver!.address;
+  const as = (me: string) => ({ ...LOCKED, role: "member" as const, me });
+  expect(workRows([as(carrier)], 2).map((row) => row.title)).toEqual(["Trip 1 of 3"]);
+  expect(workRows([as("somebody else")], 2)).toEqual([]);
+  expect(arrivalRows([as(stop)], 6).length).toBeGreaterThan(0);
+  expect(arrivalRows([as("somebody else")], 6)).toEqual([]);
+});
+
+test("their lists give a closed order one row too, with no goods and no name", () => {
+  const as = (me: string) => ({ ...closed(LOCKED, "member"), me });
+  const work = words(
+    renderToStaticMarkup(
+      createElement(WorkView, { shipments: [as(LOCKED.trips[0]!.carrier!.address)], seat: 2 }),
+    ),
+  );
+  const arrivals = words(
+    renderToStaticMarkup(
+      createElement(ArrivalsView, { shipments: [as(LOCKED.trips[0]!.receiver!.address)], seat: 6 }),
+    ),
+  );
+  for (const text of [work, arrivals]) {
+    expect(text).toContain(CLOSED.head);
+    expect(text).toContain("15 January");
+    expect(text).toContain("Trip 1 of 3. Locked. Pick up by 08:10.");
+    expect(text).toContain(CLOSED.open);
+    for (const secret of ["Vaccine", "vaccine", "Harbor", "Sorrel", "Order 204", "the next stop"])
+      expect(text).not.toContain(secret);
+  }
+  // A company with no trip in it gets no row.
+  expect(workRows([as("somebody else")], 2)).toEqual([]);
+  expect(arrivalRows([as("somebody else")], 6)).toEqual([]);
+});
+
+test("the menu's sign-out stops at the company's own window when this browser keeps an order of it", () => {
+  const mine = "CAAA";
+  const none = { names: {}, written: {}, taken: {}, named: [] };
+  expect(keptHere(mine, none)).toBe(false);
+  const written = { [`p${"1".repeat(32)}`]: { company: mine } } as never;
+  expect(keptHere(mine, { ...none, written })).toBe(true);
+  const taken = { [`p${"2".repeat(32)}`]: [{ company: mine }] } as never;
+  expect(keptHere(mine, { ...none, taken })).toBe(true);
+  expect(keptHere("GBBB", { ...none, written, taken })).toBe(false);
 });

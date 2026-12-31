@@ -5,6 +5,9 @@ import type { Shipment } from "@steed/sdk/shipment-wire";
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
+import { browserShelf } from "../../lib/ship/private/book";
+import { seatIn } from "../../lib/ship/private/stop";
+import { FORGETS } from "../../lib/ship/private/words";
 import { RELEASE } from "../../lib/ship/release";
 import type { Seat } from "../../lib/ship/types";
 import { TEST_MONEY, xlm } from "../../lib/ship/words";
@@ -19,7 +22,8 @@ const idle = ["Nothing to do yet", "Nothing left to do", "Not in this shipment"]
 
 /** What a company is in this shipment, and what it can do now. Every deadline is judged by the ledger's time. */
 export function partOf(shipment: Shipment, seat: Seat): Part {
-  const me = seat.signer.address;
+  // A stop of a private order can be on it with an address made for it.
+  const me = seatIn(seat, shipment.id).signer.address;
   const live = shipment.trips.filter((t) => t.live);
   const mine = live.filter((t) => t.carrier?.address === me);
   const stop = shipment.stops.find((s) => s.company?.address === me);
@@ -66,9 +70,17 @@ export function partOf(shipment: Shipment, seat: Seat): Part {
 
 /** The part of a company the answer speaks for. A member's answer leaves the other companies out, so it says nothing of them. */
 const partIn = (shipment: Shipment | null | undefined, seat: Seat): Part | null =>
-  shipment && (shipment.role === "shipper" || shipment.me === seat.signer.address)
+  shipment && (shipment.role === "shipper" || shipment.me === seatIn(seat, shipment.id).signer.address)
     ? partOf(shipment, seat)
     : null;
+
+/** Whether this browser keeps a private order that this company wrote, or a place it holds in one. */
+export function keptHere(address: string, book = browserShelf.book()) {
+  return (
+    Object.values(book.written).some((order) => order.company === address) ||
+    Object.values(book.taken).some((places) => places.some((place) => place.company === address))
+  );
+}
 
 /** Up, Down and Escape in the seat menu. Enter is the row's own click. */
 export function seatKeys(
@@ -249,7 +261,7 @@ export function SeatChip(props: MenuProps) {
         {sure ? (
           <p className="note" role="alert">
             This deletes their keys. Money still locked can come back to the shipper's address after its
-            deadline.
+            deadline. {FORGETS}
           </p>
         ) : null}
         <p className="links">
@@ -275,7 +287,8 @@ export function SeatChip(props: MenuProps) {
                   <button type="button" onClick={goes("mine")}>
                     {held.passkey ? "Address and balance" : "Address"}
                   </button>
-                  <button type="button" onClick={goes("out")}>
+                  {/* A company with an order kept here reads what a sign-out leaves behind, before it does it. */}
+                  <button type="button" onClick={() => goes(keptHere(held.address) ? "mine" : "out")()}>
                     Sign out
                   </button>
                 </>

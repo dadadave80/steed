@@ -5,11 +5,12 @@ import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useCallback } from "react";
 import { isDemo } from "../../lib/ship/acting";
-import { refusalOf } from "../../lib/ship/board";
+import { refusalOf, rowWords } from "../../lib/ship/board";
 import type { Step } from "../../lib/ship/next";
+import { CLOSED } from "../../lib/ship/private/words";
 import { countFiled } from "../../lib/ship/report";
 import { proven, receiptHref } from "../../lib/ship/sent";
-import { clock, num } from "../../lib/ship/words";
+import { clock, day, num } from "../../lib/ship/words";
 import {
   allShipments,
   called,
@@ -41,7 +42,23 @@ export type ArrivalRow = {
 
 const carrierOf = (trip: Trip) => called(trip.carrier, "the carrier");
 
-function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
+/** A closed order's one row: what it is, its date and its state. Its goods and places are not known here. */
+function closedRow(shipment: Shipment, seat: number): ArrivalRow {
+  const over = shipment.trips.every((t) => ["cold", "warm", "refunded"].includes(t.status));
+  return {
+    key: shipment.id,
+    group: over ? "gone" : "coming",
+    lines: [
+      `${CLOSED.head} ${day(shipment.createdAt)}.`,
+      rowWords(shipment, shipment.ledger.at ?? 0).words,
+    ],
+    acts: [{ label: CLOSED.open, href: `/shipments/${shipment.id}?seat=${seat}`, quiet: true }],
+  };
+}
+
+function rowsOf(shipment: Shipment, seat: number): ArrivalRow[] {
+  // The address this company acts with in this order. It is another one in each private order.
+  const { me } = shipment;
   const now = shipment.ledger.at ?? 0;
   const { total, unit } = counted(shipment);
   const order = `Order ${shipment.number}, ${num(total)} ${unit}.`;
@@ -63,6 +80,8 @@ function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
   });
   const incoming = live.filter((t) => t.receiver?.address === me);
   const outgoing = live.filter((t) => t.giver?.address === me);
+  if (shipment.privacy === "closed")
+    return incoming.length || outgoing.length ? [closedRow(shipment, seat)] : [];
   const rows: ArrivalRow[] = [];
   const row = (group: ArrivalRow["group"], trip: Trip, lines: string[], acts: Act[], leaves = false) =>
     rows.push({ key: `${shipment.id}.${trip.position}.${group}`, group, lines, acts, leaves });
@@ -165,28 +184,26 @@ function rowsOf(shipment: Shipment, me: string, seat: number): ArrivalRow[] {
 }
 
 /** The boxes coming to this company, here now and gone. */
-export function arrivalRows(shipments: Shipment[], me: string, seat: number) {
-  return shipments.flatMap((shipment) => rowsOf(shipment, me, seat));
+export function arrivalRows(shipments: Shipment[], seat: number) {
+  return shipments.flatMap((shipment) => rowsOf(shipment, seat));
 }
 
 const groups = { coming: "Coming to you", here: "Here now", gone: "Gone" } as const;
 
 export function ArrivalsView({
   shipments,
-  me,
   seat,
   own = false,
   step,
 }: {
   shipments: Shipment[];
-  me: string;
   seat: number;
   /** A company of the person's own. Its page has the name that the menu gives it. */
   own?: boolean;
   /** Who is next, when it is not this company. */
   step?: Step | null;
 }) {
-  const rows = arrivalRows(shipments, me, seat);
+  const rows = arrivalRows(shipments, seat);
   const stale = shipments.find((s) => s.ledger.stale);
   const first = (["coming", "here", "gone"] as const)
     .flatMap((group) => rows.filter((row) => row.group === group))
@@ -267,10 +284,7 @@ export const Arrivals = forgettable(function Arrivals() {
   const step = useStep(session?.seats, me);
   useSeatHeader(session, me, undefined, !!data?.some((s) => s.ledger.stale));
   if (session === null || (session && !me)) return <NoCompany session={session} />;
-  if (data && me)
-    return (
-      <ArrivalsView shipments={data} me={me.signer.address} seat={me.n} own={!isDemo(me)} step={step} />
-    );
+  if (data && me) return <ArrivalsView shipments={data} seat={me.n} own={!isDemo(me)} step={step} />;
   if (fault) return <Fault fault={fault} name={me?.name ?? "you"} onRetry={reload} />;
   return <Loading />;
 });

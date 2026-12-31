@@ -372,8 +372,8 @@ test("the receipts on every list and on the shipment page carry what this browse
       ledger: { at: now, stale: false, reason: null, ledger: 1 },
     });
     const pages = (s: Shipment) => [
-      createElement(WorkView, { shipments: [s], me: first.carrier!.address, seat: 2 }),
-      createElement(ArrivalsView, { shipments: [s], me: first.giver!.address, seat: 5 }),
+      createElement(WorkView, { shipments: [{ ...s, me: first.carrier!.address }], seat: 2 }),
+      createElement(ArrivalsView, { shipments: [{ ...s, me: first.giver!.address }], seat: 5 }),
       createElement(ShipmentView, { shipment: s, me: { n: 1, name: "" }, now, mine: [], link: null }),
     ];
     const links = (status: Trip["status"]) =>

@@ -606,9 +606,7 @@ test("every page says that a stop refused the box, and none sends anybody to sig
     link: { label: "Sign for it after all" },
   });
   const mine = await w.api.as(hub.signer.address).get(w.id);
-  const arrivals = renderToStaticMarkup(
-    createElement(ArrivalsView, { shipments: [mine], me: hub.signer.address, seat: 6 }),
-  );
+  const arrivals = renderToStaticMarkup(createElement(ArrivalsView, { shipments: [mine], seat: 6 }));
   expect(words(arrivals)).toContain("You refused this box at 08:01. Brine Line Marine still has it.");
   expect(arrivals).not.toContain("press main");
 
