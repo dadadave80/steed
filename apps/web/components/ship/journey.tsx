@@ -277,7 +277,8 @@ export function Amounts(given: {
 }
 
 /** An address of its own in a field, and a button that puts it on the clipboard. */
-export function Copy({ value, label, button }: { value: string; label: string; button?: string }) {
+type CopyProps = { value: string; label: string; button?: string; onPress?(): void };
+export function Copy({ value, label, button, onPress }: CopyProps) {
   const [copied, setCopied] = useState<boolean>();
   return (
     <div className="copy">
@@ -286,12 +287,13 @@ export function Copy({ value, label, button }: { value: string; label: string; b
         <button
           type="button"
           className="press"
-          onClick={() =>
+          onClick={() => {
+            onPress?.();
             (navigator.clipboard?.writeText(value) ?? Promise.reject()).then(
               () => setCopied(true),
               () => setCopied(false),
-            )
-          }
+            );
+          }}
         >
           {copied ? "Copied" : button}
         </button>

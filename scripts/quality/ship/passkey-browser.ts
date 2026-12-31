@@ -1234,6 +1234,11 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string, clea
  * nothing else, over the real server.
  */
 async function customer(a: Person, b: Person, reader: Person, pictures: string): Promise<string> {
+  const written: string[] = [];
+  a.page.on("request", (request) => {
+    if (request.method() === "POST" && /\/private\/orders\/p[0-9a-f]{32}\/result$/.test(request.url()))
+      written.push(request.postDataJSON().digest);
+  });
   await on(a, SHARE.result.way).click();
   const field = a.page.getByLabel(SHARE.result.label, { exact: true });
   await field.waitFor();
@@ -1241,6 +1246,15 @@ async function customer(a: Person, b: Person, reader: Person, pictures: string):
   await a.page.getByText("The link is copied.").first().waitFor();
   assert.equal(await a.page.evaluate(() => navigator.clipboard.readText()), link);
   word("the result link", link.split("#r1.")[1] ?? "");
+  // Steed may have lost the page behind it, so every press writes it anew, in both places. The link stays the same.
+  await on(a, SHARE.result.way).click();
+  await a.page.getByRole("button", { name: SHARE.result.press, exact: true }).click();
+  for (let left = 50; written.length < 3; left--) {
+    assert(left, `Three presses wrote the result ${written.length} times`);
+    await a.page.waitForTimeout(100);
+  }
+  assert.equal(new Set(written).size, 1);
+  assert.equal(await field.inputValue(), link);
   // While Steed is silent the page says so, and the press after that shows the result.
   await reader.page.route(RESULT_ASKED, (route) => route.abort());
   await reader.page.goto(link);
