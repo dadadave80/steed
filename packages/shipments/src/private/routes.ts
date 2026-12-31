@@ -43,6 +43,12 @@ const address = z.string().regex(/^[CG][A-Z2-7]{55}$/);
 const revision = z.int().min(1).max(1_000_000);
 const once = <T>(all: readonly T[], name: (one: T) => string) =>
   new Set(all.map(name)).size === all.length;
+/**
+ * How long a registered waybill that is not on the ledger stays with the browser that registered it. That browser signs
+ * right after it registers, and its transaction is good for 300 seconds (VALID in the SDK). The rest is room for slow
+ * clocks and for a Stellar node that is behind.
+ */
+export const HOLD = 600;
 
 const keptShape = z.strictObject({
   credentialId: z
@@ -90,8 +96,10 @@ const shapes = {
     carrier: address,
     giver: address,
     receiver: address,
+    was: hex64.optional(),
   }),
-  tried: z.strictObject({ position, attempt }),
+  /** was: the registered waybill that the asking browser itself put there, if it did. */
+  tried: z.strictObject({ position, attempt, was: hex64.optional() }),
   report: z.strictObject({ position, attempt, waybillId: hex64, box: boxOf("report") }),
   accept: z
     .strictObject({
@@ -131,8 +139,9 @@ function clashes(row: OrderRow, seat: SeatRow, me: string, signs: string | undef
     const other = holderOf(row, slot);
     return other !== undefined && ids.some((a) => a === other.company || a === other.signs);
   };
-  const others = row.seats.filter((s) => s !== seat);
-  if (others.some((s) => s.company !== me && s.signs !== null && ids.includes(s.signs))) return true;
+  // A place that was taken off keeps its address from being made again, and keeps no company out with it.
+  const strangers = row.seats.filter((s) => s !== seat && s.company !== me && s.signs !== null);
+  if (strangers.some((s) => s.signs === signs || (s.removedAt === null && s.signs === me))) return true;
   const mine = takenIn(row).filter((s) => s.company === me && s.digest !== seat.digest);
   if (kind === "carrier")
     return (
@@ -151,11 +160,15 @@ function clashes(row: OrderRow, seat: SeatRow, me: string, signs: string | undef
   return mine.some((s) => s.slot.startsWith("stop") && addressOf(s) !== (signs ?? me));
 }
 
-/** older cleans up the older kind of order, its names and the daily counters, which both kinds share. */
+/**
+ * older cleans up the older kind of order, its names and the daily counters, which both kinds share. made: whether a stop
+ * may answer with an address made for the order, see madeAddresses in types.ts.
+ */
 export function privateRoutes(
   ctx: Context,
   read: LedgerReader,
   older: () => Promise<void> = async () => {},
+  made = false,
 ) {
   const { db, scope, now } = ctx;
   const follow = follower(ctx, read);
@@ -204,11 +217,21 @@ export function privateRoutes(
       await touch(q, row);
     });
   }
-  /** For a change that depends on what the ledger says about these tries right now. */
-  async function settle(row: OrderRow, trips: TripFacts[]) {
-    if ((await follow([{ ref: row.ref, trips }], true)).ledger.stale)
-      throw new ServiceError("PENDING_CHAIN");
+  /** Asks Stellar itself about tries that can still change. That is counted, whatever becomes of the request. */
+  async function look(c: HonoContext<ActorEnv>, row: OrderRow, trips: TripFacts[]) {
+    if (trips.some(isWatched)) await db.write((q) => charge(ctx, q, "look", company(c), network(c)));
+    return follow([{ ref: row.ref, trips }], true);
   }
+  /** For a change that depends on what the ledger says about these tries right now. */
+  async function settle(c: HonoContext<ActorEnv>, row: OrderRow, trips: TripFacts[]) {
+    if ((await look(c, row, trips)).ledger.stale) throw new ServiceError("PENDING_CHAIN");
+  }
+  /**
+   * Whether a registered waybill can still land. Only the browser that registered it knows if it was sent, and that one
+   * names it in was. Two browsers with a copy of one order would otherwise lock a trip twice.
+   */
+  const mayLand = (held: TripFacts, was: string | undefined) =>
+    held.waybillId !== was && now() - held.registeredAt < HOLD;
   /** An order as it is now, for the company that asks. */
   async function show(me: string, ref: string, since = 0) {
     const get = async () => {
@@ -412,10 +435,12 @@ export function privateRoutes(
   app.post("/orders/:ref/invites/remove", async (c) => {
     const { slot, round } = await body(c, shapes.seat);
     const before = await mine(c);
-    await settle(before, newest(before));
+    const placed = (row: OrderRow) =>
+      row.seats.find((s) => s.slot === slot && s.round === round && s.removedAt === null);
+    if (placed(before)) await settle(c, before, newest(before));
     await change(c, async (q, row) => {
-      const seat = row.seats.find((s) => s.slot === slot && s.round === round);
-      if (!seat || seat.removedAt !== null) return "same";
+      const seat = placed(row);
+      if (!seat) return "same";
       if (seat.company !== null) {
         const { company } = seat;
         const named = newest(row).some(
@@ -471,53 +496,62 @@ export function privateRoutes(
 
   /** The shipper's browser calls this before it sends the transaction, so a closed tab loses nothing. */
   app.post("/orders/:ref/waybill", async (c) => {
-    const waybill = await body(c, shapes.waybill);
+    const { was, ...waybill } = await body(c, shapes.waybill);
     const priorTry = { position: waybill.position, attempt: waybill.attempt - 1 };
     const before = await mine(c);
     const looked = tried(before, waybill);
     if (!looked || !sameWaybill(looked, waybill)) {
       const prior = tried(before, priorTry);
       await settle(
+        c,
         before,
         [looked, prior].filter((t) => t !== undefined),
       );
     }
     await change(c, async (q, row) => {
       const held = tried(row, waybill);
-      if (held && sameWaybill(held, waybill)) return "same";
+      const here = sql`scope = ${scope} AND ref = ${row.ref}
+        AND position = ${waybill.position} AND attempt = ${waybill.attempt}`;
+      if (held && sameWaybill(held, waybill)) {
+        // It is about to be sent again, so its time begins anew.
+        if (!held.state)
+          await q(sql`UPDATE steed_private_trip SET registered_at = ${now()} WHERE ${here}`);
+        return "same";
+      }
       if (held?.state) throw new ServiceError("ALREADY_APPLIED");
       // Another tab registered this one since, and nobody has looked for it on the ledger.
       if (held && held.waybillId !== looked?.waybillId) throw new ServiceError("STALE_REVISION");
+      if (held && mayLand(held, was)) throw new ServiceError("OPERATION_PENDING");
       if (waybill.attempt > 0 && tried(row, priorTry)?.state !== "refunded")
         throw new ServiceError("BAD_REQUEST");
       if (!held && row.trips.length >= MOST.tries) throw new ServiceError("LIMIT_EXCEEDED");
       const known = new Set([row.shipper, ...takenIn(row).map(addressOf)]);
       if (!partiesOf(waybill).every((a) => known.has(a))) throw new ServiceError("BAD_REQUEST");
-      if (held)
-        await q(sql`DELETE FROM steed_private_trip WHERE scope = ${scope} AND ref = ${row.ref}
-          AND position = ${waybill.position} AND attempt = ${waybill.attempt}`);
+      if (held) await q(sql`DELETE FROM steed_private_trip WHERE ${here}`);
       const [kept] =
         await q(sql`INSERT INTO steed_private_trip(scope, ref, position, attempt, waybill_id, carrier,
           giver, receiver, registered_at)
         VALUES (${scope}, ${row.ref}, ${waybill.position}, ${waybill.attempt}, ${waybill.waybillId},
           ${waybill.carrier}, ${waybill.giver}, ${waybill.receiver}, ${now()})
         ON CONFLICT DO NOTHING RETURNING waybill_id`);
-      // A waybill belongs to one try of one order.
+      // A waybill belongs to one try of an order. Which order it is of, nobody can tell before it is on the ledger, so
+      // another one that names it as well is no reason to refuse it here. It goes from there as soon as it is locked.
       if (!kept) throw new ServiceError("ALREADY_APPLIED");
     });
     return c.json(await show(company(c), refParam(c)));
   });
 
   app.post("/orders/:ref/waybill/remove", async (c) => {
-    const at = await body(c, shapes.tried);
+    const { was, ...at } = await body(c, shapes.tried);
     const before = await mine(c);
     const looked = tried(before, at);
-    if (looked) await settle(before, [looked]);
+    if (looked) await settle(c, before, [looked]);
     await change(c, async (q, row) => {
       const held = tried(row, at);
       if (!held) return "same";
       if (held.state) throw new ServiceError("ALREADY_APPLIED");
       if (held.waybillId !== looked?.waybillId) throw new ServiceError("STALE_REVISION");
+      if (mayLand(held, was)) throw new ServiceError("OPERATION_PENDING");
       await q(sql`DELETE FROM steed_private_trip WHERE scope = ${scope} AND ref = ${row.ref}
         AND position = ${at.position} AND attempt = ${at.attempt}`);
     });
@@ -533,8 +567,7 @@ export function privateRoutes(
     placesOf(before, me);
     // The waybill may have landed since anybody looked. Without Stellar nobody can say.
     const unseen = tried(before, about);
-    const silent =
-      unseen?.state === null && (await follow([{ ref, trips: [unseen] }], true)).ledger.stale;
+    const silent = unseen?.state === null && (await look(c, before, [unseen])).ledger.stale;
     let filed: ReportFacts | undefined;
     await change(
       c,
@@ -590,6 +623,7 @@ export function privateRoutes(
   app.post("/invites/accept", async (c) => {
     const me = company(c);
     const { token, reply, signs, kept } = await body(c, shapes.accept);
+    if (signs !== undefined && !made) throw new ServiceError("BAD_REQUEST");
     const answer = await db.write(async (q) => {
       await lock(q, (await invitation(q, token)).row.ref);
       const { row, seat } = await invitation(q, token, boxes.for(me, 0));

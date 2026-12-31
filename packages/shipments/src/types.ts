@@ -20,6 +20,12 @@ export type ShipmentOptions = {
   rpc: string | LedgerSource;
   contract?: string;
   clock?: () => number;
+  /**
+   * Whether a stop may answer with an address that was made for one order. Off as long as no page offers it. The server
+   * takes such an address without a signature of its key, so with this on a stop can name anybody's: it learns who is in
+   * the order, and it can keep a company out. Ask for that signature before this is turned on.
+   */
+  madeAddresses?: boolean;
 };
 
 export type LedgerState = Exclude<Trip["status"], "planned" | "waiting">;

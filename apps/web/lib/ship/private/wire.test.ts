@@ -27,6 +27,9 @@ test("a request has the fields of its route, whatever else the caller's object h
   await wire.pages(ref, { seats: [seat] });
   await wire.waybill(ref, { ...more, ...trip });
   await wire.forgetWaybill(ref, { ...more, ...trip });
+  const was = "2".repeat(64);
+  await wire.waybill(ref, { ...more, ...trip, was });
+  await wire.forgetWaybill(ref, { ...more, ...trip, was });
   await wire.report(ref, { ...more, ...filed });
   await wire.accept({ ...more, ...answer });
   await wire.accept({ token: "t", reply: "A" });
@@ -39,6 +42,8 @@ test("a request has the fields of its route, whatever else the caller's object h
     [`${at}/pages`, { seats: [seat] }],
     [`${at}/waybill`, trip],
     [`${at}/waybill/remove`, id],
+    [`${at}/waybill`, { ...trip, was }],
+    [`${at}/waybill/remove`, { ...id, was }],
     [`${at}/reports`, filed],
     ["/private/invites/accept", answer],
     ["/private/invites/accept", { token: "t", reply: "A" }],

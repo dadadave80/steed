@@ -455,9 +455,10 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       expect(await fault(s.waybill(o.ref, second))).toBe(REFUSED.silent);
       expect(await fault(s.forgetWaybill(o.ref, at))).toBe(REFUSED.silent);
       side.chain.answer("up");
-      expect(tryIn(await s.waybill(o.ref, second), 1)?.waybillId).toBe(second.waybillId);
-      expect((await s.forgetWaybill(o.ref, at)).trips).toEqual([]);
-      expect((await s.forgetWaybill(o.ref, at)).trips).toEqual([]);
+      const [mine, mine2] = [{ was: first.waybillId }, { was: second.waybillId }];
+      expect(tryIn(await s.waybill(o.ref, { ...second, ...mine }), 1)?.waybillId).toBe(second.waybillId);
+      expect((await s.forgetWaybill(o.ref, { ...at, ...mine2 })).trips).toEqual([]);
+      expect((await s.forgetWaybill(o.ref, { ...at, ...mine2 })).trips).toEqual([]);
       await s.waybill(o.ref, first);
       side.chain.open(terms);
       // It landed, and no page has read it since.
@@ -468,6 +469,39 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
         state: "open",
       });
       expect(tryIn(await s.waybill(o.ref, first), 1)?.state).toBe("open");
+    },
+  ],
+  [
+    "a waybill that may still land gives way only to the browser that registered it, for ten minutes",
+    async (side) => {
+      const o = await whole(side);
+      const s = side.wire("shipper");
+      const at = { position: 1, attempt: 0 };
+      const [one, two] = [{ bonus: "1" }, { bonus: "2" }].map((b) => termsFor(side, o, at, b));
+      if (!one || !two) throw Error("Two waybills");
+      const [first, second] = [waybillOf(side, at, one), waybillOf(side, at, two)];
+      const other = { was: second.waybillId };
+      await s.waybill(o.ref, first);
+      // A browser with a copy of the order knows its own waybill, or none.
+      for (const was of [{}, other]) {
+        expect(await fault(s.waybill(o.ref, { ...second, ...was }))).toBe(REFUSED.going);
+        expect(await fault(s.forgetWaybill(o.ref, { ...at, ...was }))).toBe(REFUSED.going);
+      }
+      expect(tryIn(await facts(side, o), 1)?.waybillId).toBe(first.waybillId);
+      // The first browser is about to send it once more, so its time begins anew.
+      await side.wait(500);
+      await s.waybill(o.ref, first);
+      await side.wait(599);
+      expect(await fault(s.waybill(o.ref, second))).toBe(REFUSED.going);
+      await side.wait(1);
+      expect(tryIn(await s.waybill(o.ref, second), 1)?.waybillId).toBe(second.waybillId);
+      // On the ledger it stays, whoever asks and whatever it names.
+      side.chain.open(two);
+      await side.wait(1_000);
+      for (const was of [{}, other]) {
+        expect(await fault(s.waybill(o.ref, { ...first, ...was }))).toBe(REFUSED.already);
+        expect(await fault(s.forgetWaybill(o.ref, { ...at, ...was }))).toBe(REFUSED.already);
+      }
     },
   ],
   [
@@ -501,8 +535,16 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
         ...waybillOf(side, at, termsFor(side, other, at)),
         waybillId: side.chain.idOf(terms),
       };
-      expect(await fault(s.waybill(other.ref, theirs))).toBe(REFUSED.already);
-      expect((await facts(side, other)).trips).toEqual([]);
+      // Another order may name it as well: whoever reads a trip's page could otherwise take its id and stop the lock.
+      await s.waybill(other.ref, theirs);
+      expect((await facts(side, o)).trips).toMatchObject([{ waybillId: theirs.waybillId }]);
+      // Once it is on the ledger it belongs to the order whose companies stand in it, and to no other.
+      side.chain.open(terms);
+      await side.wait(3);
+      expect((await facts(side, other)).trips).toMatchObject(
+        o.at("stop:1") === other.at("stop:1") ? [{ state: "open" }] : [],
+      );
+      expect((await facts(side, o)).trips).toMatchObject([{ state: "open" }]);
     },
   ],
   [
@@ -566,7 +608,8 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
         for (const signs of [one, two, null, one])
           expect([slot, await change(signs)]).toEqual([slot, "done"]);
         const terms = termsFor(side, o, at);
-        await side.wire("shipper").waybill(o.ref, waybillOf(side, at, terms));
+        const waybill = waybillOf(side, at, terms);
+        await side.wire("shipper").waybill(o.ref, waybill);
         expect([terms.carrier, terms.giver, terms.receiver]).not.toContain(o.at(slot));
         const before = still(await facts(side, o));
         const held = seatIn(await facts(side, o), slot);
@@ -589,7 +632,7 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
             "done",
           ]);
         // A registration that is taken back before anything was locked lets go of the ends again.
-        await side.wire("shipper").forgetWaybill(o.ref, at);
+        await side.wire("shipper").forgetWaybill(o.ref, { ...at, was: waybill.waybillId });
         expect([slot, await change(two)]).toEqual([slot, "done"]);
       }
     },
@@ -673,9 +716,10 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       const o = await whole(side);
       const s = side.wire("shipper");
       const at = { position: 1, attempt: 0 };
-      await s.waybill(o.ref, waybillOf(side, at, termsFor(side, o, at)));
+      const waybill = waybillOf(side, at, termsFor(side, o, at));
+      await s.waybill(o.ref, waybill);
       expect(await fault(s.remove(o.ref))).toBe(REFUSED.already);
-      await s.forgetWaybill(o.ref, at);
+      await s.forgetWaybill(o.ref, { ...at, was: waybill.waybillId });
       expect(await fault(side.wire("hub").remove(o.ref))).toBe(REFUSED.none);
       await s.remove(o.ref);
       for (const who of ["shipper", "hub", "carrier1"] as const) {

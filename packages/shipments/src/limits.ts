@@ -26,6 +26,8 @@ const DAILY = {
   change: { company: 200, network: 2_000, all: null },
   /** Writes of a private order's pages. A plan that changes rewrites several of them at once. */
   page: { company: 600, network: 6_000, all: null },
+  /** Questions to Stellar that no earlier answer may stand in for. They count also when nothing changes after them. */
+  look: { company: 400, network: 4_000, all: null },
 } as const;
 export type Bucket = keyof typeof DAILY;
 const NEW_NAMES = 3_000;

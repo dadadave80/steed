@@ -196,7 +196,9 @@ export function shipmentRoutes(ctx: Context, read: LedgerReader) {
     return row;
   }
   /** For a change that depends on what the ledger says right now. */
-  async function settle(row: ShipmentRow) {
+  async function settle(c: HonoContext<ActorEnv>, row: ShipmentRow) {
+    // Every question to Stellar itself is counted, whatever becomes of the request.
+    if (row.trips.some(isWatched)) await db.write((q) => charge(ctx, q, "look", company(c), network(c)));
     if ((await follow([row], true)).ledger.stale) throw new ServiceError("PENDING_CHAIN");
   }
   /** A shipment as it is now, for the company that asks. */
@@ -489,7 +491,7 @@ export function shipmentRoutes(ctx: Context, read: LedgerReader) {
 
   app.post("/shipments/:id/invites/remove", async (c) => {
     const { slot } = await body(c, shapes.slot);
-    await settle(await mine(c));
+    await settle(c, await mine(c));
     await change(c, async (q, row, me) => {
       if (!hasPlace(row, slot)) throw new ServiceError("BAD_REQUEST");
       const out = holder(await invitesOf(ctx, q, [row.id]), slot);
@@ -585,7 +587,7 @@ export function shipmentRoutes(ctx: Context, read: LedgerReader) {
     const link = await body(c, shapes.waybill);
     const before = await mine(c);
     const held = current(before, position)?.waybillId;
-    if (held && held !== link.waybillId) await settle(before);
+    if (held && held !== link.waybillId) await settle(c, before);
     await change(c, async (q, row, me) => {
       const t = current(row, position);
       if (!row.shipmentId || !t || t.attempt !== link.attempt || !t.carrier || !t.giver || !t.receiver)
@@ -605,7 +607,7 @@ export function shipmentRoutes(ctx: Context, read: LedgerReader) {
     const plan = await body(c, shapes.tripPlan);
     const before = await mine(c);
     if (!before.shipmentId) throw new ServiceError("BAD_REQUEST");
-    await settle(before);
+    await settle(c, before);
     await change(c, async (q, row, me) => {
       const t = current(row, position);
       if (!t) throw new ServiceError("BAD_REQUEST");

@@ -36,7 +36,7 @@ export async function openShipments(options: ShipmentOptions) {
   const read = ledgerReader({ source: options.rpc, contract, now });
   const older = shipmentRoutes(ctx, read);
   const locked = await migratePrivate(db).then(
-    () => privateRoutes(ctx, read, older.sweep),
+    () => privateRoutes(ctx, read, older.sweep, options.madeAddresses),
     () => {
       console.error("Steed private orders are off: their tables could not be made.");
       return closedPrivate(older.sweep);

@@ -126,11 +126,20 @@ export interface PrivateWire {
       seats?: { slot: Slot; round: number; revision: number; box: string }[];
     },
   ): Promise<void>;
+  /**
+   * was: the waybill that this very browser registered for the try before. For ten minutes nobody else may put another
+   * one in its place, because it may be on its way to the ledger. The refusal is OPERATION_PENDING.
+   */
   waybill(
     ref: string,
-    trip: Pick<TripFacts, "position" | "attempt" | "waybillId" | "carrier" | "giver" | "receiver">,
+    trip: Pick<TripFacts, "position" | "attempt" | "waybillId" | "carrier" | "giver" | "receiver"> & {
+      was?: string;
+    },
   ): Promise<OrderFacts>;
-  forgetWaybill(ref: string, trip: Pick<TripFacts, "position" | "attempt">): Promise<OrderFacts>;
+  forgetWaybill(
+    ref: string,
+    trip: Pick<TripFacts, "position" | "attempt"> & { was?: string },
+  ): Promise<OrderFacts>;
   report(
     ref: string,
     report: Pick<ReportFacts, "position" | "attempt" | "waybillId" | "box">,

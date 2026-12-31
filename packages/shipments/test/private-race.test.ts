@@ -191,6 +191,8 @@ test("two waybills for one try at once: one is registered, and the other is told
       waybillOf(side, at, termsFor(side, o, at, { bonus: String(100 * n + bonus) })),
     );
     if (!a || !b) throw Error("Two waybills");
+    // Two tabs of one browser: both know which waybill stands there.
+    for (const one of [a, b]) Object.assign(one, { was: (await facts(side, o)).trips[0]?.waybillId });
     const both = await Promise.all([fault(s.waybill(o.ref, a)), fault(s.waybill(o.ref, b))]);
     expect(both).toContain("done");
     for (const one of both) expect(["done", REFUSED.stale]).toContain(one);
@@ -198,7 +200,14 @@ test("two waybills for one try at once: one is registered, and the other is told
     // The one that stands there was told that it does.
     expect(both[trip?.waybillId === a.waybillId ? 0 : 1]).toBe("done");
   }
-  // One waybill for two orders at once.
+  // Two copies of the order in two browsers: neither knows the other's waybill, so one of them waits.
+  const three = { position: 2, attempt: 0 };
+  const copies = ["1", "2"].map((bonus) => waybillOf(side, three, termsFor(side, o, three, { bonus })));
+  const [first, second] = await Promise.all(copies.map((one) => fault(s.waybill(o.ref, one))));
+  expect([first, second].sort()).toEqual([REFUSED.stale, "done"]);
+  const late = copies[first === "done" ? 1 : 0];
+  expect(late && (await fault(s.waybill(o.ref, late)))).toBe(REFUSED.going);
+  // One waybill for two orders at once. Nobody can say yet whose it is, so neither is kept out by the other.
   const other = await whole(side);
   const id = random();
   const both = await Promise.all(
@@ -215,7 +224,7 @@ test("two waybills for one try at once: one is registered, and the other is told
       ),
     ),
   );
-  expect(both.sort()).toEqual([REFUSED.already, "done"]);
+  expect(both).toEqual(["done", "done"]);
 });
 
 /** Does work while the next question to Stellar is on its way, as another tab would. */
@@ -240,10 +249,14 @@ test("a waybill that another tab registers during the look at Stellar is not rep
   );
   const second = waybillOf(side, at, landed);
   if (!first || !third) throw Error("Three waybills");
-  for (const late of [() => s.waybill(o.ref, third), () => s.forgetWaybill(o.ref, at)]) {
+  const was = first.waybillId;
+  for (const late of [
+    () => s.waybill(o.ref, { ...third, was }),
+    () => s.forgetWaybill(o.ref, { ...at, was }),
+  ]) {
     await s.waybill(o.ref, first);
     meanwhile(w, async () => {
-      await s.waybill(o.ref, second);
+      await s.waybill(o.ref, { ...second, was });
       // It is on the ledger already, and nobody has asked for it yet.
       w.chain.open(landed);
     });

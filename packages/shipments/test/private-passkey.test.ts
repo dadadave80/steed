@@ -78,8 +78,9 @@ test("companies with a passkey do everything a company does, on every private ro
   await s.pages(o.ref, { seats: [{ slot: "carrier:1", round: 1, revision: 2, box }] });
   const at = { position: 1, attempt: 0 };
   const terms = termsFor(side, o, at, { sponsor: shipper.address, carrier: carrier1.address });
-  await s.waybill(o.ref, waybillOf(side, at, terms));
-  await s.forgetWaybill(o.ref, at);
+  const waybill = waybillOf(side, at, terms);
+  await s.waybill(o.ref, waybill);
+  await s.forgetWaybill(o.ref, { ...at, was: waybill.waybillId });
   const id = await lock(side, o, at, { terms, state: "moving", picked: w.now() });
   w.wait(3);
   const mine = await facts(side, o, "carrier1");
