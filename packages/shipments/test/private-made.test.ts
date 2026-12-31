@@ -21,6 +21,7 @@ import {
   browserOf,
   deskChain,
   deskOf,
+  keptOf,
   making,
   nameOf,
   press,
@@ -468,9 +469,12 @@ both("an address whose two signatures do not check is sent to nobody", async (si
       return { ...one, statement: { ...one.statement, ...change } };
     },
   });
+  // Each signature is a real one, only not of this company or not of this address.
+  const { byCompany } = await vouched("depot", { ref: id, slot: "stop:1", round: 1 }, made);
+  const { byAddress } = await vouched("hub", { ref: id, slot: "stop:1", round: 1 }, other);
   for (const change of [
-    { byCompany: "A".repeat(88) },
-    { byAddress: "A".repeat(88) },
+    { byCompany },
+    { byAddress },
     { address: other.publicKey() },
     { name: "Another name" },
   ]) {
@@ -492,10 +496,34 @@ both("an address whose two signatures do not check is sent to nobody", async (si
   expect(await codeOf(bad.api.vouchAgain?.(id) ?? Promise.resolve())).not.toBe("done");
   const off = browserOf(side, "hub", {
     shelf: hub.shelf,
-    ground: { signAgain: async (_seat, _at, before) => ({ ...before, byCompany: "A".repeat(88) }) },
+    ground: { signAgain: async (_seat, _at, before) => ({ ...before, byCompany }) },
   });
   await expect(off.api.vouchAgain?.(id)).rejects.toEqual(new StopFault("unable"));
   expect((await side.wire("hub").get(id)).mine[0]?.reply).toBe(before);
+});
+
+both("nobody else can tell a company which address is its own", async (side) => {
+  // The shipper has every link, so with a server it could write an answer in the company's name.
+  const { id, token, of } = await order(side);
+  const at = { ref: id, slot: "stop:1", round: 1 };
+  const made = Keypair.random();
+  const { byCompany } = await vouched("depot", at, made);
+  const forged = await replyOf("hub", token("stop:1"), at, { made, statement: { byCompany } });
+  const kept = JSON.stringify(await keptOf("hub", id));
+  const lying = between(side, "hub", (wire) => ({
+    async get(ref, since) {
+      const facts = await wire.get(ref, since);
+      const lie = { signs: made.publicKey(), reply: forged, kept };
+      return { ...facts, mine: facts.mine.map((m) => ({ ...m, ...lie })) };
+    },
+  }));
+  const { shelf } = of("hub");
+  const seen = await browserOf(lying, "hub", { shelf }).api.get(id);
+  expect([seen.me, shelf.book().taken[id]?.[0]]).toMatchObject([
+    address("hub"),
+    { address: address("hub"), kept: null },
+  ]);
+  expect(JSON.stringify([seen, shelf.book()])).not.toContain(made.publicKey());
 });
 
 test("while made addresses are off, one is neither made nor believed", async () => {

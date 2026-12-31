@@ -204,6 +204,7 @@ both("a waybill that never reached the ledger is let go of before its trip chang
     [0, one.toUpperCase().replace("1", "A")],
   ] as const)
     expect(await fault(shipper.api.link(id, 1, attempt, waybill))).toBe(REFUSED.bad);
+  expect(eye.asked.filter(([name]) => name === "waybill")).toEqual([]);
   expect((await side.wire("shipper").get(id)).trips).toEqual([]);
 
   await shipper.api.link(id, 1, 0, one);
@@ -432,6 +433,52 @@ both(
     const other = browserOf(lying, "hub");
     expect(await fault(other.api.accept(tokens.get("stop:1") as string))).toBe("409 DAMAGED");
     expect(other.shelf.book().taken[id]).toBeUndefined();
+  },
+);
+
+both(
+  "one browser keeps every place of its companies apart, through a lock and a second try",
+  async (side) => {
+    const { shipper, id } = await written(side);
+    const links = await shipper.api.invite(
+      id,
+      EVERYBODY.map(([slot, who]) => ({ slot, label: who })),
+    );
+    // One carrier for trips 1 and 3, and in the same browser the carrier of trip 2 and two of the stops.
+    const shelf = memoryShelf();
+    const who = (slot: string, own: Who): Who => (slot === "carrier:3" ? "carrier1" : own);
+    for (const [slot, own] of EVERYBODY)
+      await browserOf(side, who(slot, own), { shelf }).api.accept(
+        links.find((l) => l.slot === slot)?.token as string,
+      );
+    const kept = () =>
+      (shelf.book().taken[id] ?? []).map((t) => `${t.slot} ${t.company === address("carrier1")}`).sort();
+    const all = EVERYBODY.map(([slot, own]) => `${slot} ${who(slot, own) === "carrier1"}`).sort();
+    expect(kept()).toEqual(all);
+    const carrier = browserOf(side, "carrier1", { shelf }).api;
+    const trips = async () => (await carrier.get(id)).trips.map((t) => [t.position, t.status]);
+    expect(await trips()).toEqual([
+      [1, "planned"],
+      [3, "planned"],
+    ]);
+    expect(await press(deskOf(shipper, deskChain(side)), await shipper.api.get(id))).toMatchObject({
+      locked: [1, 2, 3],
+    });
+    await side.wait(5);
+    expect(await trips()).toEqual([
+      [1, "open"],
+      [3, "open"],
+    ]);
+    for (const [slot, own] of EVERYBODY) await browserOf(side, who(slot, own), { shelf }).api.get(id);
+    expect(kept()).toEqual(all);
+    // Each place has its own page, with its own keys.
+    const seeds = (shelf.book().taken[id] ?? []).map((t) => [t.slot, Object.keys(t.page?.seeds ?? {})]);
+    expect(Object.fromEntries(seeds)).toMatchObject({
+      "carrier:1": ["1/0"],
+      "carrier:2": ["2/0"],
+      "carrier:3": ["3/0"],
+      "stop:1": [],
+    });
   },
 );
 
