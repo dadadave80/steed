@@ -50,7 +50,21 @@ export function tripNonce(key: string, shipmentId: string, index: number, attemp
     unsigned(attempt, 4),
   );
 }
-/** The ed25519 seed of the simulated logger for one try of one trip. */
+/**
+ * The ed25519 seed of the simulated logger for one try of one trip by one carrier. Another carrier for the same try has
+ * another logger, so a seed that was handed over before is worth nothing in the new carrier's waybill.
+ */
+export function carrierSeed(box: string, index: number, attempt: number, carrier: string): string {
+  return hashParts(
+    "steed/shipment/logger/2",
+    rawDigest(box),
+    unsigned(index, 4),
+    unsigned(attempt, 4),
+    Uint8Array.of(isSmart(carrier) ? 1 : 0),
+    account(carrier),
+  );
+}
+/** The seed as it was before it named the carrier. Only for waybills that were locked with it. */
 export function loggerSeed(box: string, index: number, attempt: number): string {
   return hashParts("steed/shipment/logger/1", rawDigest(box), unsigned(index, 4), unsigned(attempt, 4));
 }
