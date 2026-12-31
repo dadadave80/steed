@@ -6,6 +6,9 @@ import type { Shipment } from "@steed/sdk/shipment-wire";
 import type { Chain, Signer } from "@steed/sdk/waybill-types";
 import { sealedOf } from "./agreed";
 import { faultWords, shipApi, signIn } from "./client";
+import { START_WITH } from "./private/fund";
+import { ON } from "./private/on";
+import { signsAs } from "./private/stop";
 import { RELEASE } from "./release";
 import { DRAFT, SEATS, STOPS, TRIPS } from "./sample";
 import { canStore, change, isSolo, SOLO, StoreFault, stored } from "./store";
@@ -91,6 +94,34 @@ async function accounts(ground: Ground, seats: Seat[], done: (seat: Seat["n"]) =
   };
 }
 
+/**
+ * Opens the addresses that the companies made for this order, all in one transaction. Never throws: a lock looks at
+ * their money again before it signs.
+ */
+async function openMade(ground: Ground, seats: Seat[], id: string) {
+  const made = seats
+    .map(({ signer }) => signer.address)
+    .flatMap((usual) => {
+      const address = signsAs(usual, id);
+      return address === usual ? [] : [address];
+    });
+  const missing = async () => {
+    const there = made.length ? await ground.exist(made) : new Set<string>();
+    return made.filter((address) => !there.has(address));
+  };
+  try {
+    let left = await missing();
+    if (!left.length) return;
+    const sent = await ground.chain.createAccounts((seats[0] as Seat).signer, left, START_WITH);
+    for (let n = 0; n < (sent.kind === "failed" ? 4 : 60) && left.length; n++) {
+      if (n) await ground.wait(500);
+      left = await missing();
+    }
+  } catch {
+    // Stellar did not answer.
+  }
+}
+
 /** The shipment to go on with: the newest one this browser holds, if no trip of it has a waybill yet, or a new one. */
 async function draft(api: ShipApi, shipper: string): Promise<Shipment> {
   const held = Object.keys(stored().shipments).filter((id) => !isSolo(id));
@@ -150,7 +181,8 @@ async function company(ground: Ground, seats: Seat[], tell: (row: SetupRow) => v
           const token = invites.find((i) => i.slot === p.slot)?.token;
           const seat = seats.find((s) => s.n === p.seat);
           if (!token || !seat) return;
-          await ground.api(seat).accept(token);
+          const made = ON.stops && p.slot.startsWith("stop:");
+          await ground.api(seat).accept(token, made ? "made" : "usual");
           tell({ seat: p.seat, step: "accepted" });
         }),
       );
@@ -165,11 +197,12 @@ async function company(ground: Ground, seats: Seat[], tell: (row: SetupRow) => v
   const stale = () => new ShipFault(409, "STALE_REVISION", "This plan changed somewhere else.", true);
   // The order that is sealed is the one this browser kept. The server must show that very text.
   if (shipment.orderFile !== kept.order) throw stale();
-  // Every stop and every carrier is this browser's own company, whatever the server names. The id covers only the two
-  // ends, and the trip screen shows names alone.
+  // Every stop and every carrier is this browser's own company, whatever the server names, or an address that one of
+  // them made here for this order. The id covers only the two ends, and the trip screen shows names alone.
   const own = (slot: string) => {
     const place = places.find((p) => p.slot === slot);
-    return seats.find((s) => s.n === place?.seat)?.signer.address;
+    const usual = seats.find((s) => s.n === place?.seat)?.signer.address;
+    return usual && signsAs(usual, shipment.id);
   };
   for (const { slot } of places) if (!own(slot) || holder(slot)?.address !== own(slot)) throw stale();
   const address = (at: number) => own(`stop:${at}`) as string;
@@ -250,6 +283,7 @@ export async function* setUp(
     const [made, ready] = await Promise.allSettled([create(), company(ground, seats, tell)]);
     if (made.status === "rejected") throw made.reason;
     if (ready.status === "rejected") throw ready.reason;
+    await openMade(ground, seats, ready.value);
     return ready.value;
   })();
   let ended = false;
