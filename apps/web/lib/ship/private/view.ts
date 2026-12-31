@@ -69,7 +69,8 @@ export const sixTerms = (t: Terms): Terms => ({
 });
 /** What the server knows of a try. Null for a try whose waybill it does not have. */
 const standing = (f: TripFacts | undefined, plan: Terms) => {
-  const terms = f?.terms ?? plan;
+  // The server learns the amounts from the ledger. Until it has seen the waybill there, the plan's are the only ones.
+  const terms = (f?.state && f.terms) || plan;
   return {
     terms: sixTerms(terms),
     ...(TERMS.some((part) => terms[part] !== plan[part]) && { planned: plan }),
