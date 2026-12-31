@@ -142,6 +142,9 @@ export const ONE_APPROVAL = "One approval on your device, for two signatures.";
 /** Under the note of a count or a report. */
 export const COUNT_READERS =
   "Short. The shipper, the companies on this trip and anyone with the full link can read it.";
+/** After a report was saved. */
+export const REPORT_READERS =
+  "The companies on this trip can see it too. So can anyone with the full link. You cannot take it back.";
 /**
  * A carrier whose browser has another key than its trip's logger, or none. A private order has no logger link: the key
  * stands in that carrier's own page. bonus is in XLM, as the page writes it.

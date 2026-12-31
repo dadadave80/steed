@@ -8,6 +8,7 @@ import { useState } from "react";
 import { isDemo, sameTurn } from "../../lib/ship/acting";
 import { refusalOf } from "../../lib/ship/board";
 import { perPress } from "../../lib/ship/private/stop";
+import { COUNT_READERS, ONE_APPROVAL } from "../../lib/ship/private/words";
 import {
   type Asked,
   answered,
@@ -88,6 +89,7 @@ export function SignForm({
   entry,
   refusal = false,
   seen = "",
+  privacy,
   onChange,
 }: {
   expected: number;
@@ -96,6 +98,8 @@ export function SignForm({
   refusal?: boolean;
   /** What is known of this box's seal, under the question. */
   seen?: string;
+  /** A private order's note is read by fewer. */
+  privacy?: Shipment["privacy"];
   onChange(entry: Asked): void;
 }) {
   return (
@@ -154,7 +158,9 @@ export function SignForm({
             value={entry.note}
             onChange={(event) => onChange({ ...entry, note: fit(event.target.value) })}
           />
-          <p className="hint">Short. Anyone with the shipment link can read it.</p>
+          <p className="hint">
+            {privacy ? COUNT_READERS : "Short. Anyone with the shipment link can read it."}
+          </p>
         </div>
       )}
     </form>
@@ -170,6 +176,7 @@ export function signSlip({
   carrier,
   reported,
   guided = false,
+  usual,
 }: {
   shipment: Pick<Shipment, "goods">;
   trip: Trip;
@@ -180,6 +187,8 @@ export function signSlip({
   reported: boolean;
   /** This browser plays the trip's carrier too, so the seat moves on with the box. */
   guided?: boolean;
+  /** The company's usual address, where it signs with one made for this order. */
+  usual?: string;
 }): { kind: "sign" | "wait" | "report" | "resend" | "done"; action: string; small: string } {
   const { total, unit } = counted(shipment);
   const { deliveryFee, deliverBy } = trip.terms;
@@ -221,13 +230,15 @@ export function signSlip({
     );
   if (!entry.how || missing) return wait(missing);
   const how = inWords(entry.how);
+  // A passkey that opens a made address is asked once, and that address signs both.
+  const asked = usual?.startsWith("C") ? ONE_APPROVAL : "Two signatures.";
   return {
     kind: "sign",
     action: `Sign for ${num(entry.counted)} ${unit}, ${how}`,
     small:
       entry.how === "intact" && entry.counted >= total
-        ? `Two signatures. The first pays ${carrier} ${paid}. The second records your count.`
-        : `Two signatures. ${carrier} still gets ${paid}. Your report says ${num(entry.counted)} of ${num(total)}, ${how}, and moves no money.`,
+        ? `${asked} The first pays ${carrier} ${paid}. The second records your count.`
+        : `${asked} ${carrier} still gets ${paid}. Your report says ${num(entry.counted)} of ${num(total)}, ${how}, and moves no money.`,
   };
 }
 
@@ -267,7 +278,16 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
   const name = called(trip.carrier, "The carrier");
   const short = shortName(session, trip.carrier);
   const guided = session.seats.some((s) => s.signer.address === trip.carrier?.address);
-  const slip = signSlip({ shipment, trip, entry: form, now, carrier: short, reported: !!filed, guided });
+  const slip = signSlip({
+    shipment,
+    trip,
+    entry: form,
+    now,
+    carrier: short,
+    reported: !!filed,
+    guided,
+    usual: seat.usual?.signer.address,
+  });
   const tripScreen = `/shipments/${id}/trips/${position}`;
   const [pickup, delivery, bonus] = [trip.terms.pickupFee, trip.terms.deliveryFee, trip.terms.bonus].map(
     BigInt,
@@ -389,6 +409,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
           unit={unit}
           entry={form}
           seen={opened && !refused ? "You opened this box on the way, so its seal is broken." : ""}
+          privacy={shipment.privacy}
           onChange={setEntry}
         />
       )}
@@ -419,7 +440,11 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
           </p>
         )}
         {slip.kind === "sign" && !busy && (
-          <Amounts signers={[seat.signer.address]} pays={[{ stroops: delivery, to: name }]} />
+          // A passkey is known by its own address, also where the company signs with one made for the order.
+          <Amounts
+            signers={[(seat.usual ?? seat).signer.address]}
+            pays={[{ stroops: delivery, to: name }]}
+          />
         )}
       </Act>
       {!signed && (
