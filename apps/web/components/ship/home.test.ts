@@ -46,6 +46,11 @@ test("home says what it promises, and what it cannot, before any script runs", (
     headline,
     under,
     "Supply chain and delivery on Stellar.",
+    // The problem, before anything about how it is solved
+    "One signature at the end cannot tell you. Cold medicine can pass through several carriers before it reaches a clinic.",
+    "The other carriers keep their pay.",
+    "A missing proof is not called a broken seal.",
+    "The goods, names and places of your order are locked in your browser before they are sent. Addresses, amounts and times are public on Stellar.",
     "Get started Try the demo The demo needs no account. Test money only.",
     // What the drawing is, and whose map it is
     "Example: Order 204, 400 vaccine doses, 2 to 8 °C.",

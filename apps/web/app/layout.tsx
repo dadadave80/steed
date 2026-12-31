@@ -11,9 +11,9 @@ import { localDiagnostics } from "../lib/diagnostics";
 import { archiveOnly } from "../lib/mode";
 
 export const metadata: Metadata = {
-  title: { default: "Steed · Settlement for autonomous work", template: "%s · Steed" },
+  title: { default: "Steed · Supply chain and delivery on Stellar", template: "%s · Steed" },
   description:
-    "Follow a simulated drone delivery and a payment agent on Stellar Testnet. Verify which fees were earned, held or returned, then run a fresh delivery.",
+    "Steed pays each carrier for its own trip, and shows which trip has no proof that the box stayed sealed and cold. On Stellar Testnet.",
   robots: { index: false, follow: false },
 };
 export const viewport: Viewport = { themeColor: "#0c0e0f", width: "device-width", initialScale: 1 };

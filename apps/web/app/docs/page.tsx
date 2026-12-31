@@ -114,9 +114,10 @@ export default function Guide() {
       <header>
         <h1>From sealed box to receipt</h1>
         <p>
-          Steed pays each carrier for its own trip, and shows which trip has no proof that the box stayed
-          sealed and cold. This page says how, and what nobody can check. The earlier demos, a drone
-          delivery and a payment agent, follow after it.
+          A box can pass through several carriers. If it arrives opened or warm, the last signature does
+          not say on whose trip that happened. Steed pays each carrier for its own trip, and shows which
+          trip has no proof that the box stayed sealed and cold. This page says how, and what nobody can
+          check. The earlier demos, a drone delivery and a payment agent, follow after it.
         </p>
         <div className="guide-paths">
           <a className="inline-link" href="#shipments">
@@ -406,9 +407,9 @@ export default function Guide() {
                 have not run one with the real Varial extension.
               </li>
               <li>
-                A company with a passkey starts with that one passkey. You can add a second one on
-                another device. If you lose every passkey, nobody can open the company again, not even
-                Steed.
+                A company with a passkey is an OpenZeppelin smart account. It starts with that one
+                passkey. You can add a second one on another device. If you lose every passkey, nobody
+                can open the company again, not even Steed.
               </li>
               <li>Your passkey works only at usesteed.vercel.app.</li>
               <li>

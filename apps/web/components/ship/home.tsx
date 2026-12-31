@@ -322,11 +322,27 @@ const START = "Get started";
 function Below() {
   return (
     <>
+      <section>
+        <h2>One signature at the end cannot tell you.</h2>
+        <p>
+          Cold medicine can pass through several carriers before it reaches a clinic. If the box arrives
+          opened or warm, the last signature says only that it arrived. The shipper is left to hold back
+          everyone’s pay, or to pay for the trip that failed.
+        </p>
+      </section>
+      <section>
+        <h2>So every trip answers for itself.</h2>
+        <p>
+          Each trip has its own locked money, its own signed record and its own result. If something goes
+          wrong, it is about one trip. The other carriers keep their pay.
+        </p>
+      </section>
       <section className="home-wide">
         <h2>Each carrier is paid for its own trip.</h2>
         <p>
-          Part at pickup. Part the moment the next stop signs. The rest when the proof passes. Nothing
-          that happens on another trip can take it back.
+          The money is locked before the pickup. Part is paid at the pickup, part the moment the next
+          stop signs, and the rest when the proof passes. Nothing that happens on another trip can take
+          it back.
         </p>
         <ol className="home-trips" aria-label="What each trip of the example paid">
           {trips.map(({ by, how, way, end, paid }) => (
@@ -350,11 +366,18 @@ function Below() {
       <section>
         <h2>Three results, never two.</h2>
         <p>
-          {STATE_WORDS.cold}. {STATE_WORDS.warm}. {STATE_WORDS.noProof}. A carrier keeps its readings.
-          You get the answer.
+          {STATE_WORDS.cold}. {STATE_WORDS.warm}. {STATE_WORDS.noProof}. A missing proof is not called a
+          broken seal.
         </p>
       </section>
       <section>
+        <h2>You get the answer, not the file.</h2>
+        <p>
+          A carrier keeps its temperature readings. The goods, names and places of your order are locked
+          in your browser before they are sent. Addresses, amounts and times are public on Stellar.
+        </p>
+      </section>
+      <section className="home-wide">
         <h2>What nobody can check.</h2>
         <p>
           A proof covers the record, not the box. No seal and no record covers a box while it sits at a

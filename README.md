@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-A box of medicine can pass through several carriers before it reaches a clinic. If it arrives opened or warm, the last signature says only that it arrived. Nobody can show on whose trip it happened. So the shipper holds back everyone's pay, or pays for the trip that failed.
+A box of medicine can pass through several carriers before it reaches a clinic. If it arrives opened or warm, the last signature says only that it arrived. Nobody can show on whose trip it happened. So the shipper is left to hold back everyone's pay, or to pay for the trip that failed.
 
 **Steed gives every trip its own locked money, its own signed record and its own result.** A contract on Stellar pays each carrier at the handoff. If the box was opened or got warm, one trip answers for it, and the other carriers keep their pay.
 
