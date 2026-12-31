@@ -87,6 +87,8 @@ const word = (what: string, text: string) => {
 };
 /** Everything that a browser sent, to whomever: the way, the address, the headers and the body. */
 const sent: string[] = [];
+/** The orders that a server said yes to. */
+const made = new Set<string>();
 /** Each full link that was copied, with what its trips came to on Stellar. */
 const shares = new Map<string, string[]>();
 /** The keys that this browser has now: of its orders, its places, its companies and its loggers. */
@@ -144,6 +146,11 @@ async function person(context: BrowserContext, key?: Keypair) {
       JSON.stringify(request.headers()),
       ...(body ? [body.toString("utf8"), body.toString("latin1")] : []),
     );
+  });
+  context.on("response", (response) => {
+    const request = response.request();
+    if (request.method() !== "POST" || !request.url().endsWith("/api/v1/private/orders")) return;
+    if (response.ok()) made.add(request.postDataJSON().ref);
   });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -1607,7 +1614,8 @@ async function searched(people: Person[], server: NonNullable<Site["server"]>) {
   for (const { page } of people) await secrets(page);
   const went = [...new Set(sent)].join("\n");
   const { rows, text } = await server.kept();
-  const orders = [...new Set(went.match(/\bp[0-9a-f]{32}\b/g))];
+  const asked = [...new Set(went.match(/\bp[0-9a-f]{32}\b/g))];
+  const orders = asked.filter((ref) => made.has(ref));
   const companies = [
     ...new Set((await Promise.all(people.map((p) => p.wallet()))).flatMap((a) => a ?? [])),
   ];
@@ -1616,6 +1624,9 @@ async function searched(people: Person[], server: NonNullable<Site["server"]>) {
     assert(went.includes(known), `Nobody sent ${known}`);
     if (orders.includes(known)) assert(text.includes(known), `The database does not have ${known}`);
   }
+  // A sign-in that had run out saved nothing, and the page sent the order again under another id.
+  for (const ref of asked)
+    if (!made.has(ref)) assert(!text.includes(ref), `A refused order was kept: ${ref}`);
   const keys = [...theirs].filter(([what]) => /\.(key|box|seat) \(/.test(what));
   assert(orders.length && keys.length >= 3 * orders.length, "Not every key was collected");
   const named = (list: [string, string][]) => list.map(([what]) => what);
