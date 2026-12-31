@@ -24,7 +24,10 @@ export const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 const DAILY = {
   new: { company: 10, network: 40, all: 500 },
   change: { company: 200, network: 2_000, all: null },
+  /** Writes of a private order's pages. A plan that changes rewrites several of them at once. */
+  page: { company: 600, network: 6_000, all: null },
 } as const;
+export type Bucket = keyof typeof DAILY;
 const NEW_NAMES = 3_000;
 /** Shipments kept at one time. After that a new one takes the place of an idle draft. */
 export const KEPT = 2_000;
@@ -40,13 +43,7 @@ async function count(ctx: Context, q: Query, bucket: string, cap: number) {
   if (!counted) throw new ServiceError("LIMIT_EXCEEDED");
 }
 /** Runs in the same transaction as the change, so a refused change costs nothing. */
-export async function charge(
-  ctx: Context,
-  q: Query,
-  kind: keyof typeof DAILY,
-  me: string,
-  network: string | null,
-) {
+export async function charge(ctx: Context, q: Query, kind: Bucket, me: string, network: string | null) {
   const caps = DAILY[kind];
   await count(ctx, q, `${kind}|${me}`, caps.company);
   if (network) await count(ctx, q, `${kind}|net|${network}`, caps.network);

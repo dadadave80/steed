@@ -30,8 +30,8 @@ import type { ActorEnv, Context, InviteRow, Order, ShipmentRow, TripRow } from "
 
 const DAY = 86_400;
 /** A draft, or a sealed shipment that nothing on the ledger belongs to, goes this long after its last change. */
-const IDLE = 7 * DAY;
-const INVITE = 72 * 3_600;
+export const IDLE = 7 * DAY;
+export const INVITE = 72 * 3_600;
 const PAGE = 50;
 
 const hex64 = z.string().regex(/^[a-f0-9]{64}$/);
@@ -124,13 +124,20 @@ const shapes = {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const digits = /^[a-f0-9]{64}$/;
 
-async function body<T>(c: HonoContext, shape: z.ZodType<T>): Promise<T> {
+export async function body<T>(c: HonoContext, shape: z.ZodType<T>): Promise<T> {
   const input = await c.req.json().catch(() => {
     throw new ServiceError("BAD_REQUEST");
   });
   const result = shape.safeParse(input);
   if (!result.success) throw new ServiceError("BAD_REQUEST");
   return result.data;
+}
+/** Who is asking. It comes from the session and from nowhere else. */
+export function company(c: HonoContext<ActorEnv>): string {
+  const actor: Actor = c.get("actor");
+  if (!actor.principalId || !/^[CG][A-Z2-7]{55}$/.test(actor.principalId))
+    throw new ServiceError("NOT_AUTHORIZED");
+  return actor.principalId;
 }
 const secret = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
 
@@ -172,13 +179,6 @@ export function shipmentRoutes(ctx: Context, read: LedgerReader) {
   // Vercel overwrites this header, so a caller cannot choose it there.
   const network = (c: HonoContext) => networkOf(ctx, c.req.header("x-forwarded-for"));
 
-  /** Who is asking. It comes from the session and from nowhere else. */
-  function company(c: HonoContext<ActorEnv>): string {
-    const actor: Actor = c.get("actor");
-    if (!actor.principalId || !/^[CG][A-Z2-7]{55}$/.test(actor.principalId))
-      throw new ServiceError("NOT_AUTHORIZED");
-    return actor.principalId;
-  }
   function shipmentParam(c: HonoContext): string {
     const id = c.req.param("id") ?? "";
     if (!uuid.test(id)) throw new ServiceError("NOT_FOUND");
@@ -707,7 +707,7 @@ export function shipmentRoutes(ctx: Context, read: LedgerReader) {
 /** What every shipment route answers when the shipment tables are not there. v1 is not affected. */
 export function closedRoutes() {
   const app = new Hono();
-  for (const path of ["/company", "/shipments", "/shipments/*", "/invites/*"])
+  for (const path of ["/company", "/shipments", "/shipments/*", "/invites/*", "/private/*"])
     app.all(path, () => {
       throw new ServiceError("SERVICE_UNAVAILABLE");
     });

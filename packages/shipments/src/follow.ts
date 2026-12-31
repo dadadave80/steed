@@ -6,7 +6,7 @@ import { loadOne, note } from "./rows.ts";
 import type { Context, ShipmentRow, TripRow } from "./types.ts";
 
 /** How long a shipment is kept after its last waybill can close. The ledger keeps a waybill about as long. */
-const KEEP = 30 * 86_400;
+export const KEEP = 30 * 86_400;
 
 /** A trip whose waybill can still change, or has not been seen yet. */
 export const isWatched = (t: TripRow): t is TripRow & { waybillId: string } =>
@@ -20,7 +20,10 @@ const belongs = (row: ShipmentRow, t: TripRow, e: Entry) =>
   e.terms.giver === t.giver &&
   e.terms.receiver === t.receiver &&
   e.terms.nonce === tripNonce(row.key ?? "", row.shipmentId ?? "", t.position, t.attempt);
-const isNews = (t: TripRow, e: Entry) =>
+export const isNews = (
+  t: Pick<TripRow, "seenLedger" | "state" | "pickedAt" | "deliveredAt" | "closedAt">,
+  e: Entry,
+) =>
   // Stellar's address has several machines behind it, and a slow one must not turn a trip back.
   e.ledger > (t.seenLedger ?? 0) &&
   (e.state !== t.state ||
