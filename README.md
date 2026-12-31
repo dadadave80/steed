@@ -215,6 +215,7 @@ The waybill contract uses no OpenZeppelin code. It issues no token and has no ro
 - **Whoever holds a logger's key can sign "sealed" for an opened box.** In the demo the shipper and that trip's carrier both know that key. The carrier gets it after the lock.
 - **A carrier with a bad record can stay silent.** It gains nothing by filing, so most bad trips will read "No proof filed".
 - **Testnet only.** The money is worthless. The contract is unaudited, and the proving key came from a test setup with one contributor.
+- **The proofs are not quantum resistant.** They use the BN254 curve. A large enough quantum computer could make a false proof that the contract accepts. We plan to move to a safer proof system: [#3](https://github.com/dadadave80/steed/issues/3).
 
 <details>
 <summary>More limits, for anyone who wants to run an order</summary>
@@ -238,7 +239,8 @@ The waybill contract uses no OpenZeppelin code. It issues no token and has no ro
 2. **Use a real logger** with a seal sensor and a key that nobody else holds.
 3. **Hide prices and carriers** on the ledger too.
 4. **Pay in a stable currency.** The contract already takes the token as a setting.
-5. **Get an audit,** before any real money.
+5. **Move from BN254 to a quantum-resistant proof system.** That needs a new verifier and a new contract. See [#3](https://github.com/dadadave80/steed/issues/3).
+6. **Get an audit,** before any real money.
 
 ## Earlier demos
 
