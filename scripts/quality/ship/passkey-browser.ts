@@ -1531,9 +1531,8 @@ const parts: Record<string, (someone: Maker, origin: string) => Promise<void>> =
     await trip(await someone(Keypair.random()), await someone(), await someone(), origin);
   },
   back: async (someone, origin) => back(await someone(), await someone(), origin),
-  three: async (someone, origin) => three(await someone(), await someone(), origin),
-  backup: async (someone, origin) =>
-    backup(await plain(someone), await someone(), await someone(), origin),
+  three: async (someone, origin) => three(await plain(someone), await someone(), origin),
+  backup: async (someone, origin) => backup(await someone(), await someone(), await someone(), origin),
   company,
 };
 /** The order of six companies waits for real deadlines, so it is asked for by name. */
