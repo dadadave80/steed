@@ -807,13 +807,89 @@ test("the next press is a pure reading of the shipment and the ledger", () => {
     away: [trips[0]!.receiver!],
   });
   expect(at(moving, START + 12, { seats })).toEqual({ press: "openBox", position: 1, seat: 2 });
-  // Anyone may send a refund, so nobody is waited for.
+  // One company of the waybill is enough for a refund, so nobody is waited for.
   expect(at({}, START + 600, { seats })).toEqual({ press: "refund", position: 1, seat: 2 });
   expect(at({ ...delivered, status: "warm" }, START + 40)).toEqual({
     press: "pickup",
     position: 2,
     seat: 6,
   });
+});
+
+test("a late refund does not stand in the way of a pickup or a delivery that this browser can make", () => {
+  const trips: Trip[] = SHIPMENT.trips.map((trip) => ({
+    ...trip,
+    status: "open",
+    waybillId: String(trip.position).repeat(64),
+    terms: {
+      ...trip.terms,
+      pickupBy: START + trip.terms.pickupBy,
+      deliverBy: START + trip.terms.deliverBy,
+    },
+  }));
+  const [one, two] = trips as [Trip, Trip, Trip];
+  /** Trip 1 was delivered, and its proof never came. Trip 2 is next, at the stop where trip 1 ended. */
+  const first: Trip = { ...one, status: "delivered", pickedAt: START, deliveredAt: START + 30 };
+  const now = START + 400;
+  const next = (second: Partial<Trip>, ...companies: (Company | null)[]) =>
+    nextPress(
+      { ...SHIPMENT, trips: [first, { ...two, ...second }, trips[2]!] },
+      [],
+      now,
+      companies.length
+        ? { seats: companies.map((c, n) => ({ n: (n + 1) as 1, address: c?.address as string })) }
+        : {},
+    );
+  const refund = (seat: Seat["n"]) => ({ press: "refund", position: 1, seat }) as const;
+  const moving = { status: "moving" as const, pickedAt: now - 60 };
+  // The stop holds the next box over, and the carrier takes it, before anybody thinks of the money.
+  expect(next({}, two.giver, two.carrier)).toEqual({ press: "pickup", position: 2, seat: 1 });
+  expect(next(moving, one.carrier, two.receiver)).toEqual({ press: "deliver", position: 2, seat: 2 });
+  // Each of the two alone can sign its half and send it to the other.
+  expect(next({}, two.giver)).toEqual({ press: "pickup", position: 2, seat: 1, away: [two.carrier!] });
+  expect(next({}, one.giver, two.carrier)).toMatchObject({ press: "pickup", position: 2, seat: 2 });
+  // The shipper's own browser returns its money first, whatever else it holds. So does the sample without seats.
+  expect(next({}, SHIPMENT.shipper, two.giver, two.carrier)).toEqual(refund(1));
+  expect(next({})).toEqual(refund(1));
+  // Where the rest waits for a company somewhere else, the refund is what can be done here.
+  expect(next(moving, one.receiver)).toEqual(refund(1));
+  expect(next({ ...moving, status: "refunded" }, one.receiver)).toEqual(refund(1));
+  // The carrier of both trips can do nothing more for the second one until its stop signs.
+  expect(next(moving, one.carrier)).toEqual(refund(1));
+  // A step whose own time has passed is no step any more: nobody is asked for a pickup that the contract refuses.
+  expect(next({}, two.giver, two.carrier)?.press).toBe("pickup");
+  const gone = { terms: { ...two.terms, pickupBy: now - 1 } };
+  expect(next(gone, one.receiver, two.carrier)).toEqual(refund(1));
+  expect(next(gone, two.carrier)).toEqual({ press: "refund", position: 2, seat: 1 });
+  const unsigned = { ...moving, terms: { ...two.terms, deliverBy: now - 1 } };
+  expect(next(unsigned, two.receiver)).toEqual({ press: "refund", position: 2, seat: 1 });
+  // A proof that is still in time is worth the carrier's bonus, so it comes before somebody else's money too.
+  const proof = { status: "delivered" as const, pickedAt: now - 60, deliveredAt: now - 30 };
+  expect(next(proof, one.carrier, two.carrier)).toMatchObject({ press: "prove", position: 2 });
+});
+
+test("a stop signs for its box while the money of an earlier trip waits to go back", async () => {
+  const { world, chain, tab, pass } = await browser();
+  const whole = tab();
+  await whole.ready;
+  await whole.get().press("lock", 1);
+  await whole.get().press("pickup", 1);
+  pass(15);
+  await whole.get().press("deliver", 1);
+  await whole.get().press("pickup", 2);
+  // Trip 1's carrier never files its proof, and the time for it ends while trip 2 is on its way.
+  pass(400);
+  // The hub (6) handed over at the end of trip 1, and here it holds the depot's (7) key too.
+  const seats = world.seats.filter((seat) => [6, 7].includes(seat.n));
+  const stop = tab({ seats });
+  await stop.ready;
+  expect(states(stop.get()).slice(0, 2)).toEqual(["delivered", "moving"]);
+  expect(stop.get().next).toEqual({ press: "deliver", position: 2, seat: 7 });
+  // The refund can still be pressed, from its own trip's screen.
+  expect(code(await stop.get().press("refund", 1))).toBe("ok");
+  expect(stop.get().next).toEqual({ press: "deliver", position: 2, seat: 7 });
+  expect(code(await stop.get().press("deliver", 2))).toBe("ok");
+  expect(count(chain, "deliver")).toBe(2);
 });
 
 test("coming_back_late_after_one_lock_returns_the_money_first", async () => {
