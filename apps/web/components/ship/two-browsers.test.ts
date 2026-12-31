@@ -11,6 +11,7 @@ import {
   ELSEWHERE,
   type Held,
   loggerKey,
+  NOT_THE_LEDGER,
   notesOf,
   sealedOf,
   seedToHand,
@@ -238,8 +239,8 @@ test("no invitation and no preview of one holds a logger's seed", async () => {
   }
 });
 
-/** Locks every trip as the last release did, with a logger whose seed does not name the carrier. */
-async function lockedBefore() {
+/** Locks every trip for these loggers instead of its carrier's own, as a release or a server that knows no better. */
+async function lockedFor(loggerOf: (box: string, position: number) => string) {
   const d = await devices();
   const { shipmentId, stops, trips } = await d.read();
   const [id, now, me] = [shipmentId as string, d.time(), d.seat(1).signer];
@@ -250,7 +251,7 @@ async function lockedBefore() {
     const plan = { attempt, terms: { ...terms, ...times } };
     await d.api.saveTrip(d.id, position, { ...plan, newCarrier: false, giver: "stop" });
     const own = termsOf(await d.live(position), me.address, held, id) as WaybillTerms;
-    const old = { ...own, logger: loggerKey(loggerSeed(d.box, position, attempt)) };
+    const old = { ...own, logger: loggerOf(d.box, position) };
     const waybill = d.world.chain.waybillId(old);
     await d.api.link(d.id, position, attempt, waybill);
     d.shipper.signed.keep({ id: waybill, terms: old });
@@ -258,6 +259,23 @@ async function lockedBefore() {
     expect(sent.kind).toBe("ok");
   }
   return d;
+}
+/** As the last release did: the seed does not name the carrier. */
+const lockedBefore = () => lockedFor((box, position) => loggerKey(loggerSeed(box, position, 0)));
+
+/** A device whose server tells every trip with these changes. */
+async function told(d: Devices, change: Partial<Trip>, seats: number[], kept = d.store()) {
+  const world = playWorld(d.world);
+  const api: typeof world.api = (seat) => ({
+    ...world.api(seat),
+    async get(ship) {
+      const shipment = await world.api(seat).get(ship);
+      return { ...shipment, trips: shipment.trips.map((trip) => ({ ...trip, ...change })) };
+    },
+  });
+  const play = makePlay({ ...world, api, seats: seats.map(d.seat), kept }, d.id);
+  await play.ready;
+  return play;
 }
 
 test("a trip that was locked before seeds named the carrier is still known, proven and returned", async () => {
@@ -302,29 +320,15 @@ test("a server that names another logger changes no key, no link and no press", 
   await d.lock();
   const evil = loggerKey("66".repeat(32));
   const other = { address: d.seat(9).signer.address, name: "Brine Line Marine" };
-  /** A device whose server tells every trip with these changes. */
-  const told = async (change: Partial<Trip>, seats: number[], kept = d.store()) => {
-    const world = playWorld(d.world);
-    const api: typeof world.api = (seat) => ({
-      ...world.api(seat),
-      async get(ship) {
-        const shipment = await world.api(seat).get(ship);
-        return { ...shipment, trips: shipment.trips.map((trip) => ({ ...trip, ...change })) };
-      },
-    });
-    const play = makePlay({ ...world, api, seats: seats.map(d.seat), kept }, d.id);
-    await play.ready;
-    return play;
-  };
   // The shipper's own trip screen still gives the key of the waybill that the ledger holds.
-  const shipper = await told({ logger: evil }, [1, 5, 6], d.world.kept);
+  const shipper = await told(d, { logger: evil }, [1, 5, 6], d.world.kept);
   const seed = shipper.get().logger.hand(1) as string;
   expect(seed).toBe(d.seedOfTry(1, 2));
   expect(loggerKey(seed)).toBe((await d.waybill(1)).terms.logger);
   // The plan has only the server's word. A key that is not one of this trip's gives no link at all.
   const lie = { ...(await d.live(1)), logger: evil };
   expect(seedToHand(lie, d.world.kept.shipment(d.id), [])).toBeNull();
-  const carrier = await told({ logger: evil }, [2]);
+  const carrier = await told(d, { logger: evil }, [2]);
   expect(carrier.get().logger.keep(1, "66".repeat(32))).toBeNull();
   await carrier.refresh();
   expect(carrier.get().logger.keep(1, "66".repeat(32))).toBe("other");
@@ -333,9 +337,28 @@ test("a server that names another logger changes no key, no link and no press", 
   const half = await shipper.get().half.sign(1);
   if (half.kind !== "ok") throw Error(shipper.get().done ?? "no half");
   expect(code(await carrier.get().half.finish(1, half.value.hash))).toBe("ok");
-  // Where the server names another carrier than the ledger does, the shipper's browser hands over nothing.
-  const swapped = await told({ carrier: other, logger: null }, [1], d.world.kept);
-  expect(swapped.get().logger.hand(1)).toBeNull();
+  // Where the server names another carrier than the ledger does, the shipper's browser hands over nothing. A key from
+  // before seeds named the carrier fits any company's name, so only this comparison keeps it from the wrong one.
+  for (const locked of [d, await lockedBefore()]) {
+    expect((await locked.device([1], locked.world.kept)).get().logger.hand(1)).toMatch(/^[0-9a-f]{64}$/);
+    const swapped = await told(locked, { carrier: other }, [1], locked.world.kept);
+    expect(swapped.get().logger.hand(1)).toBeNull();
+  }
+});
+
+test("a waybill with a logger that is not this order's own is no trip of the shipper's browser", async () => {
+  // Everything but the logger is as the plan says: the companies, the money, the times and the nonce.
+  const d = await lockedFor((_, position) => loggerKey(loggerSeed("66".repeat(32), position, 0)));
+  const here = await d.device([1, 2, 5, 6], d.world.kept);
+  expect(here.get().logger.keys).toEqual({ 1: "other" });
+  expect(here.get().logger.hand(2)).toBeNull();
+  expect(code(await here.get().press("pickup", 1))).toBe("failed");
+  expect(here.get().done).toBe(NOT_THE_LEDGER);
+  // A stop's own browser cannot work a logger out, and the shipper's can: it signs no half either.
+  const desk = await d.device([1, 5], d.world.kept);
+  expect((await desk.get().half.sign(1)).kind).toBe("failed");
+  expect(desk.get().done).toBe(NOT_THE_LEDGER);
+  expect((await d.waybill(1)).state).toBe("Open");
 });
 
 test("the same carrier's second try earns the bonus with the logger link, and is not signed with the old key", async () => {
