@@ -80,6 +80,23 @@
     gap: var(--s5);
     padding: 0 var(--pad);
   }
+  /* Says it over whatever the page shows, wherever the reader has scrolled to. */
+  & .outlived {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s3) var(--s5);
+    padding: var(--s3) var(--pad);
+    border-block: 1px solid var(--line);
+    background: var(--paper);
+
+    & p {
+      font-weight: var(--w-strong);
+    }
+  }
   & a.home {
     flex: none;
     min-height: 44px;

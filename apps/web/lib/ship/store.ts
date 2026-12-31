@@ -2,7 +2,7 @@
 // A company's secret is its 32-byte ed25519 seed as 64 lower-case hex digits.
 import type { Trip } from "@steed/sdk/shipment-wire";
 import type { LinkedProof } from "../../components/ship/receipt-link";
-import { invitation } from "./invitation";
+import { INVITATION_KEY, invitation } from "./invitation";
 import { forgetBook } from "./private/book";
 import { type Seat, STORE_KEY, type Stored } from "./types";
 
@@ -47,7 +47,8 @@ export const SOLO = "solo";
 /** Whether an entry is a single trip: the one going on now, or an older one kept as "solo:<n>". */
 export const isSolo = (id: string) => id === SOLO || id.startsWith(`${SOLO}:`);
 /** What a page says that is older than the last "Delete the keys". */
-export const KEYS_DELETED = "The keys were deleted in this browser. Load the page again.";
+export const DELETED_HERE = ["The keys were deleted in this browser.", "Load the page again"] as const;
+export const KEYS_DELETED = `${DELETED_HERE.join(" ")}.`;
 /** Thrown when this browser did not keep a change. Stop before any money moves. */
 export class StoreFault extends Error {
   constructor() {
@@ -141,7 +142,10 @@ function storage(): Storage | undefined {
  * order, or wait for an answer about one. It writes nothing any more, so it signs nothing either: a note always comes
  * before a signature. Loading the page anew ends that.
  */
-export const outlived = () => (!!emptied && emptied === storage()) || lastDeletion() !== loaded;
+export const outlived = () => deletedHere() || lastDeletion() !== loaded;
+const deletedHere = () => !!emptied && emptied === storage();
+/** Whether another tab did it. This page has to say so then. The page that deletes them says by itself how it went. */
+export const deletedElsewhere = () => !deletedHere() && outlived();
 /** Writes a key and reads it back. Throws StoreFault when it was not kept. A deletion always wins, also one in between. */
 export function writeText(key: string, text: string) {
   if (outlived()) throw new StoreFault();
@@ -278,7 +282,7 @@ export function forget(): boolean {
     [
       takeOut(() => globalThis.localStorage, STORE_KEY),
       forgetBook(),
-      takeOut(() => globalThis.sessionStorage, "steed.invitation"),
+      takeOut(() => globalThis.sessionStorage, INVITATION_KEY),
       takeOut(() => globalThis.sessionStorage, RESULT_KEY),
     ].every(Boolean);
   // Once before the mark, so that a full browser has room for it, and once after it, for what a tab wrote until then.

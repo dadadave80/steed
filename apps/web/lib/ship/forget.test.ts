@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Chain, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import { fakeSeats } from "./fake";
-import { invitation } from "./invitation";
+import { INVITATION_KEY, invitation } from "./invitation";
 import { storeKept } from "./play";
 import { BOOK_KEY, browserShelf, type Taken, type Written } from "./private/book";
 import { noting } from "./sent";
@@ -10,6 +10,7 @@ import {
   askedForBackup,
   canStore,
   change,
+  deletedElsewhere,
   forget as forgetHere,
   KEYS_DELETED,
   keepLinks,
@@ -133,7 +134,7 @@ const WRITES: [string, boolean, () => unknown][] = [
 
 test("the store, the book of private orders and what the tab has open all go", async () => {
   filled();
-  expect(left().sort()).toEqual(["steed.invitation", RESULT_KEY, BOOK_KEY, STORE_KEY].sort());
+  expect(left().sort()).toEqual([INVITATION_KEY, RESULT_KEY, BOOK_KEY, STORE_KEY].sort());
   expect(await forget()).toBe(true);
   expect(left()).toEqual([]);
   expect(invitation.link()).toBeNull();
@@ -153,7 +154,7 @@ test("a browser that does not let go of something is never said to have deleted 
   for (const [storage, key] of [
     [() => local, STORE_KEY],
     [() => local, BOOK_KEY],
-    [() => tab, "steed.invitation"],
+    [() => tab, INVITATION_KEY],
     [() => tab, RESULT_KEY],
   ] as const)
     for (const way of ["throws", "silent"]) {
@@ -217,6 +218,17 @@ test("a page from before the deletion writes nothing any more, whatever it is", 
     expect([what, left()]).toEqual([what, []]);
   }
   expect(linksOf(ref)).toEqual({});
+});
+
+test("a page is told of a deletion made elsewhere, and the page that deletes says by itself how it went", async () => {
+  filled();
+  const deletes = await page();
+  expect([deletedElsewhere(), deletes.deletedElsewhere()]).toEqual([false, false]);
+  expect(deletes.forget()).toBe(true);
+  expect([deletedElsewhere(), deletes.deletedElsewhere()]).toEqual([true, false]);
+  expect([outlived(), deletes.outlived()]).toEqual([true, true]);
+  // A page that is loaded after it is a page like any other.
+  expect((await page()).deletedElsewhere()).toBe(false);
 });
 
 test("a stale page keeps no receipt either, and what was sent before goes on", async () => {

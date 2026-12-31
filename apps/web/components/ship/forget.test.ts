@@ -13,6 +13,7 @@ import { NOT_DELETED } from "../../lib/ship/private/words";
 import { stored } from "../../lib/ship/store";
 import { type Seat, STORE_KEY } from "../../lib/ship/types";
 import { afresh, ForgetView, leave } from "./company";
+import { Outlived } from "./frame";
 
 const kept = new Map<string, string>();
 const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -101,6 +102,13 @@ test("where the browser refuses a removal, the page says so and never that it de
   // Nothing on the page may say that nothing is gone, or offer to keep what may be half gone.
   for (const words of ["Nothing was deleted", "Keep them", "Delete the keys anyway"])
     expect(html).not.toContain(words);
+});
+
+test("a page that another tab deleted the keys under says so, with the button that ends it", () => {
+  const html = render(createElement(Outlived));
+  expect(html).toContain('role="alert"');
+  expect(html).toContain("The keys were deleted in this browser.");
+  expect(html).toMatch(/<button[^>]*>Load the page again<\/button>/);
 });
 
 test("after a refused removal, trying again deletes again, and signs nobody out a second time", () => {

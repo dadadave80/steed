@@ -34,7 +34,7 @@ import {
 } from "../../lib/ship/acting";
 import { invitation } from "../../lib/ship/invitation";
 import { RELEASE } from "../../lib/ship/release";
-import { type Store, stored, watchStore } from "../../lib/ship/store";
+import { DELETED_HERE, deletedElsewhere, type Store, stored, watchStore } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
 import { NOT_AUDITED, TEST_MONEY } from "../../lib/ship/words";
 import { partOf, type Role, SeatChip } from "./seat";
@@ -223,6 +223,15 @@ export function Chip({
     </>
   );
 }
+/** Another tab deleted the keys. This page still shows what it had, and nothing that is pressed on it is kept or signed. */
+export const Outlived = () => (
+  <div className="outlived" role="alert">
+    <p>{DELETED_HERE[0]}</p>
+    <button type="button" className="press" onClick={() => location.reload()}>
+      {DELETED_HERE[1]}
+    </button>
+  </div>
+);
 type Kept = Pick<Store, "companies" | "wallet" | "acting">;
 const nothing: Kept = { companies: [], wallet: null, acting: null };
 const SOURCE = "https://github.com/dadadave80/steed";
@@ -244,6 +253,7 @@ export function ShipFrame(props: { children?: ReactNode; apart?: string; lost?: 
   // The server does not know the seat, so the chip stays out of sight until the page does.
   const [ready, setReady] = useState(false);
   const store = useSyncExternalStore<Kept>(watchStore, stored, () => nothing);
+  const old = useSyncExternalStore(watchStore, deletedElsewhere, () => false);
   const [frame] = useState<Frame>(() => {
     const named = namedOnce();
     return {
@@ -347,49 +357,52 @@ export function ShipFrame(props: { children?: ReactNode; apart?: string; lost?: 
     </Link>
   ));
   const top = (
-    <header className="top" id="ship-top">
-      <Link className="home" href="/" aria-label="Steed, home">
-        {/* biome-ignore lint/performance/noImgElement: a drawing of 600 bytes needs no other size */}
-        <img src="/icon.svg" alt="" width="32" height="32" />
-        <span>Steed</span>
-      </Link>
-      <p className="network" data-silent={silent || undefined}>
-        {silent ? "Stellar is not answering" : "Stellar Testnet"}
-      </p>
-      <nav className="bar" aria-label="Main">
-        {links}
-      </nav>
-      <div className="chip" data-ready={ready || undefined}>
-        <Chip
-          header={header}
-          own={own}
-          signedIn={!!store.wallet}
-          onOpen={(at) => void signIn.open(at)}
-        />
-      </div>
-      <button
-        type="button"
-        className="menu chip-press round"
-        popoverTarget="ship-menu"
-        aria-label="Menu"
-      >
-        <Menu aria-hidden="true" />
-      </button>
-      <div id="ship-menu" ref={menu} popover="auto" className="pop">
-        <nav aria-label="Menu">{links}</nav>
-        {/* The header of a phone has no room for it beside the name of a company of the demo. */}
-        {!store.wallet && (
-          <SignInButton
-            className="into"
-            onOpen={() => {
-              menu.current?.hidePopover();
-              void signIn.open();
-            }}
+    <>
+      <header className="top" id="ship-top">
+        <Link className="home" href="/" aria-label="Steed, home">
+          {/* biome-ignore lint/performance/noImgElement: a drawing of 600 bytes needs no other size */}
+          <img src="/icon.svg" alt="" width="32" height="32" />
+          <span>Steed</span>
+        </Link>
+        <p className="network" data-silent={silent || undefined}>
+          {silent ? "Stellar is not answering" : "Stellar Testnet"}
+        </p>
+        <nav className="bar" aria-label="Main">
+          {links}
+        </nav>
+        <div className="chip" data-ready={ready || undefined}>
+          <Chip
+            header={header}
+            own={own}
+            signedIn={!!store.wallet}
+            onOpen={(at) => void signIn.open(at)}
           />
-        )}
-        <ThemeChoice />
-      </div>
-    </header>
+        </div>
+        <button
+          type="button"
+          className="menu chip-press round"
+          popoverTarget="ship-menu"
+          aria-label="Menu"
+        >
+          <Menu aria-hidden="true" />
+        </button>
+        <div id="ship-menu" ref={menu} popover="auto" className="pop">
+          <nav aria-label="Menu">{links}</nav>
+          {/* The header of a phone has no room for it beside the name of a company of the demo. */}
+          {!store.wallet && (
+            <SignInButton
+              className="into"
+              onOpen={() => {
+                menu.current?.hidePopover();
+                void signIn.open();
+              }}
+            />
+          )}
+          <ThemeChoice />
+        </div>
+      </header>
+      {old && <Outlived />}
+    </>
   );
   const over = (
     <>

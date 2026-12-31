@@ -1,6 +1,6 @@
 // The invitation that this tab has open. A reload keeps it, and so does the sign-in that it asks for. Whoever sits at this
 // tab next could accept it. So it goes when the person leaves, and once it is accepted or over.
-const KEY = "steed.invitation";
+export const INVITATION_KEY = "steed.invitation";
 type Tab = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 /** link: what stood after the address, "#token". who: the company it was open for. */
 type Open = { link: string; who: string | null };
@@ -12,14 +12,14 @@ export function openedIn(tab: () => Tab | undefined) {
   const write = (next: Open | null) => {
     now = next;
     try {
-      if (next) tab()?.setItem(KEY, next.link + (next.who ? `@${next.who}` : ""));
-      else tab()?.removeItem(KEY);
+      if (next) tab()?.setItem(INVITATION_KEY, next.link + (next.who ? `@${next.who}` : ""));
+      else tab()?.removeItem(INVITATION_KEY);
     } catch {}
   };
   const read = (): Open | null => {
     if (now !== undefined) return now;
     try {
-      const [link, who] = (tab()?.getItem(KEY) ?? "").split("@");
+      const [link, who] = (tab()?.getItem(INVITATION_KEY) ?? "").split("@");
       now = link ? { link, who: who || null } : null;
     } catch {
       now = null;

@@ -22,7 +22,7 @@ import { type Vouched, vouch } from "../../lib/ship/private/vouch";
 import { NOT_DELETED } from "../../lib/ship/private/words";
 import type { Kind, Session } from "../../lib/ship/session";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
-import { forget } from "../../lib/ship/store";
+import { forget, StoreFault } from "../../lib/ship/store";
 import { eachTurn, useOfTurn, useTurn } from "../../lib/ship/turn";
 import { type Seat, type ShipApi, ShipFault } from "../../lib/ship/types";
 import { clock, hours } from "../../lib/ship/words";
@@ -133,14 +133,14 @@ const EVERY_SEAT: Seat["n"][] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
  */
 export async function leave(
   { seats, close, signOut }: Pick<Session, "seats" | "close" | "signOut">,
-  wipe: () => unknown = forget,
+  wipe: () => boolean = forget,
 ): Promise<string[] | "kept"> {
   close();
   const open = new Set<Seat["n"]>();
   await Promise.all(EVERY_SEAT.map((n) => signOut(n).catch(() => open.add(n))));
   const left = seats.flatMap((seat) => (open.delete(seat.n) ? [seat.name] : []));
   if (open.size) left.push("any other company signed in here");
-  return !left.length && wipe() === false ? "kept" : left;
+  return !left.length && !wipe() ? "kept" : left;
 }
 
 /** The client of this page is closed, so a link has to load its page anew and not only show it. */
@@ -234,9 +234,8 @@ function Forgetting({ session }: { session: Session }) {
       left={left}
       onRetry={run}
       onDelete={() => {
-        const wipe: () => unknown = forget;
-        if (wipe() === false) setLeft("kept");
-        else home();
+        if (forget()) home();
+        else setLeft("kept");
       }}
       // A fresh page signs the companies in again by itself.
       onKeep={() => location.reload()}
@@ -380,6 +379,7 @@ export function Loading() {
 }
 
 function faultWords(fault: unknown, name: string): [string, string, [string, string]?] {
+  if (fault instanceof StoreFault) return [fault.message, "Nothing was sent."];
   const status = fault instanceof ShipFault ? fault.status : 0;
   if (status === 401)
     return [
