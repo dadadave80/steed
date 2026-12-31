@@ -876,6 +876,7 @@ export function PlanView(props: PlanProps) {
                           link={hand(trip) as string}
                           name={`The logger link for ${carrierName(trip)}`}
                           label={`Copy the logger link for ${carrierName(trip)}`}
+                          field={false}
                         />
                         <small className="fine">
                           The link carries the key of this trip's logger. Send it only to{" "}
