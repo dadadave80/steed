@@ -76,7 +76,7 @@ Open [Steed](https://usesteed.vercel.app). The demo needs no wallet, account or 
 
 **Trips 2 and 3.** Press **Go to the next step**, then **Sign the pickup**. Leave the box shut. On the next stop's screen press **Sign for 400 doses, intact**, then **File the proof**. After both trips, if you opened the box on trip 1, the carriers have 215 XLM and the shipper has 20 back. If you never opened it, they have all 235.
 
-Then press **Open the shipment page**. **Copy the full link** gives you a link that opens everything, and **Open the shared page** shows what anyone with that link can read and check.
+Then press **Open the shipment page**. **Copy the full link** gives you a link that opens everything, and **Open the shared page** shows what anyone with that link can read and check. For a customer there is **Copy the result link for your customer**: it opens only the goods and the result. Its reader has to trust the shipper and Steed, because that page cannot check the trips by itself.
 
 **If this browser has an order under way,** the first button reads **Carry on with Order 204**. Press **or start again** for a new shipment.
 
@@ -165,12 +165,13 @@ Paying by temperature is not new. People do it by hand, and there are escrow pro
 
 ## What stays private
 
-| Who                       | What they can see                                                                                                                                        |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Anyone, on Stellar        | Addresses, amounts, deadlines, times, each trip's result, and that the trips belong together                                                             |
-| Steed's server            | The same, which companies are in an order, and when a stop files a report. The goods, names, places, counts and notes reach it locked, and it has no key |
-| Anyone with the full link | The order, its stops and companies, and how every trip ended                                                                                             |
-| The carrier               | Its own 16 readings. They are not on the ledger, on Steed's server or behind the link                                                                    |
+| Who                         | What they can see                                                                                                                                         |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Anyone, on Stellar          | Addresses, amounts, deadlines, times, each trip's result, and that the trips belong together                                                              |
+| Steed's server              | The same, which companies are in an order, and when a stop files a report. The goods, names, places, counts and notes reach it locked, and it has no key  |
+| Anyone with the full link   | The order, its stops and companies, and how every trip ended                                                                                              |
+| Anyone with the result link | The shipper's name, the goods, where they went, and whether every trip was proven sealed and cold. No prices or carriers, but those are public on Stellar |
+| The carrier                 | Its own 16 readings. They are not on the ledger, on Steed's server or behind the link                                                                     |
 
 The browser locks an order with AES-256-GCM before it sends it. The key is in the link, after the `#`, which a browser does not send to a server. A fingerprint of the order goes into every waybill, so nobody can swap the order later.
 

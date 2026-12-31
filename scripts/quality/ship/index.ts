@@ -2303,7 +2303,7 @@ async function unhappyResults(site: Site, v: Visitor) {
     await page.goto(`/shipments/${id}/plan?seat=1`);
     const dialog = page.getByRole("dialog");
     for (let n = 1; n <= 3; n++) {
-      await v.press(page.locator(`#trip-${n}`).getByRole("button", { name: "Replace this trip" }));
+      await v.press(page.locator(`#trip-${n}`).getByRole("button", { name: /^Take back \d+ XLM$/ }));
       await v.press(dialog.getByRole("button", { name: /^Take back \d+ XLM$/ }));
       await v.until(`Trip ${n} is not back`, async () => {
         const { sent } = await fakeLedger(v);
@@ -2588,7 +2588,7 @@ async function receipt(v: Visitor) {
         ["This waybill is on Stellar", "Holds"],
         ["The money adds up", "Holds"],
         ["The proof fits this waybill", "Holds"],
-        ["The limit was 2 to 8 °C", "Holds"],
+        ["The limit was 2 to 8\u00a0°C", "Holds"],
         ["The logger told the truth", "Cannot be checked"],
       ]),
     ),

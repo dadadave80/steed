@@ -187,7 +187,7 @@ export const SHARE = {
     way: "Copy the result link for your customer",
     what: "Only your company's name, the goods, where they went, and whether every trip was proven sealed and cold. This link shows no prices or carriers. They are public on Stellar, and someone who works out which trips are yours can read them there. The reader has to trust you and Steed.",
     short:
-      "It shows the goods, where they went and whether every trip was proven. The prices stay public on Stellar.",
+      "It shows your company's name, the goods, where they went and whether every trip was proven. The prices stay public on Stellar.",
   },
   both: "The app you send a link with, and a browser that syncs its history, can keep the whole link.",
 } as const;

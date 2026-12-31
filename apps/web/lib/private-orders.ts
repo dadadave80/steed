@@ -7,7 +7,7 @@ export const ON = {
   /** A stop can sign with an address made for the order. off: no new one is made. */
   stops: false,
   /** The link that shows only the result. */
-  result: false,
+  result: true,
 } as const;
 
 export const PASSKEY_REMOVED = `${ON.stops ? "Orders that this passkey accepted as a stop can be signed only with it. Finish them first. " : ""}A device that you remove can still read the orders it opened.`;

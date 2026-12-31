@@ -3,7 +3,7 @@
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { WaybillTerms } from "@steed/sdk/waybill-types";
 import { X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   carrierName,
   holderOf,
@@ -40,7 +40,8 @@ export function Window({
     const page = read.current;
     if (page) setMore(page.scrollHeight - page.scrollTop - page.clientHeight > 12);
   }, []);
-  useEffect(() => {
+  // It closes before it leaves the page: only then does the browser give the focus back to the button that opened it.
+  useLayoutEffect(() => {
     const dialog = box.current;
     if (dialog && !dialog.open) dialog.showModal();
     return () => dialog?.close();
