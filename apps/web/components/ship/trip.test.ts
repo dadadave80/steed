@@ -1131,7 +1131,12 @@ test("a real company is not told that the box has arrived, and signs only when i
 });
 
 /** The play as it stands, with this company acting and trip 1 changed. */
-function seen(play: LivePlay, over: Partial<LivePlay> = {}, change: Partial<Trip> = {}, privacy = true) {
+function seen(
+  play: Awaited<ReturnType<typeof browser>>["play"],
+  over: Partial<LivePlay> = {},
+  change: Partial<Trip> = {},
+  privacy = true,
+): LivePlay {
   const at = play.get();
   return {
     ...at,

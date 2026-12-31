@@ -123,7 +123,7 @@ export type TripWords = {
   /** The company that gives the box has signed, or is signing, and the ledger has no pickup yet. */
   keep: boolean;
   /** For the carrier before its pickup: who signed for each address that was made for this order. */
-  vouched: string[];
+  vouched: readonly string[];
   /** How much the next prompt pays to whom, where a passkey's own prompt would not say it. */
   device: string;
   slip: Slip;
