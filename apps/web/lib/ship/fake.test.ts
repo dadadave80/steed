@@ -11,6 +11,7 @@ import {
   tripNonce,
 } from "@steed/sdk/shipment";
 import type { Trip } from "@steed/sdk/shipment-wire";
+import { keySigner } from "@steed/sdk/waybill";
 import type { Act, Answer, Filing, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import { Glob } from "bun";
@@ -254,6 +255,21 @@ test("a refund follows the contract's three deadlines", async () => {
     value: { closed_at: number }[];
   };
   expect(trips.value.map((w) => w.closed_at - START)).toEqual([500, 2100, 0]);
+});
+
+test("a key that signs for real, as an address made for an order does, gives and takes the box here too", async () => {
+  const { chain, at } = world();
+  const real = (name: keyof Vectors["parties"]) => keySigner(v.parties[name].seed);
+  expect((await chain.send(open, { payer: real("shipper"), signers: [] })).kind).toBe("ok");
+  at(100);
+  const pickup = { payer: real("carrier1"), signers: [real("factory")] };
+  expect((await chain.send({ kind: "pickup", id }, pickup)).kind).toBe("ok");
+  at(200);
+  expect(await chain.send({ kind: "deliver", id }, { payer: real("hub"), signers: [] })).toMatchObject({
+    kind: "ok",
+  });
+  const paid = await chain.createAccounts(real("shipper"), [stranger.address], 2n * XLM);
+  expect(paid.kind).toBe("ok");
 });
 
 test("a missing signer, a closed wallet or an empty account fails, and nothing lands", async () => {

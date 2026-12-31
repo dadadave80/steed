@@ -29,7 +29,7 @@ import {
   type WaybillState,
   type WaybillTerms,
 } from "@steed/sdk/waybill-types";
-import { Address, Keypair, StrKey, xdr } from "@stellar/stellar-sdk";
+import { Account, Address, Keypair, Memo, StrKey, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import type { LinkedProof, Seen } from "../../components/ship/receipt-link";
 import { seedFor, wholeId } from "./agreed";
 import { asSeat, type PublicApi } from "./client";
@@ -186,13 +186,25 @@ export function fakeChain(
   };
   let count = keep.state?.count ?? 0;
   const log = keep.state?.log ?? [];
-  const stamp = (): Landed => {
+  /**
+   * A call as a transaction that does nothing, so that a real key can sign it too: an address made for an order has one.
+   * Its hash is the one that the call lands with.
+   */
+  const written = () => {
+    const mark = hashParts("steed/fakeChain/transaction", u32(++count), unsigned(clock(), 8));
+    const nobody = new Account(StrKey.encodeEd25519PublicKey(new Uint8Array(32)), "0");
+    const tx = new TransactionBuilder(nobody, {
+      fee: "100",
+      memo: Memo.hash(mark),
+      networkPassphrase: WAYBILL_PIN.passphrase,
+    })
+      .setTimeout(0)
+      .build();
+    return { envelope: tx.toXDR(), hash: hex(tx.hash()) };
+  };
+  const stamp = (hash: string): Landed => {
     const at = clock();
-    return {
-      hash: hashParts("steed/fakeChain/transaction", u32(++count), unsigned(at, 8)),
-      ledger: Math.floor(at / 5),
-      at,
-    };
+    return { hash, ledger: Math.floor(at / 5), at };
   };
   const lost = (q: Quiet, hash?: string) =>
     ({ kind: "silent", why: q.why, ...(hash ? { hash } : {}) }) as const;
@@ -350,6 +362,7 @@ export function fakeChain(
       typeof verdict !== "function" && (verdict.kind === "failed" || !record) ? verdict : null;
     const early = stops(judge(act, signed));
     if (early) return q ? lost(q) : early;
+    const call = written();
     try {
       await signers[0]?.feePayer?.();
     } catch {
@@ -365,7 +378,7 @@ export function fakeChain(
         } else if (!signer.entry && signer !== signers[0]) await signer.authorize("");
       }
       // A fee account signs without asking anybody, and there is no envelope here for it to sign.
-      if (!signers[0]?.feePayer) await signers[0]?.transaction("");
+      if (!signers[0]?.feePayer) await signers[0]?.transaction(call.envelope);
     } catch {
       return failed("wallet");
     }
@@ -374,7 +387,7 @@ export function fakeChain(
     const late = stops(verdict);
     if (late) return q ? lost(q) : late;
     if (typeof verdict === "function") verdict();
-    const landed = stamp();
+    const landed = stamp(call.hash);
     log.push({ ...landed, act, landed: typeof verdict === "function" });
     return q ? lost(q, landed.hash) : ok(landed);
   }
@@ -441,14 +454,15 @@ export function fakeChain(
       const q = hush();
       if (q && !q.lands) return lost(q);
       if (balance(payer.address) < each * BigInt(addresses.length)) return q ? lost(q) : failed("funds");
+      const call = written();
       try {
-        await payer.transaction("");
+        await payer.transaction(call.envelope);
       } catch {
         return failed("wallet");
       }
       if (balance(payer.address) < each * BigInt(addresses.length)) return q ? lost(q) : failed("funds");
       for (const address of addresses) move(payer.address, address, each);
-      const landed = stamp();
+      const landed = stamp(call.hash);
       changed();
       return q ? lost(q, landed.hash) : ok(landed);
     },
