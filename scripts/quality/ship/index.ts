@@ -5,7 +5,15 @@ import { type Browser, chromium, type Locator, type Page, webkit } from "@playwr
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { GROUND } from "../../../apps/web/components/ship/theme";
-import { FINGERPRINT, KEPT_HERE, STAYS, WHO_READS } from "../../../apps/web/lib/ship/private/words";
+import {
+  CARRIER_PUBLIC,
+  FINGERPRINT,
+  KEPT_HERE,
+  ONE_LINK,
+  STAYS,
+  STOP_PUBLIC,
+  WHO_READS,
+} from "../../../apps/web/lib/ship/private/words";
 import { EXAMPLE_RECEIPT, RELEASE } from "../../../apps/web/lib/ship/release";
 import { PLAY, SEATS, TRIPS } from "../../../apps/web/lib/ship/sample";
 import { STATE_WORDS, sealWords, xlm } from "../../../apps/web/lib/ship/words";
@@ -116,12 +124,13 @@ const SAYS = {
   "the company's window": [STAYS],
   "inviting the companies": [
     "Send each company its own link. Every company must accept before you can lock.",
-    "An invitation link works once, for 72 hours. Whoever opens it first gets the place.",
+    ONE_LINK,
     "Both companies sign the pickup. On two devices, one signs and sends the other a link.",
     "Nobody can stop a trip after its pickup. If its box is not signed for in time, the money for the delivery and the bonus comes back.",
     "Lock and invite from this browser. If you clear it, money still comes back, but this order cannot be locked.",
   ],
   "an invitation to carry": [
+    CARRIER_PUBLIC,
     "This money is not locked yet. You will see it locked before you move.",
     "decides whether your delivery is paid.",
     "Simulated logger.",
@@ -130,6 +139,7 @@ const SAYS = {
     "Both companies sign the pickup. On two devices, one signs and sends the other a link.",
   ],
   "an invitation to be a stop": [
+    STOP_PUBLIC,
     "Your signature pays the carrier. A report you sign moves no money.",
     "This name is what they call themselves. Check the address.",
   ],
