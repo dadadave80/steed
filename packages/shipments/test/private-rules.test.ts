@@ -1,6 +1,7 @@
 // What the shipper's browser refuses by itself, before the server is asked, and what it puts right when an answer comes
 // late, wrong or not at all. Over the real server and over the pretend one.
 import { expect, test } from "bun:test";
+import { readPart, tokenOf } from "@steed/sdk/private";
 import type { MySeat, PrivateWire } from "@steed/sdk/private-wire";
 import type { Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { seedFor, wholeId } from "../../../apps/web/lib/ship/agreed.ts";
@@ -25,7 +26,7 @@ import {
   seatOf,
   written,
 } from "./private-desk.ts";
-import { DAY, fault, pretend, REFUSED, type Side, served } from "./private-world.ts";
+import { DAY, EVERYBODY, fault, pretend, REFUSED, type Side, served } from "./private-world.ts";
 import { address, type Who, world } from "./world.ts";
 
 const liveTrip = (s: Shipment, position: number) =>
@@ -99,16 +100,21 @@ both("a place is offered 60 times, and what is asked for wrongly is not sent", a
   ])
     expect(await fault(shipper.api.invite(id, wanted))).toBe(REFUSED.bad);
   expect(await fault(shipper.api.removeInvite(id, "stop:4"))).toBe(REFUSED.bad);
+  expect(eye.writes()).toEqual(before);
   shipper.shelf.change((book) => {
     const place = book.written[id]?.seats[0];
-    if (place) place.round = 60;
+    if (place) place.round = 59;
   });
+  const [last] = await shipper.api.invite(id, [{ slot: "stop:1", label: "the 60th" }]);
+  const offered = await side.reader.invite(tokenOf(readPart("i2", last?.token ?? "") ?? ""));
+  expect(offered).toMatchObject({ slot: "stop:1", round: 60 });
+  const then = eye.writes();
   await expect(shipper.api.invite(id, [{ slot: "stop:1", label: "x" }])).rejects.toMatchObject({
     code: "TOO_MANY",
     message: expect.stringContaining("This place was offered too many times."),
   });
-  expect(eye.writes()).toEqual(before);
-  expect(shipper.shelf.book().written[id]?.seats).toHaveLength(1);
+  expect(eye.writes()).toEqual(then);
+  expect(shipper.shelf.book().written[id]?.seats).toHaveLength(2);
 });
 
 /** These trips of a locked order are over, before their pickup. */
@@ -445,6 +451,60 @@ both("a link that is not whole is asked about nowhere", async (side) => {
   }
   expect([seen, eye.asked, asked]).toEqual([[], [], []]);
 });
+
+both("a shipper can be a stop of its own order, and never one of its carriers", async (side) => {
+  const { shipper, id } = await written(side);
+  const links = await shipper.api.invite(
+    id,
+    EVERYBODY.map(([slot, who]) => ({ slot, label: who })),
+  );
+  const token = (slot: string) => links.find((l) => l.slot === slot)?.token as string;
+  for (const [slot, who] of EVERYBODY)
+    if (slot !== "stop:3" && slot !== "carrier:1") await browserOf(side, who).api.accept(token(slot));
+  expect(await fault(shipper.api.accept(token("carrier:1")))).toBe(REFUSED.bad);
+  await browserOf(side, "carrier1").api.accept(token("carrier:1"));
+  await shipper.api.accept(token("stop:3"));
+  const seen = await shipper.api.get(id);
+  const own = { address: address("shipper"), name: nameOf("shipper") };
+  expect(seen.stops[3]?.company).toEqual(own);
+  expect(seen.invites?.find((i) => i.slot === "stop:3")?.acceptedBy).toEqual(own);
+  // It stays the shipper's order here: the plan, its text and its links are all there.
+  expect([seen.orderFile, seen.invites?.length]).toEqual([shipper.shelf.held(id)?.order, 7]);
+  const ledger = deskChain(side);
+  const lock = await press(deskOf(shipper, ledger), seen);
+  expect(lock).toMatchObject({ answer: { kind: "ok" }, locked: [1, 2, 3] });
+  expect(ledger.sent.map((t) => t.receiver).at(-1)).toBe(address("shipper"));
+  expect((await shipper.api.list()).shipments).toMatchObject([{ id, me: address("shipper") }]);
+});
+
+both(
+  "the history names each invitation that was taken back, when it was, and no replaced one",
+  async (side) => {
+    const { shipper, id } = await written(side);
+    const ask = (...slots: string[]) =>
+      shipper.api.invite(
+        id,
+        slots.map((slot) => ({ slot, label: "x" })),
+      );
+    const lines = async () =>
+      ((await shipper.api.get(id)).log ?? []).map((l) => [l.sequence, l.kind, l.position]);
+    await ask("stop:1", "stop:2");
+    await side.wait(10);
+    // A new link takes the place of one that nobody answered.
+    await ask("stop:1");
+    await side.wait(10);
+    await shipper.api.removeInvite(id, "stop:2");
+    const log = await lines();
+    expect(log.filter(([, kind]) => kind === "invite.removed")).toEqual([[4, "invite.removed", 2]]);
+    expect(log.map(([n]) => n)).toEqual([1, 2, 3, 4]);
+    await side.wait(10);
+    await shipper.api.removeInvite(id, "stop:1");
+    expect((await lines()).filter(([, kind]) => kind === "invite.removed")).toEqual([
+      [4, "invite.removed", 2],
+      [5, "invite.removed", 1],
+    ]);
+  },
+);
 
 for (const [name, run] of cases) {
   test(`the server: ${name}`, async () => {
