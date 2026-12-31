@@ -47,6 +47,11 @@ export const ACCEPTED: Two = [
   "This invitation was accepted.",
   "Sign in as the company that accepted it, and this order opens here.",
 ];
+/** The button under KEEP_LINK. */
+export const COPY_LINK = "Copy the link";
+/** The way back into an order that was accepted before, and what the page says while it goes there. */
+export const openAs = (name: string) => `Open it as ${name}`;
+export const OPENING = "Opening the order.";
 /** Where no invitation is open. */
 export const OPEN_AGAIN =
   "Open the link you were sent again. It works until somebody accepts it. After that, the link of a private order works only for the company that accepted.";
