@@ -22,6 +22,7 @@ import { passkeySigner } from "../../lib/ship/passkey";
 import { beforePickup, FULL } from "../../lib/ship/private/words";
 import { EXAMPLE_LINK } from "../../lib/ship/release";
 import { EXAMPLE, ORDER_FILE, SEATS, SHIPMENT, START, TRIPS } from "../../lib/ship/sample";
+import { ShipFault } from "../../lib/ship/types";
 import { NOT_INSIDE, SIMULATED } from "../../lib/ship/words";
 import type { Reader } from "./paper";
 import { PRIVATE_TEXT } from "./private-samples";
@@ -38,6 +39,7 @@ import {
   shipmentPaper,
   tieStops,
   vouch,
+  whyAbsent,
 } from "./public-page";
 import { encodeReceiptLink } from "./receipt-link";
 
@@ -1136,4 +1138,87 @@ test("a stop keeps its name when the last carrier hands the box over at a second
   ];
   const html = page(await privateView(boxed(), undefined, rows));
   for (const stop of SHIPMENT.stops) expect(html).toContain(stop.name);
+});
+
+test("a carrier that also stands at a stop gets no name from Steed's list", async () => {
+  const both = [waybills[0]!, privateTrip(2, { swap: { giver: address("carrier1") } }), waybills[2]!];
+  const sent = boxed();
+  sent.trips[0]!.carrier = { address: address("carrier1"), name: "Harbor Annex" };
+  const { tries } = (await privateView(sent, undefined, both)).found!.check;
+  expect(readCopy(sent, secretLink, tries).names.get(address("carrier1"))).toBeUndefined();
+});
+
+test("the link's own two ends name the first and the last stop before their trips are locked", async () => {
+  const named = async (rows: Waybill[]) => {
+    const { tries } = (await privateView(boxed(), undefined, rows)).found!.check;
+    const { stopNames } = readCopy(boxed(), secretLink, tries);
+    return [stopNames.get(`0 ${secretLink.origin}`), stopNames.get(`3 ${secretLink.destination}`)];
+  };
+  const ends = [SHIPMENT.stops[0]!.name, SHIPMENT.stops[3]!.name];
+  expect(await named(waybills.slice(0, 2))).toEqual(ends);
+  expect(await named(waybills.slice(1))).toEqual(ends);
+});
+
+test("a stop that Steed names twice shows no usual address", async () => {
+  const sent = boxed();
+  const stop = SHIPMENT.stops[1]!;
+  const { tries } = (await privateView(sent)).found!.check;
+  expect(readCopy(sent, secretLink, tries).usual.size).toBe(1);
+  sent.stops.push({ ...stop, company: { address: address("carrier2b"), name: "Lied" } });
+  const twice = readCopy(sent, secretLink, tries);
+  expect([[...twice.untied], twice.usual.size]).toEqual([[1], 0]);
+});
+
+test("a page with a check that does not hold says so at its top and takes the good sentence back", async () => {
+  const well = "Every trip is proven sealed and cold.";
+  const cold = [trip(1), trip(2, { state: "Cold" as WaybillState }), trip(3)];
+  const whole = page(await view(cold));
+  expect(whole).toContain(`arrived. ${well}`);
+  expect(whole).not.toContain("not hold");
+  // The link names a waybill that Stellar does not have in place of the last one, as a link with changed letters does.
+  const opened = openLink(sid, fragment([cold[0]!, cold[1]!, { ...cold[2]!, id: "0".repeat(64) }]));
+  if ("fault" in opened) throw Error(opened.fault);
+  const found = await readShipment(sid, opened, stellar(cold));
+  const html = page({ shipmentId: sid, link: opened, found, sent: copy() });
+  const failed = html.match(/\nDoes not hold\n/g)?.length ?? 0;
+  expect(failed).toBeGreaterThan(0);
+  expect(html).not.toContain(well);
+  expect(html).toContain("\nOrder 204 arrived.\n");
+  const said = html.search(/checks? on this page do(es)? not hold\.\s+See which/);
+  expect(said).toBeGreaterThan(0);
+  expect(said).toBeLessThan(html.indexOf(six[0]!));
+  // A fault of Steed's copy alone is said there too. What Stellar proves stands.
+  const text = page(await view(cold, { sent: copy({ orderFile: ORDER_FILE.replace("400", "900") }) }));
+  expect(text).toMatch(/One check on this page does not hold\.\s+See which/);
+  expect(text).toContain(well);
+});
+
+test("missing goods stand at the top of an order that arrived, by the last stop's own word", async () => {
+  const top = async (sent: PublicView["sent"], rows = all) =>
+    page(await view(rows, { sent })).split("Don’t take our word")[0] ?? "";
+  expect(await top(copy())).toContain("\n380 of 400 counted at Harbor Street Clinic.\n");
+  const right = await report(3, { counted: 400, condition: "intact" });
+  expect(await top(copy({ reports: [reports[0]!, reports[1]!, right] }))).not.toContain("counted at");
+  const broken = await report(3, { counted: 400, condition: "opened" });
+  expect(await top(copy({ reports: [broken] }))).toContain(
+    "400 of 400 counted at Harbor Street Clinic, opened.",
+  );
+  // Nothing is over while the box is on its way.
+  expect(await top(copy({ reports: [reports[0]!] }), [trip(1), started(2)])).not.toContain("counted at");
+  expect(await top("down")).not.toContain("counted at");
+});
+
+test("a copy that this link does not open is not called a Steed that is silent", async () => {
+  expect(whyAbsent(new ShipFault(409, "DAMAGED", "x"))).toBe("closed");
+  expect(whyAbsent(new ShipFault(404, "NOT_FOUND", "x"))).toBe("none");
+  expect(() => whyAbsent(new ShipFault(503, "BUSY", "x"))).toThrow();
+  const html = page(await view(all, { sent: "closed" }));
+  expect(html).toContain(
+    "Steed's copy does not open with this link. The trips, the money and the proofs below still check.",
+  );
+  expect(html).not.toContain("Steed is not answering");
+  expect(claim(html, "Is this the order they were opened for?")).toEqual([
+    "Cannot check now",
+    "Steed's copy does not open with this link.",
+  ]);
 });

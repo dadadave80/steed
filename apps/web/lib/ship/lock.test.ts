@@ -850,3 +850,38 @@ test("a lock's note sits with the waybill's run in the browser's store and comes
     else Reflect.deleteProperty(globalThis, "localStorage");
   }
 });
+
+test("after the wait for test money the ledger's time is read again, so no deadline is counted from before it", async () => {
+  const g = await ground();
+  const made = (s: Shipment) => {
+    for (const trip of s.trips) if (trip.carrier) trip.carrier.usual = wrong;
+    return s;
+  };
+  const told =
+    (route: Route) =>
+    async (...given: never[]) =>
+      made(structuredClone(await (g.api[route] as (...a: never[]) => Promise<Shipment>)(...given)));
+  const api = {
+    ...g.api,
+    ...{ get: told("get"), seal: told("seal"), saveTrip: told("saveTrip"), link: told("link") },
+  } as ShipApi;
+  const sent: Waybill["terms"][] = [];
+  const send: typeof g.w.chain.send = (act, by) => {
+    if (act.kind === "open") sent.push(act.terms);
+    return g.w.chain.send(act, by);
+  };
+  let waited = 0;
+  const ready = async () => {
+    // Test money takes its time to come.
+    if (!waited++) g.wait(90);
+    return { kind: "ok" as const };
+  };
+  const shown = await api.get(g.w.id);
+  const { answer } = (await lockTrips(
+    { ...g.office, api, chain: { ...g.w.chain, send }, ready },
+    shown,
+  )) as Lock;
+  expect(answer.kind).toBe("ok");
+  expect(waited).toBeGreaterThan(0);
+  expect(Number(sent[0]?.pickup_by)).toBe(START + 90 + first(shown).terms.pickupBy);
+});

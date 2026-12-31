@@ -57,6 +57,7 @@ import {
   staleWords,
   takeOff,
   takeStop,
+  untilRead,
   useOffice,
   useOnline,
   usePolled,
@@ -1400,24 +1401,14 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
   const [waybills, setWaybills] = useState<ReadonlyMap<string, Waybill>>(new Map());
   /** Stellar gave no answer about them. It is asked again soon, and not only at the plan's next read. */
   const [unread, setUnread] = useState(false);
-  const [again, setAgain] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another answer that was missed asks again
   useEffect(() => {
     // A private order has no link to give. Its carrier reads the key in its own page.
     if (!office || !data || data.privacy) return;
-    let gone = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    void waybillsOf(office, id, data.trips).then((found) => {
-      if (found?.size) setWaybills((last) => new Map([...last, ...found]));
-      if (gone) return;
-      setUnread(!found);
-      if (!found) timer = setTimeout(() => setAgain((last) => last + 1), 5000);
+    return untilRead(() => waybillsOf(office, id, data.trips), {
+      keep: (found) => found.size && setWaybills((last) => new Map([...last, ...found])),
+      silent: setUnread,
     });
-    return () => {
-      gone = true;
-      clearTimeout(timer);
-    };
-  }, [office, id, data, again]);
+  }, [office, id, data]);
 
   useHeader(office, data ?? null, data?.ledger.stale);
   if (office === null) return <SignedOut />;

@@ -15,6 +15,7 @@ import {
   numbered,
   planAgreed,
   type Seen,
+  sameNames,
   sealedOf,
   seedFor,
   seedToHand,
@@ -774,4 +775,26 @@ test("a lock that was signed for the logger of the rule before, and may still la
     kind: "open",
     terms: { logger: loggerKey(carrierSeed(held.box, 1, 0, trip.carrier?.address as string)) },
   });
+});
+
+test("a private order's stop entry and trip entry are compared each by itself", () => {
+  const saw = { ...structuredClone(SHIPMENT), id: `p${"a".repeat(32)}` };
+  const now = Math.floor(Date.now() / 1000);
+  const said = (change: (answer: Shipment) => void) => {
+    const answer = structuredClone(saw);
+    change(answer);
+    return [planAgreed(saw, answer, now), sameNames(saw, answer, 1)];
+  };
+  const tripOf = ({ trips }: Shipment) => trips.find((t) => t.live && t.position === 1) as Trip;
+  expect(said(() => {})).toEqual([null, true]);
+  // The server tells the two entries apart, so a lie may stand in one of them alone.
+  expect(said((s) => Object.assign(s.stops[1]?.company as Company, { name: "Somebody Else" }))).toEqual([
+    "stop 1",
+    false,
+  ]);
+  for (const role of ["carrier", "giver", "receiver"] as const)
+    expect(said((s) => Object.assign(tripOf(s)[role] as Company, { name: "Somebody Else" }))).toEqual([
+      `trip 1 ${role}`,
+      false,
+    ]);
 });

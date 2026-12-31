@@ -31,6 +31,7 @@ import {
   takeBack,
   takeOff,
   tripLink,
+  untilRead,
   waybillsOf,
 } from "../../lib/ship/office";
 import { makePlay } from "../../lib/ship/play";
@@ -745,6 +746,25 @@ test("a lock without a note of the carrier's name has its address on the button"
     );
     expect(words).not.toContain("You locked this trip for");
   }
+});
+
+test("a silent Stellar is asked again until it answers, and no more once the page is left", async () => {
+  const answers = [null, null, new Map([["a", 1]])];
+  const [kept, silent]: [unknown[], boolean[]] = [[], []];
+  let asked = 0;
+  const ask = async () => answers[asked++] ?? null;
+  const put = {
+    keep: (found: unknown) => void kept.push(found),
+    silent: (is: boolean) => void silent.push(is),
+  };
+  untilRead(ask, put, 5);
+  await Bun.sleep(80);
+  expect([asked, silent, kept]).toEqual([3, [true, true, false], [answers[2]]]);
+  // Left while the first question was on its way: nothing is asked again.
+  asked = 0;
+  untilRead(ask, put, 5)();
+  await Bun.sleep(40);
+  expect([asked, silent.length]).toEqual([1, 3]);
 });
 
 test("while Stellar is silent the plan says so in the place of each logger link, and only there", async () => {
