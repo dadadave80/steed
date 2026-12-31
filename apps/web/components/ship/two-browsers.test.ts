@@ -572,7 +572,12 @@ test("a logger link is made only where the order is, for a locked trip whose car
   // The shipper's own trip page offers it, and no other browser's does.
   const desk = await d.device([1], d.world.kept);
   expect(tripWords(desk.get(), 1).slip).toMatchObject({
-    quiet: { label: "Copy the link for Brine Line Marine", does: { call: d.seat(2).signer.address } },
+    // The one with the key stands first, right under the address of the company that may have it.
+    link: {
+      label: "Copy the link for Brine Line Marine",
+      does: { call: d.seat(2).signer.address, hand: { seed: d.seedOfTry(1, 2) } },
+    },
+    quiet: { label: "Copy the link for Sorrel Biologics", does: { call: d.seat(5).signer.address } },
   });
   expect(page(desk.get(), 2)).toContain("Copy the logger link for Kestrel Freight");
   expect(page((await d.device([1])).get(), 2)).not.toContain("logger link");
@@ -685,8 +690,9 @@ test("both pages show the ledger's address at the logger link, and the name that
     `${only} ${whole(brine.signer.address)} Copy the logger link for ${brine.name}`,
   );
   // Nobody of the pickup is in this browser, so the slip has the link for both. The carrier's has the key.
-  expect(honest.slip).toContain(`${only} ${whole(brine.signer.address)}`);
-  expect(honest.slip).toContain(`Copy the link for ${brine.name}`);
+  expect(honest.slip).toContain(
+    `${only} ${whole(brine.signer.address)} Copy the link for ${brine.name}`,
+  );
   for (const words of Object.values(honest)) expect(words).not.toContain("You locked this trip for");
 
   // The address is the trip's, and the name is another company's.

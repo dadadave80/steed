@@ -348,18 +348,22 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       ? [trip.carrier]
       : [];
   const waitsFor = (they: string): Slip => {
-    // Each of them can be sent the address of this trip.
+    // Each of them can be sent the address of this trip. The link with the logger's key stands first, under the words
+    // that say who may have it.
+    const keyed = (company: Company) => Number(company.address === hand?.address);
     const [link = null, quiet = null] = solo
       ? []
-      : away.map(
-          (company): Way =>
-            hand?.address === company.address
-              ? {
-                  label: `Copy the link for ${keptName(hand)}`,
-                  does: { call: company.address, hand },
-                }
-              : { label: `Copy the link for ${nameOf(company)}`, does: { call: company.address } },
-        );
+      : [...away]
+          .sort((a, b) => keyed(b) - keyed(a))
+          .map(
+            (company): Way =>
+              hand?.address === company.address
+                ? {
+                    label: `Copy the link for ${keptName(hand)}`,
+                    does: { call: company.address, hand },
+                  }
+                : { label: `Copy the link for ${nameOf(company)}`, does: { call: company.address } },
+          );
     const onto = next && !mine ? next : null;
     return {
       ...none,
