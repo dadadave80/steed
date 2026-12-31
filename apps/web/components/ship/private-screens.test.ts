@@ -4,6 +4,7 @@ import { decodeLink, orderHash } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import Guide from "../../app/docs/page";
 import {
   AGAIN,
   badReports,
@@ -249,4 +250,36 @@ test("the menu's sign-out stops at the company's own window when this browser ke
   const taken = { [`p${"2".repeat(32)}`]: [{ company: mine }] } as never;
   expect(keptHere(mine, { ...none, taken })).toBe(true);
   expect(keptHere("GBBB", { ...none, written, taken })).toBe(false);
+});
+
+test("the guide says what is private and what is public, in the words of the spec", () => {
+  const html = renderToStaticMarkup(createElement(Guide));
+  expect(html).toContain('<section id="private">');
+  expect(html).toContain('href="#private"');
+  const text = words(html).replaceAll("’", "'");
+  for (const said of [
+    "What is private",
+    "When you write an order, your browser locks the goods, the names, the places and your note before it sends them. Steed's server keeps the locked text and cannot read it.",
+    "Public on Stellar, for everybody: the address that each company signs with, every price, every deadline, the exact times, how each trip ended, and that the trips of one order belong together.",
+    "What Steed's server knows: which companies are in an order and at which place, how many trips it has, when things happen, how long the locked texts are, and that a stop filed a report. From that it can guess that a box was refused.",
+    "What the people in an order see: the shipper sees everything. A carrier sees the goods, its own trip and the two stops of it. A stop sees the goods, the companies next to it and its own trips with their prices. Each of them has an invitation link, and it opens that company's part again on any device.",
+    "The link to share: the full link opens everything, and the reader's own browser checks the trips on Stellar.",
+    "If you lose your keys: Steed cannot open an order for you. The full link can.",
+    "Steed's own pages lock your text. If somebody changed those pages, they could read what you read.",
+    "Copy the full link gives you a link that opens everything, and Open the shared page shows what anyone with that link can read and check.",
+    "The carrier gets it after the lock.",
+    "you have to write the order again, or open its full link to read it.",
+    "so an outsider can see which trips belong together.",
+  ])
+    expect(text).toContain(said);
+  // What is not switched on is not said, and nothing older claims more or less than is true.
+  for (const gone of [
+    "A stop can sign with an address made for that one order.",
+    "Two links to share",
+    "The result link",
+    "shipment link",
+    "Copy the share link",
+    "outsider can guess",
+  ])
+    expect(text).not.toContain(gone);
 });

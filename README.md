@@ -59,7 +59,7 @@ The button says the answer you sign. If the box stayed shut, it reads **Sign for
 
 **Trips 2 and 3.** Press **Go to the next step**, then **Sign the pickup**. Leave the box shut. On the next stop's screen press **Sign for 400 doses, intact**, then **File the proof**. After both trips, if you opened the box on trip 1, the carriers have 215 XLM and the shipper has 20 back. If you never opened it, they have all 235.
 
-Then press **Open the shipment page**. It is the shipper's own page. **Copy the share link** gives you the link for a customer, and **Open the shared page** shows what anyone with that link can read.
+Then press **Open the shipment page**. It is the shipper's own page. **Copy the full link** gives you a link that opens everything, and **Open the shared page** shows what anyone with that link can read and check.
 
 ## Check it yourself
 
@@ -80,9 +80,9 @@ Open a result to read its receipt. The page asks Stellar for the waybill and che
 - From about 5 January 2027 the row **Is anything hidden?** can no longer be checked. Stellar's public node keeps events for seven days.
 - The link works until about 28 January 2027, unless Testnet is reset sooner.
 
-**A shipment link** opens a page that reads every trip from Stellar. It checks that the trips belong to one order, that the box changed hands with no gap and that the money adds up. Company names are only Steed's word.
+**A full link** opens a page that reads every trip from Stellar. It checks that the trips belong to one order, that the box changed hands with no gap and that the money adds up. The names of the stops come from the shipper's order. What a company calls itself is its own word.
 
-**A receipt's proof travels in its link.** In the browser that played the trip, a receipt's link carries the proof and the trip's transactions, refused ones too. Copy that link to share them. A shipment link has no room for proofs, so a receipt opened from someone else's shipment link can say **Cannot check now** on that row. Our own sample is the exception: the receipts on its page carry their proofs.
+**A receipt's proof travels in its link.** In the browser that played the trip, a receipt's link carries the proof and the trip's transactions, refused ones too. Copy that link to share them. A full link has no room for proofs, so a receipt opened from someone else's full link can say **Cannot check now** on that row. Our own sample is the exception: the receipts on its page carry their proofs.
 
 **Other waybills on the contract.** The contract also holds waybills from our own test runs. None of them is a real shipment. When we counted on 29 December 2026 at 17:18 UTC, 15 unfinished ones still held test money, 1,010 XLM together. Later test runs change these numbers.
 
@@ -115,13 +115,14 @@ The [waybill contract](https://stellar.expert/explorer/testnet/contract/CCHE6UQZ
 - **A proof covers the record, not the box.** Keep the logger cold while the box warms, fool the seal's sensor, or cut into the box without opening the seal, and the proof still passes.
 - **Goods can be swapped before the box is sealed, or while it sits at a stop.** The box is opened at every stop, to count the goods, so one seal covers one trip. No seal and no record covers a box at a stop.
 - **A broken seal does not say who opened the box, why, or what was taken.** A customs check costs the carrier the bonus. Nothing here stops a person opening a box.
-- **Whoever holds a logger's key can sign "sealed" for an opened box.** In the demo the shipper and that trip's carrier both know that key.
+- **Whoever holds a logger's key can sign "sealed" for an opened box.** In the demo the shipper and that trip's carrier both know that key. The carrier gets it after the lock.
 - **The trips, the seal and the logger are simulated.** The seal sensor is part of the simulated logger.
 - **A carrier with a bad record can stay silent.** It gains nothing by filing, so most bad trips will read "No proof filed".
 - **Every trip has the 2 to 8 °C rule.** We claim no support for other goods.
-- **Addresses, amounts and times are public,** so an outsider can guess which trips belong together. Names, goods and counts are not on the ledger, but Steed's server can read them. A stop's problem report is signed, and moves no money.
+- **Addresses, amounts and times are public,** so an outsider can see which trips belong together. Names, goods, places and counts are not on the ledger, and Steed's server gets them locked. It knows which companies are in an order, and when a stop files a report. Orders written before private orders can still be read by the server. A stop's problem report is signed, and moves no money.
+- **The pages come from us.** They lock your text in your browser. Whoever could change those pages could read what you read.
 - **The four samples and the finished shipment are our own.** Our scripts made them, not customers.
-- **A shipment can be locked only from the browser that wrote its order.** If you clear that browser, you have to write the order again.
+- **A shipment can be locked only from the browser that wrote its order.** If you clear that browser, you have to write the order again, or open its full link to read it.
 - **Both companies sign a pickup.** The demo does that in one browser, with keys that browser made. Two companies on two devices sign one half each: one signs and sends the other a link.
 - **A company signs in with a passkey or with a Varial wallet** that has a Testnet account. We ran whole trips on Testnet with passkeys, and with a test stand-in for the wallet. We have not run one with the real Varial extension.
 - **A company with a passkey starts with that one passkey.** You can add a second one on another device. If you lose every passkey, nobody can open the company again, not even Steed.
