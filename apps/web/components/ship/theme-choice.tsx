@@ -46,27 +46,26 @@ export function ThemeChoice() {
   );
 }
 
-/** The theme for a visitor, who has no company menu yet. */
+/** One press turns the page from light to dark and back. "System" is with the choice in the foot of every page. */
 export function ThemeChip() {
-  const now = useTheme();
-  const id = useId();
   if (use(OneLook)) return null;
+  const turn = () => {
+    const now = themeNow();
+    const dark =
+      now === "dark" || (now === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    chooseTheme(dark ? "light" : "dark");
+  };
   return (
-    <>
-      <button
-        type="button"
-        className="chip-press round"
-        popoverTarget={id}
-        aria-label={`Theme, now ${names[now]}`}
-      >
-        <svg viewBox="0 0 20 20" aria-hidden="true">
-          <circle cx="10" cy="10" r="6.5" />
-          <path d="M10 3.5a6.5 6.5 0 0 1 0 13z" />
-        </svg>
-      </button>
-      <div id={id} popover="auto" className="pop look">
-        <ThemeChoice />
-      </div>
-    </>
+    <button
+      type="button"
+      className="chip-press round"
+      aria-label="Switch between light and dark"
+      onClick={turn}
+    >
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <circle cx="10" cy="10" r="6.5" />
+        <path d="M10 3.5a6.5 6.5 0 0 1 0 13z" />
+      </svg>
+    </button>
   );
 }

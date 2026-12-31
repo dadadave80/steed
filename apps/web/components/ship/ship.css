@@ -311,10 +311,6 @@
       margin-top: 18px;
     }
   }
-  & .pop.look {
-    width: 272px;
-    padding: 18px;
-  }
   & .seats {
     width: min(360px, calc(100vw - 24px));
 

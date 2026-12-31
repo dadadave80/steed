@@ -151,7 +151,10 @@ test("the three settings are named radios, and the visitor's chip says which one
   expect(choice.match(/type="radio"/g)).toHaveLength(3);
   expect(choice).toMatch(/checked=""[^>]*value="system"|value="system"[^>]*checked=""/);
   for (const name of ["Light", "Dark", "System"]) expect(choice).toContain(name);
-  expect(renderToStaticMarkup(createElement(ThemeChip))).toContain('aria-label="Theme, now System"');
+  // The button in the header is one press, with nothing to open.
+  const chip = renderToStaticMarkup(createElement(ThemeChip));
+  expect(chip).toContain('aria-label="Switch between light and dark"');
+  expect(chip).not.toContain("popover");
 });
 
 // ---- the colours themselves

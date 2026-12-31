@@ -1624,7 +1624,14 @@ async function themes(v: Visitor) {
     return `rgb(${r}, ${g}, ${b})`;
   }) as [string, string];
   const choose = async (name: string) => {
-    await v.press(v.page.getByRole("button", { name: v.way.touch ? "Menu" : /^Theme/ }));
+    if (!v.way.touch) {
+      // The header's button turns light and dark. System is in the foot.
+      if (name === "System")
+        await v.press(v.page.locator(".choose").getByText(name, { exact: true }).last());
+      else await v.press(v.page.getByRole("button", { name: "Switch between light and dark" }));
+      return;
+    }
+    await v.press(v.page.getByRole("button", { name: "Menu" }));
     const choice = v.page.locator(".pop:popover-open").getByText(name, { exact: true });
     await v.press(choice);
     await v.page.keyboard.press("Escape");
