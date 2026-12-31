@@ -165,7 +165,7 @@ function placeIn(value: unknown): PagePlace {
   };
   if (said === undefined) return place;
   const signed = statement(said);
-  must(signed.address === place.company?.address);
+  must(signed.address === place.company?.address && signed.name === place.company.name);
   return { ...place, statement: signed };
 }
 function termsIn(value: unknown): Terms {
@@ -407,7 +407,9 @@ function partsOf({ text, shipper, written }: PrivateOrder) {
     const stop = order.stops[position];
     must(stop !== undefined);
     const said = signed && holderOf(written, `stop:${position}`)?.reply.statement;
-    return { position, ...stop, company: at(`stop:${position}`), ...(said && { statement: said }) };
+    // Beside a statement stands the name that is signed in it, also where the company has called itself anew since.
+    const company = said ? { address: said.address, name: said.name } : at(`stop:${position}`);
+    return { position, ...stop, company, ...(said && { statement: said }) };
   }
   /** Before its lock a try has the companies that hold the places now. After it, the ones on its waybill. */
   function trip(t: WrittenTrip): PageTrip {

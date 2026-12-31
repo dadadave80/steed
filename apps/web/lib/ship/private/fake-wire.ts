@@ -50,7 +50,8 @@ export function memoryShelf(
     held: (ref) => structuredClone(state.shipments[ref]),
     hold: (ref, held) =>
       kept(() => {
-        state.shipments[ref] = structuredClone(held);
+        if (held) state.shipments[ref] = structuredClone(held);
+        else delete state.shipments[ref];
       }),
     logger: (ref, position, seed) =>
       kept(() => {

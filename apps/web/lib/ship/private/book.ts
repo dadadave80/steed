@@ -27,6 +27,8 @@ export type WrittenTrip = {
   carrier: string | null;
   giver: string | null;
   receiver: string | null;
+  /** When the trip was planned again. */
+  plannedAt?: number;
 };
 /** One invitation. A round is never used again, so an entry is never deleted. */
 export type WrittenSeat = {
@@ -85,7 +87,8 @@ export type Book = {
 export type Shelf = {
   /** The order's secrets and text: stored().shipments[ref]. */
   held(ref: string): Held | undefined;
-  hold(ref: string, held: Held & { order: string }): void;
+  /** null: lets go of them. */
+  hold(ref: string, held: (Held & { order: string }) | null): void;
   /** Keeps a trip's logger seed where the trip screen looks for it. */
   logger(ref: string, position: number, seed: string): void;
   /** Never throws. A book that cannot be read is an empty one. */
@@ -124,7 +127,8 @@ export const browserShelf: Shelf = {
   held: (ref) => stored().shipments[ref],
   hold: (ref, held) =>
     void change((store) => {
-      store.shipments[ref] = held;
+      if (held) store.shipments[ref] = held;
+      else delete store.shipments[ref];
     }),
   logger(ref, position, seed) {
     const place = `${ref}/${position}`;

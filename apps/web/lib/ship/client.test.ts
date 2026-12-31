@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { walletMessage } from "@steed/accounts/protocol";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { Keypair } from "@stellar/stellar-sdk";
@@ -31,11 +31,12 @@ function server() {
     cookies,
     /** Answers to give before the real one, by path. */
     first: new Map<string, (Response | Error)[]>(),
-    answer: (seat: Asked): unknown => ({
-      ...SHIPMENT,
-      id: seat.path.split("/")[2] ?? SHIPMENT.id,
-      me: cookies.get(seat.seat ?? "")?.principalId,
-    }),
+    answer(asked: Asked): unknown {
+      const me = cookies.get(asked.seat ?? "")?.principalId;
+      return asked.path === "/private/orders"
+        ? { ...SHIPMENT, me, role: "shipper", trips: [], ref: JSON.parse(asked.text).ref, mine: [] }
+        : { ...SHIPMENT, me, id: asked.path.split("/")[2] ?? SHIPMENT.id };
+    },
     most: () => most,
     async fetch(url: string, init: RequestInit = {}) {
       const headers = new Headers(init.headers);
@@ -108,9 +109,23 @@ const client = (own = true) =>
     wait: async (ms) => void waits.push(ms),
     own: async () => own,
   });
+const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 beforeEach(() => {
   site = server();
   waits.length = 0;
+  const kept = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
+    },
+  });
+});
+afterEach(() => {
+  if (before) Object.defineProperty(globalThis, "localStorage", before);
+  else Reflect.deleteProperty(globalThis, "localStorage");
 });
 const fault = (code: string) => (error: unknown) => error instanceof ShipFault && error.code === code;
 async function caught(run: Promise<unknown>) {
@@ -214,11 +229,18 @@ test("every_request_names_its_seat", async () => {
     expect(one.headers.get("Idempotency-Key") ?? "").toMatch(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{7,127}$/);
     expect(one.headers.get("Content-Type")).toBe("application/json");
   }
-  expect(
-    site.asked
-      .filter((a) => a.path === "/shipments" && a.method === "POST")[0]
-      ?.headers.get("Idempotency-Key"),
-  ).toBe("order-204-key");
+});
+
+test("a new order leaves as a name and a digest, and never by the readable way", async () => {
+  const id = (await client().shipApi(shipper).create(DRAFT, "order-204-key")).id;
+  const asked = site.asked.filter((a) => a.path.includes("shipments") || a.path.includes("orders"));
+  expect(asked.map((a) => [a.method, a.path])).toEqual([["POST", "/private/orders"]]);
+  expect(JSON.parse(asked[0]?.text ?? "")).toEqual({
+    ref: id,
+    read: expect.stringMatching(/^[0-9a-f]{64}$/),
+  });
+  // The caller's own key can hold an address, so the request has one of its own.
+  expect(asked[0]?.headers.get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
 });
 
 test("a link reader sends its token in a header and no cookie", async () => {

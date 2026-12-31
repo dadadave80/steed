@@ -22,7 +22,7 @@ type Way = { headers?: Record<string, string>; body?: unknown; credentials?: Req
 type Open = { address: string; csrf: string };
 export type PublicApi = Pick<ShipApi, "shared" | "preview"> & {
   /** What a private order's full link opens. The key in the link is not sent. */
-  full(link: ShipmentLink): Promise<SharedShipment>;
+  full(link: ShipmentLink): Promise<SharedShipment & Pick<Shipment, "badReports">>;
   /** What a result link opens, from the secret in it. */
   result(secret: string): Promise<ResultPage & { outcome: Outcome }>;
 };
