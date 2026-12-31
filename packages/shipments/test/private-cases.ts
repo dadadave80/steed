@@ -265,6 +265,13 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       for (const slot of ["carrier:1", "carrier:2"])
         expect([slot, await fault(accept(side, second, slot, "depot"))]).toEqual([slot, REFUSED.bad]);
       await accept(side, second, "carrier:3", "depot");
+      // The other way round: a carrier at the stop where its trip starts, and at the one where it ends.
+      const third = await started(side);
+      await invite(side, third, ["carrier:2", "stop:1", "stop:2", "stop:3"]);
+      await accept(side, third, "carrier:2", "depot");
+      for (const slot of ["stop:1", "stop:2"])
+        expect([slot, await fault(accept(side, third, slot, "depot"))]).toEqual([slot, REFUSED.bad]);
+      await accept(side, third, "stop:3", "depot");
       // The answer a company gave first is no reason against its second one.
       await accept(side, o, "stop:3", "carrier1");
     },
