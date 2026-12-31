@@ -320,7 +320,10 @@ both("an order that is too long says so, and is kept nowhere", async (side) => {
     .create({ ...DRAFT, orderFile: JSON.stringify(long) }, "one")
     .catch((e) => e);
   expect(said).toBeInstanceOf(ShipFault);
-  expect(["TOO_LONG", "BAD_REQUEST"]).toContain(said.code);
+  expect([said.code, said.message]).toEqual([
+    "TOO_LONG",
+    "This order is too long. Shorten the note or the goods.",
+  ]);
   expect([eye.asked, shipper.shelf.book().written]).toEqual([[], {}]);
 });
 
