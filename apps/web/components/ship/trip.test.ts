@@ -306,7 +306,11 @@ test("opening_the_box_breaks_the_seal", async () => {
   expect(page(play.get())).not.toContain("from reading");
   expect(page(play.get())).not.toContain("Seal closed");
   await pass(2);
-  expect(tripWords(play.get(), 1).box).toMatchObject({ reads: "8.3\u00a0°C", word: "Too warm", bad: true });
+  expect(tripWords(play.get(), 1).box).toMatchObject({
+    reads: "8.3\u00a0°C",
+    word: "Too warm",
+    bad: true,
+  });
 
   // Closing the box again does not close the seal.
   play.get().closeBox(1);
