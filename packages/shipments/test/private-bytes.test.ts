@@ -14,6 +14,7 @@ import { browserShelf } from "../../../apps/web/lib/ship/private/book.ts";
 import { DRAFT, SEATS } from "../../../apps/web/lib/ship/sample.ts";
 import { type Browser, count, deskChain, deskOf, press, seatOf } from "./private-desk.ts";
 import { DAY, EVERYBODY, fault, served } from "./private-world.ts";
+import { found, utf8 } from "./shapes.ts";
 import { address, sql, vectors, type Who, type World, world } from "./world.ts";
 
 const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -32,30 +33,6 @@ afterAll(() => {
   if (before) Object.defineProperty(globalThis, "localStorage", before);
   else Reflect.deleteProperty(globalThis, "localStorage");
 });
-
-const utf8 = (text: string) => new TextEncoder().encode(text);
-const url = (base64: string) => base64.replaceAll("+", "-").replaceAll("/", "_");
-/** What bytes look like inside a longer base64 text: one shape for each place in a group of three they can start at. */
-function inBase64(bytes: Uint8Array): string[] {
-  return [0, 1, 2].flatMap((at) => {
-    const text = Buffer.concat([Buffer.alloc(at), bytes])
-      .toString("base64")
-      .replace(/=+$/, "");
-    // The first and the last character also hold bits of what stands beside it.
-    const own = text.slice(at ? at + 1 : 0, bytes.length + at === 0 ? undefined : -1);
-    return [own, url(own)];
-  });
-}
-/** Every way in which a word or a key could be written down. */
-function shapes(secret: string): string[] {
-  const isKey = /^[0-9a-f]{64}$/.test(secret);
-  const all = [secret, ...inBase64(utf8(secret)), Buffer.from(secret).toString("hex")];
-  if (isKey) all.push(...inBase64(Buffer.from(secret, "hex")), secret.toUpperCase());
-  else all.push(JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret));
-  return [...new Set(all)];
-}
-const found = (secrets: Map<string, string>, where: string) =>
-  [...secrets].filter(([, secret]) => shapes(secret).some((shape) => where.includes(shape)));
 
 /** Everything in the database, as text. */
 async function rows(w: World): Promise<string> {
@@ -313,6 +290,11 @@ test("nothing of a private order leaves the browser as it is, and nothing of it 
   expect(secrets.size).toBeGreaterThan(90);
   expect(sent.length).toBeGreaterThan(500);
   expect(found(secrets, sent.join("\n"))).toEqual([]);
+  // Of the routes for orders that a server can read, only the list was asked for.
+  const posts = (path: string) =>
+    sent.filter((line) => line.startsWith(`POST ${origin}/api/v1/${path}`));
+  expect(["shipments", "invites", "company"].flatMap(posts)).toEqual([]);
+  expect(posts("private/orders").length).toBeGreaterThan(5);
   const kept = await rows(w);
   expect(found(secrets, kept)).toEqual([]);
   // The search looked in the right place: what the server may know is there.

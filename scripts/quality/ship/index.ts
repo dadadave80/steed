@@ -5,10 +5,16 @@ import { type Browser, chromium, type Locator, type Page, webkit } from "@playwr
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { GROUND } from "../../../apps/web/components/ship/theme";
+import { loggerKey } from "../../../apps/web/lib/ship/agreed";
+import { FAKE_KEY, fakeSigner, storedWorld } from "../../../apps/web/lib/ship/fake";
 import {
   CARRIER_PUBLIC,
+  CLOSED,
   FINGERPRINT,
+  FORGETS,
   KEPT_HERE,
+  NOT_DELETED,
+  OLD_ORDER,
   ONE_LINK,
   SHARE,
   STAYS,
@@ -16,7 +22,8 @@ import {
   WHO_READS,
 } from "../../../apps/web/lib/ship/private/words";
 import { EXAMPLE_RECEIPT, RELEASE } from "../../../apps/web/lib/ship/release";
-import { PLAY, SEATS, TRIPS } from "../../../apps/web/lib/ship/sample";
+import { PLAY, SEATS, STOPS, TRIPS } from "../../../apps/web/lib/ship/sample";
+import { DELETED_HERE } from "../../../apps/web/lib/ship/store";
 import { STATE_WORDS, sealWords, xlm } from "../../../apps/web/lib/ship/words";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
 import { copied, covered, overclaimed, unsaid } from "./says";
@@ -1961,6 +1968,260 @@ async function missedDelivery(v: Visitor) {
   });
 }
 
+/**
+ * An order from before private ones, which the server can read, goes on. Its first carrier is on another device, so the
+ * plan and the trip hand over the key of its logger, and nothing on them speaks of a private order.
+ */
+async function olderOrder(site: Site, v: Visitor) {
+  const { page } = v;
+  const name = "Marlow Haulage";
+  const tab = new Map<string, string>();
+  const world = await storedWorld(
+    { getItem: (key) => tab.get(key) ?? null, setItem: (key, words) => void tab.set(key, words) },
+    undefined,
+    { sample: "older" },
+  );
+  const { id, key, box } = world;
+  const outside = world.api.as(fakeSigner("7a".repeat(32)).address);
+  const shipper = world.api.as((world.seats[0] as (typeof world.seats)[number]).signer.address);
+  await shipper.removeInvite(id, "carrier:1");
+  const [invited] = await shipper.invite(id, [{ slot: "carrier:1", label: name }]);
+  await outside.nameCompany(name);
+  await outside.accept((invited as { token: string }).token);
+  const order = world.kept.shipment(id)?.order as string;
+  await page.addInitScript(
+    ([at, ledger, own]) => {
+      if (sessionStorage.getItem(at as string)) return;
+      sessionStorage.setItem(at as string, ledger as string);
+      localStorage.setItem("steed.ship.1", own as string);
+    },
+    [FAKE_KEY, tab.get(FAKE_KEY), JSON.stringify({ shipments: { [id]: { key, box, order } } })] as const,
+  );
+  const main = page.locator("main");
+  await v.must("its plan locks as before, and says that the server can read it", async () => {
+    await page.goto(`/shipments/${id}/plan?seat=1`);
+    await v.until("No Lock button", () => v.button("Lock 235 XLM").isVisible());
+    await v.check("the layout of an older order's plan", () => v.layout());
+    await v.picture("older-plan");
+    await v.press(v.button("Lock 235 XLM"));
+    await v.until("Not three locks", async () => (await fakeLedger(v)).opens.length === 3);
+    await page.goto(`/shipments/${id}?seat=1`);
+    await says(v, OLD_ORDER);
+    await v.check("the layout of an older order", () => v.layout());
+    await v.picture("older-order");
+  });
+  /** The key in the link is the one that the waybill on the ledger names as its logger. */
+  const handed = async (link: string) => {
+    const [address, seed = ""] = link.split("#l1.");
+    assert.equal(address, `${site.origin}/shipments/${id}/trips/1`);
+    const { chain } = JSON.parse(
+      (await page.evaluate((at) => sessionStorage.getItem(at), FAKE_KEY)) ?? "{}",
+    );
+    const loggers = chain.sent.map((act: { terms?: { logger: string } }) => act.terms?.logger);
+    assert(loggers.includes(loggerKey(seed)), "The key is not the locked logger's");
+  };
+  const only = "Send it only to the company with this address.";
+  await v.must("the plan hands over the logger's key, with the address it is for", async () => {
+    await page.goto(`/shipments/${id}/plan?seat=1`);
+    const hand = page.locator("#trip-1 .logger-link");
+    await hand.getByText(only).waitFor();
+    assert.deepEqual(await unsaid(page, [only]), []);
+    await v.check("the layout of a plan with a logger link", () => v.layout());
+    await v.picture("older-logger-link");
+    await handed(
+      await copied(hand.getByRole("button", { name: `Copy the logger link for ${name}`, exact: true })),
+    );
+  });
+  await v.must("the trip does too", async () => {
+    await page.goto(`/shipments/${id}/trips/1?seat=1`);
+    await main.getByText(only).waitFor();
+    await v.check("the layout of a trip with a logger link", () => v.layout());
+    await v.picture("older-trip");
+    await handed(
+      await copied(
+        main.getByRole("button", { name: new RegExp(`^Copy the (logger )?link for ${name}$`) }).first(),
+      ),
+    );
+  });
+  await v.must("its share link opens for a stranger", async () => {
+    await page.goto(`/shipments/${id}?seat=1`);
+    await main.getByRole("button", { name: "Copy the share link" }).waitFor();
+    const link = await page.getByLabel("Shipment link").inputValue();
+    assert.match(link, /#s1\./);
+    await journey(reader(site, v, `${v.name}, its reader`), async (stranger) => {
+      await stranger.page.goto(link);
+      await stranger.must("the page reads all three waybills", () =>
+        claims(stranger, (rows) => rows.length > 2 && rows.every(([, one]) => one !== "Does not hold")),
+      );
+      await stranger.check("the layout of an older order's shared page", () => stranger.layout());
+      await stranger.picture("older-shared");
+    });
+  });
+}
+
+/** What the sample says in words, and the order's keys as this browser has them. */
+async function ofTheOrder(v: Visitor, id: string) {
+  const { key, box, order } = await v.page.evaluate(
+    (id) => JSON.parse(localStorage.getItem("steed.ship.1") ?? "{}").shipments[id],
+    id,
+  );
+  const { goods, deliverTo } = JSON.parse(order);
+  return [key, box, goods[0].name, deliverTo, ...STOPS.map((stop) => stop.place)] as string[];
+}
+/** Everything that this browser keeps, without the pretend server and the pretend ledger of its tab. */
+const keeps = (v: Visitor, page = v.page) =>
+  page.evaluate(() =>
+    [localStorage, sessionStorage]
+      .flatMap((kept) => Object.entries(kept))
+      .filter(([key]) => !key.startsWith("steed.ship.fake."))
+      .flat()
+      .join("\n"),
+  );
+
+/** The shipper's device lost what it kept. Its order's pages show the money and no word, and the money comes back. */
+async function closedOrder(v: Visitor) {
+  const { page } = v;
+  await v.must("Try the demo opens a plan that can be locked", () => setUp(v));
+  const id = v.path().split("/")[2] as string;
+  const words = await ofTheOrder(v, id);
+  await v.must("the order is locked, and then this browser forgets it", async () => {
+    await v.press(v.button("Lock 235 XLM"));
+    await v.until("Not three locks", async () => (await fakeLedger(v)).opens.length === 3);
+    // A page that has no order open, so that nothing writes in between.
+    await page.goto("/orders/new");
+    await v.until("No form", async () => (await v.headline()) === "What are you sending?");
+    await page.evaluate(
+      ([at, id]) => {
+        const world = JSON.parse(sessionStorage.getItem(at) ?? "{}");
+        delete world.book;
+        sessionStorage.setItem(at, JSON.stringify(world));
+        localStorage.removeItem("steed.ship.private.1");
+        const kept = JSON.parse(localStorage.getItem("steed.ship.1") ?? "{}");
+        delete kept.shipments[id];
+        localStorage.setItem("steed.ship.1", JSON.stringify(kept));
+      },
+      [FAKE_KEY, id] as const,
+    );
+  });
+  const main = page.locator("main");
+  const nothing = async () => {
+    const shown = await main.innerText();
+    assert.deepEqual(
+      words.filter((one) => shown.includes(one)),
+      [],
+    );
+  };
+  for (const [screen, seat, line] of [
+    ["", 1, CLOSED.shipper],
+    ["/plan", 1, CLOSED.shipper],
+    ["/trips/1", 1, CLOSED.shipper],
+    ["/trips/1/sign", 6, CLOSED.member],
+    ["/trips/1/report", 6, CLOSED.member],
+  ] as const)
+    await v.check(`${screen || "the order"} is closed to seat ${seat}`, async () => {
+      await page.goto(`/shipments/${id}${screen}?seat=${seat}`);
+      await v.until("It is not closed", async () => (await v.headline()) === CLOSED.head);
+      await says(v, line);
+      assert.deepEqual(await unsaid(page, [CLOSED.head, line]), []);
+      await nothing();
+      await v.layout();
+      await v.picture(`closed${screen.replaceAll("/", "-") || "-order"}-${seat}`);
+    });
+  for (const [screen, seat, name] of [
+    ["/board", 1, CLOSED.head],
+    ["/work", 2, CLOSED.open],
+    ["/arrivals", 6, CLOSED.open],
+  ] as const)
+    await v.check(`${screen} has a row for the closed order`, async () => {
+      await page.goto(`${screen}?seat=${seat}`);
+      await v.until("No such row", () => main.getByRole("link", { name }).first().isVisible());
+      await nothing();
+      await v.layout();
+      await v.picture(`closed-row-${seat}`);
+    });
+  await v.must("the shipper takes late money back without reading the order", async () => {
+    await page.goto(`/shipments/${id}?seat=1`);
+    const back = main.getByRole("button", { name: /^Take back 80 XLM/ }).first();
+    // The box of trip 1 is never picked up.
+    for (let n = 0; n < 40 && !(await back.isVisible()); n++) await v.pass(900);
+    await v.press(back);
+    await v.until("No money came back", async () => (await fakeLedger(v)).sent.includes("refund"));
+    await nothing();
+    await v.picture("closed-taken-back");
+  });
+}
+
+/** "Delete the keys" leaves no word and no key of an order in the browser, also where another tab still shows it. */
+async function deletesKeys(v: Visitor) {
+  const { page } = v;
+  await v.must("Try the demo opens a plan that can be locked", () => setUp(v));
+  const id = v.path().split("/")[2] as string;
+  const words = await ofTheOrder(v, id);
+  const left = async () => {
+    const kept = await keeps(v);
+    return words.filter((one) => kept.includes(one));
+  };
+  assert.deepEqual(await left(), words, "The search does not find what is there");
+  const other = await page.context().newPage();
+  const old = new Visitor(`${v.name}, its other tab`, other, v.way, v.patience, v.pass, v.fake);
+  const plan = v.path();
+  await v.must("another tab has an order open too", async () => {
+    await other.goto(plan);
+    // A tab has a pretend ledger of its own, and the order in it is another one.
+    await other.goto("/orders/new");
+    await other.getByLabel("What", { exact: true }).fill("Insulin of the other tab");
+  });
+  const forgets = async () => {
+    await v.press(page.locator(".chip[data-ready] button.seat[popovertarget]"));
+    await v.press(page.getByRole("button", { name: "Forget these companies" }));
+    await v.until("It does not say what goes", async () =>
+      (await page.getByRole("dialog").innerText()).replace(/\s+/g, " ").includes(FORGETS),
+    );
+    await v.picture("forget-asks");
+    await v.press(page.getByRole("button", { name: "Forget them now" }));
+  };
+  await v.must("a browser that lets nothing go says so, and the next press deletes", async () => {
+    await page.goto("/work");
+    await page.locator(".chip[data-ready]").waitFor();
+    await page.evaluate(() => {
+      const { removeItem } = Storage.prototype;
+      Storage.prototype.removeItem = () => {};
+      Object.assign(window, {
+        letsGo: () => {
+          Storage.prototype.removeItem = removeItem;
+        },
+      });
+    });
+    await forgets();
+    await v.until("It says that all is deleted", async () => (await v.headline()) === NOT_DELETED[0]);
+    await says(v, NOT_DELETED[1]);
+    await v.check("the layout of a deletion that did not go through", () => v.layout());
+    await v.picture("not-deleted");
+    await page.evaluate(() => (window as never as { letsGo(): void }).letsGo());
+    await pressed(v, "button", "Try again");
+    await v.until("Home did not open", async () => v.path() === "/");
+  });
+  await v.must("no word and no key is left", async () => assert.deepEqual(await left(), []));
+  await v.must("the other tab says so, and writes nothing any more", async () => {
+    await old.until("No notice", () =>
+      other.getByRole("alert").getByText(DELETED_HERE[0], { exact: true }).isVisible(),
+    );
+    assert.deepEqual(await unsaid(other, [DELETED_HERE[0]]), []);
+    await old.check("the layout with the notice", () => old.layout());
+    await old.picture("deleted-in-another-tab");
+    await other.getByLabel("Deliver to", { exact: true }).fill("Harbor Street Clinic");
+    await other.getByRole("button", { name: "Next: the route" }).click();
+    await Bun.sleep(500);
+    assert.deepEqual(await left(), []);
+    assert(!(await keeps(v)).includes("Insulin"), "The old tab wrote its order");
+  });
+  await v.must("a page that is loaded again starts anew", async () => {
+    await other.getByRole("button", { name: DELETED_HERE[1] }).click();
+    await old.until("The notice stays", async () => !(await other.getByText(DELETED_HERE[0]).count()));
+    await other.close();
+  });
+}
+
 async function fake(site: Site) {
   const open = (name: string, way: Way) =>
     profile(site, name, way, { steed: "off", others: [], fake: true });
@@ -2027,6 +2288,24 @@ async function fake(site: Site) {
     ),
     journey(open("a missed delivery, desktop", {}), missedDelivery),
     journey(open("a missed delivery, phone", { size: [390, 844], touch: true }), missedDelivery),
+    ...(
+      [
+        ["desktop", {}],
+        ["phone", { size: [390, 844], touch: true }],
+      ] as [string, Way][]
+    ).flatMap(([on, way]) => [
+      journey(open(`an older order, ${on}`, way), (v) => olderOrder(site, v)),
+      journey(open(`a closed order, ${on}`, way), closedOrder),
+      journey(open(`the keys are deleted, ${on}`, way), deletesKeys),
+    ]),
+    // No page scrolls sideways on the smallest phone either.
+    ...[ownCompany, missedDelivery, closedOrder].map((work, n) =>
+      journey(open(`the smallest phone, ${n + 1}`, { size: [320, 720], touch: true }), work),
+    ),
+    journey(
+      open("brief route, the smallest phone", { size: [320, 720], touch: true }),
+      whole("pagePlaysTrip1"),
+    ),
     journey(open("sign in over the page, keyboard, still", { keyboard: true, still: true }), signInOver),
     journey(open("sign in over the page, phone", phone), signInOver),
     // The run's clock would draw frames of its own, so these two use the browser's.

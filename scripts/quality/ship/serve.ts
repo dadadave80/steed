@@ -1,5 +1,6 @@
+import { Database } from "bun:sqlite";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createApi } from "@steed/api";
@@ -18,7 +19,13 @@ import { TESTNET } from "../../../packages/accounts/src/protocol";
 import { openShipments } from "../../../packages/shipments/src/index";
 import { apiPort, web } from "../browser/host";
 
-export type Site = { origin: string };
+/** What the Steed server behind the pages has kept. rows: how many each table holds. text: all of it, to search in. */
+export type KeptThere = { rows: { [table: string]: number }; text: string };
+export type Site = {
+  origin: string;
+  /** The Steed server alone. The pages go on without it. Not there when the run has no server. */
+  server?: { kept(): Promise<KeptThere>; off(): Promise<void> };
+};
 
 /** The build under apps/web, and which kind it is. */
 export async function readBuild() {
@@ -87,14 +94,43 @@ export async function steed(origin: string, port: number, sponsor?: Sponsor) {
     idleTimeout: 60,
     fetch: (request) => app.fetch(request),
   });
+  /** Every value of every table, and the bytes of the files themselves: they hold what was deleted, too. */
+  const kept = async (): Promise<KeptThere> => {
+    const rows: KeptThere["rows"] = {};
+    const text: string[] = [];
+    const plain = (value: unknown) =>
+      value instanceof Uint8Array
+        ? [Buffer.from(value).toString("utf8"), Buffer.from(value).toString("hex")]
+        : [String(value)];
+    const tables = "SELECT name FROM sqlite_master WHERE type = 'table'";
+    const read = (table: string, all: object[]) => {
+      rows[table] = all.length;
+      for (const row of all) text.push(...Object.values(row).flatMap(plain));
+    };
+    const file = new Database(sqlitePath, { readonly: true });
+    try {
+      for (const { name } of file.query<{ name: string }, []>(tables).all())
+        read(name, file.query<object, []>(`SELECT * FROM "${name}"`).all());
+    } finally {
+      file.close();
+    }
+    for (const { name } of await accounts.unsafe(tables))
+      read(`accounts: ${name}`, await accounts.unsafe(`SELECT * FROM "${name}"`));
+    for (const name of readdirSync(folder)) {
+      const bytes = readFileSync(join(folder, name));
+      text.push(bytes.toString("latin1"), bytes.toString("hex"));
+    }
+    return { rows, text: text.join("\n") };
+  };
+  const off = () => server.stop(true);
   const close = async () => {
-    await server.stop(true);
+    await off();
     await accounts.close();
     await ships.close();
     await store.close();
     rmSync(folder, { recursive: true, force: true });
   };
-  return { api: `http://127.0.0.1:${server.port}`, close };
+  return { api: `http://127.0.0.1:${server.port}`, close, kept, off };
 }
 
 /** Serves the built pages on a free port, with the Steed server behind them when api is set. */
@@ -108,7 +144,7 @@ export async function withSite<T>(
   const webPort = reserve.port;
   await reserve.stop(true);
   const origin = `http://localhost:${webPort}`;
-  const close = api ? (await steed(origin, port, sponsor)).close : async () => {};
+  const server = api ? await steed(origin, port, sponsor) : undefined;
   const next = Bun.spawn(
     [
       ...[process.execPath, "--no-env-file", "--no-install", "--bun", "next", "start"],
@@ -137,7 +173,7 @@ export async function withSite<T>(
       if (response?.ok) break;
     }
     up = true;
-    return await run({ origin });
+    return await run({ origin, server });
   } finally {
     const died = next.exitCode !== null || next.signalCode !== null;
     next.kill("SIGTERM");
@@ -146,7 +182,7 @@ export async function withSite<T>(
     clearTimeout(late);
     // Stopping the pages makes Bun complain too, so its words count only when the pages never came up or fell over.
     if (!up || died) console.error(await Promise.race([complaints, Bun.sleep(1000)]));
-    await close();
+    await server?.close();
   }
 }
 
