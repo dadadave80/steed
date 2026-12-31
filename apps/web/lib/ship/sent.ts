@@ -2,7 +2,15 @@
 // too, and the proof it filed. Kept from the moment each is made, so a reload or a lost answer loses nothing. It never
 // holds a key, a salt or a reading.
 import type { Trip } from "@steed/sdk/shipment-wire";
-import type { Act, Answer, Chain, Landed, Signer, WaybillTerms } from "@steed/sdk/waybill-types";
+import type {
+  Act,
+  Answer,
+  Chain,
+  Landed,
+  Signer,
+  Waybill,
+  WaybillTerms,
+} from "@steed/sdk/waybill-types";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { TransactionBuilder } from "@stellar/stellar-sdk";
 import { encodeReceiptLink, type LinkedProof } from "../../components/ship/receipt-link";
@@ -34,11 +42,40 @@ function hashOf(envelope: string) {
   }
 }
 
-/** The same chain, and this browser keeps what it sends through it for the receipts' links. */
-export function noting<C extends Pick<Chain, "send"> & Partial<Pick<Chain, "half">>>(
+/** Why a call goes no further: nobody was asked for a signature, and nothing was sent. */
+type Ended = Exclude<Answer<never>, { kind: "ok" }>;
+const barred = { kind: "failed", why: "other" } as const;
+
+/**
+ * The same chain, and this browser keeps what it sends through it for the receipts' links. Only the companies of a
+ * waybill pay for a call about it or sign one, as the ledger names them: whoever signs a transaction stands in it for
+ * everyone to read, and a company that is not on the waybill would tell the ledger that it has to do with it.
+ */
+export function noting<C extends Pick<Chain, "send" | "read"> & Partial<Pick<Chain, "half">>>(
   chain: C,
   waybillId: (terms: WaybillTerms) => string,
 ): C {
+  /** The terms of every waybill that the ledger has shown here. They never change. */
+  const known = new Map<string, WaybillTerms>();
+  async function read(ids: readonly string[]): Promise<Answer<(Waybill | null)[]>> {
+    const answer = await chain.read(ids);
+    if (answer.kind === "ok") for (const w of answer.value) if (w) known.set(w.id, w.terms);
+    return answer;
+  }
+  /** Null when every one of these may act in this call. */
+  async function stops(act: Act, signers: readonly Signer[]): Promise<Ended | null> {
+    if (act.kind === "open")
+      return signers.every((signer) => signer.address === act.terms.sponsor) ? null : barred;
+    if (!known.has(act.id)) {
+      const found = await read([act.id]);
+      if (found.kind !== "ok") return found;
+    }
+    const terms = known.get(act.id);
+    if (!terms) return barred;
+    const { sponsor, carrier, giver, receiver } = terms;
+    const companies = [sponsor, carrier, giver, receiver];
+    return signers.every((signer) => companies.includes(signer.address)) ? null : barred;
+  }
   async function sent<By extends { payer: Signer }>(
     act: Act,
     by: By,
@@ -63,7 +100,10 @@ export function noting<C extends Pick<Chain, "send"> & Partial<Pick<Chain, "half
   }
   // Every other question goes to the chain as it is at that moment.
   const own: Partial<Chain> = {
-    send(act, by) {
+    read,
+    async send(act, by) {
+      const ended = await stops(act, [by.payer, ...by.signers]);
+      if (ended) return ended;
       // Only a true proof is sent this way. A lie goes to recordRefusal, and its proof is not kept.
       if (act.kind === "prove") {
         const { proof, binding, signature } = act;
@@ -71,10 +111,13 @@ export function noting<C extends Pick<Chain, "send"> & Partial<Pick<Chain, "half
       }
       return sent(act, by, (given) => chain.send(act, given));
     },
-    recordRefusal: (act, by) =>
+    recordRefusal: async (act, by) =>
+      (await stops(act, [by.payer])) ??
       sent(act, by, (given) => (chain as unknown as Chain).recordRefusal(act, given)),
     ...(chain.half && {
-      half(act: Act, signer: Signer) {
+      async half(act: Act, signer: Signer) {
+        const ended = await stops(act, [signer]);
+        if (ended) return ended;
         asking.about(act);
         return (chain as unknown as Chain).half(act, signer);
       },

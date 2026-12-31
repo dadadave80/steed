@@ -346,21 +346,27 @@ export function nextPress(
     const seat = held.find((n) => n !== undefined) ?? all[0]?.n ?? (Math.min(usual, 9) as Seat["n"]);
     return away.length ? { press, position, seat, away } : { press, position, seat };
   };
-  /** A press that anyone may send. Nobody is waited for. */
-  const anyone = (press: Press, position: number, usual: number, first: Company | null): Next => {
-    const { press: p, position: at, seat } = by(press, position, usual, first);
+  const held = (company: Company | null) => own.seats?.some((s) => s.address === company?.address);
+  /** A press that any one of these companies may send. The first that this browser holds does, and nobody is waited for. */
+  const anyOf = (press: Press, position: number, usual: number, ...any: (Company | null)[]): Next => {
+    const { press: p, position: at, seat } = by(press, position, usual, any.find(held) ?? null);
     return { press: p, position: at, seat };
   };
-  const late = trips.find(({ status, terms, deliveredAt, position }) =>
-    status === "open"
-      ? now >= terms.pickupBy
-      : status === "moving"
-        ? now >= terms.deliverBy
-        : status === "delivered" &&
-          !own.proving?.has(position) &&
-          now >= (deliveredAt ?? 0) + terms.proveSecs,
-  );
-  if (late) return anyone("refund", late.position, 1, shipment.shipper);
+  /** The companies on a trip's waybill. The contract takes a late refund from anyone, and Steed only from these. */
+  const onIt = (trip: Trip) => [shipment.shipper, trip.carrier, trip.giver, trip.receiver];
+  const late = trips.find((trip) => {
+    const { status, terms, deliveredAt, position } = trip;
+    const over =
+      status === "open"
+        ? now >= terms.pickupBy
+        : status === "moving"
+          ? now >= terms.deliverBy
+          : status === "delivered" &&
+            !own.proving?.has(position) &&
+            now >= (deliveredAt ?? 0) + terms.proveSecs;
+    return over && (!own.seats || onIt(trip).some(held));
+  });
+  if (late) return anyOf("refund", late.position, 1, ...onIt(late));
   // One press locks every trip that waits. None of them is locked past a trip that has to be planned again first.
   const unlocked = planFirst(trips)
     ? undefined
@@ -370,7 +376,6 @@ export function nextPress(
     unlocked && (isOffset(unlocked.terms.pickupBy) || now < unlocked.terms.pickupBy)
       ? by("lock", unlocked.position, 1, shipment.shipper)
       : null;
-  const held = (company: Company | null) => own.seats?.some((s) => s.address === company?.address);
   if (lock && own.seats && !trips.every((t) => [t.carrier, t.giver, t.receiver].every(held)))
     lock.plan = true;
   // Where nobody can lock it now, the trips before it go on: another company's browser, or a carrier has not accepted.
@@ -394,11 +399,12 @@ export function nextPress(
         continue;
       }
       const lied = (press: Press) => cheat.lies.some((lie) => lie.press === press);
-      return anyone(
+      return anyOf(
         !lied("changeAnswer") ? "changeAnswer" : !lied("swapReadings") ? "swapReadings" : "prove",
         position,
         cheat.opened ? position + 1 : 1,
-        cheat.opened ? trip.carrier : shipment.shipper,
+        ...(cheat.opened ? [] : [shipment.shipper]),
+        trip.carrier,
       );
     }
     // The box goes no further than a trip that is not locked, or one that was refunded before the box arrived.
@@ -1400,8 +1406,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       };
     }
     if (p === "refund" || p === "withdraw") {
-      // Anyone may send a refund after its time, so any company of this browser pays for the call.
-      const payer = shipperSeat() ?? carrier ?? world.seats[0];
+      // After its time any company of the waybill may send the money back, so one that this browser holds pays for the
+      // call. No other company of this browser does: the ledger would show it beside this trip.
+      const payer = [base.shipper, t.carrier, t.giver, t.receiver].map(seatOf).find(Boolean);
       if (!payer) return { answer: failed("signature") };
       if (w.state === "Cold" || w.state === "Warm") return { answer: failed("other") };
       // Loaded before anything is sent. office.ts loads this file, so it cannot be a plain import.
@@ -1460,11 +1467,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     };
     const filing = await make(filed);
     const opened = boxOf(t)?.opened ?? !filing.cold;
-    const liar =
-      (play.cheat === position || p !== "prove" ? (opened ? carrier : shipperSeat()) : carrier) ??
-      carrier ??
-      shipperSeat() ??
-      world.seats[0];
+    // The two lies are the demo's, whose shipper is in this browser. A real proof is the carrier's to send.
+    const lies = play.cheat === position || p !== "prove";
+    const liar = (lies && !opened ? seatOf(base.shipper) : undefined) ?? carrier;
     if (!liar) return { answer: failed("signature") };
     const honest: Act = { kind: "prove", id: wid, ...filing };
     // The honest call's limits are taken before any lie, because a refused question gives none.
