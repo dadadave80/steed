@@ -21,9 +21,12 @@ export async function openResult(
   const secret = readPart("r1", link.split("#")[1] ?? "");
   assert(secret, "This is no result link");
   const asked: string[] = [];
+  const questions = new Set<string>();
   const answers: Promise<string>[] = [];
   page.on("request", (request) => {
     asked.push(request.url(), JSON.stringify(request.headers()), request.postData() ?? "");
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/")) questions.add(`${request.method()} ${pathname}`);
   });
   page.on("response", (response) => {
     if (new URL(response.url()).pathname.endsWith("/private/result")) answers.push(response.text());
@@ -45,6 +48,8 @@ export async function openResult(
   await page.reload();
   await shows();
   await plain("after a reload");
+  const others = [...questions].filter((one) => one !== "GET /api/v1/public/shipments/private/result");
+  assert.deepEqual(others, [], "The page asks Steed for more than the result");
   // The page may be left and come back to. Home has no reason to know of the link.
   await page.getByRole("link", { name: "Steed, home" }).first().click();
   await page.waitForURL((url) => url.pathname === "/");
