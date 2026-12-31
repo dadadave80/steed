@@ -95,8 +95,17 @@ export type Copy = {
   names: Map<string, string>;
   /** By a stop's position and its company, since one company may stand at two stops. */
   places: Map<string, string>;
-  /** By the same: the usual address of a company whose address on Stellar was made for this order, as it claims. */
-  usual: Map<string, { address: string; name: string | null }>;
+  /** Of a private order, by the same: the name that the shipper wrote for the stop. */
+  stopNames: Map<string, string>;
+  /** The companies whose name in names is one that the shipper wrote. */
+  wrote: Set<string>;
+  /** The stops where Steed's copy has another company than Stellar does. They get no name. */
+  untied: Set<number>;
+  /**
+   * By position and company: the usual address of a company whose address on Stellar was made for this order, as it
+   * claims. checked is what the answer about it is kept under.
+   */
+  usual: Map<string, { address: string; name: string | null; checked: string }>;
   modes: Map<string, Mode>;
   trips: number;
   /** null: the text is not the order these waybills were opened for, so nothing of it is kept. */
@@ -112,6 +121,22 @@ export type Copy = {
   open: { asked: number; waiting: number };
 };
 export type Found = { check: ShipmentCheck; now: number };
+
+/**
+ * Who stood at each stop of a private order, as far as the link's two ends and the checked waybills say: the first and
+ * the last stop from the link, and every other one as the receiver of the trip that ends there and the giver of the
+ * first try of the trip that leaves it. Steed's list of stops has no say in it.
+ */
+function stoodAt(link: ShipmentLink, last: number, tries: ShipmentCheck["tries"]) {
+  const at = Array.from({ length: last + 1 }, () => new Set<string>());
+  at[0]?.add(link.origin);
+  at[last]?.add(link.destination);
+  for (const { index, attempt, waybill } of tries) {
+    if (index < last) at[index]?.add(waybill.terms.receiver);
+    if (attempt === 0 && index > 1) at[index - 1]?.add(waybill.terms.giver);
+  }
+  return at;
+}
 
 /** Looks at everything Steed sent. A name is only a claim. The order and each report either check or are dropped. */
 export function readCopy(
@@ -141,18 +166,43 @@ export function readCopy(
     };
   }
 
+  // Steed may say nothing of a stop. It may not say another company than Stellar does.
+  const stood = order && link.private ? stoodAt(link, written.length - 1, tries) : [];
+  const untied = new Set(
+    sent.stops.flatMap(({ position, company }) =>
+      company && stood[position]?.size && !stood[position].has(company.address) ? [position] : [],
+    ),
+  );
   const names: Copy["names"] = new Map();
+  const wrote: Copy["wrote"] = new Set();
+  const stopNames: Copy["stopNames"] = new Map();
+  const places: Copy["places"] = new Map();
+  stood.forEach((companies, position) => {
+    const stop = written[position];
+    if (!stop || untied.has(position)) return;
+    for (const address of companies) {
+      stopNames.set(`${position} ${address}`, stop.name);
+      places.set(`${position} ${address}`, stop.place);
+      if (names.has(address)) continue;
+      names.set(address, stop.name);
+      wrote.add(address);
+    }
+  });
+  if (!link.private)
+    for (const s of sent.stops) places.set(`${s.position} ${s.company?.address}`, s.place);
+  const unnamed = new Set([...untied].flatMap((position) => [...(stood[position] ?? [])]));
   const put = (company: { address: string; name: string | null } | null, name = "") => {
     const known = company?.name || name;
     if (company && typeof known === "string" && known && !names.has(company.address))
       names.set(company.address, known);
   };
-  // A private order's stops are named by the shipper's text first, and by nothing else the server says.
-  if (link.private)
-    for (const { position, company } of sent.stops)
-      put(company && { address: company.address, name: null }, written[position]?.name);
-  for (const stop of sent.stops) put(stop.company, link.private ? "" : stop.name);
-  for (const trip of sent.trips) for (const c of [trip.carrier, trip.giver, trip.receiver]) put(c);
+  for (const { position, company, name } of sent.stops)
+    if (!untied.has(position)) put(company, link.private ? "" : name);
+  for (const trip of sent.trips) {
+    put(trip.carrier);
+    for (const company of [trip.giver, trip.receiver])
+      if (company && !unnamed.has(company.address)) put(company);
+  }
   put(sent.shipper);
 
   const reports: PaperReport[] = [];
@@ -172,16 +222,19 @@ export function readCopy(
   reports.sort((a, b) => a.index - b.index || a.fields.time - b.fields.time);
   return {
     names,
-    places: new Map(
-      sent.stops.map((s) => [
-        `${s.position} ${s.company?.address}`,
-        link.private ? (written[s.position]?.place ?? "") : s.place,
-      ]),
-    ),
+    places,
+    stopNames,
+    wrote,
+    untied,
     usual: new Map(
       sent.stops.flatMap(({ position, company }) =>
-        company?.usual
-          ? [[`${position} ${company.address}`, { address: company.usual, name: company.name }]]
+        company?.usual && !untied.has(position)
+          ? [
+              [
+                `${position} ${company.address}`,
+                { address: company.usual, name: company.name, checked: checkedAs(position, company) },
+              ] as const,
+            ]
           : [],
       ),
     ),
@@ -268,9 +321,37 @@ export type PublicView = {
   sent: SharedShipment | "waiting" | "down" | "none";
   /** What is known of the reports in sent that a passkey signed. */
   vouched?: Vouched;
-  /** By a stop's position and its address: whether the made address there is tied to the company it claims. */
+  /** By checkedAs: whether the made address at a stop is tied to the company it claims. */
   made?: ReadonlyMap<string, Tie["kind"]>;
 };
+
+type Checked = Map<string, Tie["kind"]>;
+type Place = NonNullable<SharedShipment["stops"][number]["company"]>;
+/**
+ * An answer about a made address is kept under everything that was checked. With one of these changed, the page has no
+ * answer until it has checked again.
+ */
+export const checkedAs = (position: number, { address, usual, name, statement }: Place) =>
+  JSON.stringify([position, address, usual, name, statement]);
+/** Asks once about each made address, and again where Stellar was silent. */
+export async function tieStops(
+  sent: Pick<SharedShipment, "stops">,
+  ref: string,
+  made: Checked,
+  put: (made: Checked) => void,
+  ask: typeof tie = tie,
+) {
+  // One stop at a time.
+  for (const { position, company } of sent.stops) {
+    if (!company?.usual) continue;
+    const here = checkedAs(position, company);
+    const before = made.get(here);
+    if (before && before !== "silent") continue;
+    const said = await ask(ref, [{ slot: `stop:${position}`, company }]).catch(() => null);
+    made.set(here, said?.kind ?? "silent");
+    put(new Map(made));
+  }
+}
 
 const short = (address: string) => `Company ${address.slice(0, 4)}…${address.slice(-4)}`;
 const paidIn = (t: PaperTrip) => moneyOf([t.trip]);
@@ -549,7 +630,7 @@ export function shipmentClaims(paper: Paper): Claim[] {
           return (
             <>
               The last signature is {who(open.destination)}
-              {!copy?.names.has(open.destination) || (open.private && !copy.order)
+              {!(open.private ? copy?.wrote : copy?.names)?.has(open.destination)
                 ? "'s."
                 : `'s. ${open.private ? FULL.wroteName : "The name is Steed's word."}`}{" "}
               The address is in the shipment id.
@@ -707,8 +788,8 @@ function notesOf(paper: Paper): string[] {
   if ([...carriers].some((address) => stops.has(address)))
     notes.push("One address is both a carrier and a stop here.");
   // The same of a company behind a made address, once that address is tied to it.
-  const tied = [...(copy?.usual ?? [])].flatMap(([key, { address }]) =>
-    paper.view.made?.get(key) === "ok" ? [address] : [],
+  const tied = [...(copy?.usual.values() ?? [])].flatMap(({ address, checked }) =>
+    paper.view.made?.get(checked) === "ok" ? [address] : [],
   );
   if (tied.includes(sponsor)) notes.push(FULL.shipperStop);
   if (tied.some((address) => carriers.has(address))) notes.push(FULL.carrierStop);
@@ -765,12 +846,14 @@ function Stop(props: { at: number; address: string; paper: Paper; last?: boolean
   const here = `${at} ${address}`;
   const place = paper.copy?.places.get(here);
   const own = paper.copy?.usual.get(here);
-  const made = paper.view.made?.get(here);
+  const made = own && paper.view.made?.get(own.checked);
+  const untied = !!paper.copy?.untied.has(at);
   return (
     <p className={last ? "doc-stop is-last" : "doc-stop"}>
-      <b>{paper.who(address)}</b>
+      <b>{untied ? short(address) : (paper.copy?.stopNames.get(here) ?? paper.who(address))}</b>
       {place && <span> {place}</span>}
-      {own && made && <Made own={own} kind={made} />}
+      {untied && <span className="doc-made"> {FULL.bad}</span>}
+      {own && made && <Made key={own.checked} own={own} kind={made} />}
     </p>
   );
 }
@@ -1167,20 +1250,7 @@ export function PublicPage({ shipmentId }: { shipmentId: string }) {
     window.addEventListener("hashchange", changed);
     if (!("fault" in link)) {
       let vouched: Vouched = new Map();
-      const made = new Map<string, Tie["kind"]>();
-      // One stop at a time. A stop that Stellar did not answer for is asked again with the next read.
-      const tieStops = async (copy: SharedShipment) => {
-        const ref = refOf(link.key);
-        for (const { position, company } of copy.stops) {
-          if (!company?.usual) continue;
-          const here = `${position} ${company.address}`;
-          const before = made.get(here);
-          if (before && before !== "silent") continue;
-          const said = await tie(ref, [{ slot: `stop:${position}`, company }]).catch(() => null);
-          made.set(here, said?.kind ?? "silent");
-          put({ made: new Map(made) });
-        }
-      };
+      const made: Checked = new Map();
       const askSteed = async (kept: SharedShipment | null) => {
         const sent = await within<SharedShipment | "none">(
           copyFor(shipmentId, link).catch((fault) => {
@@ -1191,7 +1261,7 @@ export function PublicPage({ shipmentId }: { shipmentId: string }) {
         );
         put({ sent: sent ?? kept ?? "down" });
         const copy = sent && sent !== "none" ? sent : kept;
-        if (copy && link.private) void tieStops(copy);
+        if (copy && link.private) void tieStops(copy, refOf(link.key), made, (made) => put({ made }));
         if (copy)
           void vouch(copy, vouched).then(
             (now) => {
