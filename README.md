@@ -82,6 +82,8 @@ Open a result to read its receipt. The page asks Stellar for the waybill and che
 
 **A full link** opens a page that reads every trip from Stellar. It checks that the trips belong to one order, that the box changed hands with no gap and that the money adds up. The names of the stops come from the shipper's order. What a company calls itself is its own word.
 
+**A result link** is for a customer. It shows the shipper's name, the goods, where they went and whether every trip was proven sealed and cold. It shows no prices or carriers, but those are public on Stellar. Its reader has to trust the shipper and Steed, because the page cannot check the trips by itself.
+
 **A receipt's proof travels in its link.** In the browser that played the trip, a receipt's link carries the proof and the trip's transactions, refused ones too. Copy that link to share them. A full link has no room for proofs, so a receipt opened from someone else's full link can say **Cannot check now** on that row. Our own sample is the exception: the receipts on its page carry their proofs.
 
 **Other waybills on the contract.** The contract also holds waybills from our own test runs. None of them is a real shipment. When we counted on 29 December 2026 at 17:18 UTC, 15 unfinished ones still held test money, 1,010 XLM together. Later test runs change these numbers.
