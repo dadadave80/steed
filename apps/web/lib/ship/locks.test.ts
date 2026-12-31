@@ -1016,6 +1016,7 @@ for (const first of PATHS)
           signed: JSON.parse(
             JSON.stringify(open.terms, (_, v) => (typeof v === "bigint" ? String(v) : v)),
           ),
+          called: before.trips[0]?.carrier?.name as string,
         },
       ]);
       // A press on the other screen that fails for sure did not make that note, and does not take it back.

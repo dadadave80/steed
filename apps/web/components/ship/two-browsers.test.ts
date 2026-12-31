@@ -14,7 +14,6 @@ import {
   NOT_THE_LEDGER,
   notesOf,
   sealedOf,
-  seedToHand,
   termsOf,
 } from "../../lib/ship/agreed";
 import { liveTrips, needsYou, planFault } from "../../lib/ship/board";
@@ -23,13 +22,14 @@ import { type Lock, lockTrips } from "../../lib/ship/lock";
 import { nextStep } from "../../lib/ship/next";
 import {
   type Again,
+  handTo,
   inviteTo,
   loggerIn,
-  loggerLink,
   type Office,
   planAgain,
   takeBack,
   takeOff,
+  waybillsOf,
 } from "../../lib/ship/office";
 import { makePlay } from "../../lib/ship/play";
 import { START } from "../../lib/ship/sample";
@@ -152,9 +152,10 @@ async function devices() {
     time: () => now,
     back: async (n: number, by = shipper) => takeBack(by, id, await read(), await live(n)),
     /** The link that the shipper's page copies for a trip's carrier. */
-    link: async (n: number, seats = [seat(1)]) => {
-      const seed = seedToHand(await live(n), world.kept.shipment(id), seats);
-      return seed && loggerLink(ORIGIN, id, n, seed);
+    link: async (n: number, by: Partial<Office> = {}) => {
+      const desk = { ...shipper, ...by };
+      const trip = await live(n);
+      return handTo(desk, ORIGIN, id, trip, await waybillsOf(desk, id, [trip]))?.link ?? null;
     },
   };
 }
@@ -263,19 +264,51 @@ async function lockedFor(loggerOf: (box: string, position: number) => string) {
 /** As the last release did: the seed does not name the carrier. */
 const lockedBefore = () => lockedFor((box, position) => loggerKey(loggerSeed(box, position, 0)));
 
+type Lie = Partial<Trip> | ((trip: Trip) => Partial<Trip>);
+const lied = (shipment: Shipment, lie: Lie): Shipment => ({
+  ...shipment,
+  trips: shipment.trips.map((trip) => ({ ...trip, ...(typeof lie === "function" ? lie(trip) : lie) })),
+});
 /** A device whose server tells every trip with these changes. */
-async function told(d: Devices, change: Partial<Trip>, seats: number[], kept = d.store()) {
+async function told(d: Devices, lie: Lie, seats: (number | Seat)[], kept = d.store()) {
   const world = playWorld(d.world);
   const api: typeof world.api = (seat) => ({
     ...world.api(seat),
-    async get(ship) {
-      const shipment = await world.api(seat).get(ship);
-      return { ...shipment, trips: shipment.trips.map((trip) => ({ ...trip, ...change })) };
-    },
+    get: async (ship) => lied(await world.api(seat).get(ship), lie),
   });
-  const play = makePlay({ ...world, api, seats: seats.map(d.seat), kept }, d.id);
+  const held = seats.map((seat) => (typeof seat === "number" ? d.seat(seat) : seat));
+  const play = makePlay({ ...world, api, seats: held, kept }, d.id);
   await play.ready;
   return play;
+}
+/** The shipper's plan, whose server tells every trip with these changes. by: what else that browser has. */
+async function planTold(d: Devices, lie: Lie = {}, by: Partial<Office> = {}) {
+  const desk = { ...d.shipper, ...by };
+  const shipment = lied(await d.read(), lie);
+  const waybills = await waybillsOf(desk, d.id, shipment.trips);
+  const hand = (trip: Trip) => handTo(desk, ORIGIN, d.id, trip, waybills);
+  const html = renderToStaticMarkup(
+    createElement(PlanView, {
+      shipment,
+      me: d.seat(1),
+      now: d.time(),
+      at: { locking: false, busy: false, online: true, done: null },
+      links: {},
+      hand,
+      onDraft: async () => true,
+      onInvite: async () => {},
+    }),
+  );
+  return {
+    html,
+    words: text(html),
+    /** The seed that each live trip's link carries. */
+    links: () =>
+      liveTrips(shipment.trips).map((trip) => {
+        const link = hand(trip)?.link;
+        return link ? seedOf(link) : null;
+      }),
+  };
 }
 
 test("a trip that was locked before seeds named the carrier is still known, proven and returned", async () => {
@@ -322,12 +355,12 @@ test("a server that names another logger changes no key, no link and no press", 
   const other = { address: d.seat(9).signer.address, name: "Brine Line Marine" };
   // The shipper's own trip screen still gives the key of the waybill that the ledger holds.
   const shipper = await told(d, { logger: evil }, [1, 5, 6], d.world.kept);
-  const seed = shipper.get().logger.hand(1) as string;
+  const seed = shipper.get().logger.hand(1)?.seed as string;
   expect(seed).toBe(d.seedOfTry(1, 2));
   expect(loggerKey(seed)).toBe((await d.waybill(1)).terms.logger);
-  // The plan has only the server's word. A key that is not one of this trip's gives no link at all.
-  const lie = { ...(await d.live(1)), logger: evil };
-  expect(seedToHand(lie, d.world.kept.shipment(d.id), [])).toBeNull();
+  // The plan does too: it reads the waybill itself.
+  const plan = await planTold(d, { logger: evil });
+  expect(plan.links()).toEqual([1, 2, 3].map((n) => d.seedOfTry(n, n + 1)));
   const carrier = await told(d, { logger: evil }, [2]);
   expect(carrier.get().logger.keep(1, "66".repeat(32))).toBeNull();
   await carrier.refresh();
@@ -340,7 +373,9 @@ test("a server that names another logger changes no key, no link and no press", 
   // Where the server names another carrier than the ledger does, the shipper's browser hands over nothing. A key from
   // before seeds named the carrier fits any company's name, so only this comparison keeps it from the wrong one.
   for (const locked of [d, await lockedBefore()]) {
-    expect((await locked.device([1], locked.world.kept)).get().logger.hand(1)).toMatch(/^[0-9a-f]{64}$/);
+    const { terms } = await locked.waybill(1);
+    const own = (await locked.device([1], locked.world.kept)).get().logger.hand(1);
+    expect(loggerKey(own?.seed as string)).toBe(terms.logger);
     const swapped = await told(locked, { carrier: other }, [1], locked.world.kept);
     expect(swapped.get().logger.hand(1)).toBeNull();
   }
@@ -527,22 +562,20 @@ test("a logger link is made only where the order is, for a locked trip whose car
   expect(await d.link(1)).toBeNull();
   await d.lock();
   expect(await d.link(2)).toContain("/trips/2#l1.");
-  // The carrier is one of this browser's own companies.
-  expect(await d.link(2, [d.seat(3)])).toBeNull();
-  const trip = await d.live(2);
-  expect(seedToHand(trip, undefined, [])).toBeNull();
-  expect(seedToHand(trip, { box: d.box, order: "" }, [])).toBeNull();
+  // The carrier is one of the demo's companies in this browser.
+  expect(await d.link(2, { seats: [d.seat(1), d.seat(3)] })).toBeNull();
+  const { key, box } = d.world.kept.shipment(d.id) as Held;
+  expect(await d.link(2, { held: () => undefined })).toBeNull();
+  expect(await d.link(2, { held: () => ({ key, box, order: "" }) })).toBeNull();
   // Another box makes other loggers than the ones that were locked.
-  expect(seedToHand(trip, { box: "11".repeat(32), order: "x" }, [])).toBeNull();
-  expect(seedToHand({ ...trip, live: false }, d.world.kept.shipment(d.id), [])).toBeNull();
-  expect(seedToHand({ ...trip, status: "refunded" }, d.world.kept.shipment(d.id), [])).toBeNull();
+  expect(await d.link(2, { held: () => ({ key, box: "11".repeat(32), order: "x" }) })).toBeNull();
   // The shipper's own trip page offers it, and no other browser's does.
   const desk = await d.device([1], d.world.kept);
   expect(tripWords(desk.get(), 1).slip).toMatchObject({
     quiet: { label: "Copy the link for Brine Line Marine", does: { call: d.seat(2).signer.address } },
   });
   expect(page(desk.get(), 2)).toContain("Copy the logger link for Kestrel Freight");
-  expect(page((await d.device([1])).get(), 2)).not.toContain("Kestrel Freight The link carries");
+  expect(page((await d.device([1])).get(), 2)).not.toContain("logger link");
   expect((await d.device([1])).get().logger.hand(2)).toBeNull();
   // Where that page hands the box over too, the slip asks for the shipper's own half. The carrier has no key before it
   // gets this link, so its button stands on the page. Once a half waits to be sent, only that button does, and the
@@ -574,6 +607,161 @@ test("a logger link is made only where the order is, for a locked trip whose car
     null,
     null,
   ]);
+});
+
+const NONE = [null, null, null];
+const marlow = (d: Devices) => ({ address: d.seat(9).signer.address, name: "Marlow Haulage" });
+
+test("the plan offers a logger link only for a trip that the ledger shows locked for that very carrier", async () => {
+  // Nothing is locked yet, and the server calls every trip open. It names no logger, so its word would be enough for a
+  // key that no waybill has.
+  const planned = await devices();
+  const early = await planTold(planned, { status: "open", logger: null, waybillId: "0c".repeat(32) });
+  expect(early.links()).toEqual(NONE);
+  expect(early.words).not.toContain("logger link");
+
+  // A key from before seeds named the carrier fits any company's name.
+  for (const d of [await lockedBefore(), await devices()]) {
+    await d.lock();
+    const { terms } = await d.waybill(1);
+    const honest = await planTold(d);
+    expect(loggerKey(honest.links()[0] as string)).toBe(terms.logger);
+    const swapped = await planTold(d, { carrier: marlow(d) });
+    expect(swapped.links()).toEqual(NONE);
+    expect(swapped.words).not.toContain("logger link");
+    // Another waybill's id gives nothing either.
+    const { waybillId } = await d.live(2);
+    expect((await planTold(d, { waybillId })).links()[0]).toBeNull();
+    // Stellar is silent, or its answer breaks.
+    const silent = { kind: "silent", why: "down" } as const;
+    for (const read of [async () => silent, () => Promise.reject(Error("broken"))])
+      expect((await planTold(d, {}, { chain: { ...d.world.chain, read } })).links()).toEqual(NONE);
+  }
+});
+
+test("a stranger's waybill that names a trip's logger gets nobody the key", async () => {
+  // Every logger's public key is on the ledger. A stranger locks its own money for its own company with one of them,
+  // and the server says that this waybill and this carrier are the shipper's trip.
+  const d = await lockedBefore();
+  const { terms } = await d.waybill(1);
+  const [stranger, payer] = [d.seat(8), d.seat(9).signer];
+  d.world.chain.fund(payer.address, 1000n * 10_000_000n);
+  const theirs = {
+    ...{ ...terms, nonce: "77".repeat(32), sponsor: payer.address },
+    carrier: stranger.signer.address,
+  };
+  const sent = await d.world.chain.send({ kind: "open", terms: theirs }, { payer, signers: [] });
+  expect(sent.kind).toBe("ok");
+  const lie = (trip: Trip): Partial<Trip> =>
+    trip.position === 1
+      ? {
+          waybillId: d.world.chain.waybillId(theirs),
+          carrier: { address: theirs.carrier, name: "Brine Line Marine" },
+        }
+      : {};
+  expect((await told(d, lie, [1], d.world.kept)).get().logger.hand(1)).toBeNull();
+  const plan = await planTold(d, lie);
+  expect(plan.links()[0]).toBeNull();
+  expect(plan.links()[1]).toBe(loggerSeed(d.box, 2, 0));
+});
+
+test("both pages show the ledger's address at the logger link, and the name that the shipper locked for", async () => {
+  const d = await devices();
+  await d.lock();
+  const [brine, kestrel] = [d.seat(2), d.seat(3)];
+  const only = "Send the link only to the company with this address.";
+  /** An address as the page writes it: all of it, in groups of four. */
+  const whole = (address: string) => (address.match(/.{1,4}/g) as string[]).join(" ");
+  const pages = async (lie: Lie) => ({
+    trip: page((await told(d, lie, [1, 5], d.world.kept)).get(), 1),
+    slip: page((await told(d, lie, [1], d.world.kept)).get(), 1),
+    plan: (await planTold(d, lie)).words,
+  });
+  const honest = await pages({});
+  expect(honest.trip).toContain(
+    `${only} ${whole(brine.signer.address)} Copy the logger link for ${brine.name}`,
+  );
+  expect(honest.plan).toContain(
+    `${only} ${whole(brine.signer.address)} Copy the logger link for ${brine.name}`,
+  );
+  // Nobody of the pickup is in this browser, so the slip has the link for both. The carrier's has the key.
+  expect(honest.slip).toContain(`${only} ${whole(brine.signer.address)}`);
+  expect(honest.slip).toContain(`Copy the link for ${brine.name}`);
+  for (const words of Object.values(honest)) expect(words).not.toContain("You locked this trip for");
+
+  // The address is the trip's, and the name is another company's.
+  const renamed = await pages({ carrier: { ...marlow(d), address: brine.signer.address } });
+  for (const words of Object.values(renamed)) {
+    expect(words).toContain(`${only} ${whole(brine.signer.address)}`);
+    expect(words).toContain(
+      `You locked this trip for ${brine.name}. Steed now calls that company Marlow Haulage.`,
+    );
+    expect(words).toMatch(new RegExp(`Copy the (logger )?link for ${brine.name}`));
+    expect(words).not.toMatch(/Copy the (logger )?link for Marlow Haulage/);
+  }
+  // A name that is gone is told too.
+  const gone = await pages({ carrier: { name: null, address: brine.signer.address } });
+  expect(gone.plan).toContain(
+    `You locked this trip for ${brine.name}. Steed now gives that company no name.`,
+  );
+
+  // The names of two trips change places. Each link stays with the company that it was locked for.
+  const names = { 1: kestrel.name, 2: brine.name } as { [position: number]: string };
+  const swapped = await planTold(d, (trip) => {
+    const { carrier, position } = trip;
+    return carrier && names[position] ? { carrier: { ...carrier, name: names[position] } } : {};
+  });
+  for (const [n, seat] of [brine, kestrel].entries()) {
+    const said = `You locked this trip for ${seat.name}. Steed now calls that company ${names[n + 1]}.`;
+    expect(swapped.words).toContain(
+      `${only} ${whole(seat.signer.address)} ${said} Copy the logger link for ${seat.name}`,
+    );
+    expect(swapped.links()[n]).toBe(d.seedOfTry(n + 1, n + 2));
+  }
+});
+
+test("a lock without a note of the carrier's name has its address on the button", async () => {
+  // As every lock before the name was noted.
+  const d = await lockedBefore();
+  const { address } = d.seat(2).signer;
+  const short = `${address.slice(0, 4)}…${address.slice(-4)}`;
+  for (const words of [
+    (await planTold(d)).words,
+    page((await d.device([1, 5], d.world.kept)).get(), 1),
+  ]) {
+    expect(words).toContain(`Copy the logger link for ${short}`);
+    expect(words).not.toContain("You locked this trip for");
+  }
+});
+
+test("a person's own company that carries can take the logger's key to another device", async () => {
+  const d = await devices();
+  await d.carry(1, 9);
+  await d.lock();
+  const own = { ...d.seat(9), name: "Rowan Freight" };
+  const seats = [d.seat(1), d.seat(5), own];
+  const quiet =
+    /<details class="logger-link"><summary[^>]*>Does the carrier need the logger’s key\?<.*?<\/details>/gs;
+  const here = await told(d, {}, seats, d.world.kept);
+  expect(here.get().logger).toMatchObject({ keys: { 1: "here" }, hand: expect.any(Function) });
+  const trip = renderToStaticMarkup(createElement(TripView, { play: here.get(), position: 1, go() {} }));
+  const plan = await planTold(d, {}, { seats });
+  for (const html of [trip, plan.html]) {
+    const [line = ""] = html.match(quiet) ?? [];
+    expect(line).toContain("Copy the logger link for Marlow Haulage");
+    // It is offered behind that line and nowhere else.
+    expect(html.replace(quiet, "")).not.toContain("Copy the logger link for Marlow Haulage");
+  }
+  // The phone earns the bonus with it.
+  const [phone, stop] = [await d.device([9]), await d.device([6])];
+  expect(phone.get().logger.keep(1, plan.links()[0] as string)).toBe("kept");
+  expect(code(await d.pickup(1, await d.device([5]), phone))).toBe("ok");
+  expect(await d.deliver(1, phone, stop)).toBe("ok");
+  expect(code(await phone.get().press("prove", 1))).toBe("ok");
+  // A company of the demo is in this browser and nowhere else, so nothing is offered for it.
+  const demo = await d.device([1, 3, 6], d.world.kept);
+  expect(page(demo.get(), 2)).not.toContain("logger link");
+  expect((await planTold(d, {}, { seats: [d.seat(1), d.seat(3)] })).links()[1]).toBeNull();
 });
 
 test("no invitation leaves a browser without the order, and that browser can still take money back", async () => {

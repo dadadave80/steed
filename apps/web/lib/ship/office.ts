@@ -20,8 +20,11 @@ import {
   type Notes,
   notesOf,
   ownId,
+  running,
   type Sealed,
   sealedOf,
+  seedToHand,
+  type ToHand,
   wholeId,
 } from "./agreed";
 import {
@@ -653,6 +656,38 @@ export const inviteLink = (origin: string, token: string) => `${origin}/invite#$
 /** A trip's address with its logger's seed after the "#", which never reaches the server. For the trip's carrier alone. */
 export const loggerLink = (origin: string, route: string, position: number, seed: string) =>
   `${origin}/shipments/${encodeURIComponent(route)}/trips/${position}#l1.${seed}`;
+/**
+ * The waybills of the trips whose carriers may still need their logger's key, by id, as the ledger has them. Only the
+ * browser that wrote the order has a key to give, so no other one asks. None where Stellar does not answer.
+ */
+export async function waybillsOf(
+  { chain, held }: Pick<Office, "chain" | "held">,
+  route: string,
+  trips: readonly Trip[],
+): Promise<Map<string, Waybill>> {
+  const ids = trips.flatMap((trip) => (running(trip) && trip.waybillId ? trip.waybillId : []));
+  try {
+    const found = ids.length && held(route)?.order ? await chain.read(ids) : null;
+    const known = found?.kind === "ok" ? found.value.filter((w) => w !== null) : [];
+    return new Map(known.map((w) => [w.id, w]));
+  } catch {
+    return new Map();
+  }
+}
+/** The link that gives a locked trip's carrier the key of its logger, and who may have it. waybills: see waybillsOf. */
+export function handTo(
+  { held, seats, signed }: Pick<Office, "held" | "seats" | "signed">,
+  origin: string,
+  route: string,
+  trip: Trip,
+  waybills: ReadonlyMap<string, Waybill>,
+): (ToHand & { link: string }) | null {
+  const { waybillId, position } = trip;
+  if (!waybillId) return null;
+  const called = signed.called(waybillId);
+  const hand = seedToHand(trip, waybills.get(waybillId), held(route), seats, called);
+  return hand && { ...hand, link: loggerLink(origin, route, position, hand.seed) };
+}
 /** The seed in the part of an address after the "#", if it is a logger link's. */
 export const loggerIn = (hash: string) => /^#?l1\.([0-9a-f]{64})$/.exec(hash)?.[1] ?? null;
 /** Makes a place's invitation, and its link. A browser without the order makes neither: it cannot lock what it invites to. */

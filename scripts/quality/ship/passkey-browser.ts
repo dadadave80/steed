@@ -865,8 +865,10 @@ async function hands(a: Person, at: string, n: number, carrier: Person, name: st
   const place = a.page.locator(plan ? `#trip-${n}` : "main");
   const copy = place.getByRole("button", { name: `Copy the logger link for ${name}` });
   await copy.waitFor();
-  const words = `The link carries the key of this trip's logger. Send it only to ${name}. Without the key it cannot earn the bonus.`;
+  const words = `The link for ${name} carries the key of this trip's logger. Without that key the carrier cannot earn the bonus. Send the link only to the company with this address.`;
   assert.deepEqual(await unsaid(a.page, [words]), []);
+  // The whole address, from the lock on the ledger, is the very company that opens the link.
+  assert.equal(await place.locator(".logger-link .whole").textContent(), await carrier.wallet());
   await copy.scrollIntoViewIfNeeded();
   await shot(a, `42-the-logger-link-on-the-${plan ? "plan" : "trip"}`);
   const link = await copied(copy);

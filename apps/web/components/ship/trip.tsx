@@ -5,7 +5,7 @@ import type { Company, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
-import { isOffset } from "../../lib/ship/agreed";
+import { isOffset, type ToHand } from "../../lib/ship/agreed";
 import { boxWith, noMoreTries, noStopWords, refusalOf, stranded, tripTotal } from "../../lib/ship/board";
 import { loggerIn, loggerLink } from "../../lib/ship/office";
 import { type LivePlay, usePlay } from "../../lib/ship/play";
@@ -29,6 +29,7 @@ import { MoneyLine, useWait } from "./desk";
 import { holdFocus } from "./focus";
 import { useSay, useShipHeader } from "./frame";
 import { Act, Chart, Copy, isRole, Pay, Role, TripRow } from "./journey";
+import { KeyWords, keptName, LoggerLink } from "./logger-link";
 import { useOwn, useSignIn } from "./sign-in";
 import { LEAST_SECS, nameOf, shortOf } from "./ticket";
 
@@ -49,8 +50,8 @@ export type Does =
   /** The other company's half came with the link, and this company signs the rest. */
   | { finish: number }
   | { copy: string }
-  /** The link of this trip for one of its companies, by address. The carrier's carries the logger's key. */
-  | { call: string }
+  /** The link of this trip for one of its companies, by address. With hand it carries the logger's key. */
+  | { call: string; hand?: ToHand }
   | { share: string }
   /** Another trip of this shipment. */
   | { show: number }
@@ -103,8 +104,8 @@ export type TripWords = {
   logger: string | null;
   /** Told to the carrier while its logger is on: nobody has to keep this page open. */
   running: string | null;
-  /** The carrier on another device to whom this browser can give the logger's key, when the slip does not offer it. */
-  hand: Company | null;
+  /** The logger's key that this browser can give the trip's carrier. inSlip: one of the slip's links carries it. */
+  hand: (ToHand & { inSlip: boolean }) | null;
   /** What nobody can undo after the pickup, for the shipper. */
   stop: string | null;
   /** How much the next prompt pays to whom, where a passkey's own prompt would not say it. */
@@ -183,12 +184,6 @@ function boxWords(box: LivePlay["boxes"][number] | undefined): NonNullable<TripW
 }
 
 const LOGGER_RUNS = "The simulated logger runs until the stop signs, also when this page is closed.";
-/** What the shipper is told about a link that carries a logger's key. */
-const handWords = (carrier: string) =>
-  `The link carries the key of this trip's logger. Send it only to ${carrier}.`;
-/** Whether a way on the slip already makes this company's link. */
-const calls = (way: Way | null, company: Company) =>
-  !!way && "call" in way.does && way.does.call === company.address;
 /** What the play says when signing in would not help. */
 const BROKEN = /^(Steed is not answering|Something broke on this page)/;
 /** The page plays a trip only with the demo's own eight companies. It never signs as a person's own. */
@@ -282,7 +277,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       : key === "other"
         ? wrongLogger(nameOf(shipment.shipper, "the shipper"))
         : noLogger(bonus, nameOf(shipment.shipper, "the shipper"));
-  const hand = running && trip.carrier && play.logger.hand(position) ? trip.carrier : null;
+  const hand = running ? play.logger.hand(position) : null;
 
   /** The next step of the whole shipment, as one sentence. */
   const nextLine = () => {
@@ -357,18 +352,20 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     const [link = null, quiet = null] = solo
       ? []
       : away.map(
-          (company): Way => ({
-            label: `Copy the link for ${nameOf(company)}`,
-            does: { call: company.address },
-          }),
+          (company): Way =>
+            hand?.address === company.address
+              ? {
+                  label: `Copy the link for ${keptName(hand)}`,
+                  does: { call: company.address, hand },
+                }
+              : { label: `Copy the link for ${nameOf(company)}`, does: { call: company.address } },
         );
-    const secret = hand && away.includes(hand) ? ` ${handWords(carrier)}` : "";
     const onto = next && !mine ? next : null;
     return {
       ...none,
       who: `Waiting for ${list(away.map((company) => nameOf(company)))}.`,
       action: onto ? "Go to the next step" : "",
-      small: `They ${they}. ${onto ? `Next: ${nextLine()}` : "You do not need to do anything."}${secret}`,
+      small: `They ${they}. ${onto ? `Next: ${nextLine()}` : "You do not need to do anything."}`,
       does: onto && { show: onto.position },
       link,
       quiet,
@@ -469,7 +466,10 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     device: busy || apart.busy ? "" : pays(slip.does),
     logger: keyless,
     running: status === "moving" && key === "here" && box ? LOGGER_RUNS : null,
-    hand: hand && [slip.link, slip.quiet].some((way) => calls(way, hand)) ? null : hand,
+    hand: hand && {
+      ...hand,
+      inSlip: [slip.link, slip.quiet].some((way) => way && "hand" in way.does),
+    },
     // A box that was not picked up in time is not going anywhere.
     stop:
       as === "shipper" && !(status === "open" && now >= trip.terms.pickupBy)
@@ -962,14 +962,6 @@ export function TripView({
   // After a lock the carrier has no key yet, and this link is the only way it comes. A pickup link that waits to be sent
   // is the one thing to do then, and the key is behind a line of its own.
   const wanted = trip?.status === "open" && !(slip.does && "copy" in slip.does);
-  const key = hand && (
-    <>
-      <p>{handWords(nameOf(hand))} Without the key it cannot earn the bonus.</p>
-      <button type="button" className="press" onClick={() => go({ call: hand.address })}>
-        Copy the logger link for {nameOf(hand)}
-      </button>
-    </>
-  );
   return (
     <div className="journey" data-lies={!!words.cheat || undefined}>
       <section className="say" aria-label="The trip">
@@ -983,15 +975,13 @@ export function TripView({
         )}
         {words.running && <p className="logger-on">{words.running}</p>}
         {words.stop && <p className="no-stop">{words.stop}</p>}
-        {hand &&
-          (wanted ? (
-            <div className="logger-link">{key}</div>
-          ) : (
-            <details className="logger-link">
-              <summary className="link">Does the carrier need the logger’s key?</summary>
-              {key}
-            </details>
-          ))}
+        {hand && !hand.inSlip && (
+          <LoggerLink hand={hand} now={trip?.carrier?.name} quiet={!wanted || hand.here}>
+            <button type="button" className="press" onClick={() => go({ call: hand.address, hand })}>
+              Copy the logger link for {keptName(hand)}
+            </button>
+          </LoggerLink>
+        )}
       </section>
       {words.cheat ? (
         <section className="lies" aria-label="The cheat">
@@ -1026,6 +1016,11 @@ export function TripView({
           <Copy value={slip.does.copy} label="The link with your half of the pickup" />
         )}
         {apart.called && <Copy value={apart.called.link} label={`The link for ${apart.called.name}`} />}
+        {hand?.inSlip && (
+          <div className="logger-link">
+            <KeyWords hand={hand} now={trip?.carrier?.name} />
+          </div>
+        )}
         {words.device && <p className="device">{words.device}</p>}
       </Act>
       {ready && <p className="simulated">{SIMULATED}</p>}
@@ -1199,16 +1194,15 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
           setSaid({ words: "The link was not copied. Copy it from the page.", wrong: true, half });
       },
     );
-  /** Makes the link that one of this trip's companies opens on its own device. */
-  function call(address: string) {
+  /** Makes the link that one of this trip's companies opens on its own device, with the key that the page showed. */
+  function call(address: string, hand?: ToHand) {
     const t = play.shipment.trips.find((x) => x.live && x.position === position);
     const company = [t?.carrier, t?.giver, t?.receiver].find((x) => x?.address === address);
-    const seed = t?.carrier?.address === address ? play.logger.hand(position) : null;
     const { origin } = location;
-    const link = seed
-      ? loggerLink(origin, play.shipment.id, position, seed)
+    const link = hand
+      ? loggerLink(origin, play.shipment.id, position, hand.seed)
       : `${origin}/shipments/${encodeURIComponent(play.shipment.id)}/trips/${position}`;
-    setCalled({ position, name: nameOf(company ?? null), link });
+    setCalled({ position, name: hand ? keptName(hand) : nameOf(company ?? null), link });
     void handOver(navigator.clipboard?.writeText(link), "The link is copied.", false);
   }
 
@@ -1217,7 +1211,7 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
     const tapping = performance.now() - pressedAt.current < 700;
     pressedAt.current = performance.now();
     if (said && !said.half) setSaid(null);
-    if ("call" in what) call(what.call);
+    if ("call" in what) call(what.call, what.hand);
     else if ("half" in what) void halve("half");
     else if ("finish" in what) void halve("finish");
     else if ("copy" in what)

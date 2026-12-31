@@ -48,6 +48,7 @@ import {
   sealedOf,
   seedFor,
   seedToHand,
+  type ToHand,
   waits,
   wholeId,
 } from "./agreed";
@@ -84,6 +85,7 @@ export type Run = Omit<Stored["runs"][string], "refusals"> & {
   refusals: Refusal[];
   /** The lock this browser signed for this waybill, as the guard keeps it for every screen (Noted in agreed.ts). */
   signed?: KeptTerms;
+  called?: string;
   landed?: boolean;
   next?: string;
   /** The page played this trip, because the visitor asked. */
@@ -232,8 +234,8 @@ export type LivePlay = Play & {
   logger: {
     /** What this browser holds for each locked trip whose carrier it can sign as. */
     keys: { [position: number]: LoggerKey };
-    /** The seed for a carrier on another device. Null where this browser has none to give, or nobody needs it. */
-    hand(position: number): string | null;
+    /** The seed for a carrier on another device, and whose it is. Null where this browser has none to give. */
+    hand(position: number): ToHand | null;
     /**
      * Keeps a seed that came with a link, if it makes the very key that is on the ledger. other: it is another
      * trip's, and nothing was kept. null: not known yet, because the trip is not locked or has to be read again.
@@ -927,11 +929,15 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         keys,
         hand: (position) => {
           const t = trips.find((x) => x.live && x.position === position);
-          // The server names the carrier, and the ledger says for whom the trip was locked.
-          const w = t?.waybillId ? waybills.get(t.waybillId) : undefined;
-          return t && w && !solo && w.terms.carrier === t.carrier?.address
-            ? seedToHand(t, secrets(), world.seats)
-            : null;
+          if (!t?.waybillId || solo) return null;
+          const { waybillId } = t;
+          return seedToHand(
+            t,
+            waybills.get(waybillId),
+            secrets(),
+            world.seats,
+            desk.signed.called(waybillId),
+          );
         },
         keep: keepLogger,
       },

@@ -14,21 +14,21 @@ import type { Act, Chain, Filing, Signer, Waybill, WaybillTerms } from "@steed/s
 import { rpc, TransactionBuilder } from "@stellar/stellar-sdk";
 import { shareLink } from "../../../apps/web/components/ship/shipment";
 import { passkeyRecovery } from "../../../apps/web/lib/access";
-import { seedToHand } from "../../../apps/web/lib/ship/agreed";
 import { shipClient } from "../../../apps/web/lib/ship/client";
 import { lock } from "../../../apps/web/lib/ship/lock";
 import {
   type Again,
+  handTo,
   inviteTo,
   keep,
   loggerIn,
-  loggerLink,
   type Office,
   planAgain,
   storeNotes,
   storeSealed,
   takeBack,
   takeOff,
+  waybillsOf,
 } from "../../../apps/web/lib/ship/office";
 import { type PasskeyGround, passkeySigner } from "../../../apps/web/lib/ship/passkey";
 import { makePlay, storeKept, type Trace } from "../../../apps/web/lib/ship/play";
@@ -257,16 +257,17 @@ const tokenOf = (link?: string) => {
   return token;
 };
 /** The key of trip 1's logger goes to its carrier in the link that the shipper's page copies after the lock. */
-async function hand(id: string, shipper: Browser, who: Browser) {
-  const link = await shipper.as(async () => {
-    const { trips } = await shipper.api().get(id);
+async function hand(id: string, part: Part, shipper: Browser, who: Browser) {
+  const handed = await shipper.as(async () => {
+    const office = officeOf(shipper, part);
+    const { trips } = await office.api.get(id);
     const trip = trips.find((t) => t.live && t.position === 1) as Trip;
-    const seed = seedToHand(trip, stored().shipments[id], [shipper.seat()]);
-    return seed && loggerLink(ORIGIN, id, 1, seed);
+    return handTo(office, ORIGIN, id, trip, await waybillsOf(office, id, trips));
   });
-  assert(link, "The shipper's page has no logger link");
+  assert(handed, "The shipper's page has no logger link");
+  assert.equal(handed.address, who.address());
   const play = await who.play(id);
-  const seed = loggerIn(new URL(link).hash) as string;
+  const seed = loggerIn(new URL(handed.link).hash) as string;
   assert.equal(await who.as(async () => play.get().logger.keep(1, seed)), "kept");
   return play;
 }
@@ -328,7 +329,7 @@ async function roles({ api, part, assets }: Run) {
   assert.equal(shipper.prompts() - asked, 2, "One prompt for each trip");
 
   // The carrier signs its half on its own device, and the giver's device sends the pickup.
-  const [drives, gives] = [await hand(id, shipper, carrier), await giver.play(id)];
+  const [drives, gives] = [await hand(id, part, shipper, carrier), await giver.play(id)];
   before = await money(carrier.address());
   let count = sent.length;
   const half = await carrier.as(() => drives.get().half.sign(1));
@@ -651,7 +652,7 @@ async function again({ api, part, assets }: Run) {
     });
 
   await locks();
-  const page = await hand(id, shipper, first);
+  const page = await hand(id, part, shipper, first);
   await pickup(giver, first, page);
   await missed();
   say("nobody signed for the box, and 70 XLM came back");
@@ -665,7 +666,7 @@ async function again({ api, part, assets }: Run) {
   assert.equal((await first.as(() => page.get().half.sign(1))).kind, "failed");
   assert.equal(sent.length, count);
   say(page.get().done ?? "");
-  await pickup(shipper, first, await hand(id, shipper, first));
+  await pickup(shipper, first, await hand(id, part, shipper, first));
   await missed();
 
   // Another carrier takes the box from the first one, which signs for that.
@@ -679,7 +680,7 @@ async function again({ api, part, assets }: Run) {
   const last = await live();
   assert.equal(last.giver?.address, first.address());
   const before = await money(next.address());
-  await pickup(first, next, await hand(id, shipper, next));
+  await pickup(first, next, await hand(id, part, shipper, next));
   // Its page is closed from here on. The stop signs on its own device.
   await longEnough(part, last.waybillId as string);
   await Bun.sleep(10_000);
@@ -772,7 +773,7 @@ async function swap({ api, part, assets }: Run) {
   for (const seed of Object.values(wrong)) assert.notEqual(logger, readings.key(seed));
 
   const before = await money(driver.address());
-  const [page, desk] = [await hand(id, shipper, driver), await shipper.play(id)];
+  const [page, desk] = [await hand(id, part, shipper, driver), await shipper.play(id)];
   const half = await shipper.as(() => desk.get().half.sign(1));
   assert(half.kind === "ok", desk.get().done ?? "No half");
   const picked = await driver.as(() => page.get().half.finish(1, half.value.hash));

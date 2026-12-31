@@ -167,22 +167,42 @@ export function seedFor(
   return logger === null ? seeds[0] : seeds.find((seed) => loggerKey(seed) === logger);
 }
 /** A trip whose waybill still holds money: its carrier can still need its logger's key. */
-const running = (trip: Trip) =>
+export const running = (trip: Trip) =>
   trip.live && (trip.status === "open" || trip.status === "moving" || trip.status === "delivered");
+/** The key of a trip's logger, and the company that the shipper hands it to. */
+export type ToHand = {
+  seed: string;
+  /** The carrier's address, as the lock on the ledger has it. */
+  address: string;
+  /** The carrier's name when the shipper locked. Undefined where this browser kept none. */
+  name?: string;
+  /** The carrier's own key is in this browser too. It needs the link only if it drives with another device. */
+  here: boolean;
+};
 /**
- * The logger's seed that the shipper hands to a trip's carrier on another device. Only the browser that wrote the order
- * has it, and only a locked trip gives one: a company that can still be taken off the plan is handed no key. Null for a
- * carrier whose key is among seats: that company needs no link.
+ * What the shipper hands to a trip's carrier on another device. The server names the trip, its carrier and its
+ * waybill, and w is that waybill as the ledger has it. Nothing is handed over without it: a company that can still be
+ * taken off the plan gets no key, and neither does one that the ledger does not name. The sponsor has to be one of
+ * seats, because anybody can lock money of its own with a logger's public key. Only the browser that wrote the order
+ * has a seed. called: the carrier's name in this browser's note of the lock. Null for a company of the demo that is
+ * among seats: it is in this browser and nowhere else.
  */
 export function seedToHand(
   trip: Trip,
+  w: Waybill | null | undefined,
   held: Pick<Held, "box" | "order"> | undefined,
-  seats: readonly { signer: { address: string } }[],
-): string | null {
-  const { carrier } = trip;
-  if (!held?.order || !running(trip) || !carrier) return null;
-  if (seats.some((seat) => seat.signer.address === carrier.address)) return null;
-  return seedFor(held.box, trip, carrier.address, trip.logger) ?? null;
+  seats: readonly { n: number; signer: { address: string } }[],
+  called?: string,
+): ToHand | null {
+  if (!held?.order || !running(trip) || !w || w.id !== trip.waybillId) return null;
+  if (w.state !== "Open" && w.state !== "Moving" && w.state !== "Delivered") return null;
+  const { sponsor, carrier, logger } = w.terms;
+  const seatOf = (address: string) => seats.find((seat) => seat.signer.address === address);
+  if (carrier !== trip.carrier?.address || !seatOf(sponsor)) return null;
+  const own = seatOf(carrier);
+  if (own && own.n !== 9) return null;
+  const seed = seedFor(held.box, trip, carrier, logger);
+  return seed ? { seed, address: carrier, name: called, here: !!own } : null;
 }
 /** Whether these terms hash to this id. Terms that cannot be read do not. */
 const sound = (id: string, terms: WaybillTerms) => {
@@ -312,7 +332,13 @@ export type KeptTerms = {
  * place. signed: the lock this browser signed, written before it is sent. landed: the ledger showed that lock at least
  * once. next: the nonce of the try the shipper asked for after this one, by pressing Replace.
  */
-export type Noted = { signed?: KeptTerms; landed?: boolean; next?: string };
+export type Noted = {
+  signed?: KeptTerms;
+  /** The carrier's name on the screen that the shipper locked from. */
+  called?: string;
+  landed?: boolean;
+  next?: string;
+};
 /**
  * What a browser keeps for one shipment. sealed: the shipment id it fixed. stops: how many stops the plan had then.
  * order: the order's text, kept only when the order was typed or made in this browser. Without it nothing is locked.
@@ -330,9 +356,14 @@ export type Book = {
 export type Note = { id: string; terms?: WaybillTerms; landed?: boolean; next?: string };
 export type Notes = {
   all(): Note[];
-  /** Adds to what is noted about a waybill. Throws StoreFault when the browser did not keep it. */
-  keep(note: Note): void;
-  /** Forgets the terms of a lock that certainly did not land. */
+  /** The carrier's name when this browser signed a waybill's lock. The ledger has its address, and no name. */
+  called(id: string): string | undefined;
+  /**
+   * Adds to what is noted about a waybill. Throws StoreFault when the browser did not keep it. The first name that is
+   * noted for a carrier stays.
+   */
+  keep(note: Note & { called?: string }): void;
+  /** Forgets the terms of a lock that certainly did not land, and its carrier's name. */
   drop(id: string): void;
 };
 /**
@@ -385,9 +416,14 @@ export const notesOf = (book: Pick<Book, "runs" | "saveRun">): Notes => ({
       landed: run.landed === true,
       next: typeof run.next === "string" ? run.next : undefined,
     })),
-  keep({ id, terms, landed, next }) {
+  called(id) {
+    const called = book.runs()[id]?.called;
+    return typeof called === "string" ? called : undefined;
+  },
+  keep({ id, terms, called, landed, next }) {
     const run: Run = { ...(book.runs()[id] ?? { readings: [], salt: random(), refusals: [] }) };
     if (terms) run.signed = asKept(terms);
+    if (called) run.called ??= called;
     if (landed) run.landed = true;
     if (next) run.next = next;
     book.saveRun(id, run);
@@ -398,7 +434,7 @@ export const notesOf = (book: Pick<Book, "runs" | "saveRun">): Notes => ({
   drop(id) {
     try {
       const run = book.runs()[id];
-      if (run) book.saveRun(id, { ...run, signed: undefined });
+      if (run) book.saveRun(id, { ...run, signed: undefined, called: undefined });
     } catch {
       // A note that stays only makes the next lock more careful.
     }

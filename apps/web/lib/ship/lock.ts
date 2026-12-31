@@ -101,6 +101,7 @@ export async function known(
 /**
  * Sends one lock. The browser notes the terms before they go out, and without the note nothing is sent. A lost answer
  * is looked up before anything else is said. notes are those read before this press. look: read the ledger first.
+ * called: the carrier's name on the shipper's screen, for the note.
  * Answers locked, already when the contract has these very terms, or what stopped the lock.
  */
 export async function send(
@@ -109,6 +110,7 @@ export async function send(
   terms: WaybillTerms,
   notes: readonly Note[],
   look = false,
+  called?: string,
 ): Promise<"locked" | "already" | Lock["answer"]> {
   const id = waybillId(terms);
   // Somebody else is locking these trips too. What the ledger has by now is not sent again.
@@ -120,7 +122,7 @@ export async function send(
   // press's to take back.
   const fresh = !notes.some((note) => note.id === id && note.terms);
   try {
-    signed.keep({ id, terms });
+    signed.keep({ id, terms, called });
   } catch {
     return { kind: "unkept" };
   }
@@ -290,13 +292,20 @@ export async function lock(
   // The last answer decides. Each lock is for a waybill that this answer registers under its own trip.
   verdict = judge(seen);
   if (verdict.kind !== "go") return no(verdict);
-  const opens: { position: number; terms: WaybillTerms }[] = [];
+  const opens: { position: number; terms: WaybillTerms; called?: string }[] = [];
   for (const { kind, trip, ...step } of verdict.steps) {
     if (kind === "locked" || !wanted(trip)) continue;
     if (!("terms" in step) || !step.terms || trip.waybillId !== step.waybill)
       return stopped({ kind: "unmatched", with: "plan" });
     if (ask && step.waybill !== approved?.waybill) return stopped({ kind: "unmatched", with: "plan" });
-    opens.push({ position: trip.position, terms: step.terms });
+    // The name that the person read last: on the approval, or on the plan. The last answer may have another one.
+    const read =
+      approved?.trip ?? saw.trips.find((t) => t.live && t.position === trip.position && waits(t));
+    opens.push({
+      position: trip.position,
+      terms: step.terms,
+      called: read?.carrier?.name ?? undefined,
+    });
   }
 
   // A yes that no lock came of, or a trip that waits though nobody was asked about it, is another plan than the one
@@ -310,8 +319,8 @@ export async function lock(
 
   const locked: number[] = [];
   let look = false;
-  for (const { position, terms } of opens) {
-    const landed = await send(desk, signer, terms, notes, look);
+  for (const { position, terms, called } of opens) {
+    const landed = await send(desk, signer, terms, notes, look, called);
     if (landed === "locked") locked.push(position);
     else if (landed === "already") {
       already.push(position);

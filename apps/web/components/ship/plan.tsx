@@ -2,11 +2,12 @@
 
 import { LADDER, moneyOf, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Company, Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Waybill } from "@steed/sdk/waybill-types";
 import { Check } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
-import { ELSEWHERE, ONLY_HERE, seedToHand, signedBefore } from "../../lib/ship/agreed";
+import { ELSEWHERE, ONLY_HERE, signedBefore, type ToHand } from "../../lib/ship/agreed";
 import { asking } from "../../lib/ship/asking";
 import {
   capital,
@@ -42,9 +43,9 @@ import { inPlay } from "../../lib/ship/next";
 import {
   deleteDraft,
   giveBack,
+  handTo,
   inviteTo,
   lockedWords,
-  loggerLink,
   type Office,
   pause,
   planAgain,
@@ -57,6 +58,7 @@ import {
   useOffice,
   useOnline,
   usePolled,
+  waybillsOf,
 } from "../../lib/ship/office";
 import { askedForBackup, backupFirst, keepLinks, linksOf, saidNothing } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
@@ -66,6 +68,7 @@ import { promptsFor, SIGN_APART } from "./apart";
 import { MoneyBar } from "./board";
 import { useWait } from "./desk";
 import { useFits } from "./live-map";
+import { keptName, LoggerLink } from "./logger-link";
 import { wayOf } from "./map-facts";
 import { Loading, SignedOut, SorryLine, SorryPage, Stale, useHeader } from "./office-parts";
 import { orderLines } from "./order-text";
@@ -347,8 +350,8 @@ export type PlanProps = PlanActions & {
   together?: string | null;
   /** This browser did not write the order, so it can neither change the plan, nor invite, nor lock. */
   elsewhere?: boolean;
-  /** The link that gives a trip's carrier on another device the key of its logger. Null where it needs none. */
-  hand?(trip: Trip): string | null;
+  /** The link that gives a trip's carrier on another device the key of its logger, and who may have it. */
+  hand?(trip: Trip): (ToHand & { link: string }) | null;
   /** What a trip that has been locked offers under its terms. */
   extra?(trip: Trip): ReactNode;
   /** The next press, and what the last one did. */
@@ -745,6 +748,7 @@ export function PlanView(props: PlanProps) {
           const carries = trip?.carrier ? carrierName(trip) : invite(there)?.label;
           // After a lock, or once it was planned again, a trip says everything about itself.
           const full = !unsent || whole || !!trip?.attempt;
+          const handed = trip && hand?.(trip);
           return [
             <li key={here} className="halt">
               <Disc />
@@ -870,19 +874,15 @@ export function PlanView(props: PlanProps) {
                         )}
                       </>
                     )}
-                    {hand?.(trip) && (
-                      <div className="logger-link">
+                    {handed && (
+                      <LoggerLink hand={handed} now={trip.carrier?.name} quiet={handed.here}>
                         <CopyLink
-                          link={hand(trip) as string}
-                          name={`The logger link for ${carrierName(trip)}`}
-                          label={`Copy the logger link for ${carrierName(trip)}`}
+                          link={handed.link}
+                          name={`The logger link for ${keptName(handed)}`}
+                          label={`Copy the logger link for ${keptName(handed)}`}
                           field={false}
                         />
-                        <small className="fine">
-                          The link carries the key of this trip's logger. Send it only to{" "}
-                          {carrierName(trip)}. Without the key it cannot earn the bonus.
-                        </small>
-                      </div>
+                      </LoggerLink>
                     )}
                     {full && extra?.(trip)}
                   </div>
@@ -1276,6 +1276,15 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
     keepLinks(id, {}, [...over.map((gap) => gap.slot), ...slotsTaken(data)]);
   }, [id, data]);
 
+  /** The waybills that the ledger showed since this page was opened. What a waybill's lock says never changes. */
+  const [waybills, setWaybills] = useState<ReadonlyMap<string, Waybill>>(new Map());
+  useEffect(() => {
+    if (!office || !data) return;
+    void waybillsOf(office, id, data.trips).then((found) => {
+      if (found.size) setWaybills((last) => new Map([...last, ...found]));
+    });
+  }, [office, id, data]);
+
   useHeader(office, data ?? null, data?.ledger.stale);
   if (office === null) return <SignedOut />;
   if (!office || (!data && fault === undefined)) return <Loading />;
@@ -1322,10 +1331,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
   };
   const elsewhere = !office.held(id)?.order;
   /** What a trip's carrier on another device needs, once the trip is locked. */
-  const hand = (trip: Trip) => {
-    const seed = seedToHand(trip, office.held(id), office.seats);
-    return seed && loggerLink(location.origin, id, trip.position, seed);
-  };
+  const hand = (trip: Trip) => handTo(office, location.origin, id, trip, waybills);
   async function back(trip: Trip) {
     const press = busy || locking ? null : giveBack(office as Office, id, shipment, trip);
     if (!press) return;
