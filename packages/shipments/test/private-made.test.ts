@@ -172,6 +172,19 @@ both("a company at two stops signs with one address, and is asked for no second 
   const wrong = browserOf(side, "hub", { ground: making("hub", Keypair.random()) });
   await expect(wrong.api.accept(again?.token as string, "made")).rejects.toEqual(new StopFault("other"));
   expect((await shipper.api.get(id)).stops[3]?.company).toBeNull();
+  // Nor is another one made where the server has lost what opens the first.
+  const lost = between(side, "hub", (wire) => ({
+    async get(ref, since) {
+      const facts = await wire.get(ref, since);
+      return { ...facts, mine: facts.mine.map((m) => ({ ...m, kept: "{}" })) };
+    },
+  }));
+  const before = had.length;
+  const unopened = browserOf(lost, "hub", { ground: { ...ground, makeStop: asked } });
+  await expect(unopened.api.accept(again?.token as string, "made")).rejects.toEqual(
+    new StopFault("other"),
+  );
+  expect(had).toHaveLength(before);
   // Nor with its usual address, beside a made one.
   expect(await fault(browserOf(side, "hub").api.accept(again?.token as string))).toBe(REFUSED.bad);
 });

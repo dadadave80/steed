@@ -488,6 +488,30 @@ both(
   },
 );
 
+both(
+  "a second count that says something else is another report, and the first one stays",
+  async (side) => {
+    const { shipper, id, of } = await locked(side);
+    await side.wait(5);
+    const waybill = liveTrip(await shipper.api.get(id), 1).waybillId as string;
+    side.chain.set(waybill, { state: "delivered", picked: 1, delivered: side.now() });
+    await side.wait(5);
+    const [one, two] = [
+      await count(side, "hub", waybill),
+      await count(side, "hub", waybill, { counted: 7 }),
+    ];
+    const first = await of("hub").api.report(id, one);
+    await side.wait(1);
+    const second = await of("hub").api.report(id, two);
+    expect(second.id).not.toBe(first.id);
+    expect([await of("hub").api.report(id, two), await of("hub").api.report(id, one)]).toEqual([
+      second,
+      first,
+    ]);
+    expect((await shipper.api.get(id)).reports.map((r) => r.text)).toEqual([one.text, two.text]);
+  },
+);
+
 both("a link that is not whole is asked about nowhere", async (side) => {
   const seen: string[] = [];
   const reader = new Proxy(side.reader, {
@@ -513,10 +537,20 @@ both("a shipper can be a stop of its own order, and never one of its carriers", 
   );
   const token = (slot: string) => links.find((l) => l.slot === slot)?.token as string;
   for (const [slot, who] of EVERYBODY)
-    if (slot !== "stop:3" && slot !== "carrier:1") await browserOf(side, who).api.accept(token(slot));
+    if (!["stop:3", "carrier:1", "carrier:3"].includes(slot))
+      await browserOf(side, who).api.accept(token(slot));
   expect(await fault(shipper.api.accept(token("carrier:1")))).toBe(REFUSED.bad);
-  await browserOf(side, "carrier1").api.accept(token("carrier:1"));
   await shipper.api.accept(token("stop:3"));
+  await shipper.api.get(id);
+  // A carrier learns before it accepts whether the company that pays it also signs for the box.
+  for (const [n, who, signs] of [
+    [1, "carrier1", false],
+    [3, "carrier3", true],
+  ] as const) {
+    const { api } = browserOf(side, who);
+    expect((await api.preview(token(`carrier:${n}`))).shipperSigns).toBe(signs);
+    await api.accept(token(`carrier:${n}`));
+  }
   const seen = await shipper.api.get(id);
   const own = { address: address("shipper"), name: nameOf("shipper") };
   expect(seen.stops[3]?.company).toEqual(own);
