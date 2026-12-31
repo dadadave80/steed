@@ -46,7 +46,7 @@
     text-wrap: pretty;
   }
   /* What has to be known before the button is pressed */
-  & .journey .say :is(.logger-key, .logger-on, .no-stop, .logger-link) {
+  & .journey .say :is(.logger-key, .logger-on, .vouched, .no-stop, .logger-link) {
     margin-top: var(--s4);
     font-size: var(--t-small);
     line-height: 1.45;
@@ -57,7 +57,7 @@
     color: var(--ink);
     font-weight: var(--w-strong);
   }
-  & .journey .say .logger-on {
+  & .journey .say :is(.logger-on, .vouched) {
     color: var(--soft);
   }
   & .journey .act .logger-link {

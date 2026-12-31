@@ -1,14 +1,24 @@
 "use client";
 
 import { type Money, moneyOf } from "@steed/sdk/shipment";
-import type { Company, Trip } from "@steed/sdk/shipment-wire";
+import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
 import { isOffset, type ToHand } from "../../lib/ship/agreed";
-import { boxWith, noMoreTries, noStopWords, refusalOf, stranded, tripTotal } from "../../lib/ship/board";
+import {
+  boxWith,
+  noMoreTries,
+  noStopWords,
+  refusalOf,
+  shortAddress,
+  stranded,
+  tripTotal,
+} from "../../lib/ship/board";
 import { loggerIn, loggerLink } from "../../lib/ship/office";
 import { type LivePlay, usePlay } from "../../lib/ship/play";
+import { vouch } from "../../lib/ship/private/vouch";
+import { beforePickup, KEEP_BOX, LOGGER, readyWords } from "../../lib/ship/private/words";
 import { SEATS } from "../../lib/ship/sample";
 import { proven, receiptHref } from "../../lib/ship/sent";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
@@ -72,6 +82,8 @@ export type Apart = {
   own?: boolean;
   /** The link this page made for a company that has to come here, so that it can be copied by hand too. */
   called?: { name: string; link: string };
+  /** The made addresses that were checked and hold, each under vouchedAs. */
+  vouched?: ReadonlySet<string>;
 };
 type Way = { label: string; does: Does };
 type Slip = {
@@ -108,6 +120,10 @@ export type TripWords = {
   hand: (ToHand & { inSlip: boolean }) | null;
   /** What nobody can undo after the pickup, for the shipper. */
   stop: string | null;
+  /** The company that gives the box has signed, or is signing, and the ledger has no pickup yet. */
+  keep: boolean;
+  /** For the carrier before its pickup: who signed for each address that was made for this order. */
+  vouched: string[];
   /** How much the next prompt pays to whom, where a passkey's own prompt would not say it. */
   device: string;
   slip: Slip;
@@ -192,6 +208,16 @@ const pagePlayable = ({ giver, carrier, receiver }: Trip) =>
 
 const signHref = (id: string, position: number) => `/shipments/${id}/trips/${position}/sign`;
 
+/** The stops of a trip whose address was made for this order, each with its place in the plan. */
+const madeStops = ({ stops }: Pick<Shipment, "stops">, { position, giver, receiver }: Trip) =>
+  [giver, receiver].flatMap((company, end) => {
+    const at = stops.find((s) => s.company?.address === company?.address)?.position;
+    return company?.usual ? [{ slot: `stop:${at ?? position - 1 + end}`, company }] : [];
+  });
+/** A yes about a made address is a yes about every value that was checked, and about no other. */
+export const vouchedAs = (slot: string, { address, usual, name, statement }: Company) =>
+  JSON.stringify([slot, address, usual, name, statement]);
+
 /** Everything the trip screen says for one trip of a play, as the company whose turn it is. */
 export function tripWords(play: LivePlay, position: number, solo = false, apart: Apart = {}): TripWords {
   const { shipment, next, me, now } = play;
@@ -217,6 +243,8 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     running: null,
     hand: null,
     stop: null,
+    keep: false,
+    vouched: [],
     device: "",
     as,
     money,
@@ -271,13 +299,31 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     (status === "open" && now < terms.pickupBy) ||
     (status === "moving" && now < terms.deliverBy) ||
     (status === "delivered" && now < (trip.deliveredAt ?? 0) + terms.proveSecs);
+  const shipper = nameOf(shipment.shipper, "the shipper");
+  // A private order has no logger link: its carrier's key stands in its own invitation.
   const keyless =
     !running || !key || key === "here"
       ? null
-      : key === "other"
-        ? wrongLogger(nameOf(shipment.shipper, "the shipper"))
-        : noLogger(bonus, nameOf(shipment.shipper, "the shipper"));
-  const hand = running ? play.logger.hand(position) : null;
+      : shipment.privacy
+        ? key === "other"
+          ? LOGGER.wrong(shipper)
+          : LOGGER.none(xlm(BigInt(bonus)), shipper)
+        : key === "other"
+          ? wrongLogger(shipper)
+          : noLogger(bonus, shipper);
+  const hand = running && !shipment.privacy ? play.logger.hand(position) : null;
+  // One device signs for both companies, or this one signs for the giver. The carrier's half is not the giver's.
+  const keep =
+    status === "open" &&
+    ((busy === "pickup" && !apart.busy) || (is(trip.giver) && !!(apart.busy || apart.made)));
+  const vouched =
+    is(trip.carrier) && ["planned", "waiting", "open"].includes(status)
+      ? madeStops(shipment, trip).flatMap(({ slot, company }) =>
+          apart.vouched?.has(vouchedAs(slot, company))
+            ? [beforePickup.ok(shortAddress(company.usual as string), company.name)]
+            : [],
+        )
+      : [];
 
   /** The next step of the whole shipment, as one sentence. */
   const nextLine = () => {
@@ -395,7 +441,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
             : keyless
               ? "Sign without the logger's key"
               : "Finish the pickup",
-        small: `${other} signed its half. It works for ${minutes(got.until)}. ${short} gets ${amount(pickup)} at once.`,
+        small: `${is(trip.carrier) ? readyWords(other) : `${other} signed its half.`} It works for ${minutes(got.until)}. ${short} gets ${amount(pickup)} at once.`,
         does: { finish: position },
       };
     if (made && left(made.until) > 0)
@@ -434,19 +480,21 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     };
   };
 
+  // A passkey is known by its own address, also where the company signs this order with one made for it.
+  const asks = (company: Company | null) => company?.usual ?? company?.address;
   const pays = (does: Does | null): string => {
     if (!does) return "";
-    const mine = [me.signer.address];
+    const mine = [(me.usual ?? me).signer.address];
     if ("half" in does || "finish" in does)
       return amountsFor(mine, [{ stroops: BigInt(pickup), to: carrier }]);
     if (!("press" in does)) return "";
     if (does.press === "pickup")
       return amountsFor(
-        [trip.giver?.address, trip.carrier?.address],
+        [asks(trip.giver), asks(trip.carrier)],
         [{ stroops: BigInt(pickup), to: carrier }],
       );
     if (does.press === "deliver")
-      return amountsFor([trip.receiver?.address], [{ stroops: BigInt(delivery), to: carrier }]);
+      return amountsFor([asks(trip.receiver)], [{ stroops: BigInt(delivery), to: carrier }]);
     if (does.press !== "lock") return "";
     const planned = trips.filter((t) => t.status === "planned");
     return amountsFor(
@@ -469,6 +517,8 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     slip,
     device: busy || apart.busy ? "" : pays(slip.does),
     logger: keyless,
+    keep,
+    vouched,
     running: status === "moving" && key === "here" && box ? LOGGER_RUNS : null,
     hand: hand && {
       ...hand,
@@ -977,6 +1027,11 @@ export function TripView({
             {words.logger}
           </p>
         )}
+        {words.vouched.map((line) => (
+          <p className="vouched" key={line}>
+            {line}
+          </p>
+        ))}
         {words.running && <p className="logger-on">{words.running}</p>}
         {words.stop && <p className="no-stop">{words.stop}</p>}
         {hand && !hand.inSlip && (
@@ -1016,6 +1071,7 @@ export function TripView({
           way ? [{ label: way.label, onPress: () => go(way.does) }] : [],
         )}
       >
+        {words.keep && <p className="device">{KEEP_BOX}</p>}
         {slip.does && "copy" in slip.does && (
           <Copy value={slip.does.copy} label="The link with your half of the pickup" />
         )}
@@ -1058,7 +1114,8 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
   const router = useRouter();
   const say = useSay();
   useShipHeader({
-    seat: play.ready ? play.me : null,
+    // The header is about the company, never about an address made for one order.
+    seat: play.ready ? (play.me.usual ?? play.me) : null,
     // Until the server and the ledger have answered, the shipment in the play is only the sample.
     shipment: solo || !play.ready ? null : play.shipment,
     silent: play.quiet,
@@ -1099,7 +1156,24 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
     setSeedLink("");
     play.told(linkWords[kept](position), kept !== "kept");
   }, [seedLink, play, position, solo]);
+  // Each made address of the carrier's stops is checked before its pickup. Only a yes is kept, under all it was about.
+  const [vouched, setVouched] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const { shipment, me, ready } = play;
+    const trip = shipment.trips.find((t) => t.live && t.position === position);
+    if (!ready || !shipment.privacy || trip?.carrier?.address !== me.signer.address) return;
+    for (const place of madeStops(shipment, trip)) {
+      const as = vouchedAs(place.slot, place.company);
+      if (vouched.has(as)) continue;
+      // Silence and a no show nothing here. The press asks again and says why.
+      void vouch(shipment.id, [place]).then(
+        ({ kind }) => kind === "ok" && setVouched((last) => new Set(last).add(as)),
+        () => {},
+      );
+    }
+  }, [play, position, vouched]);
   const apart: Apart = {
+    vouched,
     called: called?.position === position ? called : undefined,
     got: hash && play.ready ? play.half.read(position, hash) : undefined,
     made: made?.position === position ? made : undefined,

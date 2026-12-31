@@ -6,9 +6,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fakeWorld, playWorld, silence } from "../../lib/ship/fake";
 import { type LivePlay, makePlay, type PlayWorld, type Run } from "../../lib/ship/play";
+import { beforePickup, KEEP_BOX, LOGGER, readyWords } from "../../lib/ship/private/words";
 import { START } from "../../lib/ship/sample";
 import { spoken } from "./desk";
-import { type Apart, TripView, tripWords } from "./trip";
+import { type Apart, TripView, tripWords, vouchedAs } from "./trip";
 
 /** The money line as it stands on the page: each label with its amount, then the sum. */
 const tally = (play: LivePlay, position: number) =>
@@ -677,7 +678,7 @@ test("a pickup on two devices: one signs and sends a link, the other finishes wi
   expect(slip(carrier, { got })).toMatchObject({
     who: "You are Brine Line Marine, the carrier.",
     action: "Finish the pickup",
-    small: "Sorrel Biologics signed its half. It works for 1 minute more. Brine Line gets 10 at once.",
+    small: `${readyWords("Sorrel Biologics")} It works for 1 minute more. Brine Line gets 10 at once.`,
     does: { finish: 1 },
   });
   for (const [bad, words] of [
@@ -1127,4 +1128,103 @@ test("a real company is not told that the box has arrived, and signs only when i
   const carrier = demo.shipment.trips[0]!.carrier!.address;
   const seat = { ...demo.me, n: 9 as const, signer: { ...demo.me.signer, address: carrier } };
   expect(tripWords({ ...demo, me: seat }, 1).box).not.toBeNull();
+});
+
+/** The play as it stands, with this company acting and trip 1 changed. */
+function seen(play: LivePlay, over: Partial<LivePlay> = {}, change: Partial<Trip> = {}, privacy = true) {
+  const at = play.get();
+  return {
+    ...at,
+    ...over,
+    shipment: {
+      ...at.shipment,
+      ...(privacy && { privacy: "open" as const }),
+      trips: at.shipment.trips.map((t) => (t.position === 1 ? { ...t, ...change } : t)),
+    },
+  };
+}
+/** The sample with trip 1 locked and nothing picked up. */
+async function locked() {
+  const b = await browser();
+  await b.play.get().press("lock", 1);
+  await b.pass(5);
+  const seat = (n: number) => b.world.seats[n]!;
+  return { ...b, factory: seat(4), carrier: seat(1) };
+}
+
+test("from the giver's press until the box is picked up, the page says to keep it", async () => {
+  const { play, factory, carrier } = await locked();
+  const made = { link: "https://steed.test/x", until: (START + 500) * 1000 };
+  const keep = (me: typeof factory, apart: Apart, over: Partial<LivePlay> = {}) =>
+    tripWords(seen(play, { me, ...over }), 1, false, apart).keep;
+  expect(keep(factory, {})).toBe(false);
+  expect(keep(factory, { busy: "half" })).toBe(true);
+  expect(keep(factory, { busy: "finish" })).toBe(true);
+  expect(keep(factory, { made })).toBe(true);
+  // Its link ran out, and the other company may still hold it.
+  expect(keep(factory, { made: { ...made, until: 0 } })).toBe(true);
+  // The carrier is not the one who holds the box.
+  expect(keep(carrier, { made })).toBe(false);
+  // One device signs for both.
+  expect(keep(carrier, {}, { busy: "pickup" })).toBe(true);
+  expect(tripWords(seen(play, { me: factory }, { status: "moving" }), 1, false, { made }).keep).toBe(
+    false,
+  );
+  const html = renderToStaticMarkup(
+    createElement(TripView, {
+      play: seen(play, { me: factory }),
+      position: 1,
+      apart: { made },
+      go() {},
+    }),
+  );
+  expect(html).toContain(KEEP_BOX.replaceAll("'", "&#x27;"));
+});
+
+test("a carrier reads who signed for a made address, and only once that was checked", async () => {
+  const { play, factory, carrier } = await locked();
+  const trip = play.get().shipment.trips[0]!;
+  const usual = `C${"A".repeat(55)}`;
+  const giver = { ...trip.giver!, usual };
+  const words = (me: typeof factory, vouched: Set<string>, change: Partial<Trip> = { giver }) =>
+    tripWords(seen(play, { me }, change), 1, false, { vouched }).vouched;
+  const checked = new Set([vouchedAs("stop:0", giver)]);
+  const line = beforePickup.ok("CAAA…AAAA", giver.name);
+  expect(words(carrier, checked)).toEqual([line]);
+  expect(words(carrier, new Set())).toEqual([]);
+  // A yes is about every value it was given for.
+  for (const other of [{ name: "Another" }, { usual: `C${"B".repeat(55)}` }])
+    expect(words(carrier, checked, { giver: { ...giver, ...other } })).toEqual([]);
+  expect(words(factory, checked)).toEqual([]);
+  expect(words(carrier, checked, { giver, status: "moving" })).toEqual([]);
+});
+
+test("in a private order a carrier without its logger's key is sent to its own link", async () => {
+  const { play, carrier } = await locked();
+  const logger = (privacy: boolean, key: "other" | "none") =>
+    tripWords(
+      seen(play, { me: carrier, logger: { ...play.get().logger, keys: { 1: key } } }, {}, privacy),
+      1,
+    ).logger;
+  const shipper = "Alder Vale Medical";
+  expect(logger(true, "other")).toBe(LOGGER.wrong(shipper));
+  expect(logger(true, "none")).toBe(LOGGER.none("20", shipper));
+  expect(logger(false, "other")).toContain("logger link");
+  expect(logger(false, "none")).toContain("logger link");
+});
+
+test("a private order has no logger link to copy", async () => {
+  const { play } = await locked();
+  const hand = { seed: "ab".repeat(32), name: "Brine Line Marine", address: "G", here: false };
+  const logger = { ...play.get().logger, hand: () => hand };
+  expect(tripWords(seen(play, { logger }, {}, false), 1).hand).not.toBeNull();
+  expect(tripWords(seen(play, { logger }), 1).hand).toBeNull();
+});
+
+test("the amount is said where the passkey that is asked belongs to a made address", async () => {
+  const { play, carrier } = await locked();
+  const trip = play.get().shipment.trips[0]!;
+  const device = (change: Partial<Trip>) => tripWords(seen(play, { me: carrier }, change), 1).device;
+  expect(device({})).toBe("");
+  expect(device({ giver: { ...trip.giver!, usual: `C${"A".repeat(55)}` } })).toContain("10");
 });
