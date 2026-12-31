@@ -148,7 +148,7 @@ test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () 
     /Trip 2, Marlow Haulage Trip 2, second try\. [^:]*? 120 paid, 0 back, 0 locked\./,
   );
   expect(shipmentSlip(over, shipper, time(), at)).toMatchObject({
-    who: "Order 204 has arrived.",
+    who: "You are Alder Vale Medical, the shipper.",
     action: "Copy the share link",
     small:
       "Anyone with the link sees every trip, every price and the order. It cannot be changed or called back.",
@@ -185,9 +185,7 @@ test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () 
   expect(own.small).not.toContain("different box");
   expect(shipmentSlip(over, shipper, time(), at).copies).toBeUndefined();
   // The number is the one in the order's own text, whatever a server lists beside it.
-  expect(shipmentSlip({ ...over, number: "999" }, shipper, time(), at).who).toBe(
-    "Order 204 has arrived.",
-  );
+  expect(shipmentWords({ ...over, number: "999" }, time())).toStartWith("Order 204 arrived.");
 });
 
 test("a pickup that landed first refuses the withdrawal, and the page says why", async () => {
@@ -284,7 +282,7 @@ test("a trip is withdrawn before it is planned again, and the page says why", as
         }),
       ),
     );
-  expect(await ask()).toContain("Replace this trip");
+  expect(await ask()).toContain("Take back 115 XLM");
   // The first press opens a window that says how much, from which trip and for whom, before anything is signed.
   const first = async (more: Partial<Parameters<typeof TakeBackWindow>[0]> = {}) => {
     const shipment = await read();
@@ -307,12 +305,12 @@ test("a trip is withdrawn before it is planned again, and the page says why", as
   expect(await first()).toContain("Take back 115 XLM?");
   expect(await first()).toContain("Trip 2 is locked for Kestrel Freight.");
   expect(await first()).toContain(
-    "Withdraw first. If the new waybill were opened first, two carriers would hold a funded offer for one trip.",
+    "Take the money back first, then plan the trip again. The other way round, two carriers would have your money waiting for the same trip.",
   );
   expect(await first({ passkey: true })).toContain(
     "Your device does not show the amount. It is here: 115 XLM, back to you.",
   );
-  expect(await first({ only: true })).not.toContain("Withdraw first.");
+  expect(await first({ only: true })).not.toContain("Take the money back first");
   expect(await ask({ returning: true })).toContain("Taking back 115 XLM");
   const due = ((await trip(2)) as Trip).terms.pickupBy;
   expect((await ask({ now: due + 60 })).trim()).toBe("Return 115 XLM");
@@ -616,4 +614,38 @@ test("every page says that a stop refused the box, and none sends anybody to sig
   expect(shipmentWords(taken, time())).not.toContain("refused");
   expect(needsYou([taken], time()).some(({ kind }) => kind === "refused")).toBe(false);
   expect(nextStep(taken, time())?.line).not.toContain("refused");
+});
+
+test("Steed's own lines are told apart from the ledger's, and the same press five times is one line", () => {
+  const { shipper } = SHIPMENT;
+  const actor = shipper.address;
+  const log = [
+    { at: START - 300, kind: "order.written", actor, position: null },
+    ...[1, 2, 3, 4, 5].map((n) => ({
+      at: START - 200 + n,
+      kind: "invites.sent",
+      actor,
+      position: null,
+    })),
+    {
+      at: START - 100,
+      kind: "invite.accepted",
+      actor: SHIPMENT.stops[1]?.company?.address,
+      position: null,
+    },
+    { at: START - 90, kind: "invites.sent", actor, position: null },
+  ] as unknown as Shipment["log"];
+  const trips = SHIPMENT.trips.map((t) =>
+    t.position === 1 ? { ...t, status: "moving" as const, pickedAt: START + 10 } : t,
+  );
+  const lines = activity({ ...SHIPMENT, log, trips }, []);
+  expect(lines.map(({ at, who, what, ledger }) => [at - START, who, what.slice(0, 24), ledger])).toEqual(
+    [
+      [10, "Sorrel Biologics", "and Brine Line Marine si", true],
+      [-90, "Alder Vale Medical", "invited companies.", false],
+      [-100, "Pier 9 Cold Store", "accepted an invitation.", false],
+      [-195, "Alder Vale Medical", "invited companies.", false],
+      [-300, "Alder Vale Medical", "wrote the order.", false],
+    ],
+  );
 });

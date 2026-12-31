@@ -126,7 +126,7 @@ export function Replace(props: ReplaceProps) {
       <>
         {words}
         <button type="button" className="link" onClick={() => setOpen(true)}>
-          {elsewhere ? "Take this trip's money back" : "Replace this trip"}
+          Take back {money}
         </button>
         {open && (
           <TakeBackWindow

@@ -526,7 +526,7 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
           kind: "twin",
           position,
           what: `Trip ${position} has two live waybills`,
-          why: "Two carriers hold a funded offer. Take the old one back.",
+          why: "Two carriers have money waiting for the same trip. Take the old one back.",
           money,
           by: due,
           action: `Take back ${back}`,
@@ -550,7 +550,7 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
             why: `The window closes at ${clock(due, now)}. After that ${back} can come back and the box stays ${
               holder ? `with ${holder.name ?? shortAddress(holder.address)}` : `at ${stop(position - 1)}`
             }.`,
-            andThen: "Replace this trip",
+            andThen: `Take back ${back}`,
           });
       }
     }

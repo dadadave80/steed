@@ -365,8 +365,8 @@ export function TakeBackWindow({
       </p>
       {!only && (
         <p className="lead">
-          Withdraw first. If the new waybill were opened first, two carriers would hold a funded offer
-          for one trip.
+          Take the money back first, then plan the trip again. The other way round, two carriers would
+          have your money waiting for the same trip.
         </p>
       )}
       <dl className="lines">

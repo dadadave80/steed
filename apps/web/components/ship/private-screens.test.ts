@@ -111,16 +111,16 @@ test("the end of a private order offers the link that fits who is there", () => 
   const end = START + 1000;
   expect(shipmentSlip(ARRIVED, me, end, at)).toMatchObject({
     action: SHARE.full.press,
-    small: SHARE.full.what,
+    small: SHARE.full.short,
     does: "share",
   });
   const own = { n: 9 as const, name: "Alder Vale Medical", what: "Company" };
   expect(shipmentSlip(ARRIVED, own, end, at)).toMatchObject({
-    small: SHARE.full.what,
+    small: SHARE.full.short,
     copies: SHARE.full.way,
   });
   expect(shipmentSlip(ARRIVED, own, end, { ...at, result: true })).toMatchObject({
-    small: SHARE.result.what,
+    small: SHARE.result.short,
     copies: SHARE.result.way,
   });
 });

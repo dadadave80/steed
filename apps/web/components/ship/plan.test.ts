@@ -171,7 +171,7 @@ test("the money adds up while the trips lock, and every trip ends locked", async
   );
   expect(planHead(after, false)[0]).toBe("235 XLM is locked in three waybills.");
   expect(page(after)).toContain(
-    "Locked terms cannot be edited. To change a trip that has not started, replace it.",
+    "Locked terms cannot be edited. To change a trip that has not started, take its money back first.",
   );
   expect(page(after)).toContain("Pick up by 08:25. Deliver by 08:35. 5 minutes to prove.");
   expect(page(after)).not.toContain("Change the price");
@@ -376,6 +376,40 @@ test("an empty place offers no lock, and says how many have accepted", () => {
     small:
       "Kestrel Freight has not accepted yet. Every company on a trip must accept before that trip is locked.",
   });
+});
+
+test("while a place has no invitation the main button leads to the next one, in the order of the page", () => {
+  const sent = (slot: string, expiresAt = START + 100) => ({
+    ...{ slot, label: "Somebody", expiresAt, acceptedBy: null },
+  });
+  const empty = (invites: Shipment["invites"]): Shipment => ({
+    ...SHIPMENT,
+    stops: SHIPMENT.stops.map((s) => ({ ...s, company: s.position < 2 ? null : s.company })),
+    trips: SHIPMENT.trips.map((t) => (t.position === 1 ? { ...t, carrier: null } : t)),
+    invites,
+  });
+  const next = (invites: Shipment["invites"]) => {
+    const { action, does, slot, busy, small } = planSlip(empty(invites), me, START, still);
+    expect(small).toBe(`4 of 7 have accepted. ${ONE_LINK}`);
+    return [action, does, slot, busy];
+  };
+  expect(next([])).toEqual(["Next: invite Sorrel Biologics", "invite", "stop:0", false]);
+  expect(next([sent("stop:0")])).toEqual([
+    "Next: invite trip 1's carrier",
+    "invite",
+    "carrier:1",
+    false,
+  ]);
+  expect(next([sent("stop:0"), sent("carrier:1")])).toEqual([
+    ...["Next: invite Pier 9 Cold Store", "invite", "stop:1", false],
+  ]);
+  // A link that ran out has to be made again.
+  expect(next([sent("stop:0", START), sent("carrier:1"), sent("stop:1")])[0]).toBe(
+    "Next: invite Somebody",
+  );
+  expect(next([sent("stop:0"), sent("carrier:1"), sent("stop:1")])).toEqual([
+    ...["Done for now", "later", undefined, false],
+  ]);
 });
 
 test("a link that was made is copied again, and one that this browser lost is not made up", () => {

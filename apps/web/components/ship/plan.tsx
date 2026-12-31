@@ -83,6 +83,8 @@ import { promptsFor, SIGN_APART } from "./apart";
 import { MoneyBar } from "./board";
 import { useVouched, vouchedAs } from "./company";
 import { useWait } from "./desk";
+import { useNews, useTarget } from "./focus";
+import { useCopied } from "./journey";
 import { useFits } from "./live-map";
 import { keptName, LoggerLink } from "./logger-link";
 import { wayOf } from "./map-facts";
@@ -155,7 +157,8 @@ export function planHead(shipment: Shipment, locking: boolean): [string, string]
           "Each trip is its own waybill with its own money. A trip that goes wrong cannot touch the others.",
         ];
   if (open.length === trips.length || locking) return plan;
-  const fixed = "Locked terms cannot be edited. To change a trip that has not started, replace it.";
+  const fixed =
+    "Locked terms cannot be edited. To change a trip that has not started, take its money back first.";
   const gone = trips.filter(stranded);
   const named = (some: Trip[]) =>
     `Trip${some.length === 1 ? "" : "s"} ${listed(some.map((t) => t.position))} ${some.length === 1 ? "is" : "are"}`;
@@ -215,7 +218,9 @@ const LOCK_THERE = "Lock it in the browser that wrote this order.";
 /** What nobody can undo, over the button that starts it. The page above says it whole. */
 const NO_STOP = "Nobody can stop a trip after its pickup.";
 type PlanSlip = Omit<SlipProps, "onPress"> & {
-  does: "lock" | "next" | "later" | null;
+  does: "lock" | "next" | "invite" | "later" | null;
+  /** The place that needs an invitation next. */
+  slot?: string;
   /** What to check before the press, over the button. */
   before?: string;
 };
@@ -286,19 +291,29 @@ export function planSlip(
     );
   const wrong = planFault(shipment, now);
   if (wrong) return slip(lock, wrong, null);
-  const [gap, ...more] = gaps(shipment, now);
+  const missing = gaps(shipment, now);
+  const [gap] = missing;
   if (gap) {
-    const stop = shipment.stops.find((s) => s.position === gap.position)?.name;
-    const who = gap.label ?? (gap.kind === "stop" ? stop : `Trip ${gap.position}'s carrier`);
+    const called = ({ label, kind, position }: typeof gap) =>
+      label ??
+      (kind === "stop"
+        ? shipment.stops.find((s) => s.position === position)?.name
+        : `Trip ${position}'s carrier`);
     const places = trips.length + shipment.stops.length;
-    // The answers come in their own time, so there is nothing to wait for on this page.
-    return slip(
-      "Done for now",
+    const small =
       open.length === trips.length
-        ? `${places - more.length - 1} of ${places} have accepted. ${ONE_LINK}`
-        : `${who} has not accepted yet. Every company on a trip must accept before that trip is locked.`,
-      "later",
-    );
+        ? `${places - missing.length} of ${places} have accepted. ${ONE_LINK}`
+        : `${called(gap)} has not accepted yet. Every company on a trip must accept before that trip is locked.`;
+    // In the order of the list on the page: a stop stands before the trip that leaves it.
+    const line = (one: typeof gap) => 2 * one.position - (one.kind === "carrier" ? 1 : 0);
+    const [next] = missing.filter((g) => !g.label || g.over).sort((a, b) => line(a) - line(b));
+    if (next) {
+      const who = called(next);
+      const plain = !who || who === NEW_STOP.name ? placeName(next.slot) : who.replace(/^Trip/, "trip");
+      return { ...slip(`Next: invite ${plain}`, small, "invite"), slot: next.slot };
+    }
+    // The answers come in their own time, so there is nothing to wait for on this page.
+    return slip("Done for now", small, "later");
   }
   if (!at.online) return slip(lock, "Needs a connection", null);
   if (at.busy) return slip(lock, "Saving the plan first.", null);
@@ -412,7 +427,7 @@ export function CopyLink(props: {
   what?: string;
 }) {
   const { link, name, label, field = true, quiet, what } = props;
-  const [copied, setCopied] = useState<boolean>();
+  const [copied, setCopied] = useCopied();
   return (
     <p className={field || copied === false ? "copy" : "copy bare"}>
       {(field || copied === false) && (
@@ -460,6 +475,7 @@ function Place(props: {
   const { slot, company, shown, invite, link, back, now, busy } = props;
   const { onInvite, onRemove, onMine } = props;
   const [typed, setTyped] = useState("");
+  const [nameless, setNameless] = useState(false);
   const off = (label: "Remove" | "Cancel", what: string) =>
     onRemove && (
       <button
@@ -550,11 +566,23 @@ function Place(props: {
         className="asks"
         onSubmit={(event) => {
           event.preventDefault();
-          send(typed.trim());
+          setNameless(!typed.trim());
+          if (typed.trim()) return send(typed.trim());
+          event.currentTarget.querySelector("input")?.focus();
         }}
       >
-        <Field label={shown ? "Company" : "Carrier's name"} value={typed} onChange={setTyped} max={60} />
-        <button type="submit" className="press short" aria-disabled={busy || !typed.trim() || undefined}>
+        <Field
+          label={shown ? "Company" : "Carrier's name"}
+          value={typed}
+          onChange={setTyped}
+          max={60}
+          fault={
+            nameless && !typed.trim()
+              ? `First write the ${shown ? "company" : "carrier"}'s name.`
+              : undefined
+          }
+        />
+        <button type="submit" className="press short" aria-disabled={busy || undefined}>
           Make link<span className="vh"> for {placeName(slot)}</span>
         </button>
       </form>
@@ -850,7 +878,7 @@ export function PlanView(props: PlanProps) {
           // A private order has no logger link: the key stands in the carrier's own page.
           const handed = trip && !shipment.privacy && hand?.(trip);
           return [
-            <li key={here} className="halt">
+            <li key={here} id={`stop-${stop.position}`} className="halt">
               <Disc />
               <div className="name">
                 <h2>{stop.name}</h2>
@@ -1240,7 +1268,8 @@ function PlanDesk(props: PlanDeskProps) {
   const { office, id, shipment, now, at, sorry, onLocking, onLocked, onFault } = props;
   const router = useRouter();
   const signIn = useSignIn();
-  const { does, before, ...slip } = deskSlip(office, id, shipment, now, at);
+  const { does, before, slot, ...slip } = deskSlip(office, id, shipment, now, at);
+  useNews(at.locking);
   const { address } = office.me.signer;
   /** The demo's companies sign by themselves in this browser. Nobody is asked, so there is nothing to approve. */
   const asks = office.me.n === 9;
@@ -1271,6 +1300,14 @@ function PlanDesk(props: PlanDeskProps) {
   }
   function press() {
     if (does === "later") return router.push("/board");
+    if (does === "invite") {
+      const place = document.getElementById(
+        `${slot?.replace("carrier:", "trip-").replace("stop:", "stop-")}`,
+      );
+      const first = place?.querySelector<HTMLElement>("input, .press");
+      first?.scrollIntoView({ block: "center" });
+      return first?.focus({ preventScroll: true });
+    }
     if (does === "next") {
       const next = inPlay(shipment.trips);
       // A trip whose carrier said nothing is nobody's next step.
@@ -1411,6 +1448,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
   }, [office, id, data]);
 
   useHeader(office, data ?? null, data?.ledger.stale);
+  useTarget(!!data);
   if (office === null) return <SignedOut />;
   if (!office || (!data && fault === undefined)) return <Loading />;
   const who = office.me.name;

@@ -176,12 +176,16 @@ export const SHARE = {
     press: "Copy the full link",
     way: "Copy the full link",
     what: "Everything: goods, names, places, your note, prices, carriers, reports, and the usual address of each stop's company. It cannot be changed or called back. Send it only to people who may see all of it.",
+    /** Beside the button, where there is no room for all of that. */
+    short: "Whoever has it sees everything, prices too. It cannot be called back.",
   },
   result: {
     label: "Result link",
     press: "Copy the result link",
     way: "Copy the result link for your customer",
     what: "Only the goods, where they went, and whether every trip was proven sealed and cold. This link shows no prices or carriers. They are public on Stellar, and someone who works out which trips are yours can read them there. The reader has to trust you and Steed.",
+    short:
+      "It shows the goods, where they went and whether every trip was proven. The prices stay public on Stellar.",
   },
   both: "The app you send a link with, and a browser that syncs its history, can keep the whole link.",
 } as const;

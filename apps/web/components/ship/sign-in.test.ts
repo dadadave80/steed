@@ -915,6 +915,13 @@ test("a balance that Stellar did not say is never shown as zero", () => {
   expect(said(undefined)).toContain("Reading it from Stellar.");
   expect(said(null)).toContain("Stellar did not answer, so the balance is not shown.");
   expect(said(99_876_500_000n)).toContain("9,987.65 XLM");
+  // Words before the amount stand there only with an amount after them.
+  const led = (stroops: bigint | undefined) =>
+    render(
+      createElement("p", null, createElement(BalanceWords, { stroops, lead: "Your company holds" })),
+    );
+  expect(led(undefined)).toBe("<p>Reading the balance from Stellar.</p>");
+  expect(led(10_000_000n)).toBe("<p>Your company holds <b>1 XLM</b></p>");
 });
 
 test("the dialog's headline follows what it shows", () => {
