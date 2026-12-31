@@ -1,5 +1,6 @@
 "use client";
 
+import { refOf } from "@steed/sdk/private";
 import {
   decodeLink,
   shipmentId as idOf,
@@ -11,11 +12,14 @@ import {
   type ShipmentLink,
 } from "@steed/sdk/shipment";
 import { checkShipment, type ShipmentCheck, type Verdict } from "@steed/sdk/shipment-check";
-import type { Mode, SharedShipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Mode, SharedShipment, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Waybill } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
+import { shortAddress } from "../../lib/ship/board";
+import { type Vouched as Tie, vouch as tie } from "../../lib/ship/private/vouch";
+import { beforePickup, FULL } from "../../lib/ship/private/words";
 import { EXAMPLE_LINK } from "../../lib/ship/release";
 import { receiptHref } from "../../lib/ship/sent";
 import { type ShipApi, ShipFault } from "../../lib/ship/types";
@@ -38,6 +42,7 @@ import {
   within,
 } from "./paper";
 import { putPlace } from "./shipment-place";
+import { Whole } from "./whole";
 
 type Fault = "missing" | "version" | "damaged" | "contract" | "address";
 /** The link after its own checks. Nothing has been asked of anybody yet. */
@@ -69,6 +74,11 @@ async function shared(shipmentId: string, token: string) {
       .shared(shipmentId, token);
   return fetchShared(shipmentId, token);
 }
+/** Steed's copy for this link. A private order's key is never sent: what opens its page is worked out from it. */
+export async function copyFor(shipmentId: string, link: ShipmentLink): Promise<SharedShipment> {
+  if (link.private) return (await import("../../lib/ship/client")).publicApi.full(link);
+  return shared(shipmentId, readToken(link.key));
+}
 
 /** One trip as Stellar has it. mode is Steed's word and only a word. */
 export type PaperTrip = { index: number; attempt: number; waybill: Waybill; trip: Trip };
@@ -85,6 +95,8 @@ export type Copy = {
   names: Map<string, string>;
   /** By a stop's position and its company, since one company may stand at two stops. */
   places: Map<string, string>;
+  /** By the same: the usual address of a company whose address on Stellar was made for this order, as it claims. */
+  usual: Map<string, { address: string; name: string | null }>;
   modes: Map<string, Mode>;
   trips: number;
   /** null: the text is not the order these waybills were opened for, so nothing of it is kept. */
@@ -108,20 +120,16 @@ export function readCopy(
   tries: ShipmentCheck["tries"],
   vouched?: Vouched,
 ): Copy {
-  const names: Copy["names"] = new Map();
-  const put = (company: { address: string; name: string | null } | null, name = "") => {
-    const known = company?.name || name;
-    if (company && typeof known === "string" && known && !names.has(company.address))
-      names.set(company.address, known);
-  };
-  for (const stop of sent.stops) put(stop.company, stop.name);
-  for (const trip of sent.trips) for (const c of [trip.carrier, trip.giver, trip.receiver]) put(c);
-  put(sent.shipper);
-
   let order: Copy["order"] = null;
+  /** Of a private order: its stops as the shipper wrote them. */
+  let written: { name: string; place: string }[] = [];
   if (orderHash(new TextEncoder().encode(sent.orderFile)) === link.orderHash) {
-    const { number, goods, note } = JSON.parse(sent.orderFile) as Record<string, unknown>;
+    const { number, goods, note, stops } = JSON.parse(sent.orderFile) as Record<string, unknown>;
     if (!Array.isArray(goods)) throw Error("The order has no goods");
+    if (link.private) {
+      if (!Array.isArray(stops)) throw Error("The order has no stops");
+      written = stops.map((s) => ({ name: String(s.name), place: String(s.place) }));
+    }
     order = {
       number: String(number),
       goods: goods.map((g) => ({
@@ -133,6 +141,20 @@ export function readCopy(
     };
   }
 
+  const names: Copy["names"] = new Map();
+  const put = (company: { address: string; name: string | null } | null, name = "") => {
+    const known = company?.name || name;
+    if (company && typeof known === "string" && known && !names.has(company.address))
+      names.set(company.address, known);
+  };
+  // A private order's stops are named by the shipper's text first, and by nothing else the server says.
+  if (link.private)
+    for (const { position, company } of sent.stops)
+      put(company && { address: company.address, name: null }, written[position]?.name);
+  for (const stop of sent.stops) put(stop.company, link.private ? "" : stop.name);
+  for (const trip of sent.trips) for (const c of [trip.carrier, trip.giver, trip.receiver]) put(c);
+  put(sent.shipper);
+
   const reports: PaperReport[] = [];
   const dropped = { refused: 0, unplaced: 0, disowned: 0, asked: 0, waiting: 0 };
   for (const report of sent.reports) {
@@ -140,11 +162,29 @@ export function readCopy(
     if (typeof checked === "string") dropped[checked]++;
     else reports.push(checked);
   }
+  // A private order's copy counts the reports that did not open. They do not check either.
+  const counted: SharedShipment & Pick<Shipment, "badReports"> = sent;
+  for (const { count, unread } of counted.badReports ?? []) {
+    dropped.refused += count;
+    dropped.asked += unread;
+  }
   const { refused, unplaced, disowned, ...open } = dropped;
   reports.sort((a, b) => a.index - b.index || a.fields.time - b.fields.time);
   return {
     names,
-    places: new Map(sent.stops.map((s) => [`${s.position} ${s.company?.address}`, s.place])),
+    places: new Map(
+      sent.stops.map((s) => [
+        `${s.position} ${s.company?.address}`,
+        link.private ? (written[s.position]?.place ?? "") : s.place,
+      ]),
+    ),
+    usual: new Map(
+      sent.stops.flatMap(({ position, company }) =>
+        company?.usual
+          ? [[`${position} ${company.address}`, { address: company.usual, name: company.name }]]
+          : [],
+      ),
+    ),
     modes: new Map(sent.trips.flatMap((t) => (t.waybillId ? [[t.waybillId, t.mode] as const] : []))),
     trips: Math.max(0, ...sent.trips.map((t) => t.position)),
     order,
@@ -228,6 +268,8 @@ export type PublicView = {
   sent: SharedShipment | "waiting" | "down" | "none";
   /** What is known of the reports in sent that a passkey signed. */
   vouched?: Vouched;
+  /** By a stop's position and its address: whether the made address there is tied to the company it claims. */
+  made?: ReadonlyMap<string, Tie["kind"]>;
 };
 
 const short = (address: string) => `Company ${address.slice(0, 4)}…${address.slice(-4)}`;
@@ -507,8 +549,10 @@ export function shipmentClaims(paper: Paper): Claim[] {
           return (
             <>
               The last signature is {who(open.destination)}
-              {copy?.names.has(open.destination) ? "'s. The name is Steed's word." : "'s."} The address
-              is in the shipment id.
+              {!copy?.names.has(open.destination) || (open.private && !copy.order)
+                ? "'s."
+                : `'s. ${open.private ? FULL.wroteName : "The name is Steed's word."}`}{" "}
+              The address is in the shipment id.
             </>
           );
         return `Not by what is shown here. ${whereabouts(paper)}`;
@@ -662,6 +706,12 @@ function notesOf(paper: Paper): string[] {
   if (carriers.has(sponsor)) notes.push("One address is both the shipper and a carrier here.");
   if ([...carriers].some((address) => stops.has(address)))
     notes.push("One address is both a carrier and a stop here.");
+  // The same of a company behind a made address, once that address is tied to it.
+  const tied = [...(copy?.usual ?? [])].flatMap(([key, { address }]) =>
+    paper.view.made?.get(key) === "ok" ? [address] : [],
+  );
+  if (tied.includes(sponsor)) notes.push(FULL.shipperStop);
+  if (tied.some((address) => carriers.has(address))) notes.push(FULL.carrierStop);
   const reports = copy?.reports ?? [];
   const said = new Set<string>();
   for (const { fields, index } of reports) {
@@ -687,13 +737,40 @@ function notesOf(paper: Paper): string[] {
 }
 
 const modes: Record<Mode, string> = { boat: "Boat", truck: "Truck", drone: "Drone", other: "" };
+/** What the address on Stellar has to do with a company, said only as far as its statement checks. */
+function Made({ own, kind }: { own: { address: string; name: string | null }; kind: Tie["kind"] }) {
+  const [copied, setCopied] = useState(false);
+  if (kind !== "ok") return <span className="doc-made"> {FULL[kind]}</span>;
+  return (
+    <span className="doc-made">
+      {" "}
+      {beforePickup.ok(shortAddress(own.address), own.name)} <Whole address={own.address} />{" "}
+      <button
+        type="button"
+        className="link"
+        onClick={() =>
+          void navigator.clipboard?.writeText(own.address).then(
+            () => setCopied(true),
+            () => setCopied(false),
+          )
+        }
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </span>
+  );
+}
 function Stop(props: { at: number; address: string; paper: Paper; last?: boolean }) {
   const { at, address, paper, last } = props;
-  const place = paper.copy?.places.get(`${at} ${address}`);
+  const here = `${at} ${address}`;
+  const place = paper.copy?.places.get(here);
+  const own = paper.copy?.usual.get(here);
+  const made = paper.view.made?.get(here);
   return (
     <p className={last ? "doc-stop is-last" : "doc-stop"}>
       <b>{paper.who(address)}</b>
       {place && <span> {place}</span>}
+      {own && made && <Made own={own} kind={made} />}
     </p>
   );
 }
@@ -760,7 +837,7 @@ function length(seconds: number) {
   return m ? `${m} min ${s} s` : `${s} s`;
 }
 function Held({ paper }: { paper: Paper }) {
-  const { trips, who, state } = paper;
+  const { trips, who, state, open, copy } = paper;
   const walk = trips.filter(moved).sort((a, b) => a.waybill.picked_at - b.waybill.picked_at);
   const first = walk[0]?.waybill.picked_at ?? 0;
   const last = walk.at(-1)?.waybill;
@@ -772,7 +849,11 @@ function Held({ paper }: { paper: Paper }) {
       <p className="doc-sub">
         Times are the ledger's, in UTC{walk.length && oneDay ? `, on ${onDay(first)}` : ""}.{" "}
         {state === "here"
-          ? "Names are Steed's copy."
+          ? !open?.private
+            ? "Names are Steed's copy."
+            : copy?.order
+              ? FULL.names
+              : ""
           : state === "waiting"
             ? ""
             : "Steed's names are not here, so companies read as addresses."}
@@ -844,7 +925,7 @@ function Goods({ paper }: { paper: Paper }) {
       {copy?.order ? (
         <p className="doc-sub">
           Order {copy.order.number}: {goodsWords(copy.order.goods)}. {copy.order.note}{" "}
-          <span className="doc-tag">Steed's copy</span>
+          <span className="doc-tag">{paper.open?.private ? FULL.tag : "Steed's copy"}</span>
         </p>
       ) : (
         <p className="doc-sub">
@@ -963,7 +1044,12 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
           {money && (
             <p className="doc-total">
               <b>{money.line}</b> Everybody with this link sees the same page.
-              {state === "here" && " Names and places are Steed's copy."}
+              {state === "here" &&
+                (!open?.private
+                  ? " Names and places are Steed's copy."
+                  : paper.copy?.order
+                    ? ` ${FULL.names}`
+                    : "")}
             </p>
           )}
           <p className="doc-limits">{SIMULATED}</p>
@@ -972,8 +1058,10 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
             <section>
               <h2>Don’t take our word for it.</h2>
               <p className="doc-sub">
-                This page reads the contract on Stellar and checks every trip in your browser. Names,
-                goods and reports come from Steed's server and are marked.
+                This page reads the contract on Stellar and checks every trip in your browser.{" "}
+                {open?.private
+                  ? FULL.source
+                  : "Names, goods and reports come from Steed's server and are marked."}
               </p>
               <Claims rows={shipmentClaims(paper)} />
               {trips.some((t) => t.waybill.state === "Cold" || t.waybill.state === "Warm") && (
@@ -1078,11 +1166,24 @@ export function PublicPage({ shipmentId }: { shipmentId: string }) {
     const changed = () => again((n) => n + 1);
     window.addEventListener("hashchange", changed);
     if (!("fault" in link)) {
-      const token = readToken(link.key);
       let vouched: Vouched = new Map();
+      const made = new Map<string, Tie["kind"]>();
+      // One stop at a time. A stop that Stellar did not answer for is asked again with the next read.
+      const tieStops = async (copy: SharedShipment) => {
+        const ref = refOf(link.key);
+        for (const { position, company } of copy.stops) {
+          if (!company?.usual) continue;
+          const here = `${position} ${company.address}`;
+          const before = made.get(here);
+          if (before && before !== "silent") continue;
+          const said = await tie(ref, [{ slot: `stop:${position}`, company }]).catch(() => null);
+          made.set(here, said?.kind ?? "silent");
+          put({ made: new Map(made) });
+        }
+      };
       const askSteed = async (kept: SharedShipment | null) => {
         const sent = await within<SharedShipment | "none">(
-          shared(shipmentId, token).catch((fault) => {
+          copyFor(shipmentId, link).catch((fault) => {
             if (fault instanceof ShipFault && fault.status === 404) return "none";
             throw fault;
           }),
@@ -1090,6 +1191,7 @@ export function PublicPage({ shipmentId }: { shipmentId: string }) {
         );
         put({ sent: sent ?? kept ?? "down" });
         const copy = sent && sent !== "none" ? sent : kept;
+        if (copy && link.private) void tieStops(copy);
         if (copy)
           void vouch(copy, vouched).then(
             (now) => {

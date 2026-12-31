@@ -172,6 +172,8 @@ export const FULL = {
     "The shipper wrote the names and places of the stops. Their fingerprint is in every waybill. What a company calls itself is its own word.",
   source:
     "The goods, the stops and the places come from the shipper's order, and its fingerprint is in every waybill. What a company calls itself is its own word. Reports come through Steed's server and are marked.",
+  /** After the name of the last stop, where the older page says "The name is Steed's word." */
+  wroteName: "The shipper wrote that name.",
   /** The tag beside the order, where the older page says "Steed's copy". */
   tag: "Fits the waybills",
   /** Beside a stop whose address was made for this order. ok is beforePickup.ok. */

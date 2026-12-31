@@ -154,9 +154,23 @@
     color: var(--quiet);
     line-height: 1.35;
 
-    & :is(b, span) {
+    & > :is(b, span) {
       display: block;
     }
+    /* What ties a made address to a company. It must not widen the last stop's column. */
+    & > .doc-made {
+      max-width: 34ch;
+      margin-top: var(--s2);
+      font-size: var(--t-tag);
+      overflow-wrap: anywhere;
+    }
+    & .doc-made .link {
+      color: var(--ink);
+      font-size: inherit;
+    }
+  }
+  & .is-last > .doc-made {
+    margin-left: auto;
   }
   & .doc-stop::before {
     content: "";
@@ -422,6 +436,9 @@
     }
     & .is-last::before {
       left: 0;
+    }
+    & .is-last > .doc-made {
+      margin-left: 0;
     }
     & .doc-ticket {
       max-width: var(--column);
