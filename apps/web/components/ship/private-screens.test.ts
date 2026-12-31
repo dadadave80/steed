@@ -466,6 +466,12 @@ test("whether a pickup takes two devices is asked of the address each company ac
   }
 });
 
+/** A page that does nothing but ask. */
+function Asks({ places }: { places: Parameters<typeof useVouched>[1] }) {
+  useVouched("the ref", places);
+  return null;
+}
+
 test("the check is asked about each place by itself, and its answer is kept under all that it was about", async () => {
   const company = { address: "made", name: "Pier Nine Ltd", usual: "usual" };
   const places = ["stop:1", "stop:2", "stop:3"].map((slot) => ({ slot, company }));
@@ -484,12 +490,8 @@ test("the check is asked about each place by itself, and its answer is kept unde
   ]) as never);
   const effect = spyOn(React, "useEffect").mockImplementation(((run: () => void) => run()) as never);
   let calls: unknown[] = [];
-  function Probe() {
-    useVouched("the ref", places);
-    return null;
-  }
   try {
-    renderToStaticMarkup(createElement(Probe));
+    renderToStaticMarkup(createElement(Asks, { places }));
     await Bun.sleep(0);
     // Read before the restore, which forgets them.
     calls = asked.mock.calls.map(([ref, of]) => [ref, of.length]);
