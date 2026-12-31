@@ -107,7 +107,8 @@ export function useStep(seats: Seat[] | undefined, me: Seat | null | undefined):
     const api = shipApi(shipper!);
     const { shipments, ledger } = await api.list();
     const [newest, ...older] = shipments.filter((s) => s.role === "shipper");
-    if (!newest) return null;
+    // The pages of an order that cannot be opened here have no step to be sent to.
+    if (!newest || newest.privacy === "closed") return null;
     // The same choice as the board's: the newest shipment, and an older one only when it has money to return. The
     // list's own trips say that, so no other shipment is read whole.
     const owing = older.find((s) => owes(s.trips, ledger.at ?? 0));

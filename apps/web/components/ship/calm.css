@@ -288,6 +288,11 @@
       font-weight: var(--w-strong);
     }
   }
+  /* The line under a list, and a list under what was just done */
+  & .list + .fine,
+  & .act:has(.done:not(:empty)) + .list {
+    margin-top: var(--s3);
+  }
   & .needs > li {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;

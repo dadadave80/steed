@@ -2135,6 +2135,7 @@ async function closedOrder(v: Visitor) {
     await v.check(`${screen} has a row for the closed order`, async () => {
       await page.goto(`${screen}?seat=${seat}`);
       await v.until("No such row", () => main.getByRole("link", { name }).first().isVisible());
+      assert.equal(await main.locator(".nextstep").count(), 0, "It sends to a page that is closed");
       await nothing();
       await v.layout();
       await v.picture(`closed-row-${seat}`);
