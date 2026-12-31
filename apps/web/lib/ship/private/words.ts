@@ -123,7 +123,7 @@ export const beforeLock = {
 } as const;
 export const beforePickup = {
   checking: (name: string): Two => [
-    `The address of ${name} is being checked.`,
+    `The company behind the address of ${name} is being checked.`,
     "Do not take the box yet.",
   ],
   ok: (company: string, name: string | null) =>
