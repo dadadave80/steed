@@ -5,6 +5,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { faultWords, shipApi, shipClient } from "./client";
 import { fakeSeats } from "./fake";
 import { DRAFT, SHIPMENT } from "./sample";
+import { StoreFault } from "./store";
 import { type Seat, ShipFault } from "./types";
 
 const ORIGIN = "https://steed.test";
@@ -486,6 +487,23 @@ test("no answer is not an answer", async () => {
   // A proxy's own page is no answer from Steed.
   site.first.set("/shipments/a", [new Response("<html>", { status: 502 })]);
   expect(faultWords(await caught(api.get("a")))[0]).toBe("Steed is not answering.");
+});
+
+test("a browser that keeps nothing is told so, and not that the page broke", () => {
+  expect(faultWords(new StoreFault())).toEqual(["This browser did not keep the change.", ""]);
+  expect(faultWords(Error("x"))).toEqual(["Something broke on this page.", "Load it again."]);
+  // A fault of a private order says its own words. None of the client's words for older orders stands in for them.
+  for (const code of [
+    "TOO_MANY",
+    "NO_LOCK",
+    "TOO_LONG",
+    "DAMAGED",
+    "ACCEPTED",
+    "ADDRESS_CHANGED",
+    "NOT_MINE",
+    "BAD_ANSWER",
+  ])
+    expect(faultWords(new ShipFault(409, code, "Its own words."))).toEqual(["Its own words.", ""]);
 });
 
 test("a refused web address is not called a wrong account", async () => {

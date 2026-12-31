@@ -83,6 +83,8 @@ const WORDS = {
 };
 const LIMIT =
   "An order has a limit, and so has a company in one day. Nothing was changed. Try again tomorrow.";
+const TODAY =
+  "No more new orders can be sent today. A company can send 10 a day, and Steed has a limit for everybody. Nothing was sent. Try again after midnight UTC.";
 const none = () => new ShipFault(404, "NOT_FOUND", WORDS.NOT_FOUND);
 const misfit = (why = "This order cannot be saved as it is. Check its names, amounts and times.") =>
   new ShipFault(400, "BAD_REQUEST", why);
@@ -135,8 +137,7 @@ function plainly<T extends object>(routes: T): T {
         } catch (error) {
           if (!(error instanceof ShipFault)) throw error;
           const { status, code, message, retryable } = error;
-          // A new order can meet the limit that is there for everybody. What an order holds cannot.
-          if (code === "LIMIT_EXCEEDED" && name !== "create") throw tooMany(LIMIT);
+          if (code === "LIMIT_EXCEEDED") throw tooMany(name === "create" ? TODAY : LIMIT);
           const words = Object.entries(WORDS).find(([known]) => known === code)?.[1];
           throw new ShipFault(status, code, words ?? message, retryable);
         }

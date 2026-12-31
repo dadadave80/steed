@@ -11,7 +11,7 @@ import { DRAFT } from "../../../apps/web/lib/ship/sample.ts";
 import { StoreFault } from "../../../apps/web/lib/ship/store.ts";
 import { ShipFault } from "../../../apps/web/lib/ship/types.ts";
 import { between, browserOf, deskChain, deskOf, filled, press, written } from "./private-desk.ts";
-import { EVERYBODY, fault, pretend, REFUSED, type Side } from "./private-world.ts";
+import { EVERYBODY, fault, pretend, type Side } from "./private-world.ts";
 import { address, type Who } from "./world.ts";
 
 afterEach(() => silence(0));
@@ -174,7 +174,7 @@ test("silence after a new order leaves one order, and a refusal leaves none", as
   }
   const side = failing(pretend(), "shipper", "create", refusal);
   const shipper = browserOf(side, "shipper");
-  expect(await fault(shipper.api.create(DRAFT, "one"))).toBe(REFUSED.full);
+  expect(await fault(shipper.api.create(DRAFT, "one"))).toBe("429 TOO_MANY");
   expect(shipper.shelf.book()).toEqual(emptyBook());
   const { id } = await shipper.api.create(DRAFT, "one");
   expect((await shipper.api.get(id)).number).toBe("204");

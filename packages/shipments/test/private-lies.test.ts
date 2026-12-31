@@ -462,6 +462,22 @@ test("the server's refusals are said in the words of an order", async () => {
   expect(await said("ALREADY_APPLIED", 409)).toBe("This cannot change any more. Load the page again.");
   expect(await said("LIMIT_EXCEEDED", 429)).toStartWith("An order has a limit");
   expect(await said("SOMETHING_NEW", 409)).toBe("This record is unavailable.");
+  const full = between(side, "shipper", () => ({
+    create: async () => {
+      throw new ShipFault(
+        429,
+        "LIMIT_EXCEEDED",
+        "The service has reached a limit. Try again later.",
+        true,
+      );
+    },
+  }));
+  const { api, shelf } = browserOf(full, "shipper");
+  await expect(api.create(DRAFT, "one too many")).rejects.toMatchObject({
+    code: "TOO_MANY",
+    message: expect.stringContaining("A company can send 10 a day"),
+  });
+  expect(shelf.book().written).toEqual({});
 });
 
 test("a server that has no private orders still shows the older ones, and says so to whoever has a private one", async () => {

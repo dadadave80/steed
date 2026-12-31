@@ -9,6 +9,7 @@ import { about, asOf } from "./asked";
 import type { FakeApi } from "./fake";
 import { withPrivate, withPrivateReader } from "./private/adapter";
 import { privateReader, privateWire } from "./private/wire";
+import { StoreFault } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 
 type Net = {
@@ -332,6 +333,7 @@ const said: Record<string, readonly [string, string]> = {
 };
 /** The headline and the line under it for a fault. None of them is a refusal by the contract. */
 export function faultWords(error: unknown): readonly [string, string] {
+  if (error instanceof StoreFault) return [error.message, ""];
   if (!(error instanceof ShipFault)) return ["Something broke on this page.", "Load it again."];
   return said[error.code] ?? [error.message || "Steed could not do this.", ""];
 }
