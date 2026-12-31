@@ -874,10 +874,17 @@ const boxed = (change: Partial<SharedShipment> = {}, own = usual): SharedShipmen
     })),
     ...change,
   });
-async function privateView(sent: SharedShipment, made?: PublicView["made"]): Promise<PublicView> {
-  const opened = openLink(hidden, `#${encodeLink(secretLink)}`);
+async function privateView(
+  sent: SharedShipment,
+  made?: PublicView["made"],
+  rows: Waybill[] = waybills,
+): Promise<PublicView> {
+  const opened = openLink(
+    hidden,
+    `#${encodeLink({ ...secretLink, waybillIds: rows.map((w) => w.id) })}`,
+  );
   if ("fault" in opened) throw Error(opened.fault);
-  const found = await readShipment(hidden, opened, stellar([...waybills]));
+  const found = await readShipment(hidden, opened, stellar(rows));
   return { shipmentId: hidden, link: opened, found, sent, made };
 }
 const at = (kind: "ok" | "bad" | "again" | "silent", sent = boxed()) =>
@@ -924,9 +931,7 @@ test("an address made for the order is tied to a company only when its statement
 });
 
 test("reports that did not open are counted as ones that do not check", async () => {
-  const html = page(
-    await privateView(boxed({ badReports: [{ position: 2, count: 2, unread: 0 }] } as object)),
-  );
+  const html = page(await privateView(boxed({ badReports: [{ position: 2, count: 2, unread: 0 }] })));
   expect(claim(html, "Did the stops sign these reports?")).toEqual([
     "Does not hold",
     "2 reports do not check. They are not shown.",
@@ -1038,4 +1043,97 @@ test("an honest page names every stop from the order's text, with Stellar alone 
   }
   expect(html).not.toContain(FULL.bad);
   expect(claim(html, "Did it reach the last stop the shipper named?")![1]).toContain(FULL.wroteName);
+});
+
+/** Trip 1, 2 or 3 of the private order with other terms, which gives it another id. */
+function privateTrip(position: 1 | 2 | 3, change: Change = {}): Waybill {
+  const nonce = tripNonce(key, hidden, position, change.attempt ?? 0);
+  return trip(position, { ...change, swap: { nonce, ...change.swap } });
+}
+const shortly = (of: string) => `${of.slice(0, 4)}…${of.slice(-4)}`;
+
+test("an address at a stop takes no name from any other place in Steed's copy", async () => {
+  const hub = address("hub");
+  const said = { address: hub, name: "Harbor Annex" };
+  const untied = () => changed(1, { address: address("carrier2b") });
+  const stop = SHIPMENT.stops[1]!;
+  const lies: [string, (sent: SharedShipment) => unknown][] = [
+    ["a carrier", (sent) => Object.assign(sent.trips[0]!, { carrier: said })],
+    ["a giver", (sent) => Object.assign(sent.trips[1]!, { giver: said })],
+    ["a receiver", (sent) => Object.assign(sent.trips[0]!, { receiver: said })],
+    ["the shipper", (sent) => Object.assign(sent, { shipper: said })],
+    ["the same stop again", (sent) => sent.stops.push({ ...stop, company: said })],
+    ...[9, -1, 1.5, Number.NaN, "1" as unknown as number].map(
+      (position): [string, (sent: SharedShipment) => unknown] => [
+        `a stop at ${position}`,
+        (sent) => sent.stops.push({ ...stop, position, company: said }),
+      ],
+    ),
+  ];
+  for (const [what, lie] of lies)
+    for (const sent of [untied(), boxed(), boxed({ orderFile: ORDER_FILE })]) {
+      lie(sent);
+      const html = page(await privateView(sent));
+      expect([what, html.includes("Harbor Annex")]).toEqual([what, false]);
+      expect([what, html.includes("Lied")]).toEqual([what, false]);
+    }
+  // A company that is no carrier and no shipper of these waybills is not in it at all, whatever it is called.
+  const other = boxed();
+  other.trips[0]!.carrier = { address: address("carrier2b"), name: "Harbor Annex" };
+  other.shipper = { address: address("carrier2b"), name: "Harbor Annex" };
+  const copied = readCopy(other, secretLink, (await privateView(other)).found!.check.tries);
+  expect([...copied.names.values()]).not.toContain("Harbor Annex");
+  // A carrier that Stellar has keeps its own word for itself.
+  const own = boxed();
+  own.trips[0]!.carrier = { address: address("carrier1"), name: "Harbor Annex" };
+  expect(page(await privateView(own))).toContain("Harbor Annex");
+});
+
+test("a stop where Stellar has two companies gives its name to neither, and keeps its place", async () => {
+  const [stranger, stopName] = [address("carrier2b"), SHIPMENT.stops[1]!.name];
+  // Trip 2 was handed over by another company than the one that trip 1 was delivered to.
+  const giver = [waybills[0]!, privateTrip(2, { swap: { giver: stranger } }), waybills[2]!];
+  // The first try of trip 1 was to end at another company than the second one did.
+  const missed: Change = {
+    ...{ state: "Refunded", picked_at: 0, delivered_at: 0, closed_at: START + 610, root: null },
+  };
+  const replaced = [
+    privateTrip(1, { ...missed, swap: { receiver: stranger } }),
+    privateTrip(1, { attempt: 1 }),
+    waybills[1]!,
+    waybills[2]!,
+  ];
+  for (const [what, rows] of [
+    ["another giver", giver],
+    ["a replaced stop", replaced],
+  ] as const) {
+    const sent = boxed();
+    // The copy names one of the two, as its shipper would.
+    const html = page(await privateView(sent, undefined, [...rows]));
+    expect([what, html.includes(stopName)]).toEqual([what, false]);
+    expect([what, html.includes("East dock")]).toEqual([what, true]);
+    expect([what, html.includes("Harbor Annex")]).toEqual([what, false]);
+    for (const other of [SHIPMENT.stops[0]!, SHIPMENT.stops[2]!, SHIPMENT.stops[3]!])
+      expect([what, html.includes(other.name)]).toEqual([what, true]);
+  }
+  const html = page(await privateView(boxed(), undefined, giver));
+  for (const at of [stranger, address("hub")]) expect(html).toContain(shortly(at));
+  expect(html).toContain("was handed over by another company.");
+});
+
+test("a stop keeps its name when the last carrier hands the box over at a second try", async () => {
+  const lost: Change = { state: "Refunded", delivered_at: 0, root: null, closed_at: START + 1500 };
+  const rows = [
+    waybills[0]!,
+    privateTrip(2, lost),
+    privateTrip(2, {
+      attempt: 1,
+      swap: { giver: address("carrier2"), carrier: address("carrier2b") },
+      picked_at: START + 1510,
+      delivered_at: START + 1520,
+    }),
+    waybills[2]!,
+  ];
+  const html = page(await privateView(boxed(), undefined, rows));
+  for (const stop of SHIPMENT.stops) expect(html).toContain(stop.name);
 });

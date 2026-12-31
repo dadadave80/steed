@@ -12,7 +12,7 @@ import {
   type ShipmentLink,
 } from "@steed/sdk/shipment";
 import { checkShipment, type ShipmentCheck, type Verdict } from "@steed/sdk/shipment-check";
-import type { Mode, SharedShipment, Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Mode, SharedShipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Waybill } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import Link from "next/link";
@@ -93,9 +93,9 @@ const signedAs = ({ text, signature }: SentReport) => `${signature}\n${text}`;
 /** Steed's copy after the browser has checked what can be checked in it. */
 export type Copy = {
   names: Map<string, string>;
-  /** By a stop's position and its company, since one company may stand at two stops. */
+  /** By a stop's position and its company, since one company may stand at two stops, and two at one. */
   places: Map<string, string>;
-  /** Of a private order, by the same: the name that the shipper wrote for the stop. */
+  /** Of a private order, by the same: the name that the shipper wrote for the stop. Not where Stellar has two there. */
   stopNames: Map<string, string>;
   /** The companies whose name in names is one that the shipper wrote. */
   wrote: Set<string>;
@@ -123,17 +123,17 @@ export type Copy = {
 export type Found = { check: ShipmentCheck; now: number };
 
 /**
- * Who stood at each stop of a private order, as far as the link's two ends and the checked waybills say: the first and
- * the last stop from the link, and every other one as the receiver of the trip that ends there and the giver of the
- * first try of the trip that leaves it. Steed's list of stops has no say in it.
+ * Who stood at each stop of a private order, as far as the link's two ends and the checked waybills say: every stop but
+ * the first as the receiver of the trip that ends there, every one but the last as the giver of the first try of the
+ * trip that leaves it. Steed's list of stops has no say in it. A stop with two companies here is nobody's.
  */
 function stoodAt(link: ShipmentLink, last: number, tries: ShipmentCheck["tries"]) {
   const at = Array.from({ length: last + 1 }, () => new Set<string>());
   at[0]?.add(link.origin);
   at[last]?.add(link.destination);
   for (const { index, attempt, waybill } of tries) {
-    if (index < last) at[index]?.add(waybill.terms.receiver);
-    if (attempt === 0 && index > 1) at[index - 1]?.add(waybill.terms.giver);
+    at[index]?.add(waybill.terms.receiver);
+    if (attempt === 0) at[index - 1]?.add(waybill.terms.giver);
   }
   return at;
 }
@@ -166,44 +166,59 @@ export function readCopy(
     };
   }
 
-  // Steed may say nothing of a stop. It may not say another company than Stellar does.
+  const names: Copy["names"] = new Map();
+  const wrote: Copy["wrote"] = new Set();
+  const stopNames: Copy["stopNames"] = new Map();
+  const places: Copy["places"] = new Map();
+  const carriers = new Set(tries.map((t) => t.waybill.terms.carrier));
+  // At a later try the last carrier may hand the box over, which puts it at no stop.
+  const atStops = new Set([
+    ...[link.origin, link.destination],
+    ...tries.flatMap(({ attempt, waybill: { terms } }) =>
+      attempt ? [terms.receiver] : [terms.giver, terms.receiver],
+    ),
+  ]);
+  /**
+   * The one way to a name. In a private order the shipper's text names the stops. A carrier and the shipper have their
+   * own word for themselves, where Stellar and the link say that they are it and they stand at no stop. No other name
+   * that Steed sends counts, whatever list it comes in.
+   */
+  const put = (address: string, name: unknown, from: "text" | "carrier" | "shipper" | "elsewhere") => {
+    const own =
+      from === "carrier" ? carriers.has(address) : from === "shipper" && address === link.sponsor;
+    if (link.private && from !== "text" && (!own || atStops.has(address))) return;
+    if (typeof name !== "string" || !name || names.has(address)) return;
+    names.set(address, name);
+    if (from === "text") wrote.add(address);
+  };
+
   const stood = order && link.private ? stoodAt(link, written.length - 1, tries) : [];
+  // Steed may say nothing of a stop. It may not say another company than Stellar does.
   const untied = new Set(
     sent.stops.flatMap(({ position, company }) =>
       company && stood[position]?.size && !stood[position].has(company.address) ? [position] : [],
     ),
   );
-  const names: Copy["names"] = new Map();
-  const wrote: Copy["wrote"] = new Set();
-  const stopNames: Copy["stopNames"] = new Map();
-  const places: Copy["places"] = new Map();
   stood.forEach((companies, position) => {
     const stop = written[position];
     if (!stop || untied.has(position)) return;
     for (const address of companies) {
-      stopNames.set(`${position} ${address}`, stop.name);
       places.set(`${position} ${address}`, stop.place);
-      if (names.has(address)) continue;
-      names.set(address, stop.name);
-      wrote.add(address);
+      if (companies.size > 1) continue;
+      stopNames.set(`${position} ${address}`, stop.name);
+      put(address, stop.name, "text");
     }
   });
-  if (!link.private)
-    for (const s of sent.stops) places.set(`${s.position} ${s.company?.address}`, s.place);
-  const unnamed = new Set([...untied].flatMap((position) => [...(stood[position] ?? [])]));
-  const put = (company: { address: string; name: string | null } | null, name = "") => {
-    const known = company?.name || name;
-    if (company && typeof known === "string" && known && !names.has(company.address))
-      names.set(company.address, known);
-  };
-  for (const { position, company, name } of sent.stops)
-    if (!untied.has(position)) put(company, link.private ? "" : name);
-  for (const trip of sent.trips) {
-    put(trip.carrier);
-    for (const company of [trip.giver, trip.receiver])
-      if (company && !unnamed.has(company.address)) put(company);
+  for (const { position, company, name, place } of sent.stops) {
+    if (!link.private) places.set(`${position} ${company?.address}`, place);
+    if (company) put(company.address, company.name || name, "elsewhere");
   }
-  put(sent.shipper);
+  for (const { carrier, giver, receiver } of sent.trips) {
+    if (carrier) put(carrier.address, carrier.name, "carrier");
+    for (const company of [giver, receiver])
+      if (company) put(company.address, company.name, "elsewhere");
+  }
+  put(sent.shipper.address, sent.shipper.name, "shipper");
 
   const reports: PaperReport[] = [];
   const dropped = { refused: 0, unplaced: 0, disowned: 0, asked: 0, waiting: 0 };
@@ -213,8 +228,7 @@ export function readCopy(
     else reports.push(checked);
   }
   // A private order's copy counts the reports that did not open. They do not check either.
-  const counted: SharedShipment & Pick<Shipment, "badReports"> = sent;
-  for (const { count, unread } of counted.badReports ?? []) {
+  for (const { count, unread } of sent.badReports ?? []) {
     dropped.refused += count;
     dropped.asked += unread;
   }
@@ -228,7 +242,7 @@ export function readCopy(
     untied,
     usual: new Map(
       sent.stops.flatMap(({ position, company }) =>
-        company?.usual && !untied.has(position)
+        company?.usual && stood[position]?.has(company.address) && !untied.has(position)
           ? [
               [
                 `${position} ${company.address}`,
@@ -239,7 +253,7 @@ export function readCopy(
       ),
     ),
     modes: new Map(sent.trips.flatMap((t) => (t.waybillId ? [[t.waybillId, t.mode] as const] : []))),
-    trips: Math.max(0, ...sent.trips.map((t) => t.position)),
+    trips: stood.length ? stood.length - 1 : Math.max(0, ...sent.trips.map((t) => t.position)),
     order,
     reports,
     refused,

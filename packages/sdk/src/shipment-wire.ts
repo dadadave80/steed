@@ -118,7 +118,16 @@ export type Summary = Pick<
 > & { me?: string };
 export type SharedShipment = Pick<
   Shipment,
-  "shipmentId" | "number" | "goods" | "shipper" | "stops" | "trips" | "reports" | "ledger"
+  | "shipmentId"
+  | "number"
+  | "goods"
+  | "shipper"
+  | "stops"
+  | "trips"
+  | "reports"
+  | "ledger"
+  /** Only a private order's, whose reports its own link opens. */
+  | "badReports"
 > & { orderFile: string };
 export type InvitePreview = {
   /** The private order this invitation belongs to. An older order's invitation has none. */
