@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import type { MySeat, OrderFacts, PrivateWire, SeatFacts, TripFacts } from "@steed/sdk/private-wire";
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import { wholeId } from "../../../apps/web/lib/ship/agreed.ts";
+import { sorryWords } from "../../../apps/web/lib/ship/office.ts";
 import { memoryShelf } from "../../../apps/web/lib/ship/private/fake-wire.ts";
 import { DRAFT } from "../../../apps/web/lib/ship/sample.ts";
 import { ShipFault } from "../../../apps/web/lib/ship/types.ts";
@@ -478,6 +479,16 @@ test("the server's refusals are said in the words of an order", async () => {
     message: expect.stringContaining("A company can send 10 a day"),
   });
   expect(shelf.book().written).toEqual({});
+  // A server that has no such route misses no order: it only does not take one.
+  const older = between(side, "shipper", () => ({
+    create: async () => {
+      throw new ShipFault(404, "NOT_FOUND", "This record is unavailable.");
+    },
+  }));
+  const sorry = await browserOf(older, "shipper")
+    .api.create(DRAFT, "one")
+    .catch((error: unknown) => sorryWords(error, "Alder Vale Medical"));
+  expect(sorry).toMatchObject({ head: "Steed is not answering." });
 });
 
 test("a server that has no private orders still shows the older ones, and says so to whoever has a private one", async () => {

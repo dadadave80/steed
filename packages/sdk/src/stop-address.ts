@@ -23,6 +23,19 @@ export function plainName(name: string | null | undefined): string | null {
   const plain = text && text !== "-" && [...text].length <= 60 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(text);
   return plain ? text : null;
 }
+/**
+ * Signs that nobody sees: they turn the words after them round, or start a line. The two joiners stay, because letters
+ * and emoji need them.
+ */
+const UNSEEN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}\u200B\u2060-\u2064\uFEFF]/gu;
+/**
+ * What somebody typed, without those signs: a line or a tab becomes a space. Text that is not this already is refused
+ * wherever another company may read it. lines: the text may have more than one, as a note has.
+ */
+export const plainText = (text: string, lines = false) =>
+  text.replace(UNSEEN, (sign) =>
+    lines && sign === "\n" ? sign : /[\p{Cc}\p{Zl}\p{Zp}]/u.test(sign) ? " " : "",
+  );
 /** The eleven lines that the company and the new address both sign. */
 export const stopAddressText = (
   { ref, slot }: { ref: string; slot: string },

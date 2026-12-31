@@ -4,6 +4,7 @@ import { hashParts } from "@steed/schema";
 import {
   isRef,
   linkPart,
+  openBox,
   orderKey,
   pageKey,
   readPart,
@@ -140,6 +141,8 @@ function plainly<T extends object>(routes: T): T {
           if (!(error instanceof ShipFault)) throw error;
           const { status, code, message, retryable } = error;
           if (code === "LIMIT_EXCEEDED") throw tooMany(name === "create" ? TODAY : LIMIT);
+          // Nothing can be missing yet for an order that is only being sent. This server does not take one.
+          if (code === "NOT_FOUND" && name === "create") throw new ShipFault(502, "NO_ORDERS", "", true);
           const words = Object.entries(WORDS).find(([known]) => known === code)?.[1];
           throw new ShipFault(status, code, words ?? message, retryable);
         }
@@ -229,13 +232,15 @@ async function lockAs<T>(
   open: (box: string) => Promise<unknown>,
 ): Promise<string> {
   if (!canLock()) throw cannotLock();
+  let box: string;
   try {
-    const box = await sealBox(key, what, value);
+    box = await sealBox(key, what, value);
     if (await open(box)) return box;
   } catch (error) {
     throw error instanceof TooLong ? tooLong() : cannotLock();
   }
-  throw misfit();
+  // It opens, so its words do not fit. Or this browser's cipher gave something back that is no box.
+  throw (await openBox(key, what, box)) === null ? cannotLock() : misfit();
 }
 
 /** The order's text, byte for byte as its hash in every waybill has it. */

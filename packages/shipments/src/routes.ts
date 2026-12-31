@@ -3,6 +3,7 @@ import type { Query } from "@steed/db/connection";
 import { canonicalInput, digest } from "@steed/db/private";
 import { orderHash, readToken, shipmentId } from "@steed/sdk/shipment";
 import type { Draft, Report } from "@steed/sdk/shipment-wire";
+import { plainText } from "@steed/sdk/stop-address";
 import { type SQL, sql } from "drizzle-orm";
 import { type Env, Hono, type Context as HonoContext } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -51,15 +52,17 @@ const inOrder = (t: { pickupBy: number; deliverBy: number }) => t.deliverBy - t.
 const mode = z.enum(["boat", "truck", "drone", "other"]);
 /** The first try of a trip is 0. */
 const attempt = z.int().min(0).max(4);
-const words = (max: number) =>
+/** What somebody typed. A sign that nobody sees could turn a name or an amount beside it round. */
+const typed = (max: number, lines = false) =>
   z
     .string()
     .max(max)
-    .refine((s) => s.trim() !== "");
+    .refine((s) => plainText(s, lines) === s);
+const words = (max: number) => typed(max).refine((s) => s.trim() !== "");
 const draftShape = {
   orderFile: z.string().refine((s) => bytes(s) <= SIZES.orderBytes),
   stops: z
-    .array(z.strictObject({ name: words(SIZES.name), place: z.string().max(SIZES.place) }))
+    .array(z.strictObject({ name: words(SIZES.name), place: typed(SIZES.place) }))
     .max(SIZES.trips + 1),
   trips: z.array(terms.extend({ mode }).refine(inOrder)).min(1).max(SIZES.trips),
 };
@@ -71,14 +74,14 @@ const orderShape = z.strictObject({
       z.strictObject({
         name: words(SIZES.orderBytes),
         quantity: z.int().min(1).max(4_294_967_295),
-        unit: z.string(),
+        unit: typed(SIZES.orderBytes),
       }),
     )
     .min(1)
     .max(SIZES.goods),
-  deliverTo: z.string(),
-  needBy: z.string(),
-  note: z.string(),
+  deliverTo: typed(SIZES.orderBytes),
+  needBy: typed(SIZES.orderBytes),
+  note: typed(SIZES.orderBytes, true),
 }) satisfies z.ZodType<Order>;
 const isOrder = (file: string) => {
   try {
@@ -118,7 +121,7 @@ const shapes = {
     text: z.string().max(1_000),
     // A key's 64 bytes, or what a passkey's device answered.
     signature: z.string().regex(/^([A-Za-z0-9+/]{86}==|p1\.[A-Za-z0-9_-]{400,3000})$/),
-    note: z.string().refine((s) => bytes(s) <= SIZES.noteBytes),
+    note: typed(SIZES.noteBytes, true).refine((s) => bytes(s) <= SIZES.noteBytes),
   }),
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

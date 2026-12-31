@@ -84,6 +84,28 @@ test("a draft keeps the order's exact text, and one that does not hold together 
     expect(code(await w.post("shipper", "/shipments", draft))).toEqual(bad);
 });
 
+test("no text that another company reads may hold a sign that turns the words beside it round", async () => {
+  await using w = await world();
+  const turned = "Kiln \u202EHill";
+  const order = JSON.parse(DRAFT.orderFile);
+  for (const draft of [
+    { ...DRAFT, stops: [{ name: turned, place: "Brinsford" }, ...DRAFT.stops.slice(1)] },
+    { ...DRAFT, stops: [{ name: "Kiln Hill", place: turned }, ...DRAFT.stops.slice(1)] },
+    ...[
+      { number: turned },
+      { deliverTo: turned },
+      { note: turned },
+      { goods: [{ ...order.goods[0], name: turned }] },
+      { goods: [{ ...order.goods[0], unit: turned }] },
+    ].map((change) => ({ ...DRAFT, orderFile: JSON.stringify({ ...order, ...change }) })),
+  ])
+    expect(code(await w.post("shipper", "/shipments", draft))).toEqual(bad);
+  expect(code(await w.post("shipper", "/company", { name: turned }))).toEqual(bad);
+  const { id } = (await w.post("shipper", "/shipments", DRAFT)).data;
+  const invites = [{ slot: "stop:1", label: turned }];
+  expect(code(await w.post("shipper", `/shipments/${id}/invites`, { invites }))).toEqual(bad);
+});
+
 test("a plan keeps the companies whose place is still there, and an old revision is refused", async () => {
   await using w = await world();
   const { id } = await create(w);
