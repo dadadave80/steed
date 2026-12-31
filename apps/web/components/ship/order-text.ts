@@ -26,7 +26,11 @@ export const lower = (words: string) =>
 export const goodsWords = (goods: Order["goods"]) =>
   goods.map((g) => `${num(g.quantity)} ${g.unit} of ${lower(g.name)}`).join(", ");
 /** The shipper's note as a sentence, so that it does not run into the next one. */
-export const noteLine = (note: string) => note && (/[.!?…]["')\]”’]*$/.test(note) ? note : `${note}.`);
+export function noteLine(note: string) {
+  // A number and its unit stay on one line.
+  const kept = note.replace(/(?<=\d) (?=°)/g, "\u00a0");
+  return kept && (/[.!?…]["')\]”’]*$/.test(kept) ? kept : `${kept}.`);
+}
 /** The order in two lines: what, and where to by when. A carrier or a stop sees the goods alone. */
 export function orderLines(shipment: Pick<Shipment, "goods" | "orderFile">): string[] {
   const order = readOrder(shipment.orderFile);

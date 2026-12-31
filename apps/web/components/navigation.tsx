@@ -182,7 +182,7 @@ export function Navigation() {
         </nav>
       </Drawer>
       {earlierLine(path, archiveOnly, lost) && (
-        <p className="px-(--pad) pt-4 text-(--muted)">
+        <p className="earlier px-(--pad) pt-4 text-(--muted)">
           These are Steed’s earlier demos. They still run.{" "}
           <Link className="font-semibold text-(--text) underline" href="/">
             Shipments

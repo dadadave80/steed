@@ -49,12 +49,21 @@
     }
   }
   & :is(.hint, .note, .demo, dd) :is(a, button) {
+    /* The whole height of a finger can be pressed. The line of words keeps its own. */
+    position: relative;
     min-height: 24px;
     color: var(--ink);
     text-align: left;
     text-decoration: underline;
     text-decoration-color: var(--edge);
     text-decoration-thickness: 1px;
+  }
+  & :is(.hint, .note, .demo, dd) :is(a, button)::after {
+    content: "";
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 44px;
+    translate: 0 -50%;
   }
   & :is(.hint, .note, .demo, dd) :is(a, button):hover {
     text-decoration-color: currentColor;

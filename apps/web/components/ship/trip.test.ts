@@ -261,7 +261,7 @@ test("opening_the_box_breaks_the_seal", async () => {
   // At the stop, before the pickup: the giver and the carrier look at the new seal.
   const stop = tripWords(play.get(), 1);
   expect(stop.title).toBe("The box is at Sorrel Biologics.");
-  expect(stop.box).toMatchObject({ opened: false, reads: "4.6 °C" });
+  expect(stop.box).toMatchObject({ opened: false, reads: "4.6\u00a0°C" });
   expect(stop.slip).toMatchObject({
     who: "You are Sorrel Biologics and Brine Line Marine.",
     action: "Sign the pickup",
@@ -295,7 +295,7 @@ test("opening_the_box_breaks_the_seal", async () => {
   await pass(6);
   const open = tripWords(play.get(), 1);
   expect(open.title).toBe("On the water. Seal opened.");
-  expect(open.box).toMatchObject({ opened: true, reads: "7.4 °C", word: "Inside the limit" });
+  expect(open.box).toMatchObject({ opened: true, reads: "7.4\u00a0°C", word: "Inside the limit" });
   expect(open.slip).toMatchObject({
     action: "Close the box",
     small: "The seal stays broken in the record, even if you close the box now.",
@@ -306,7 +306,7 @@ test("opening_the_box_breaks_the_seal", async () => {
   expect(page(play.get())).not.toContain("from reading");
   expect(page(play.get())).not.toContain("Seal closed");
   await pass(2);
-  expect(tripWords(play.get(), 1).box).toMatchObject({ reads: "8.3 °C", word: "Too warm", bad: true });
+  expect(tripWords(play.get(), 1).box).toMatchObject({ reads: "8.3\u00a0°C", word: "Too warm", bad: true });
 
   // Closing the box again does not close the seal.
   play.get().closeBox(1);

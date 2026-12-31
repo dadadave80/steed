@@ -11,7 +11,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { example, sampleDigest, sampleLink, samplePin } from "../lib/samples";
 import { revisionStatus } from "./receipt-checks";
-import { ImportedReceipt, importRelease, shipmentHref, VerifyReceipt } from "./verify";
+import { ImportedReceipt, importRelease, ownPage, shipmentHref, VerifyReceipt } from "./verify";
 
 const active = { ...samplePin, epoch: "testnet-v1-" + "a".repeat(32) };
 const pins = { pin: active, examplePin: samplePin };
@@ -231,6 +231,15 @@ test("a single mismatched pin offers recovery without a misleading manifest, loo
   expect(html).not.toContain('type="radio"');
   expect(html).not.toContain(explorer);
   expect(html).not.toContain("Download release manifest");
+});
+
+test("the address of a company's own page is refused with the reason", () => {
+  const site = "https://steed.test";
+  expect(ownPage(`${site}/shipments/${"ab".repeat(32)}/trips/1`, site)).toContain("opens only for them");
+  expect(ownPage(`${site}/board?seat=9`, site)).toContain("Ask that company for the shipment link.");
+  expect(ownPage(`${site}/invite#i1.abc`, site)).toContain("This is an invitation.");
+  for (const other of ["https://other.test/board", `${site}/shipment/zz`, "STEED-2026-0001", "http://"])
+    expect(ownPage(other, site)).toBeNull();
 });
 
 test("a shipment link or a waybill link leads to its own page", () => {
