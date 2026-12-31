@@ -262,7 +262,7 @@ async function hand(id: string, part: Part, shipper: Browser, who: Browser) {
     const office = officeOf(shipper, part);
     const { trips } = await office.api.get(id);
     const trip = trips.find((t) => t.live && t.position === 1) as Trip;
-    return handTo(office, ORIGIN, id, trip, await waybillsOf(office, id, trips));
+    return handTo(office, ORIGIN, id, trip, (await waybillsOf(office, id, trips)) ?? new Map());
   });
   assert(handed, "The shipper's page has no logger link");
   assert.equal(handed.address, who.address());

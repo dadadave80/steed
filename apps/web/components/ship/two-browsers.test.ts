@@ -23,12 +23,14 @@ import { nextStep } from "../../lib/ship/next";
 import {
   type Again,
   handTo,
+  handWaits,
   inviteTo,
   loggerIn,
   type Office,
   planAgain,
   takeBack,
   takeOff,
+  tripLink,
   waybillsOf,
 } from "../../lib/ship/office";
 import { makePlay } from "../../lib/ship/play";
@@ -155,7 +157,8 @@ async function devices() {
     link: async (n: number, by: Partial<Office> = {}) => {
       const desk = { ...shipper, ...by };
       const trip = await live(n);
-      return handTo(desk, ORIGIN, id, trip, await waybillsOf(desk, id, [trip]))?.link ?? null;
+      const waybills = (await waybillsOf(desk, id, [trip])) ?? new Map();
+      return handTo(desk, ORIGIN, id, trip, waybills)?.link ?? null;
     },
   };
 }
@@ -286,7 +289,7 @@ async function planTold(d: Devices, lie: Lie = {}, by: Partial<Office> = {}) {
   const desk = { ...d.shipper, ...by };
   const shipment = lied(await d.read(), lie);
   const waybills = await waybillsOf(desk, d.id, shipment.trips);
-  const hand = (trip: Trip) => handTo(desk, ORIGIN, d.id, trip, waybills);
+  const hand = (trip: Trip) => handTo(desk, ORIGIN, d.id, trip, waybills ?? new Map());
   const html = renderToStaticMarkup(
     createElement(PlanView, {
       shipment,
@@ -295,6 +298,7 @@ async function planTold(d: Devices, lie: Lie = {}, by: Partial<Office> = {}) {
       at: { locking: false, busy: false, online: true, done: null },
       links: {},
       hand,
+      silent: (trip) => !waybills && handWaits(desk, d.id, trip, new Map()),
       onDraft: async () => true,
       onInvite: async () => {},
     }),
@@ -674,7 +678,7 @@ test("both pages show the ledger's address at the logger link, and the name that
   const d = await devices();
   await d.lock();
   const [brine, kestrel] = [d.seat(2), d.seat(3)];
-  const only = "Send the link only to the company with this address.";
+  const only = "Send it only to the company with this address.";
   /** An address as the page writes it: all of it, in groups of four. */
   const whole = (address: string) => (address.match(/.{1,4}/g) as string[]).join(" ");
   const pages = async (lie: Lie) => ({
@@ -731,13 +735,43 @@ test("a lock without a note of the carrier's name has its address on the button"
   const d = await lockedBefore();
   const { address } = d.seat(2).signer;
   const short = `${address.slice(0, 4)}…${address.slice(-4)}`;
+  const whole = (address.match(/.{1,4}/g) as string[]).join(" ");
   for (const words of [
     (await planTold(d)).words,
     page((await d.device([1, 5], d.world.kept)).get(), 1),
   ]) {
-    expect(words).toContain(`Copy the logger link for ${short}`);
+    expect(words).toContain(
+      `Send it only to the company with this address. ${whole} This browser kept no name for this company. Compare the address. Copy the logger link for ${short}`,
+    );
     expect(words).not.toContain("You locked this trip for");
   }
+});
+
+test("while Stellar is silent the plan says so in the place of each logger link, and only there", async () => {
+  const d = await devices();
+  await d.lock();
+  const quiet = { ...d.shipper.chain, read: async () => ({ kind: "silent", why: "down" }) as const };
+  const waits = "Stellar is not answering. The logger link comes back when it does.";
+  const times = async (by: Partial<Office>, lie: Lie = {}) =>
+    (await planTold(d, lie, { chain: quiet, ...by })).words.split(waits).length - 1;
+  expect(await waybillsOf({ ...d.shipper, chain: quiet }, d.id, (await d.read()).trips)).toBeNull();
+  expect(await times({})).toBe(3);
+  // With an answer the links are there and the words are not.
+  const heard = await planTold(d);
+  expect(heard.words).not.toContain(waits);
+  expect(heard.links().every(Boolean)).toBe(true);
+  // It is not said where there would be no link anyway: no lock, a carrier of the demo here, or an order from elsewhere.
+  expect(await times({}, { status: "planned", waybillId: null })).toBe(0);
+  expect(await times({ seats: [d.seat(1), d.seat(2), d.seat(3), d.seat(4)] })).toBe(0);
+  expect(await times({ held: () => undefined })).toBe(0);
+});
+
+test("the link that a page copies for a carrier has the key that the page showed, and any other has none", () => {
+  const seed = "5e".repeat(32);
+  const link = tripLink(ORIGIN, "0f8b/6c", 2, { seed });
+  expect(link).toBe(`${ORIGIN}/shipments/0f8b%2F6c/trips/2#l1.${seed}`);
+  expect(loggerIn(new URL(link).hash)).toBe(seed);
+  expect(tripLink(ORIGIN, "0f8b/6c", 2)).toBe(`${ORIGIN}/shipments/0f8b%2F6c/trips/2`);
 });
 
 test("a person's own company that carries can take the logger's key to another device", async () => {

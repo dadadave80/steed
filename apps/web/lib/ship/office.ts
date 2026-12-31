@@ -7,7 +7,7 @@ import type { Ledger, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Answer, Chain, Landed, Waybill } from "@steed/sdk/waybill-types";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { actingNow, askedSeat, SIGN_IN_ENDED, seatedNow, signInTo, wayBack } from "./acting";
+import { actingNow, askedSeat, isDemo, SIGN_IN_ENDED, seatedNow, signInTo, wayBack } from "./acting";
 import {
   agreed,
   ELSEWHERE,
@@ -658,30 +658,42 @@ export async function planAgain(
 
 /**
  * An invitation's link. It carries no logger's key, because an invited company can be taken off the plan again until the
- * lock. The carrier that is on the ledger gets its key with loggerLink.
+ * lock. The carrier that is on the ledger gets its key with tripLink.
  */
 export const inviteLink = (origin: string, token: string) => `${origin}/invite#${token}`;
-/** A trip's address with its logger's seed after the "#", which never reaches the server. For the trip's carrier alone. */
-export const loggerLink = (origin: string, route: string, position: number, seed: string) =>
-  `${origin}/shipments/${encodeURIComponent(route)}/trips/${position}#l1.${seed}`;
+/**
+ * A trip's address, for one of its companies. hand: its logger's seed stands after the "#", which never reaches the
+ * server, and the link is for the trip's carrier alone.
+ */
+export const tripLink = (origin: string, route: string, position: number, hand?: Pick<ToHand, "seed">) =>
+  `${origin}/shipments/${encodeURIComponent(route)}/trips/${position}${hand ? `#l1.${hand.seed}` : ""}`;
 /**
  * The waybills of the trips whose carriers may still need their logger's key, by id, as the ledger has them. Only the
- * browser that wrote the order has a key to give, so no other one asks. None where Stellar does not answer.
+ * browser that wrote the order has a key to give, so no other one asks. Null where Stellar does not answer.
  */
 export async function waybillsOf(
   { chain, held }: Pick<Office, "chain" | "held">,
   route: string,
   trips: readonly Trip[],
-): Promise<Map<string, Waybill>> {
+): Promise<Map<string, Waybill> | null> {
   const ids = trips.flatMap((trip) => (running(trip) && trip.waybillId ? trip.waybillId : []));
-  try {
-    const found = ids.length && held(route)?.order ? await chain.read(ids) : null;
-    const known = found?.kind === "ok" ? found.value.filter((w) => w !== null) : [];
-    return new Map(known.map((w) => [w.id, w]));
-  } catch {
-    return new Map();
-  }
+  if (!ids.length || !held(route)?.order) return new Map();
+  const found = await chain.read(ids).catch(() => null);
+  if (found?.kind !== "ok") return null;
+  return new Map(found.value.flatMap((w) => (w ? [[w.id, w] as const] : [])));
 }
+/** Whether a trip's link is missing only because its waybill was not read yet. The plan says so then. */
+export const handWaits = (
+  { held, seats }: Pick<Office, "held" | "seats">,
+  route: string,
+  trip: Trip,
+  waybills: ReadonlyMap<string, Waybill>,
+): boolean =>
+  running(trip) &&
+  !!trip.waybillId &&
+  !waybills.has(trip.waybillId) &&
+  !!held(route)?.order &&
+  !seats.some((seat) => isDemo(seat) && seat.signer.address === trip.carrier?.address);
 /** The link that gives a locked trip's carrier the key of its logger, and who may have it. waybills: see waybillsOf. */
 export function handTo(
   { held, seats, signed }: Pick<Office, "held" | "seats" | "signed">,
@@ -694,7 +706,7 @@ export function handTo(
   if (!waybillId) return null;
   const called = signed.called(waybillId);
   const hand = seedToHand(trip, waybills.get(waybillId), held(route), seats, called);
-  return hand && { ...hand, link: loggerLink(origin, route, position, hand.seed) };
+  return hand && { ...hand, link: tripLink(origin, route, position, hand) };
 }
 /** The seed in the part of an address after the "#", if it is a logger link's. */
 export const loggerIn = (hash: string) => /^#?l1\.([0-9a-f]{64})$/.exec(hash)?.[1] ?? null;

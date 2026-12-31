@@ -18,9 +18,11 @@ export const KeyWords = ({ hand, now }: Handed) => (
   <>
     <p>
       The link for {keptName(hand)} carries the key of this trip's logger. Without that key the carrier
-      cannot earn the bonus. Send the link only to the company with this address.
+      cannot earn the bonus.
     </p>
+    <p className="only">Send it only to the company with this address.</p>
     <Whole address={hand.address} />
+    {!hand.name && <p>This browser kept no name for this company. Compare the address.</p>}
     {hand.name && hand.name !== now && (
       <p className="renamed">
         You locked this trip for {hand.name}. Steed now{" "}

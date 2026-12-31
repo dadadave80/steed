@@ -15,7 +15,7 @@ import {
   stranded,
   tripTotal,
 } from "../../lib/ship/board";
-import { loggerIn, loggerLink } from "../../lib/ship/office";
+import { loggerIn, tripLink } from "../../lib/ship/office";
 import { type LivePlay, usePlay } from "../../lib/ship/play";
 import type { Vouched } from "../../lib/ship/private/vouch";
 import { beforePickup, CHECK_AGAIN, KEEP_BOX, LOGGER, readyWords } from "../../lib/ship/private/words";
@@ -1294,9 +1294,7 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
     const t = play.shipment.trips.find((x) => x.live && x.position === position);
     const company = [t?.carrier, t?.giver, t?.receiver].find((x) => x?.address === address);
     const { origin } = location;
-    const link = hand
-      ? loggerLink(origin, play.shipment.id, position, hand.seed)
-      : `${origin}/shipments/${encodeURIComponent(play.shipment.id)}/trips/${position}`;
+    const link = tripLink(origin, play.shipment.id, position, hand);
     setCalled({ position, name: hand ? keptName(hand) : nameOf(company ?? null), link });
     void handOver(navigator.clipboard?.writeText(link), "The link is copied.", false);
   }

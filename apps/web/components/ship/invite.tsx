@@ -780,7 +780,7 @@ function Invitation({ link, session }: { link: Taken; session: Session | undefin
       <div className="calm">
         <div className="words alone">
           <h1>{head}</h1>
-          <p className="lead">{line}</p>
+          {line && <p className="lead">{line}</p>}
         </div>
       </div>
     ) : (

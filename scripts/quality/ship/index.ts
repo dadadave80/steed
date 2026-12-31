@@ -198,10 +198,7 @@ const SAYS = {
   "the cheat": [
     "“Proof” is all the contract says. The ledger shows only that the call failed. The reasons here are ours.",
   ],
-  "a shipment": [
-    SHARE.full.what,
-    "Counts are each stop's own statement. They move no money.",
-  ],
+  "a shipment": [SHARE.full.what, "Counts are each stop's own statement. They move no money."],
   "the shared page": [
     "The seal and the logger are simulated. The shipper made the logger's key, so on this test the proof shows how the rule works, not what happened to a real box.",
     "Steed does not check what is in the box.",

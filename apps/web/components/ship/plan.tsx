@@ -44,6 +44,7 @@ import {
   deleteDraft,
   giveBack,
   handTo,
+  handWaits,
   inviteLink,
   inviteTo,
   lockedWords,
@@ -378,6 +379,8 @@ export type PlanProps = PlanActions & {
   elsewhere?: boolean;
   /** The link that gives a trip's carrier on another device the key of its logger, and who may have it. */
   hand?(trip: Trip): (ToHand & { link: string }) | null;
+  /** Whether that link is missing only because Stellar did not answer. */
+  silent?(trip: Trip): boolean;
   /** What a trip that has been locked offers under its terms. */
   extra?(trip: Trip): ReactNode;
   /** The next press, and what the last one did. */
@@ -984,6 +987,11 @@ export function PlanView(props: PlanProps) {
                         />
                       </LoggerLink>
                     )}
+                    {!shipment.privacy && props.silent?.(trip) && (
+                      <p className="fine">
+                        Stellar is not answering. The logger link comes back when it does.
+                      </p>
+                    )}
                     {full && extra?.(trip)}
                   </div>
                 )}
@@ -1390,12 +1398,26 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
 
   /** The waybills that the ledger showed since this page was opened. What a waybill's lock says never changes. */
   const [waybills, setWaybills] = useState<ReadonlyMap<string, Waybill>>(new Map());
+  /** Stellar gave no answer about them. It is asked again soon, and not only at the plan's next read. */
+  const [unread, setUnread] = useState(false);
+  const [again, setAgain] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another answer that was missed asks again
   useEffect(() => {
-    if (!office || !data) return;
+    // A private order has no link to give. Its carrier reads the key in its own page.
+    if (!office || !data || data.privacy) return;
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     void waybillsOf(office, id, data.trips).then((found) => {
-      if (found.size) setWaybills((last) => new Map([...last, ...found]));
+      if (found?.size) setWaybills((last) => new Map([...last, ...found]));
+      if (gone) return;
+      setUnread(!found);
+      if (!found) timer = setTimeout(() => setAgain((last) => last + 1), 5000);
     });
-  }, [office, id, data]);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [office, id, data, again]);
 
   useHeader(office, data ?? null, data?.ledger.stale);
   if (office === null) return <SignedOut />;
@@ -1445,6 +1467,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
   const elsewhere = !office.held(id)?.order;
   /** What a trip's carrier on another device needs, once the trip is locked. */
   const hand = (trip: Trip) => handTo(office, location.origin, id, trip, waybills);
+  const silent = (trip: Trip) => unread && handWaits(office, id, trip, waybills);
   async function back(trip: Trip) {
     const press = busy || locking ? null : giveBack(office as Office, id, shipment, trip);
     if (!press) return;
@@ -1502,6 +1525,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
         together={elsewhere ? null : signTogether(shipment, office.seats)}
         elsewhere={elsewhere}
         hand={hand}
+        silent={silent}
         onDraft={(draft) => run(({ api }) => api.savePlan(id, shipment.revision, draft))}
         onInvite={async (slot, label) => void (await run((at) => invite(at, slot, label)))}
         onDelete={async () => {
