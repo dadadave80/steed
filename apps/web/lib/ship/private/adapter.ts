@@ -1273,7 +1273,6 @@ export function withPrivate(
     if (!secret) throw damaged();
     const facts = await reader.invite(tokenOf(secret));
     if (!HAS.invite(facts)) throw garbled();
-    if (!HAS.invite(facts)) throw garbled();
     if (facts.accepted) {
       const { ref, seat: place } = await wire.open(tokenOf(secret));
       return inTurn(ref, () => takeUp(ref, secret, place));
