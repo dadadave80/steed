@@ -697,6 +697,18 @@
     }
   }
 }
+/* A private order's two links, one under the other, and the button a stop presses for its address. */
+.ship .journey {
+  & .parts-of h3 {
+    margin-top: var(--s5);
+    color: var(--ink);
+    font-size: var(--t-small);
+    font-weight: var(--w-strong);
+  }
+  & .resign {
+    margin-top: var(--s3);
+  }
+}
 /* No room for two columns: the way of the box stands between the words and the money. */
 @media (min-width: 940px) {
   .ship .journey {

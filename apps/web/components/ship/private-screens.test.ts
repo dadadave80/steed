@@ -1,0 +1,163 @@
+// What the screens of a private order show, and what they must not.
+import { expect, test } from "bun:test";
+import { decodeLink, orderHash } from "@steed/sdk/shipment";
+import type { Shipment } from "@steed/sdk/shipment-wire";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  AGAIN,
+  badReports,
+  CLOSED,
+  OLD_ORDER,
+  SHARE,
+  unreadReports,
+} from "../../lib/ship/private/words";
+import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
+import { ARRIVED, closed, LOCKED, PLANNED, PRIVATE_TEXT } from "./private-samples";
+import {
+  ClosedOrder,
+  madePlaces,
+  type ShipmentProps,
+  ShipmentView,
+  shareLink,
+  shipmentSlip,
+} from "./shipment";
+
+const words = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ")
+    .replace(/ ([.,:])/g, "$1");
+const me = { n: 1 as const, name: "Alder Vale Medical", what: "Medicine distributor" };
+const page = (shipment: Shipment, more: Partial<ShipmentProps> = {}) =>
+  renderToStaticMarkup(
+    createElement(ShipmentView, {
+      shipment,
+      me,
+      now: START,
+      mine: [],
+      link: shareLink(shipment, "https://steed.test"),
+      ...more,
+    }),
+  );
+
+test("a private order's link says that its words are locked, and an older one's does not", () => {
+  const link = shareLink(LOCKED, "https://steed.test");
+  expect(link).toContain(`/shipment/${LOCKED.shipmentId}#s3.`);
+  const read = decodeLink(new URL(link ?? "").hash);
+  expect(read).toMatchObject({
+    private: true,
+    key: LOCKED.key,
+    orderHash: orderHash(new TextEncoder().encode(PRIVATE_TEXT)),
+  });
+  const { privacy: _, ...older } = LOCKED;
+  expect(shareLink(older as Shipment, "")).toContain("#s1.");
+});
+
+test("the shipper of a private order shares the full link, and says who may get it", () => {
+  const html = page(LOCKED);
+  const text = words(html);
+  for (const said of [SHARE.full.label, SHARE.full.what, SHARE.full.press, SHARE.both])
+    expect(text).toContain(said);
+  expect(text).not.toContain("Anyone with this link sees every trip");
+  expect(text).not.toContain(SHARE.result.what);
+  expect(text).not.toContain(OLD_ORDER);
+  expect(words(page(PLANNED))).toContain("There is a link once the first trip is locked.");
+  expect(words(page(PLANNED))).not.toContain(SHARE.full.what);
+});
+
+test("where the result link is on, it stands under the full link with its own words", () => {
+  const resultShare = { onPress() {} };
+  const text = words(page(LOCKED, { resultShare }));
+  for (const said of [SHARE.result.label, SHARE.result.what, SHARE.result.press])
+    expect(text).toContain(said);
+  expect(text.indexOf(SHARE.full.what)).toBeLessThan(text.indexOf(SHARE.result.what));
+  expect(text.indexOf(SHARE.result.what)).toBeLessThan(text.indexOf(SHARE.both));
+  const made = page(LOCKED, { resultShare: { ...resultShare, link: "https://steed.test/result#r1.x" } });
+  expect(made).toContain('value="https://steed.test/result#r1.x"');
+});
+
+test("an older order keeps its own words and says that the server can read it", () => {
+  const html = words(page(SHIPMENT));
+  expect(html).toContain("Anyone with this link sees every trip, every price and the order.");
+  expect(html).toContain(OLD_ORDER);
+  expect(html).not.toContain(SHARE.full.what);
+});
+
+test("the end of a private order offers the link that fits who is there", () => {
+  const at = { returning: false, online: true, done: null };
+  const end = START + 1000;
+  expect(shipmentSlip(ARRIVED, me, end, at)).toMatchObject({
+    action: SHARE.full.press,
+    small: SHARE.full.what,
+    does: "share",
+  });
+  const own = { n: 9 as const, name: "Alder Vale Medical", what: "Company" };
+  expect(shipmentSlip(ARRIVED, own, end, at)).toMatchObject({
+    small: SHARE.full.what,
+    copies: SHARE.full.way,
+  });
+  expect(shipmentSlip(ARRIVED, own, end, { ...at, result: true })).toMatchObject({
+    small: SHARE.result.what,
+    copies: SHARE.result.way,
+  });
+});
+
+test("reports that do not check are counted under the counts, and then nobody has not counted", () => {
+  const text = words(
+    page({ ...LOCKED, badReports: [{ position: 2, count: 1, unread: 2 }], reports: [] }),
+  );
+  expect(text).toContain(badReports(2, 1));
+  expect(text).toContain(unreadReports(2, 2));
+  expect(text).not.toContain("No stop has counted yet.");
+  expect(words(page(LOCKED))).toContain("No stop has counted yet.");
+});
+
+test("an order that cannot be opened shows its money and nothing of its words", () => {
+  const view = (shipment: Shipment, now: number) =>
+    renderToStaticMarkup(createElement(ClosedOrder, { shipment, now, onBack() {} }));
+  const early = view(closed(LOCKED), START + 60);
+  expect(words(early)).toContain(CLOSED.head);
+  expect(words(early)).toContain(CLOSED.shipper);
+  expect(words(early)).toContain("Trip 1.");
+  expect(words(early)).toContain("Trip 3.");
+  expect(early).not.toContain("<button");
+  expect(early).not.toContain("<a ");
+  const all = [...SEATS.map((s) => s.name), ...SHIPMENT.stops.map((s) => s.place), "Vaccine", "204"];
+  for (const secret of all) expect(early).not.toContain(secret);
+  // After the first pickup deadline the money of trip 1 can be taken back, and nothing else.
+  const late = view(closed(LOCKED), START + 700);
+  expect(words(late)).toContain("Take back 80 XLM");
+  expect(late.match(/<button/g)).toHaveLength(1);
+  expect(words(view(closed(LOCKED, "member"), START))).toContain(CLOSED.member);
+});
+
+test("a stop signs for its address again only while a trip of it waits, with a passkey, and only for itself", () => {
+  const company = {
+    address: "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+    name: null,
+    usual: `C${"A".repeat(55)}`,
+  };
+  const mine = {
+    ...LOCKED,
+    role: "member" as const,
+    me: company.address,
+    stops: LOCKED.stops.map((s) => (s.position === 1 ? { ...s, company } : s)),
+  };
+  expect(madePlaces(mine)).toEqual([{ slot: "stop:1", company }]);
+  expect(madePlaces({ ...mine, me: "somebody else" })).toEqual([]);
+  expect(madePlaces({ ...mine, trips: ARRIVED.trips })).toEqual([]);
+  const key = { ...company, usual: company.address };
+  expect(
+    madePlaces({
+      ...mine,
+      stops: mine.stops.map((s) => (s.position === 1 ? { ...s, company: key } : s)),
+    }),
+  ).toEqual([]);
+  const html = words(page(mine, { again: { busy: false, onPress() {} } }));
+  expect(html).toContain(AGAIN.why);
+  expect(html).toContain(AGAIN.press);
+  expect(words(page(mine))).not.toContain(AGAIN.press);
+});
