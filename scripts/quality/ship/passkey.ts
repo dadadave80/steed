@@ -13,7 +13,7 @@ import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { reportSigner } from "@steed/sdk/statement";
 import { heldHalf, keySigner, readHalf, waybillChain, waybillId } from "@steed/sdk/waybill";
 import type { Act, Chain, Filing, Signer, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
-import { rpc, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
+import { rpc, TransactionBuilder } from "@stellar/stellar-sdk";
 import { shareLink } from "../../../apps/web/components/ship/shipment";
 import { passkeyRecovery } from "../../../apps/web/lib/access";
 import { shipClient } from "../../../apps/web/lib/ship/client";
@@ -59,6 +59,7 @@ import { TESTNET } from "../../../packages/accounts/src/protocol";
 import { SyntheticAuthenticator } from "../../../packages/auth-service/test/authenticator";
 import { ORIGIN } from "../../../packages/auth-service/test/harness";
 import { loadProver } from "../../waybill-finish";
+import { listOf, onStellar, raw } from "./ledger";
 import { steed, throwawaySponsor } from "./serve";
 
 const usage =
@@ -905,45 +906,6 @@ function withPrf() {
   device.assert = withSecrets(device.assert);
   return device;
 }
-/** Everything that Stellar keeps of a transaction: its envelope with every signature and authorization, and its effects. */
-async function onStellar(hash: string): Promise<Buffer> {
-  for (let left = 30; ; left--) {
-    const response = await fetch(TESTNET.rpcUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: { hash } }),
-    });
-    const { result } = (await response.json()) as { result?: { [part: string]: unknown } };
-    const { envelopeXdr, resultXdr, resultMetaXdr } = result ?? {};
-    if (typeof envelopeXdr === "string" && typeof resultMetaXdr === "string")
-      return Buffer.concat(
-        [envelopeXdr, String(resultXdr ?? ""), resultMetaXdr].map((part) => Buffer.from(part, "base64")),
-      );
-    assert(left, `Stellar does not show ${hash}`);
-    await Bun.sleep(1000);
-  }
-}
-/** Every transaction that names this account, from Stellar's own list. Null when there is no such account. */
-async function listOf(
-  address: string,
-): Promise<{ hash: string; by: string; envelope: Buffer }[] | null> {
-  const url = `https://horizon-testnet.stellar.org/accounts/${address}/transactions?limit=200&include_failed=true`;
-  const response = await fetch(url);
-  if (response.status === 404) return null;
-  assert(response.ok, `The list of transactions answered ${response.status}`);
-  const said = (await response.json()) as {
-    _embedded: { records: { hash: string; source_account: string; envelope_xdr: string }[] };
-  };
-  return said._embedded.records.map(({ hash, source_account: by, envelope_xdr }) => {
-    return { hash, by, envelope: Buffer.from(envelope_xdr, "base64") };
-  });
-}
-/** The bytes that an address is on the ledger. */
-const raw = (address: string) =>
-  Buffer.from(
-    address.startsWith("C") ? StrKey.decodeContract(address) : StrKey.decodeEd25519PublicKey(address),
-  );
-
 /**
  * Three companies that stop here with an address made for the order: two with a passkey and one with a key of its
  * browser. Four trips, and every way that a made address signs: as the giver on both ways of a handover, for a box, a
