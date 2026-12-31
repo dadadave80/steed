@@ -861,8 +861,15 @@ async function agree(a: Person, b: Person, origin: string, pictures: string, tri
  */
 async function hands(a: Person, at: string, n: number, carrier: Person, name: string) {
   await a.page.goto(at);
-  const place = a.page.locator(at.endsWith("/plan") ? `#trip-${n}` : "main");
-  const link = await copied(place.getByRole("button", { name: `Copy the logger link for ${name}` }));
+  const plan = at.endsWith("/plan");
+  const place = a.page.locator(plan ? `#trip-${n}` : "main");
+  const copy = place.getByRole("button", { name: `Copy the logger link for ${name}` });
+  await copy.waitFor();
+  const words = `The link carries the key of this trip's logger. Send it only to ${name}. Without the key it cannot earn the bonus.`;
+  assert.deepEqual(await unsaid(a.page, [words]), []);
+  await copy.scrollIntoViewIfNeeded();
+  await shot(a, `42-the-logger-link-on-the-${plan ? "plan" : "trip"}`);
+  const link = await copied(copy);
   assert.match(link, new RegExp(`/trips/${n}#l1\\.[0-9a-f]{64}$`));
   await carrier.page.goto(link);
   const kept = `This browser has the logger's key of trip ${n} now.`;
