@@ -389,8 +389,9 @@ both("a try that was never picked up starts from its stop again", async (side) =
     [2, 0],
     [2, 1],
   ]);
-  expect((await of("carrier2").api.get(id)).trips.map((t) => t.attempt)).toEqual([0]);
-  expect((await next.api.get(id)).trips.map((t) => t.attempt)).toEqual([1]);
+  // The first carrier is told that its try is over, although it reads nothing of the next one.
+  expect((await of("carrier2").api.get(id)).trips.map((t) => [t.attempt, t.live])).toEqual([[0, false]]);
+  expect((await next.api.get(id)).trips.map((t) => [t.attempt, t.live])).toEqual([[1, true]]);
 });
 
 both("a trip's plan follows its waybill: same try, next try, and nothing in between", async (side) => {

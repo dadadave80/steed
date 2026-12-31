@@ -593,6 +593,28 @@ both(
   },
 );
 
+both("the list alone shows a carrier its locked trip, and opens each new page once", async (side) => {
+  const { shipper, id, of } = await filled(side);
+  const desk = deskOf(shipper, deskChain(side));
+  const eye = watched(side, "carrier2");
+  const carrier = browserOf(eye.side, "carrier2", { shelf: of("carrier2").shelf });
+  const row = async () => {
+    eye.asked.length = 0;
+    const { shipments } = await carrier.api.list();
+    const trips = shipments[0]?.trips.map((t) => [t.position, t.status, !!t.waybillId]);
+    return [trips, eye.asked.filter(([name]) => name === "get").length];
+  };
+  await shipper.api.get(id);
+  await row();
+  expect(await row()).toEqual([[[2, "planned", false]], 0]);
+  await press(desk, await shipper.api.get(id));
+  await side.wait(5);
+  // Nobody has opened the order in this browser since. Its work is there all the same.
+  expect(await row()).toEqual([[[2, "open", true]], 1]);
+  expect(await row()).toEqual([[[2, "open", true]], 0]);
+  expect(Object.keys(of("carrier2").shelf.book().taken[id]?.[0]?.page?.seeds ?? {})).toEqual(["2/0"]);
+});
+
 for (const [name, run] of cases) {
   test(`the server: ${name}`, async () => {
     await using w = await world();
