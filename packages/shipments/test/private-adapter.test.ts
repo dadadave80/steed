@@ -321,6 +321,14 @@ both("a second try has a new carrier, and the first one goes on reading its own"
     [1, "open", true],
   ]);
   expect(theirs.trips[0]?.waybillId).toBe(first.waybillId);
+  // The shipper's other device sees which try holds the money now, and which one is over.
+  const phone = await browserOf(side, "shipper").api.get(id);
+  expect(phone.trips.map((t) => [t.position, t.attempt, t.live, t.status])).toEqual([
+    [1, 0, true, "open"],
+    [2, 0, false, "refunded"],
+    [2, 1, true, "open"],
+    [3, 0, true, "open"],
+  ]);
   expect(Object.keys(seeds("carrier2")?.[0] ?? {})).toEqual(["2/0"]);
   expect(Object.keys(seeds("carrier2b")?.[0] ?? {})).toEqual(["2/1"]);
   for (const who of ["hub", "depot"] as const) {
