@@ -142,6 +142,13 @@ test("a repeated request costs nothing, whatever it asks for", async () => {
     expect((await facts(side, o)).revision).toBe(revision);
   };
   await twice(() => s.create(order), [1, 0, 0, 0]);
+  // A refused one costs nothing either.
+  for (const wrong of [
+    { ...order, read: random() },
+    { ...order, ref: newOrder().ref },
+  ])
+    expect(await fault(s.create(wrong))).not.toBe("done");
+  expect(await costs()).toEqual([1, 0, 0, 0]);
   const invites = await Promise.all(EVERYBODY.map(([slot]) => invitation(o, slot)));
   await twice(() => s.invite(o.ref, invites), [0, 1, 0, 0]);
   const answer = await taking(o, "stop:1");

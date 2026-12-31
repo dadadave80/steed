@@ -218,6 +218,63 @@ test("two waybills for one try at once: one is registered, and the other is told
   expect(both.sort()).toEqual([REFUSED.already, "done"]);
 });
 
+/** Does work while the next question to Stellar is on its way, as another tab would. */
+function meanwhile(w: World, work: () => Promise<unknown>) {
+  const { source } = w.chain;
+  const ask = source.getLedgerEntries;
+  source.getLedgerEntries = async (...keys) => {
+    source.getLedgerEntries = ask;
+    await work();
+    return ask(...keys);
+  };
+}
+test("a waybill that another tab registers during the look at Stellar is not replaced unseen", async () => {
+  await using w = await world();
+  const side = served(w);
+  const s = side.wire("shipper");
+  const o = await whole(side);
+  const at = { position: 1, attempt: 0 };
+  const landed = termsFor(side, o, at, { bonus: "2" });
+  const [first, third] = ["1", "3"].map((bonus) =>
+    waybillOf(side, at, termsFor(side, o, at, { bonus })),
+  );
+  const second = waybillOf(side, at, landed);
+  if (!first || !third) throw Error("Three waybills");
+  for (const late of [() => s.waybill(o.ref, third), () => s.forgetWaybill(o.ref, at)]) {
+    await s.waybill(o.ref, first);
+    meanwhile(w, async () => {
+      await s.waybill(o.ref, second);
+      // It is on the ledger already, and nobody has asked for it yet.
+      w.chain.open(landed);
+    });
+    expect(await fault(late())).toBe(REFUSED.stale);
+    await side.wait(3);
+    expect((await facts(side, o)).trips).toMatchObject([{ waybillId: second.waybillId, state: "open" }]);
+    w.chain.forget(second.waybillId);
+    await w.query(sql`DELETE FROM steed_private_trip WHERE scope = ${w.scope}`);
+    await side.wait(3);
+  }
+});
+
+test("a draft that somebody changes during the look at Stellar is not pushed out", async () => {
+  await using w = await world();
+  const side = served(w);
+  const o = await whole(side);
+  const at = { position: 1, attempt: 0 };
+  await side.wire("shipper").waybill(o.ref, waybillOf(side, at, termsFor(side, o, at)));
+  await w.query(sql`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1499)
+    INSERT INTO steed_private_order(scope, ref, shipper, read_digest, created_at, updated_at, expires_at)
+    SELECT o.scope, 'filler-' || n.i, o.shipper, 'filler-' || n.i, o.created_at, o.updated_at + 99999,
+      o.expires_at + 99999 FROM n, steed_private_order o WHERE o.scope = ${w.scope} AND o.ref = ${o.ref}`);
+  await side.wait(3_600);
+  meanwhile(w, () => invite(side, o, ["stop:4"]));
+  expect(await fault(started(side, "hub"))).toBe(REFUSED.full);
+  expect(await count(w, "order", o.ref)).toBe(1);
+  await side.wait(3_600);
+  await started(side, "hub");
+  expect(await count(w, "order", o.ref)).toBe(0);
+});
+
 test("the same report at once is one report, and news from the ledger at once is stored once", async () => {
   await using w = await world();
   const side = served(w);

@@ -66,6 +66,7 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       expect(await side.wire("shipper").create(order)).toEqual(first);
       expect(await fault(side.wire("shipper").create({ ...order, read: random() }))).toBe(REFUSED.other);
       expect(await fault(side.wire("hub").create(order))).toBe(REFUSED.none);
+      expect(await fault(side.wire("hub").create({ ...order, read: random() }))).toBe(REFUSED.none);
       // The key of one order never opens two.
       const twin = newOrder();
       expect(await fault(side.wire("shipper").create({ ref: twin.ref, read: order.read }))).toBe(
@@ -222,7 +223,10 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
     "one company keeps to one address and never carries, sends and receives the same trip",
     async (side) => {
       const o = await started(side);
-      await invite(side, o, ["stop:0", "stop:1", "stop:2", "stop:3", "carrier:1", "carrier:2"]);
+      await invite(side, o, [
+        ...["stop:0", "stop:1", "stop:2", "stop:3"],
+        ...["carrier:1", "carrier:2", "carrier:3", "carrier:5"],
+      ]);
       const [mine, twin] = [Keypair.random(), Keypair.random()];
       await accept(side, o, "stop:1", "hub", { signs: mine });
       const no = async (slot: string, who: "shipper" | "hub" | "depot" | "carrier1", signs?: Keypair) =>
@@ -245,6 +249,7 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       // Next to its own stop, and anywhere once it has a made address.
       await no("carrier:1", "hub");
       await no("carrier:2", "hub");
+      await no("carrier:5", "hub");
       await no("carrier:1", "shipper");
       await accept(side, o, "stop:2", "hub", { signs: mine });
       await accept(side, o, "carrier:1", "carrier1");
@@ -253,6 +258,13 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       // A shipper that is a stop, and a carrier at a stop far from its trip, use their usual address.
       await accept(side, o, "stop:0", "shipper");
       await accept(side, o, "stop:3", "carrier1");
+      await no("carrier:3", "carrier1");
+      const second = await started(side);
+      await invite(side, second, ["stop:1", "carrier:1", "carrier:2", "carrier:3"]);
+      await accept(side, second, "stop:1", "depot");
+      for (const slot of ["carrier:1", "carrier:2"])
+        expect([slot, await fault(accept(side, second, slot, "depot"))]).toEqual([slot, REFUSED.bad]);
+      await accept(side, second, "carrier:3", "depot");
       // The answer a company gave first is no reason against its second one.
       await accept(side, o, "stop:3", "carrier1");
     },
