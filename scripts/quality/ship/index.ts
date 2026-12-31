@@ -445,7 +445,11 @@ async function arrive(v: Visitor, step: Step, id: string, before?: string) {
       long ? v.patience + 20_000 : Math.min(v.patience, 10_000),
     );
     const next = here() ? null : await way();
-    if (next) await v.press(next);
+    // After a lock the page goes on by itself, also while this press is on its way to a button that is then gone.
+    if (next)
+      await v.press(next).catch((error) => {
+        if (!here()) throw error;
+      });
     await v.until("The page did not open the next screen", async () => here());
   });
   // The failure stands. Opening the screen by its address shows whether the steps after it work.
@@ -836,6 +840,7 @@ async function journey(made: Promise<Visitor>, work: (v: Visitor) => Promise<voi
     said(
       `      ${v.name}: ${((v.firstRefusal - v.firstPress) / 1000).toFixed(1)} s from the first press to the first refusal`,
     );
+  if (v.fake) await v.page.context().close();
 }
 
 /** From the home page to a plan that can be locked. Answers the companies the page says it made. */
@@ -2224,8 +2229,20 @@ async function deletesKeys(v: Visitor) {
 }
 
 async function fake(site: Site) {
-  const open = (name: string, way: Way) =>
-    profile(site, name, way, { steed: "off", others: [], fake: true });
+  // Forty pages that all draw at once keep each other waiting, so a journey begins when there is room for it.
+  let room = 16;
+  const waiting: (() => void)[] = [];
+  const open = async (name: string, way: Way) => {
+    if (room) room--;
+    else await new Promise<void>((go) => waiting.push(go));
+    const v = await profile(site, name, way, { steed: "off", others: [], fake: true });
+    v.page.context().once("close", () => {
+      const next = waiting.shift();
+      if (next) next();
+      else room++;
+    });
+    return v;
+  };
   const whole = (name: keyof typeof PLAY) => async (v: Visitor) => {
     if (!(await v.check("Try the demo opens a plan that can be locked", () => setUp(v))))
       // The failure stands. The fake world has a shipment of its own, and the rest is played on that one.
