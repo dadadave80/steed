@@ -7,9 +7,10 @@ import { orderHash } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
+import { fakeChain } from "../../../apps/web/lib/ship/fake.ts";
 import { gone, withPrivateReader } from "../../../apps/web/lib/ship/private/adapter.ts";
 import type { Taken } from "../../../apps/web/lib/ship/private/book.ts";
-import { emptyBook, memoryShelf } from "../../../apps/web/lib/ship/private/fake-wire.ts";
+import { emptyBook, fakeWire, memoryShelf } from "../../../apps/web/lib/ship/private/fake-wire.ts";
 import { ON } from "../../../apps/web/lib/ship/private/on.ts";
 import { StopFault } from "../../../apps/web/lib/ship/private/stop.ts";
 import {
@@ -26,7 +27,7 @@ import {
   written,
 } from "./private-desk.ts";
 import { EVERYBODY, fault, pretend, REFUSED, type Side, served } from "./private-world.ts";
-import { address, pair, type Who, world } from "./world.ts";
+import { address, pair, START, type Who, world } from "./world.ts";
 
 const { stops } = ON;
 beforeAll(() => void Object.assign(ON, { stops: true }));
@@ -476,4 +477,18 @@ test("while made addresses are off, one is neither made nor believed", async () 
   } finally {
     Object.assign(ON, { stops: true });
   }
+});
+
+test("on the pretend ledger a made address has its 2 XLM from the start, and gets them once", async () => {
+  const chain = fakeChain(() => START);
+  const wire = fakeWire(chain);
+  const side = { ...pretend(), wire: (who: Who) => wire.as(address(who)), reader: wire.reader };
+  const made = Keypair.random();
+  const { id, token, of } = await order(side, { "stop:1": made });
+  expect(chain.balance(made.publicKey())).toBe(20_000_000n);
+  expect(chain.balance(address("depot"))).toBe(0n);
+  // The company signs once more for the same address.
+  await of("hub").api.vouchAgain?.(id);
+  await answer(side, "hub", token("stop:1"), { ref: id, slot: "stop:1" }, { made });
+  expect(chain.balance(made.publicKey())).toBe(20_000_000n);
 });

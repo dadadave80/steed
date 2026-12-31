@@ -6,8 +6,10 @@ import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { wholeId } from "../../../apps/web/lib/ship/agreed.ts";
 import { silence } from "../../../apps/web/lib/ship/fake.ts";
 import { planAgain } from "../../../apps/web/lib/ship/office.ts";
-import { gone, withPrivateReader } from "../../../apps/web/lib/ship/private/adapter.ts";
+import { gone, withPrivate, withPrivateReader } from "../../../apps/web/lib/ship/private/adapter.ts";
+import { memoryShelf } from "../../../apps/web/lib/ship/private/fake-wire.ts";
 import { DRAFT } from "../../../apps/web/lib/ship/sample.ts";
+import { ShipFault } from "../../../apps/web/lib/ship/types.ts";
 import {
   type Browser,
   browserOf,
@@ -17,14 +19,26 @@ import {
   filled,
   locked,
   nameOf,
+  olderPart,
   press,
+  seatOf,
   written,
 } from "./private-desk.ts";
 import { DAY, fault, pretend, REFUSED, type Side, served } from "./private-world.ts";
-import { address, world } from "./world.ts";
+import { address, create, fill, world } from "./world.ts";
 
 const liveTrip = (s: Shipment, position: number) =>
   s.trips.find((t) => t.live && t.position === position) as Trip;
+const refuse = async (): Promise<never> => {
+  throw Error("Nobody asked for an address of its own");
+};
+async function until(done: () => Promise<boolean>) {
+  for (let n = 0; n < 200; n++) {
+    if (await done()) return;
+    await Bun.sleep(5);
+  }
+  throw Error("It never happened");
+}
 const cases: [string, (side: Side) => Promise<void>][] = [];
 const both = (name: string, run: (side: Side) => Promise<void>) => cases.push([name, run]);
 
@@ -548,6 +562,87 @@ both("a report is refused here before it is sent, with the codes of the older ki
   expect(await as("carrier1", good)).toBe("403 NOT_AUTHORIZED");
   expect(await as("factory", await count(side, "factory", waybill, { role: "giver" }))).toBe("done");
   expect(await as("hub", good)).toBe("done");
+});
+
+both("a link that ran out opens nothing, and a new one does", async (side) => {
+  const { shipper, id } = await written(side);
+  const [old] = await shipper.api.invite(id, [{ slot: "stop:1", label: "Port hub" }]);
+  await side.wait(3 * DAY);
+  const hub = browserOf(side, "hub");
+  for (const work of [hub.api.preview, hub.api.accept])
+    expect(await fault(work(old?.token as string))).toBe(REFUSED.late);
+  const [link] = await shipper.api.invite(id, [{ slot: "stop:1", label: "Port hub" }]);
+  expect(link?.token).not.toBe(old?.token);
+  expect((await hub.api.preview(link?.token as string)).mine).toEqual([]);
+  await hub.api.accept(link?.token as string);
+  // An invitation to a second place says which one the company has already.
+  const [next] = await shipper.api.invite(id, [{ slot: "carrier:3", label: "Port hub" }]);
+  expect((await hub.api.preview(next?.token as string)).mine).toEqual([{ slot: "stop:1", made: false }]);
+  expect((await browserOf(side, "depot").api.preview(next?.token as string)).mine).toEqual([]);
+});
+
+test("a name that only the server has comes home, and the server lets go of it", async () => {
+  await using w = await world();
+  const side = served(w);
+  const name = "Harbor Nine";
+  await w.post("hub", "/company", { name });
+  const shelf = memoryShelf();
+  let quiet = false;
+  const kept = () => w.get("hub", "/company").then((r) => r.data.name);
+  /** The page as it loads: what it has asked before is forgotten. */
+  const load = (on = shelf) =>
+    withPrivate(
+      seatOf("hub"),
+      {
+        ...olderPart("hub", []),
+        company: async () => ({ address: address("hub"), name: await kept() }),
+      },
+      {
+        ...side.wire("hub"),
+        forgetName: async () => {
+          if (quiet) throw new ShipFault(0, "NO_ANSWER", "Steed is not answering.", true);
+          return side.wire("hub").forgetName();
+        },
+      },
+      side.reader,
+      on,
+      { owns: async () => "yes", makeStop: refuse, signAgain: refuse },
+    );
+  // A browser that keeps nothing leaves the name where it is.
+  const full = memoryShelf({}, { keeps: () => false });
+  expect((await load(full).company()).name).toBe(name);
+  await Bun.sleep(5);
+  expect(await kept()).toBe(name);
+
+  quiet = true;
+  expect(await load().company()).toEqual({ address: address("hub"), name });
+  await Bun.sleep(5);
+  expect([shelf.book().names, await kept()]).toEqual([{ [address("hub")]: name }, name]);
+  // The next page that loads asks again. The name here is the one that counts from now on.
+  quiet = false;
+  const again = memoryShelf(undefined, { book: shelf.book() });
+  await load(again).nameCompany("Harbor Ten");
+  expect((await load(again).company()).name).toBe("Harbor Ten");
+  await until(async () => (await kept()) === null);
+  expect(again.book().named).toEqual([]);
+  expect((await load(again).company()).name).toBe("Harbor Ten");
+});
+test("a name that an older order still shows stays on the server, and this browser knows that", async () => {
+  await using w = await world();
+  const side = served(w);
+  await w.post("hub", "/company", { name: "Harbor Nine" });
+  const { id } = await create(w);
+  await fill(w, id, [["stop:1", "hub"]]);
+  const shelf = memoryShelf();
+  const older = {
+    ...olderPart("hub", []),
+    company: async () => ({ address: address("hub"), name: "Harbor Nine" }),
+  };
+  const api = withPrivate(seatOf("hub"), older, side.wire("hub"), side.reader, shelf);
+  await api.company();
+  await until(async () => shelf.book().named.length > 0);
+  expect(shelf.book().named).toEqual([address("hub")]);
+  expect((await w.get("hub", "/company")).data.name).toBe("Harbor Nine");
 });
 
 for (const [name, run] of cases) {

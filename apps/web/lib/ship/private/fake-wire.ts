@@ -700,7 +700,7 @@ export function fakeWire(
         Object.assign(seat, {
           ...{ company: me, signs: signs ?? null, reply, kept: kept ?? null, acceptedAt: at },
         });
-        if (signs) chain.fund?.(signs, 20_000_000n);
+        if (signs && signs !== old) chain.fund?.(signs, 20_000_000n);
       });
       return opened(token, me);
     },
