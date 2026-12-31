@@ -240,7 +240,8 @@
 
   /* Popovers sit in the top layer, and hang from the header by its height. */
   & .pop {
-    position: absolute;
+    /* Fixed: a press of Tab inside the menu must scroll the menu, never carry it away with the page under it. */
+    position: fixed;
     inset: calc(var(--bar) - 6px) var(--pad) auto auto;
     width: min(280px, calc(100vw - 24px));
     max-height: calc(100svh - var(--bar) - 4px);

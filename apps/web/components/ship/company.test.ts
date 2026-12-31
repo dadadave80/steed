@@ -70,6 +70,28 @@ test("the company that was on the trip is asked first the next time", async () =
   expect(asked).toEqual([8]);
 });
 
+test("a seat found with an address made for the order stands for its company, which is not asked twice", async () => {
+  const held = await session(1);
+  const asked: number[] = [];
+  const watched: Session = {
+    ...held,
+    api: (seat) => {
+      asked.push(seat.n);
+      return held.api(seat);
+    },
+  };
+  const found = await tripFor(watched, "fake-1", 3, ["receiver"]);
+  asked.length = 0;
+  // The same company as it signs in this order: another object, with the company behind it.
+  const made = { ...found.seat, usual: found.seat };
+  await tripFor(watched, "fake-1", 3, ["receiver"], made);
+  expect(asked).toEqual([8]);
+  // Where nothing is found, every company is asked once, and that one is not asked a second time.
+  asked.length = 0;
+  await tripFor(watched, "fake-1", 9, ["receiver"], made).catch(() => {});
+  expect(asked.filter((n) => n === 8)).toEqual([8]);
+});
+
 test("an answer about another shipment is not read, on a page or in a list", async () => {
   const held = await session(depot);
   // The server answers for one shipment and calls it another.

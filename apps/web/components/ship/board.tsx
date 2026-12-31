@@ -37,11 +37,12 @@ import {
   useOnline,
   usePolled,
 } from "../../lib/ship/office";
+import { CLOSED } from "../../lib/ship/private/words";
 import { SHIPMENT, START } from "../../lib/ship/sample";
 import { stored, watchStore } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Seat } from "../../lib/ship/types";
-import { clock, hours, xlm } from "../../lib/ship/words";
+import { clock, day, hours, xlm } from "../../lib/ship/words";
 import { useSetUp } from "./companies";
 import { sharedPath, useStep } from "./company";
 import { useFits } from "./live-map";
@@ -55,6 +56,8 @@ export const needKey = (need: Pick<Need, "shipment" | "kind" | "position" | "way
   [need.shipment, need.kind, need.position, need.waybill ?? need.href].join("/");
 
 const playsDemo = () => stored().companies.some((c) => c.seat !== 9);
+/** An order whose words this browser cannot open. Nothing is written or drawn from it but what its trips say. */
+const shut = (shipment: Shipment) => shipment.privacy === "closed";
 
 /**
  * What is on the ledger, as one bar. A plan's money is not there yet, so it is named apart. balance: what a company that
@@ -289,8 +292,13 @@ export function BoardView(props: BoardProps) {
       </div>
     );
   }
-  const [first, ...others] = needsYou(shipments, now);
-  const shown = shipments.find((s) => s.id === first?.shipment) ?? shipments[0];
+  // Of a closed order only its money can be asked for. Everything else needs words that cannot be read here.
+  const closedIds = new Set(shipments.filter(shut).map((s) => s.id));
+  const [first, ...others] = needsYou(shipments, now)
+    .filter((need) => need.kind === "refund" || !closedIds.has(need.shipment))
+    .map((need) => (closedIds.has(need.shipment) ? { ...need, order: "", andThen: null } : need));
+  const drawn = shipments.filter((s) => !shut(s));
+  const shown = drawn.find((s) => s.id === first?.shipment) ?? drawn[0];
   const art = shown && <ShipmentArt key={shown.id} shipment={shown} now={now} />;
   const press = (need: Need, main: boolean) => {
     const look = main ? "press main" : "press short";
@@ -322,7 +330,7 @@ export function BoardView(props: BoardProps) {
     );
   return (
     <div className="calm">
-      <div className="words">
+      <div className={art ? "words" : "words alone"}>
         {stale && <Stale>{stale}</Stale>}
         <p className="role">
           You are <b>{me.name}</b>, the shipper.
@@ -331,7 +339,8 @@ export function BoardView(props: BoardProps) {
         <h1>{first ? `${first.what}.` : (step?.line ?? "Nothing needs you now.")}</h1>
         {first && (
           <p className="lead">
-            Order {first.order}. {first.why} <By need={first} now={now} stale={!!stale} />
+            {first.order && `Order ${first.order}. `}
+            {first.why} <By need={first} now={now} stale={!!stale} />
           </p>
         )}
         <div className="act">
@@ -356,7 +365,7 @@ export function BoardView(props: BoardProps) {
           {first?.waybill && !online && <p className="fine">Needs a connection</p>}
         </div>
         <MoneyBar shipments={shipments} now={now} />
-        {beside === false && <div className="art">{art}</div>}
+        {beside === false && art && <div className="art">{art}</div>}
         {others.length > 0 && (
           <>
             <div className="part">
@@ -370,7 +379,8 @@ export function BoardView(props: BoardProps) {
                 <li key={needKey(need)}>
                   <div>
                     <p className="what">
-                      Order {need.order}. {need.what}.
+                      {need.order && `Order ${need.order}. `}
+                      {need.what}.
                     </p>
                     <p className="fine">
                       {need.why} <By need={need} now={now} stale={!!stale} />
@@ -395,6 +405,15 @@ export function BoardView(props: BoardProps) {
         <ol className="list rows" aria-labelledby="all">
           {shipments.map((shipment) => {
             const goods = shipment.goods[0];
+            if (shut(shipment))
+              return (
+                <li key={shipment.id}>
+                  <Link href={`/shipments/${shipment.id}`}>{CLOSED.head}</Link>
+                  <Pieces shipment={shipment} now={now} />
+                  <p className="fine">{day(shipment.createdAt)}</p>
+                  <p className="fine">{rowWords(shipment, now).words}</p>
+                </li>
+              );
             return (
               <li key={shipment.id}>
                 <Link href={`/shipments/${shipment.id}`}>Order {numberOf(shipment)}</Link>
@@ -419,7 +438,7 @@ export function BoardView(props: BoardProps) {
           <p className="fine test-money">Money is read from Stellar at {hours(ledger.at)}.</p>
         )}
       </div>
-      {beside !== false && <div className="art">{art}</div>}
+      {beside !== false && art && <div className="art">{art}</div>}
     </div>
   );
 }
@@ -458,7 +477,8 @@ export const Board = eachTurn(function Board() {
   // The link a stranger reads is made only for a shipment that has ended.
   const me = office?.me.signer.address ?? "";
   const seats = office?.seats;
-  const plain = data && seats ? stepOf(data.shipments, data.ledger.at ?? 0, me, seats) : null;
+  const open = data?.shipments.filter((s) => !shut(s));
+  const plain = open && seats ? stepOf(open, data?.ledger.at ?? 0, me, seats) : null;
   const ended = plain && !plain.next.who ? plain.shipment : null;
   const endedAt = ended && `${ended.id}/${ended.updatedAt}`;
   const [shared, setShared] = useState<{ at: string; path: string | null }>();
@@ -475,8 +495,8 @@ export const Board = eachTurn(function Board() {
     };
   }, [endedAt]);
   const own =
-    data && seats
-      ? stepOf(data.shipments, data.ledger.at ?? 0, me, seats, () =>
+    open && seats
+      ? stepOf(open, data?.ledger.at ?? 0, me, seats, () =>
           shared?.at === endedAt ? shared.path : null,
         )
       : null;

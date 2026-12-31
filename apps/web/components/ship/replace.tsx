@@ -85,6 +85,8 @@ export function Replace(props: ReplaceProps) {
   const spare = taken ? null : props.spare;
   // The carrier that still has the box after a delivery that nobody signed for.
   const holder = holderOf(shipment.trips, trip);
+  // The company itself, also where it was on the trip with an address made for the order.
+  const held = holder?.usual ?? holder?.address;
   const keeper = holder ? (holder.name ?? shortAddress(holder.address)) : "";
   const [open, setOpen] = useState(false);
   const [box, setBox] = useState<"keeps" | "hands">(
@@ -157,7 +159,7 @@ export function Replace(props: ReplaceProps) {
     return (
       <>
         {words}
-        {!trip.carrier && spare && trip.attempt > 0 && spare.address !== holder?.address && (
+        {!trip.carrier && spare && trip.attempt > 0 && spare.address !== held && (
           <button
             type="button"
             className="press short"
@@ -167,7 +169,7 @@ export function Replace(props: ReplaceProps) {
             Let this browser play {spare.name}
           </button>
         )}
-        {!trip.carrier && spare && trip.attempt > 0 && spare.address !== holder?.address && (
+        {!trip.carrier && spare && trip.attempt > 0 && spare.address !== held && (
           <small className="fine">{spareCost(spare)}</small>
         )}
         <button type="button" className="link" onClick={() => setOpen(true)}>
@@ -176,7 +178,7 @@ export function Replace(props: ReplaceProps) {
       </>
     );
   // A carrier that has the box is asked about by itself, so it is none of the others.
-  const is = (address?: string | null) => !!address && address === holder?.address;
+  const is = (address?: string | null) => !!address && address === held;
   const choices: [typeof who, string][] = [];
   if (trip.carrier && !is(trip.carrier.address)) choices.push(["same", `${carrierName(trip)} again`]);
   if (spare && !is(spare.address) && (!spare.address || spare.address !== trip.carrier?.address))

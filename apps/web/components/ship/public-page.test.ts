@@ -19,12 +19,16 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fakeSeats } from "../../lib/ship/fake";
 import { passkeySigner } from "../../lib/ship/passkey";
+import { beforePickup, FULL } from "../../lib/ship/private/words";
 import { EXAMPLE_LINK } from "../../lib/ship/release";
 import { EXAMPLE, ORDER_FILE, SEATS, SHIPMENT, START, TRIPS } from "../../lib/ship/sample";
 import { NOT_INSIDE, SIMULATED } from "../../lib/ship/words";
 import type { Reader } from "./paper";
+import { PRIVATE_TEXT } from "./private-samples";
 import {
+  checkedAs,
   checkReport,
+  copyFor,
   fetchShared,
   openLink,
   type PublicView,
@@ -32,6 +36,7 @@ import {
   readShipment,
   ShipmentPaper,
   shipmentPaper,
+  tieStops,
   vouch,
 } from "./public-page";
 import { encodeReceiptLink } from "./receipt-link";
@@ -831,4 +836,206 @@ test("the shipment page hands on the proof of a receipt when this browser holds 
     if (before) Object.defineProperty(globalThis, "localStorage", before);
     else Reflect.deleteProperty(globalThis, "localStorage");
   }
+});
+
+// A private order's full link. The waybills are the same trips, opened for the order text that names the stops.
+const privately = { ...parts, orderHash: orderHash(bytes(PRIVATE_TEXT)) };
+const hidden = shipmentId(privately);
+const waybills = all.map((w, n) => {
+  const terms = { ...w.terms, nonce: tripNonce(key, hidden, n + 1, 0) };
+  return { ...w, terms, id: waybillId(terms) };
+});
+const secretLink: ShipmentLink = { ...link(waybills), ...privately, private: true };
+const usual = address("shipper");
+/** What the server says of the stops is all lies, so whatever the page shows of them came from the order's text. */
+const boxed = (change: Partial<SharedShipment> = {}, own = usual): SharedShipment =>
+  copy({
+    shipmentId: hidden,
+    orderFile: PRIVATE_TEXT,
+    // A carrier's name is its own word, and it stays. No stop is named anywhere but in the order's text.
+    trips: SHIPMENT.trips.map(
+      (t, n): Trip => ({
+        ...t,
+        waybillId: waybills[n]!.id,
+        giver: t.giver && { address: t.giver.address, name: null },
+        receiver: t.receiver && { address: t.receiver.address, name: null },
+      }),
+    ),
+    reports: [],
+    stops: SHIPMENT.stops.map((s) => ({
+      ...s,
+      name: `Lied ${s.position}`,
+      place: "Lied place",
+      company: s.company && {
+        address: s.company.address,
+        name: s.position === 1 ? "Pier 9 Limited" : null,
+        ...(s.position === 1 && { usual: own }),
+      },
+    })),
+    ...change,
+  });
+async function privateView(sent: SharedShipment, made?: PublicView["made"]): Promise<PublicView> {
+  const opened = openLink(hidden, `#${encodeLink(secretLink)}`);
+  if ("fault" in opened) throw Error(opened.fault);
+  const found = await readShipment(hidden, opened, stellar([...waybills]));
+  return { shipmentId: hidden, link: opened, found, sent, made };
+}
+const at = (kind: "ok" | "bad" | "again" | "silent", sent = boxed()) =>
+  new Map([[checkedAs(1, sent.stops[1]!.company!), kind]]);
+
+test("a private order's full link takes the names and places of its stops from the shipper's text alone", async () => {
+  const html = page(await privateView(boxed()));
+  for (const stop of SHIPMENT.stops) {
+    expect(html).toContain(stop.name);
+    expect(html).toContain(stop.place);
+  }
+  expect(html).not.toContain("Lied");
+  for (const said of [FULL.names, FULL.source, FULL.tag, FULL.wroteName]) expect(html).toContain(said);
+  expect(html).not.toContain("Steed's copy");
+  expect(html).not.toContain("The name is Steed's word.");
+  // A text that is not the one the waybills were opened for gives no name, no place and no goods.
+  const other = page(
+    await privateView(boxed({ orderFile: PRIVATE_TEXT.replace("East dock", "West dock") })),
+  );
+  for (const word of ["West dock", "East dock", "Lied", "Vaccine", SHIPMENT.stops[0]!.name])
+    expect(other).not.toContain(word);
+  for (const said of [FULL.names, FULL.tag, FULL.wroteName]) expect(other).not.toContain(said);
+  expect(other).toContain("The order Steed sent does not fit this link. It is not shown.");
+});
+
+test("an address made for the order is tied to a company only when its statement checks", async () => {
+  const short = `${usual.slice(0, 4)}…${usual.slice(-4)}`;
+  const good = page(await privateView(boxed(), at("ok")));
+  expect(good).toContain(beforePickup.ok(short, "Pier 9 Limited"));
+  expect(good.replaceAll("\n", "")).toContain(usual);
+  expect(good).toContain("\nCopy\n");
+  expect(good).toContain(FULL.shipperStop);
+  for (const kind of ["bad", "again", "silent"] as const) {
+    const html = page(await privateView(boxed(), at(kind)));
+    expect(html).toContain(FULL[kind]);
+    expect(html.replaceAll("\n", "")).not.toContain(usual);
+    expect(html).not.toContain(FULL.shipperStop);
+  }
+  // Until it is checked the page says nothing of it.
+  expect(page(await privateView(boxed())).replaceAll("\n", "")).not.toContain(usual);
+  const held = boxed({}, address("carrier1"));
+  const carrier = page(await privateView(held, at("ok", held)));
+  expect(carrier).toContain(FULL.carrierStop);
+});
+
+test("reports that did not open are counted as ones that do not check", async () => {
+  const html = page(
+    await privateView(boxed({ badReports: [{ position: 2, count: 2, unread: 0 }] } as object)),
+  );
+  expect(claim(html, "Did the stops sign these reports?")).toEqual([
+    "Does not hold",
+    "2 reports do not check. They are not shown.",
+  ]);
+});
+
+test("the key of a private link is not sent", async () => {
+  asked.length = 0;
+  await copyFor(hidden, secretLink).catch(() => {});
+  const sent = JSON.stringify(asked);
+  expect(sent).not.toContain(key);
+  expect(sent).not.toContain(readToken(key));
+  expect(asked.some(({ init }) => JSON.stringify(init?.headers ?? {}).includes("Steed-Read"))).toBe(
+    false,
+  );
+});
+
+/** The copy with one thing about the company at a stop changed, as a server may change it at a later read. */
+function changed(
+  stop: number,
+  change: Partial<NonNullable<SharedShipment["stops"][number]["company"]>>,
+) {
+  const sent = boxed();
+  sent.stops[stop]!.company = { ...sent.stops[stop]!.company!, ...change };
+  return sent;
+}
+const statement = {
+  round: 1,
+  company: usual,
+  name: "Pier 9 Limited",
+  address: SHIPMENT.stops[1]!.company!.address,
+  byCompany: "c2ln",
+  byAddress: "c2ln",
+};
+
+test("a yes about a made address holds only for the very values that were checked", async () => {
+  const first = changed(1, { statement });
+  const asked: unknown[] = [];
+  const made = new Map<string, "ok" | "bad" | "again" | "silent">();
+  const ask = async (_: string, [place]: readonly { company: { usual?: string } }[]) => {
+    asked.push(place!.company.usual);
+    return { kind: "ok" as const };
+  };
+  await tieStops(first, "p1", made, () => {}, ask);
+  // The same copy at the next read is not asked about again.
+  await tieStops(first, "p1", made, () => {}, ask);
+  expect(asked).toEqual([usual]);
+  const short = (of: string) => `${of.slice(0, 4)}…${of.slice(-4)}`;
+  expect(page(await privateView(first, made))).toContain(
+    beforePickup.ok(short(usual), "Pier 9 Limited"),
+  );
+  const stranger = address("carrier3");
+  for (const [sent, words] of [
+    [changed(1, { statement, usual: stranger }), beforePickup.ok(short(stranger), "Pier 9 Limited")],
+    [changed(1, { statement, name: "Harbor Master" }), beforePickup.ok(short(usual), "Harbor Master")],
+    [
+      changed(1, { statement: { ...statement, byAddress: "b3RoZXI=" } }),
+      beforePickup.ok(short(usual), "Pier 9 Limited"),
+    ],
+  ] as const) {
+    // Until these values are checked, the page says nothing of them, neither the old yes nor a new one.
+    const before = page(await privateView(sent, made));
+    expect(before).not.toContain(words);
+    expect(before.replaceAll("\n", "")).not.toContain(usual);
+    expect(before.replaceAll("\n", "")).not.toContain(stranger);
+    const times = asked.length;
+    await tieStops(sent, "p1", made, () => {}, ask);
+    expect(asked.length).toBe(times + 1);
+  }
+});
+
+const names = SHIPMENT.stops.map((s) => s.name);
+
+test("two stops swapped in Steed's copy get no name, and the page says that the address is not tied", async () => {
+  const sent = boxed();
+  const [one, two] = [sent.stops[1]!.company, sent.stops[2]!.company];
+  sent.stops[1]!.company = two;
+  sent.stops[2]!.company = one;
+  const html = page(await privateView(sent));
+  expect(html.split(FULL.bad).length - 1).toBe(2);
+  for (const word of [names[1]!, names[2]!, "East dock", "East shore"]) expect(html).not.toContain(word);
+  // The two ends are still named, because the link itself fixes them.
+  expect(html).toContain(names[0]!);
+  expect(html).toContain(names[3]!);
+});
+
+test("a stranger's address at a stop gets no name, and nothing says that the shipper wrote one", async () => {
+  const stranger = address("carrier2b");
+  const html = page(await privateView(changed(3, { address: stranger })));
+  expect(html).toContain(FULL.bad);
+  expect(html).not.toContain(names[3]!);
+  expect(html).not.toContain("North point");
+  expect(claim(html, "Did it reach the last stop the shipper named?")![1]).not.toContain(FULL.wroteName);
+  // A name that is a company's own word, and not the order's, never carries the sentence either.
+  const own = boxed();
+  own.stops[3]!.company = { address: stranger, name: null };
+  own.trips[2]!.receiver = { address: own.trips[2]!.receiver!.address, name: "Harbor Annex" };
+  const said = claim(page(await privateView(own)), "Did it reach the last stop the shipper named?")![1];
+  expect(said).not.toContain(FULL.wroteName);
+  expect(said).not.toContain("Harbor Annex");
+});
+
+test("an honest page names every stop from the order's text, with Stellar alone for who stood there", async () => {
+  // The server says nothing of who was at a stop.
+  const html = page(await privateView(boxed({ stops: [] })));
+  for (const stop of SHIPMENT.stops) {
+    expect(html).toContain(stop.name);
+    expect(html).toContain(stop.place);
+  }
+  expect(html).not.toContain(FULL.bad);
+  expect(claim(html, "Did it reach the last stop the shipper named?")![1]).toContain(FULL.wroteName);
 });

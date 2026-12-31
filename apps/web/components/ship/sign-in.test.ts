@@ -1,6 +1,14 @@
 import { expect, jest, test } from "bun:test";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
+import { ON } from "../../lib/ship/private/on";
+import {
+  ALL_PASSKEYS_LOST,
+  BACKUP_OPENS,
+  KEEP_LINK_FIRST,
+  OLD_NAME,
+  STAYS,
+} from "../../lib/ship/private/words";
 import {
   type Others,
   type SignedIn,
@@ -696,6 +704,44 @@ test("the company's own view shows its whole address, and warns of another passk
   const varial = text(view({ shared: null }, { passkey: undefined }));
   expect(varial).toContain("Signed in with Varial.");
   expect(varial).not.toMatch(/Balance|another passkey|another device/);
+});
+
+test("the company's own view says what a sign-out leaves here and what a lost passkey takes", () => {
+  const none = { names: {}, written: {}, taken: {}, named: [] as string[] };
+  const view = (over: object = {}, book: object = none) =>
+    text(
+      createElement(MineView, {
+        own: { ...own, unread: null, ...over },
+        landed: false,
+        book: { ...none, ...book },
+        ...{ online: true, balance: async () => 1n, others: async () => null, onKnow: nothing },
+        ...{ onPress: nothing, onName: nothing, onDone: nothing, onBackup: nothing },
+      }),
+    );
+  const plain = view();
+  expect(plain).toContain(STAYS);
+  expect(plain).toContain(ALL_PASSKEYS_LOST);
+  expect(plain).not.toContain(KEEP_LINK_FIRST);
+  expect(plain).not.toContain(OLD_NAME);
+  // Varial keeps its own keys, and nothing here is said of them.
+  expect(view({ passkey: undefined })).not.toContain(ALL_PASSKEYS_LOST);
+  const holds = { [`p${"2".repeat(32)}`]: [{ company: own.address }] };
+  expect(view({}, { taken: holds })).toContain(KEEP_LINK_FIRST);
+  expect(view({}, { named: [own.address] })).toContain(OLD_NAME);
+});
+
+test("where stops sign with made addresses, a backup says what it cannot sign", () => {
+  const said = () =>
+    text(createElement(BackupView, { online: true, onPress: nothing, onBack: nothing }));
+  const on = ON as { stops: boolean };
+  expect(said()).toContain("The new passkey can do everything that this one can.");
+  on.stops = true;
+  try {
+    expect(said()).toContain(BACKUP_OPENS);
+    expect(said()).not.toContain("can do everything");
+  } finally {
+    on.stops = false;
+  }
 });
 
 test("a company is told of missing test XLM only when Stellar says that it has none", () => {

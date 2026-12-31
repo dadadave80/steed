@@ -11,6 +11,9 @@ export const WHO_READS =
 export const FINGERPRINT =
   "A fingerprint of the order goes into every waybill, so nobody can swap the order later.";
 export const NOTE_READERS = "You and anyone with the full link can read it.";
+/** A guard that no honest build reaches: a new order came back without a private order's id. */
+export const NOT_PRIVATE =
+  "Steed did not save this as a private order. Its server may be able to read what you typed. Nothing is locked.";
 export const KEPT_HERE =
   "This order's text is kept in this browser. Clear the browser and it is gone. Safari can do that by itself when you stay away for 7 days. After the first lock, keep the full link: it opens the order on any device.";
 
@@ -44,6 +47,11 @@ export const ACCEPTED: Two = [
   "This invitation was accepted.",
   "Sign in as the company that accepted it, and this order opens here.",
 ];
+/** The button under KEEP_LINK. */
+export const COPY_LINK = "Copy the link";
+/** The way back into an order that was accepted before, and what the page says while it goes there. */
+export const openAs = (name: string) => `Open it as ${name}`;
+export const OPENING = "Opening the order.";
 /** Where no invitation is open. */
 export const OPEN_AGAIN =
   "Open the link you were sent again. It works until somebody accepts it. After that, the link of a private order works only for the company that accepted.";
@@ -81,7 +89,7 @@ export const pressFault: Record<StopFault["kind"], Two> = {
 
 // The shipper's plan.
 export const ONE_LINK =
-  "This link opens one place. Whoever has it can join there and read that part of the order. Send it to one company. If nobody accepts, it ends after 72 hours.";
+  "Each link opens one place. Whoever has it can join there and read that part of the order. Send it to one company. If nobody accepts, it ends after 72 hours.";
 /** Beside a place that was accepted. */
 export const LINK_AGAIN = {
   press: "Copy the link again",
@@ -91,6 +99,8 @@ export const REMOVED_KEEPS = "A company that you remove keeps what it has alread
 export const BAD_REPLY =
   "Somebody accepted with an answer that does not check. Remove them and invite again.";
 export const signsHere = (address: string) => `Signs this order with ${address}, made for it.`;
+/** Beside such a company until Stellar has said whose the address is. FULL.bad, again and silent say the rest. */
+export const NOT_CHECKED = "The company behind this address was not checked yet.";
 
 // Before a lock (the shipper) and before a pickup (the carrier).
 export const beforeLock = {
@@ -112,6 +122,10 @@ export const beforeLock = {
   ],
 } as const;
 export const beforePickup = {
+  checking: (name: string): Two => [
+    `The company behind the address of ${name} is being checked.`,
+    "Do not take the box yet.",
+  ],
   ok: (company: string, name: string | null) =>
     name
       ? `The company ${company}, which calls itself ${name}, signed for this address. Steed does not check names.`
@@ -127,11 +141,16 @@ export const beforePickup = {
   silent: beforeLock.silent,
   money: beforeLock.money,
 } as const;
+/** Under an answer that Stellar did not give. */
+export const CHECK_AGAIN = "Check again";
 /** Where a made address signs for the box and for the count, and a device opens it. */
 export const ONE_APPROVAL = "One approval on your device, for two signatures.";
 /** Under the note of a count or a report. */
 export const COUNT_READERS =
   "Short. The shipper, the companies on this trip and anyone with the full link can read it.";
+/** After a report was saved. */
+export const REPORT_READERS =
+  "The companies on this trip can see it too. So can anyone with the full link. You cannot take it back.";
 /**
  * A carrier whose browser has another key than its trip's logger, or none. A private order has no logger link: the key
  * stands in that carrier's own page. bonus is in XLM, as the page writes it.
@@ -172,6 +191,8 @@ export const FULL = {
     "The shipper wrote the names and places of the stops. Their fingerprint is in every waybill. What a company calls itself is its own word.",
   source:
     "The goods, the stops and the places come from the shipper's order, and its fingerprint is in every waybill. What a company calls itself is its own word. Reports come through Steed's server and are marked.",
+  /** After the name of the last stop, where the older page says "The name is Steed's word." */
+  wroteName: "The shipper wrote that name.",
   /** The tag beside the order, where the older page says "Steed's copy". */
   tag: "Fits the waybills",
   /** Beside a stop whose address was made for this order. ok is beforePickup.ok. */
@@ -214,7 +235,15 @@ export const CLOSED = {
   head: "Private order. This device cannot open it.",
   shipper: "Open its full link here to read it. This device can still take the money of its trips back.",
   member: "Open your invitation link here to read it.",
+  /** The one button of its row in a carrier's or a stop's list. */
+  open: "Open the order",
 } as const;
+
+/** "Delete the keys", where the browser would not let something go. */
+export const NOT_DELETED: Two = [
+  "This browser did not delete everything.",
+  "Try again, or clear this site's data in the browser's settings.",
+];
 
 // A company's own page and its sign-out.
 export const STAYS = "Orders you opened stay readable in this browser after you sign out.";

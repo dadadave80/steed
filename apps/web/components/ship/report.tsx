@@ -3,11 +3,12 @@
 import "./calm.css";
 import "./stops.css";
 import { moneyOf, parseReport } from "@steed/sdk/shipment";
-import type { Report, Trip } from "@steed/sdk/shipment-wire";
+import type { Report, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
 import { refusalOf } from "../../lib/ship/board";
+import { REPORT_READERS } from "../../lib/ship/private/words";
 import {
   type Asked,
   answered,
@@ -79,6 +80,7 @@ export function ReportDone({
   refused,
   shipper,
   mine,
+  privacy,
   children,
   onMore,
 }: {
@@ -90,6 +92,8 @@ export function ReportDone({
   refused: boolean;
   shipper: string;
   mine: Report[];
+  /** A private order's report is read by fewer. */
+  privacy?: Shipment["privacy"];
   children?: ReactNode;
   onMore(): void;
 }) {
@@ -143,8 +147,9 @@ export function ReportDone({
       <section className="does">
         <p>{NO_MONEY}</p>
         <p>
-          The companies on this trip can see it too. So can anyone with the shipment link. You cannot
-          take it back.
+          {privacy
+            ? REPORT_READERS
+            : "The companies on this trip can see it too. So can anyone with the shipment link. You cannot take it back."}
         </p>
         {mine.length > 1 && (
           <p>
@@ -176,6 +181,7 @@ export function ReportView({
   entry,
   text,
   message,
+  privacy,
   onChange,
   children,
 }: {
@@ -190,6 +196,7 @@ export function ReportView({
   /** The ten lines as they will be signed, or what is missing before there are any. */
   text: string;
   message: string;
+  privacy?: Shipment["privacy"];
   onChange(entry: Asked): void;
   /** Who reports, over the headline. */
   children?: ReactNode;
@@ -211,7 +218,14 @@ export function ReportView({
           )}
         </div>
       </section>
-      <SignForm expected={expected} unit={unit} entry={entry} refusal onChange={onChange} />
+      <SignForm
+        expected={expected}
+        unit={unit}
+        entry={entry}
+        refusal
+        privacy={privacy}
+        onChange={onChange}
+      />
       <section className="does">
         {entry.how === "refused" && trip.status === "moving" && (
           <p className="refuse">
@@ -308,6 +322,7 @@ export const ReportScreen = forgettable(function ReportScreen({
           refused={refused}
           shipper={shipper}
           mine={mine}
+          privacy={shipment.privacy}
           onMore={() => {
             setEntry(null);
             setMore(true);
@@ -384,6 +399,7 @@ export const ReportScreen = forgettable(function ReportScreen({
         entry={form}
         text={text}
         message={message}
+        privacy={shipment.privacy}
         onChange={setEntry}
       >
         <Standing online={online} ledger={shipment.ledger} />

@@ -1,5 +1,6 @@
 "use client";
 
+import { isRef } from "@steed/sdk/private";
 import { LADDER, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Draft, Shipment } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
@@ -16,8 +17,16 @@ import {
   tripTotal,
 } from "../../lib/ship/board";
 import { type Office, useOffice, useOnline } from "../../lib/ship/office";
+import {
+  FINGERPRINT,
+  KEPT_HERE,
+  NOT_PRIVATE,
+  NOTE_READERS,
+  WHO_READS,
+} from "../../lib/ship/private/words";
 import { StoreFault, stored } from "../../lib/ship/store";
 import { useOfTurn, useTurn } from "../../lib/ship/turn";
+import { ShipFault } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { useFits } from "./live-map";
 import { Loading, SignedOut, SorryLine, useHeader } from "./office-parts";
@@ -139,10 +148,6 @@ const empty = { number: "", to: "", town: "", needBy: "", note: "" };
 const blank = (id: number): Line => ({ id, name: "", quantity: "", unit: "" });
 /** The second step's place in the browser's history, so that its Back button leads to the first one. */
 const ROUTE = "#route";
-/** Said before anything is typed that others could read. */
-export const WHO_READS =
-  "Addresses, amounts and times are public on Stellar. The goods and names are not. Steed's server can read the order.";
-
 type Faults = Record<string, string>;
 /** What is wrong with the fields, without what has just been changed. */
 export const settled = (faults: Faults, changed: (field: string) => boolean): Faults =>
@@ -390,9 +395,7 @@ export function OrderView(props: {
               </div>
               {noted ? (
                 <div className="entry">
-                  <label htmlFor={note}>
-                    Note. Only you, Steed and anyone with the shipment link can read it.
-                  </label>
+                  <label htmlFor={note}>Note. {NOTE_READERS}</label>
                   <textarea
                     id={note}
                     rows={3}
@@ -413,8 +416,7 @@ export function OrderView(props: {
                 </button>
               )}
               <p className="fine">
-                {WHO_READS} Anyone with the shipment link can read it too. A fingerprint of it goes into
-                every waybill, so nobody can swap the order later.
+                {WHO_READS} {FINGERPRINT}
               </p>
               <div className="act bar">
                 <button type="submit" className="press main">
@@ -517,6 +519,7 @@ export function OrderView(props: {
               The first prices and times are only a start. Change them before you invite anybody.
             </p>
             <p className="fine only-here">{ONLY_HERE}</p>
+            <p className="fine">{KEPT_HERE}</p>
             {sorry && (
               <p className="note" role="alert">
                 {sorry}
@@ -574,14 +577,25 @@ export function OrderView(props: {
 export const NOT_KEPT_ORDER =
   "The order is saved, but this browser did not keep its own copy. Press again.";
 /**
- * Saves a new order and keeps its key and its text in this browser. The text as it was typed here is what this browser
- * seals and locks for, whatever the server shows later. Throws StoreFault when the browser did not keep it. Returns
- * the shipment's id.
+ * Saves a new order, and makes sure that this browser holds its text: that is what it seals and locks for, whatever the
+ * server shows later. Throws StoreFault when the browser did not keep it. Returns the shipment's id.
  */
-export async function saveOrder(office: Pick<Office, "api" | "secrets">, draft: Draft, key: string) {
-  const { id, key: made } = await office.api.create(draft, key);
-  if (office.secrets(id, { key: made }, draft.orderFile).order !== draft.orderFile)
-    throw new StoreFault();
+export async function saveOrder(
+  office: Pick<Office, "api" | "held" | "secrets">,
+  draft: Draft,
+  key: string,
+  pretend = process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1",
+) {
+  const { id, key: made, orderFile } = await office.api.create(draft, key);
+  if (!isRef(id)) {
+    // Every new order is private. Only the pretend world still writes an older one, kept with the text as typed.
+    if (!pretend) throw new ShipFault(409, "NOT_PRIVATE", NOT_PRIVATE);
+    if (office.secrets(id, { key: made }, draft.orderFile).order !== draft.orderFile)
+      throw new StoreFault();
+    return id;
+  }
+  // The adapter kept the text before it sent anything. What it answers is what this browser holds.
+  if (!orderFile || office.held(id)?.order !== orderFile) throw new StoreFault();
   return id;
 }
 
@@ -589,12 +603,12 @@ export async function saveOrder(office: Pick<Office, "api" | "secrets">, draft: 
  * The presses of one order page. The same order pressed twice goes out under one idempotency key, so it stays one
  * shipment, also when the first answer never came or this browser did not keep the order.
  */
-export function orderPresses(newKey: () => string = () => crypto.randomUUID()) {
+export function orderPresses(newKey: () => string = () => crypto.randomUUID(), pretend?: boolean) {
   let last = { body: "", key: "" };
-  return (office: Pick<Office, "api" | "secrets">, draft: Draft) => {
+  return (office: Pick<Office, "api" | "held" | "secrets">, draft: Draft) => {
     const body = JSON.stringify(draft);
     if (last.body !== body) last = { body, key: newKey() };
-    return saveOrder(office, draft, last.key);
+    return saveOrder(office, draft, last.key, pretend);
   };
 }
 

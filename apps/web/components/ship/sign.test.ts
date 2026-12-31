@@ -1,9 +1,14 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { Trip } from "@steed/sdk/shipment-wire";
+import * as navigation from "next/navigation";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
+import * as acting from "../../lib/ship/acting";
+import { COUNT_READERS, ONE_APPROVAL } from "../../lib/ship/private/words";
 import { SHIPMENT, START } from "../../lib/ship/sample";
-import { firstAnswer, SignForm, signSlip } from "./sign";
+import * as types from "../../lib/ship/types";
+import * as company from "./company";
+import { firstAnswer, SignFor, SignForm, signSlip } from "./sign";
 
 const moving: Trip = {
   ...SHIPMENT.trips[0]!,
@@ -138,4 +143,71 @@ test("a note shows for a problem, and a count above the order is questioned", ()
   expect(form({ ...clean, counted: 401 })).toContain(
     "That is more than the order says. Check the number.",
   );
+});
+
+/** An address of each kind: a passkey's contract, and the one made with it for this order. */
+const PASSKEY = `C${"P".repeat(55)}`;
+const MADE = `G${"M".repeat(55)}`;
+
+test("a made address of a passkey company signs for the box and the count with one approval", () => {
+  const small = (over: Partial<Parameters<typeof signSlip>[0]>) =>
+    at({ now: START + 200, ...over }).small;
+  expect(small({})).toStartWith("Two signatures. The first pays");
+  expect(small({ usual: PASSKEY })).toStartWith(`${ONE_APPROVAL} The first pays`);
+  expect(small({ usual: PASSKEY, entry: { ...clean, counted: 380 } })).toStartWith(`${ONE_APPROVAL} `);
+  // A browser's own key asks nothing, made address or not.
+  expect(small({ usual: `G${"U".repeat(55)}` })).toStartWith("Two signatures.");
+});
+
+test("a private order says who can read the note", () => {
+  const note = (privacy?: "open") =>
+    render(
+      createElement(SignForm, {
+        expected: 400,
+        unit: "doses",
+        entry: { ...clean, counted: 380 },
+        privacy,
+        onChange() {},
+      }),
+    );
+  expect(note("open")).toContain(COUNT_READERS);
+  expect(note("open")).not.toContain("shipment link");
+  expect(note()).toContain("Short. Anyone with the shipment link can read it.");
+});
+
+/** The sign page of a box that is on its way to this seat. */
+function signPage(seat: object, boxes: object = {}) {
+  const trip = { ...moving, receiver: { address: MADE, name: "Pier 9 Cold Store" } };
+  const shipment = {
+    ...SHIPMENT,
+    privacy: "open" as const,
+    ledger: { ...SHIPMENT.ledger, at: START + 200 },
+    trips: SHIPMENT.trips.map((t) => (t.position === 1 ? trip : t)),
+  };
+  const spies = [
+    spyOn(company, "useTrip").mockImplementation((() => ({
+      session: { seats: [], me: seat },
+      data: { seat, shipment, trip },
+      reload() {},
+    })) as never),
+    spyOn(types, "usePlay").mockImplementation((() => ({ boxes, ready: true, shipment })) as never),
+    spyOn(navigation, "useRouter").mockImplementation((() => ({ push() {} })) as never),
+    // The demo's answer is filled in, so the page shows the press that signs.
+    spyOn(acting, "isDemo").mockImplementation(() => true),
+  ];
+  try {
+    return render(createElement(SignFor, { id: shipment.id, position: 1 }));
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+}
+
+test("the sign page says the amount where the passkey that is asked belongs to a made address", () => {
+  const made = { n: 3, name: "Pier 9 Cold Store", what: "Warehouse", signer: { address: MADE } };
+  const html = signPage({ ...made, usual: { ...made, signer: { address: PASSKEY } } });
+  expect(html).toContain("Your device does not show the amount.");
+  expect(html).toContain(ONE_APPROVAL);
+  expect(signPage(made)).not.toContain("Your device does not show the amount.");
+  // A box that was opened asks for a note, and the page says who can read it in a private order.
+  expect(signPage(made, { 1: { opened: true } })).toContain(COUNT_READERS);
 });

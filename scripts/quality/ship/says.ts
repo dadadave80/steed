@@ -59,6 +59,31 @@ export async function unsaid(page: Page, sentences: readonly string[]): Promise<
 }
 
 /**
+ * Words that no page may use about an order, because they claim more than is true. A zero-knowledge proof stands behind
+ * the seal and the cold only, never behind an order.
+ */
+const NEVER = [
+  /anonymous/i,
+  /untraceable/i,
+  /end[- ]to[- ]end encrypt/i,
+  /zero-knowledge[^.]*\b(orders?|goods|names)\b/i,
+  /nobody can see/i,
+  /only you can read/i,
+  /as safe as your passkey/i,
+  /hidden from everyone/i,
+];
+export const overclaims = (words: string): string[] => [
+  ...NEVER.flatMap((never) => never.exec(words)?.[0] ?? []),
+  ...(/no prices and no carriers/i.test(words) && !/public on Stellar/i.test(words)
+    ? ["No prices and no carriers, without saying that they are public on Stellar"]
+    : []),
+];
+/** What the page on screen claims too much, hidden windows included. */
+export async function overclaimed(page: Page): Promise<string[]> {
+  return overclaims(await page.evaluate(() => (document.body.textContent ?? "").replace(/\s+/g, " ")));
+}
+
+/**
  * What the keyboard is on, if something else lies over its middle, as a foot that stays in the window can. A window or a
  * link that still slides in is not yet where it stays, so it gets a second.
  */

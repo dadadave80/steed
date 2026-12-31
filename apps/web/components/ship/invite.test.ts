@@ -1,14 +1,32 @@
 import { expect, test } from "bun:test";
-import { createElement } from "react";
+import { linkPart } from "@steed/sdk/private";
+import type { InvitePreview } from "@steed/sdk/shipment-wire";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { fakeSigner, fakeWorld } from "../../lib/ship/fake";
 import { openedIn } from "../../lib/ship/invitation";
 import { JoinFault } from "../../lib/ship/join";
+import { StopFault } from "../../lib/ship/private/stop";
+import {
+  ACCEPTED,
+  acceptFault,
+  CARRIER_PUBLIC,
+  COPY_LINK,
+  KEEP_LINK,
+  madeWords,
+  OPEN_AGAIN,
+  oneKey,
+  STOP_PUBLIC,
+  USUAL_PUBLIC,
+  WITH_USUAL,
+  whyUsual,
+} from "../../lib/ship/private/words";
 import { DRAFT } from "../../lib/ship/sample";
 import { StoreFault } from "../../lib/ship/store";
 import { type Seat, ShipFault } from "../../lib/ship/types";
 import type { Session } from "./company";
 import {
+  AcceptedBefore,
   acceptInvite,
   InviteView,
   inviteFault,
@@ -17,6 +35,7 @@ import {
   NoInvitation,
   sentAs,
   takeToken,
+  Ways,
 } from "./invite";
 
 const token = "ab".repeat(32);
@@ -95,7 +114,7 @@ test("a page that is loaded again still has its invitation, and a new link takes
   });
   expect(load(`#${token}`, full)).toEqual({ token });
   const none = render(createElement(NoInvitation, { broken: false }));
-  expect(none).toContain("It works until somebody accepts it.");
+  expect(none.replaceAll("&#x27;", "'")).toContain(OPEN_AGAIN);
   expect(none).toContain('href="/work"');
   expect(none).toContain('href="/arrivals"');
   expect(render(createElement(NoInvitation, { broken: true }))).toContain("This link is not complete.");
@@ -495,4 +514,199 @@ test("a 403 on an accept names its real cause and never blames the account", () 
   expect(said("NOT_AUTHORIZED")).toBe("This sign-in was replaced or has ended. Press accept again.");
   for (const code of ["ORIGIN", "WRONG_SITE", "NOT_AUTHORIZED", "X"])
     expect(said(code)).not.toMatch(/cannot act as a company|starts with G/);
+});
+
+test("a private invitation is read from after the #, and half of one says so", () => {
+  const link = linkPart("i2", "9a".repeat(32));
+  const at = (hash: string) =>
+    takeToken(
+      { pathname: "/invite", search: "", hash },
+      { state: null, replaceState() {} },
+      openedIn(() => undefined),
+    );
+  expect(at(`#${link}`)).toEqual({ token: link });
+  for (const half of [`#${link.slice(0, -1)}`, "#i2.", `#${link}A`, `#r1.${link.slice(3)}`])
+    expect(at(half)).toBe("broken");
+});
+
+const passkey = `C${"A".repeat(51)}WXYZ`;
+const browserKey = `G${"A".repeat(51)}WXYZ`;
+const text = (html: string) =>
+  html.replace(/<\/?(b|span)( class="whole")?>/g, "").replaceAll("&#x27;", "'");
+
+test("before the buttons, each place says what of the company becomes public", async () => {
+  const { preview: carrier } = await open("carrier:2");
+  const { preview: stop } = await open("stop:1");
+  const says = (preview: InvitePreview, over: Partial<Props>) => {
+    const html = text(view({ ...preview, ref: `p${"1".repeat(32)}` }, over));
+    return { html, before: html.slice(0, html.indexOf('class="act')) };
+  };
+  const own = { name: "North Pier Foods", address: passkey };
+  expect(says(carrier, {}).before).toContain(CARRIER_PUBLIC);
+  expect(says(carrier, { own, choice: "plain" }).before).toContain(CARRIER_PUBLIC);
+  expect(says(stop, { stops: false }).before).toContain(STOP_PUBLIC);
+  expect(says(stop, { own, choice: "plain" }).before).toContain(STOP_PUBLIC);
+  for (const choice of ["wallet", "shipper", "carrier"] as const)
+    expect(says(stop, { own, choice }).before).toContain(whyUsual[choice]);
+  const made = says(stop, { own, choice: "made" });
+  for (const words of [madeWords("passkey"), oneKey("passkey")]) expect(made.before).toContain(words);
+  expect(made.html).toContain(USUAL_PUBLIC);
+  expect(made.before).not.toContain(STOP_PUBLIC);
+  // A key in this browser asks no device, and says so.
+  expect(says(stop, { own: { ...own, address: browserKey }, choice: "made" }).before).toContain(
+    madeWords("browser"),
+  );
+  // Nobody is signed in. With made addresses on, the key made here says what it does, beside its own button.
+  const nobody = says(stop, { stops: true }).html;
+  for (const words of [madeWords("browser"), oneKey("browser")])
+    expect(nobody.indexOf(words)).toBeGreaterThan(nobody.indexOf("accept with a key made"));
+  expect(nobody).not.toContain(STOP_PUBLIC);
+  expect(says(stop, { stops: false }).html).not.toContain(madeWords("browser"));
+});
+
+type Any = ReactElement<{ children?: ReactNode; className?: string; onClick?: () => void }>;
+function find(node: ReactNode, out: Any[] = []): Any[] {
+  if (Array.isArray(node)) for (const n of node) find(n, out);
+  else if (isValidElement(node)) {
+    out.push(node as Any);
+    find((node as Any).props.children, out);
+  }
+  return out;
+}
+const written = (node: ReactNode): string =>
+  Array.isArray(node) ? node.map(written).join("") : typeof node === "string" ? node : "";
+/** The buttons as they stand, and what each one sends. */
+function buttons(preview: InvitePreview, over: Partial<Parameters<typeof Ways>[0]>) {
+  const sent: unknown[] = [];
+  const tree = Ways({
+    preview,
+    own: { name: "North Pier Foods", address: passkey },
+    sent: null,
+    still: false,
+    usualFirst: null,
+    choice: "plain",
+    stops: false,
+    onAccept: (...given) => void sent.push(given),
+    onSignIn: () => void sent.push("sign in"),
+    ...over,
+  });
+  return find(tree)
+    .filter((e) => e.type === "button")
+    .map((e) => {
+      sent.length = 0;
+      e.props.onClick?.();
+      return [written(e.props.children), e.props.className, ...sent];
+    });
+}
+const asMine = "Accept as North Pier Foods";
+const byKey = "Or accept with a key made in this browser";
+
+test("each button of a place sends the address that its words promise", async () => {
+  const { preview } = await open("stop:1");
+  expect(buttons(preview, { choice: "made" })).toEqual([
+    [asMine, "press main", ["own", "made"]],
+    [WITH_USUAL, "link", ["own", "usual"]],
+    [byKey, "link", ["key", undefined]],
+  ]);
+  // A company has one address in an order, so there is no second way once it has made one.
+  const had = { ...preview, mine: [{ slot: "stop:2", made: true }] };
+  expect(buttons(had, { choice: "made" }).map(([words]) => words)).toEqual([asMine, byKey]);
+  for (const choice of ["plain", "wallet", "shipper", "carrier"] as const)
+    expect(buttons(preview, { choice })[0]).toEqual([asMine, "press main", ["own", "usual"]]);
+  // The device could not make the address: the usual one is now the thing to press.
+  expect(buttons(preview, { choice: "made", usualFirst: "own" }).slice(0, 2)).toEqual([
+    [WITH_USUAL, "press main", ["own", "usual"]],
+    [asMine, "link", ["own", "made"]],
+  ]);
+  // A company that may not carry here is offered only another company.
+  const { preview: carrier } = await open("carrier:2");
+  expect(buttons(carrier, { choice: "barred" }).map(([words]) => words)).toEqual([byKey]);
+  expect(text(view(carrier, { own: { name: null, address: passkey }, choice: "barred" }))).toContain(
+    whyUsual.barred,
+  );
+  expect(buttons(preview, { own: null })).toEqual([
+    ["Sign in to accept", "press main", "sign in"],
+    [byKey, "link", ["key", undefined]],
+  ]);
+  // While an answer is on its way, a press does nothing.
+  for (const [, , ...sent] of buttons(preview, { choice: "made", still: true }))
+    expect(sent).toEqual([]);
+});
+
+test("after a device that could not, or was not here, the usual address is the main button", async () => {
+  const { preview } = await open("stop:1");
+  const main = (kind: "unable" | "away" | "other" | "closed") =>
+    [
+      ...view(
+        { ...preview, ref: `p${"1".repeat(32)}` },
+        {
+          own: { name: "North Pier Foods", address: passkey },
+          choice: "made",
+          fault: acceptFault[kind],
+        },
+      ).matchAll(/<button[^>]*class="press main"[^>]*>([^<]*)</g),
+    ].map((m) => m[1]);
+  expect(main("unable")).toEqual([WITH_USUAL]);
+  expect(main("away")).toEqual([WITH_USUAL]);
+  for (const kind of ["closed", "other"] as const)
+    expect(main(kind)).toEqual(["Accept as North Pier Foods"]);
+});
+
+test("an accept sends the address that was chosen, and a device that said no leaves the choice open", async () => {
+  const w = await joining([]);
+  const sent: unknown[] = [];
+  let fails: StopFault | null = new StopFault("unable");
+  const session = {
+    ...w.session,
+    api: (seat: Parameters<Session["api"]>[0]) => ({
+      ...w.session.api(seat),
+      accept: async (token: string, as?: "made" | "usual") => {
+        sent.push(as);
+        if (fails) throw fails;
+        return w.session.api(seat).accept(token);
+      },
+    }),
+  };
+  const joined: Joined = {};
+  const chose: string[] = [];
+  const choose = async (company: Seat) => {
+    chose.push(company.signer.address);
+    return fails ? ("made" as const) : ("usual" as const);
+  };
+  expect(await go(w, { session, joined, choose })).toBe(acceptFault.unable);
+  expect(sentAs(joined)).toBeNull();
+  fails = null;
+  expect(await go(w, { session, joined, choose })).toBeNull();
+  expect(sent).toEqual(["made", "usual"]);
+  expect(chose).toEqual([joined.key!.signer.address, joined.key!.signer.address]);
+  expect(joined.id).toBeString();
+  // What stops the company from being asked what it may choose stops the press before anything is sent.
+  const asked: Joined = {};
+  const silent = () => Promise.reject(new ShipFault(0, "NO_ANSWER", "Steed is not answering."));
+  expect((await go(w, { session, joined: asked, choose: silent }))?.[0]).toBe("Steed did not answer.");
+  expect(sentAs(asked)).toBeNull();
+});
+
+test("a company that is in gets its link back to keep, for a private order only", async () => {
+  const { preview } = await open("stop:3");
+  const keep = `https://steed.test/invite#${linkPart("i2", "9a".repeat(32))}`;
+  const html = text(view(preview, { accepted: true, keep }));
+  expect(html).toContain(KEEP_LINK);
+  expect(html).toContain(COPY_LINK);
+  expect(text(view(preview, { accepted: true }))).not.toContain(KEEP_LINK);
+});
+
+test("an invitation that was accepted before is the way back in", () => {
+  const page = (own: Parameters<typeof AcceptedBefore>[0]["own"]) =>
+    text(
+      render(
+        createElement(AcceptedBefore, { own, busy: false, fault: null, onOpen() {}, onSignIn() {} }),
+      ),
+    );
+  const nobody = page(null);
+  for (const words of [...ACCEPTED, "Sign in", 'href="/work"', 'href="/arrivals"'])
+    expect(nobody).toContain(words);
+  expect(nobody).not.toContain("Open it as");
+  const signed = page({ name: "North Pier Foods", address: passkey });
+  expect(signed).toContain("Open it as North Pier Foods");
 });

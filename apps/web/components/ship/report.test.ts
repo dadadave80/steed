@@ -1,12 +1,17 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { Trip } from "@steed/sdk/shipment-wire";
+import * as navigation from "next/navigation";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { refusalOf } from "../../lib/ship/board";
+import { COUNT_READERS, REPORT_READERS } from "../../lib/ship/private/words";
+import * as lib from "../../lib/ship/report";
 import { draftReport, type Entry } from "../../lib/ship/report";
 import { SHIPMENT, START } from "../../lib/ship/sample";
+import * as types from "../../lib/ship/types";
+import * as company from "./company";
 import { reportQuery } from "./company";
-import { firstEntry, ReportDone, ReportView } from "./report";
+import { firstEntry, ReportDone, ReportScreen, ReportView } from "./report";
 
 const trip: Trip = { ...SHIPMENT.trips[1]!, status: "moving", waybillId: "ab".repeat(32) };
 const stop = trip.receiver!.address;
@@ -135,4 +140,45 @@ test("a stop has refused a box until it signs for it", () => {
   // Another company's words are not this stop's, and another waybill's report is not about this box.
   expect(refusalOf([{ ...refused, signer: trip.giver! }], trip)).toBeUndefined();
   expect(refusalOf([{ ...refused, waybillId: "cd".repeat(32) }], trip)).toBeUndefined();
+});
+
+test("a private order says that the full link, and no shipment link, shows a report", () => {
+  expect(after({ privacy: "open" })).toContain(REPORT_READERS);
+  expect(after({ privacy: "open" })).not.toContain("shipment link");
+  expect(after()).toContain("So can anyone with the shipment link.");
+  expect(view({ privacy: "open", entry })).toContain(COUNT_READERS);
+  expect(view({ entry })).not.toContain(COUNT_READERS);
+});
+
+/** The report page of the company that trip 2 delivers to, with these reports on the shipment. */
+function reportPage(reports: object[]) {
+  const seat = { n: 6, name: "Bayline Depot", what: "Warehouse", signer: { address: stop } };
+  const shipment = {
+    ...SHIPMENT,
+    privacy: "open" as const,
+    reports,
+    trips: SHIPMENT.trips.map((t) => (t.position === trip.position ? trip : t)),
+  };
+  const spies = [
+    spyOn(company, "useTrip").mockImplementation((() => ({
+      session: { seats: [], me: seat },
+      data: { seat, shipment, trip },
+      reload() {},
+    })) as never),
+    spyOn(types, "usePlay").mockImplementation((() => ({ ready: true, shipment })) as never),
+    spyOn(navigation, "useRouter").mockImplementation((() => ({ push() {} })) as never),
+    // The note's field shows without an answer, so that the line under it can be read.
+    spyOn(lib, "needsNote").mockImplementation(() => true),
+  ];
+  try {
+    return render(createElement(ReportScreen, { id: shipment.id, position: trip.position }));
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+}
+
+test("the report page says who can read it before the report and after it", () => {
+  // A clean count leaves the form on screen; a report that tells of a problem puts the saved page there.
+  expect(reportPage([filed("intact", 400, "a")])).toContain(COUNT_READERS);
+  expect(reportPage([filed("damaged", 380, "b")])).toContain(REPORT_READERS);
 });

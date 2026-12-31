@@ -174,7 +174,13 @@ test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () 
   // A person's own order is no demo to play again. Its next step is the next order, and the customer gets the link.
   const own = shipmentSlip(over, { ...shipper, n: 9, name: "Kestrel Foods" }, time(), at);
   expect(own).toMatchObject({
-    ...{ action: "Write the next order", does: "next", href: "/orders/new", copies: true, busy: false },
+    ...{
+      action: "Write the next order",
+      does: "next",
+      href: "/orders/new",
+      copies: "Copy the link for your customer",
+      busy: false,
+    },
   });
   expect(own.small).not.toContain("different box");
   expect(shipmentSlip(over, shipper, time(), at).copies).toBeUndefined();
@@ -600,9 +606,7 @@ test("every page says that a stop refused the box, and none sends anybody to sig
     link: { label: "Sign for it after all" },
   });
   const mine = await w.api.as(hub.signer.address).get(w.id);
-  const arrivals = renderToStaticMarkup(
-    createElement(ArrivalsView, { shipments: [mine], me: hub.signer.address, seat: 6 }),
-  );
+  const arrivals = renderToStaticMarkup(createElement(ArrivalsView, { shipments: [mine], seat: 6 }));
   expect(words(arrivals)).toContain("You refused this box at 08:01. Brine Line Marine still has it.");
   expect(arrivals).not.toContain("press main");
 

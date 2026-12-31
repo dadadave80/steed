@@ -6,12 +6,14 @@ import { DownloadPin, GuideContents, Snippet } from "../../components/guide-tool
 import { CopyValue, Transaction } from "../../components/parts";
 import { archiveOnly } from "../../lib/mode";
 import { example, sampleDigest, samplePin } from "../../lib/samples";
+import { ON } from "../../lib/ship/private/on";
 import "../../components/paper.css";
 import "./guide.css";
 
 export const metadata = { title: "Developer guide" };
 const chapters = [
   ["shipments", "Ship an order"],
+  ["private", "What is private"],
   ["samples", "Four finished samples"],
   ["proof-limits", "What a proof covers"],
   ["fresh-delivery", "Earlier demos"],
@@ -186,7 +188,7 @@ export default function Guide() {
               </li>
               <li>
                 Press <strong>Open the shipment page</strong>. It is the shipper’s own page.{" "}
-                <strong>Copy the share link</strong> gives you the link for a customer, and{" "}
+                <strong>Copy the full link</strong> gives you a link that opens everything, and{" "}
                 <strong>Open the shared page</strong> shows what anyone with that link can read and
                 check.
               </li>
@@ -229,6 +231,57 @@ export default function Guide() {
             </dl>
             <p className="fine">
               Map services and data available from U.S. Geological Survey, National Geospatial Program.
+            </p>
+          </section>
+          <section id="private">
+            <h2>What is private</h2>
+            <p>
+              When you write an order, your browser locks the goods, the names, the places and your note
+              before it sends them. Steed’s server keeps the locked text and cannot read it.
+            </p>
+            <p>
+              <strong>Public on Stellar, for everybody:</strong> the address that each company signs
+              with, every price, every deadline, the exact times, how each trip ended, and that the trips
+              of one order belong together.
+            </p>
+            {ON.stops && (
+              <p>
+                A stop can sign with an address made for that one order. Its usual address then does not
+                appear on Stellar for it. The shipper, the companies next to it, readers of the full link
+                and Steed’s server can see whose it is.
+              </p>
+            )}
+            <p>
+              <strong>What Steed’s server knows:</strong> which companies are in an order and at which
+              place, how many trips it has, when things happen, how long the locked texts are, and that a
+              stop filed a report. From that it can guess that a box was refused.
+            </p>
+            <p>
+              <strong>What the people in an order see:</strong> the shipper sees everything. A carrier
+              sees the goods, its own trip and the two stops of it. A stop sees the goods, the companies
+              next to it and its own trips with their prices. Each of them has an invitation link, and it
+              opens that company’s part again on any device.
+            </p>
+            {ON.result ? (
+              <p>
+                <strong>Two links to share:</strong> the full link opens everything, and the reader’s own
+                browser checks the trips on Stellar. The result link shows the goods, where they went,
+                and whether every trip was proven sealed and cold. Its reader has to trust the shipper
+                and Steed.
+              </p>
+            ) : (
+              <p>
+                <strong>The link to share:</strong> the full link opens everything, and the reader’s own
+                browser checks the trips on Stellar.
+              </p>
+            )}
+            <p>
+              <strong>If you lose your keys:</strong> Steed cannot open an order for you. The full link
+              can.
+            </p>
+            <p>
+              Steed’s own pages lock your text. If somebody changed those pages, they could read what you
+              read.
             </p>
           </section>
           <section id="samples">
@@ -295,8 +348,8 @@ export default function Guide() {
             </ul>
             <p>
               A receipt’s proof travels in its link. In the browser that played the trip, the link
-              carries the proof and the trip’s transactions, refused ones too. A shipment link has no
-              room for proofs, so a receipt opened from someone else’s shipment link can say{" "}
+              carries the proof and the trip’s transactions, refused ones too. A full link has no room
+              for proofs, so a receipt opened from someone else’s full link can say{" "}
               <strong>Cannot check now</strong> on that row. Our own sample is the exception: the
               receipts on its page carry their proofs.
             </p>
@@ -335,12 +388,12 @@ export default function Guide() {
               </li>
               <li>
                 Whoever holds a logger’s key can sign “sealed” for an opened box. In the demo the shipper
-                and that trip’s carrier both know that key.
+                and that trip’s carrier both know that key. The carrier gets it after the lock.
               </li>
               <li>The trips, the seal and the logger are simulated.</li>
               <li>
                 A shipment can be locked only from the browser that wrote its order. If you clear that
-                browser, you have to write the order again.
+                browser, you have to write the order again, or open its full link to read it.
               </li>
               <li>
                 Both companies sign a pickup. The demo does that in one browser, with keys that browser
@@ -365,9 +418,9 @@ export default function Guide() {
             </ul>
             <p>
               Every trip has the 2 to 8 °C rule, and we claim no support for other goods. Addresses,
-              amounts and times are public, so an outsider can guess which trips belong together. The
-              money is worthless Testnet XLM, the contract is unaudited, and the proving key came from a
-              test setup with one contributor.
+              amounts and times are public, so an outsider can see which trips belong together. The money
+              is worthless Testnet XLM, the contract is unaudited, and the proving key came from a test
+              setup with one contributor.
             </p>
           </section>
           <section id="fresh-delivery">

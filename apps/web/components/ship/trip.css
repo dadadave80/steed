@@ -46,7 +46,7 @@
     text-wrap: pretty;
   }
   /* What has to be known before the button is pressed */
-  & .journey .say :is(.logger-key, .logger-on, .no-stop, .logger-link) {
+  & .journey .say :is(.logger-key, .logger-on, .vouched, .no-stop, .logger-link) {
     margin-top: var(--s4);
     font-size: var(--t-small);
     line-height: 1.45;
@@ -57,7 +57,7 @@
     color: var(--ink);
     font-weight: var(--w-strong);
   }
-  & .journey .say .logger-on {
+  & .journey .say :is(.logger-on, .vouched) {
     color: var(--soft);
   }
   & .journey .act .logger-link {
@@ -700,6 +700,19 @@
     & .journey .stamp {
       animation: ship-rise 420ms var(--ease);
     }
+  }
+}
+/* A private order's two links, one under the other, and the button a stop presses for its address. */
+.ship .journey {
+  /* Both classes, so that it wins over the quiet heading that a section has elsewhere. */
+  & .more.parts-of h3 {
+    margin-top: var(--s5);
+    color: var(--ink);
+    font-size: var(--t-small);
+    font-weight: var(--w-strong);
+  }
+  & .resign {
+    margin-top: var(--s3);
   }
 }
 /* No room for two columns: the way of the box stands between the words and the money. */

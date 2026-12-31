@@ -1,9 +1,18 @@
 import { expect, test } from "bun:test";
 import { orderHash, shipmentId } from "@steed/sdk/shipment";
+import type { Shipment } from "@steed/sdk/shipment-wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { readOrder } from "../../lib/ship/agreed";
+import { ONLY_HERE, readOrder } from "../../lib/ship/agreed";
 import { fakePlay, fakeWorld, storedWorld } from "../../lib/ship/fake";
+import { sorryWords } from "../../lib/ship/office";
+import {
+  FINGERPRINT,
+  KEPT_HERE,
+  NOT_PRIVATE,
+  NOTE_READERS,
+  WHO_READS,
+} from "../../lib/ship/private/words";
 import { ORDER_FILE, SHIPMENT, START } from "../../lib/ship/sample";
 import { StoreFault } from "../../lib/ship/store";
 import { type Seat, ShipFault } from "../../lib/ship/types";
@@ -23,6 +32,7 @@ import {
 import { goodsWords, orderLines, writeOrder } from "./order-text";
 import { draftOf } from "./plan";
 
+const held = () => undefined;
 const typed: TypedOrder = {
   number: "204",
   goods: [{ name: "Vaccine, single-dose vials", quantity: "400", unit: "doses" }],
@@ -163,12 +173,6 @@ const words = (html: string) =>
 const form = (over: Partial<Parameters<typeof OrderView>[0]> = {}) =>
   words(renderToStaticMarkup(createElement(OrderView, { saving: false, onSave: () => {}, ...over })));
 
-test("the form says who can read the order", () => {
-  expect(form()).toContain(
-    "Addresses, amounts and times are public on Stellar. The goods and names are not. Steed's server can read the order. Anyone with the shipment link can read it too.",
-  );
-});
-
 test("the second step has the route, a price that is only a start, and says that nothing is locked", () => {
   const route = form({ at: 2 });
   expect(route).toContain("New order, step 2 of 3 Which way does it go?");
@@ -212,23 +216,86 @@ test("an order is planned only when this browser kept its key and its text", asy
     throw new StoreFault();
   };
   expect(
-    await saveOrder({ api, secrets: refuses }, order, "one").catch((fault) => fault),
+    await saveOrder({ api, held, secrets: refuses }, order, "one", true).catch((fault) => fault),
   ).toBeInstanceOf(StoreFault);
   expect(NOT_KEPT_ORDER).not.toMatch(/nothing was sent|refused/i);
   // A store that holds another text under this shipment is no better.
   const other = () => ({ key: "4b".repeat(32), box: "b0".repeat(32), order: "another order" });
-  expect(await saveOrder({ api, secrets: other }, order, "one").catch((fault) => fault)).toBeInstanceOf(
-    StoreFault,
-  );
+  expect(
+    await saveOrder({ api, held, secrets: other }, order, "one", true).catch((fault) => fault),
+  ).toBeInstanceOf(StoreFault);
   // The next press sends the same key, so it is the same shipment. Now the browser keeps what was typed.
   const kept: { id: string; text: string }[] = [];
   const keeps = (id: string, _: unknown, text = "") => {
     kept.push({ id, text });
     return { key: "4b".repeat(32), box: "b0".repeat(32), order: text };
   };
-  const id = await saveOrder({ api, secrets: keeps }, order, "one");
+  const id = await saveOrder({ api, held, secrets: keeps }, order, "one", true);
   expect(kept).toEqual([{ id, text: order.orderFile }]);
   expect(await count()).toBe(before + 1);
+});
+
+test("outside the pretend world a new order that is not private is an error, and nothing of it is kept", async () => {
+  const w = await fakeWorld();
+  const api = w.api.as((w.seats[0] as Seat).signer.address);
+  const never = () => {
+    throw new Error("an order that is not private is not kept as if it were");
+  };
+  const fault = await saveOrder(
+    { api, held: never, secrets: never },
+    draft({ number: "210" }),
+    "one",
+  ).catch((fault) => fault);
+  expect(fault).toBeInstanceOf(ShipFault);
+  expect(sorryWords(fault, "Alder Vale Medical").head).toBe(NOT_PRIVATE);
+});
+
+test("a private order counts as planned only when this browser holds the very text the adapter sent", async () => {
+  const order = draft({ number: "209" });
+  const ref = `p${"a1".repeat(16)}`;
+  // The adapter composes its own text, keeps it and only then sends it. The page never writes it itself.
+  const composed = `${order.orderFile} composed`;
+  const honest = (await fakeWorld()).api.as("");
+  const api = { ...honest, create: async () => ({ id: ref, orderFile: composed }) as Shipment };
+  const holds = (text?: string) => () =>
+    text === undefined ? undefined : { key: "4b".repeat(32), box: "b0".repeat(32), order: text };
+  const never = () => {
+    throw new Error("a private order's secrets are the adapter's to keep");
+  };
+  expect(await saveOrder({ api, held: holds(composed), secrets: never }, order, "one")).toBe(ref);
+  for (const text of [undefined, "", order.orderFile])
+    expect(
+      await saveOrder({ api, held: holds(text), secrets: never }, order, "one").catch((fault) => fault),
+    ).toBeInstanceOf(StoreFault);
+  // An answer with no text proves nothing, also where the browser holds none.
+  const bare = { ...honest, create: async () => ({ id: ref }) as Shipment };
+  expect(
+    await saveOrder({ api: bare, held: holds(), secrets: never }, order, "one").catch((fault) => fault),
+  ).toBeInstanceOf(StoreFault);
+});
+
+test("the order form says who can read what before anything is typed", () => {
+  const html = renderToStaticMarkup(createElement(OrderView, { saving: false, onSave() {} }));
+  const read = html.replaceAll("&#x27;", "'");
+  expect(read).toContain(WHO_READS);
+  expect(read).toContain(FINGERPRINT);
+  expect(read).not.toContain("Steed's server can read the order");
+  expect(read).not.toContain("shipment link can read it");
+  const noted = renderToStaticMarkup(
+    createElement(OrderView, {
+      saving: false,
+      start: {
+        number: "204",
+        typed: { ...typed, needBy: "2027-01-15T09:00", note: "Keep cold." },
+        route: routeOf(false),
+      },
+      onSave() {},
+    }),
+  );
+  expect(noted.replaceAll("&#x27;", "'")).toContain(`Note. ${NOTE_READERS}`);
+  const route = renderToStaticMarkup(createElement(OrderView, { saving: false, at: 2, onSave() {} }));
+  expect(route.replaceAll("&#x27;", "'")).toContain(ONLY_HERE);
+  expect(route.replaceAll("&#x27;", "'")).toContain(KEPT_HERE);
 });
 
 test("a second press after the browser kept nothing sends the same key, and it stays one shipment", async () => {
@@ -245,12 +312,12 @@ test("a second press after the browser kept nothing sends the same key, and it s
   const count = async () => (await honest.list()).shipments.length;
   const before = await count();
   // One order page. Its first press reaches the server, and the browser's store takes nothing.
-  const press = orderPresses();
+  const press = orderPresses(undefined, true);
   const order = draft({ number: "207" });
   const refuses = () => {
     throw new StoreFault();
   };
-  expect(await press({ api, secrets: refuses }, order).catch((fault) => fault)).toBeInstanceOf(
+  expect(await press({ api, held, secrets: refuses }, order).catch((fault) => fault)).toBeInstanceOf(
     StoreFault,
   );
   // The page stays, and the same order is pressed again. Now the browser keeps it.
@@ -259,13 +326,13 @@ test("a second press after the browser kept nothing sends the same key, and it s
     box: "b0".repeat(32),
     order: text,
   });
-  const id = await press({ api, secrets: keeps }, order);
+  const id = await press({ api, held, secrets: keeps }, order);
   expect(keys.length).toBe(2);
   expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
   expect(keys[1]).toBe(keys[0] as string);
   expect([await count(), (await honest.get(id)).orderFile]).toEqual([before + 1, order.orderFile]);
   // Another order typed on the same page goes out under another key, and is another shipment.
-  await press({ api, secrets: keeps }, draft({ number: "208" }));
+  await press({ api, held, secrets: keeps }, draft({ number: "208" }));
   expect(keys[2]).not.toBe(keys[0] as string);
   expect(await count()).toBe(before + 2);
 });

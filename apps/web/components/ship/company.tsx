@@ -17,6 +17,9 @@ import { about } from "../../lib/ship/asked";
 import { span } from "../../lib/ship/board";
 import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
 import { owes, type Step, stepOf } from "../../lib/ship/next";
+import { seatIn } from "../../lib/ship/private/stop";
+import { type Vouched, vouch } from "../../lib/ship/private/vouch";
+import { NOT_DELETED } from "../../lib/ship/private/words";
 import type { Kind, Session } from "../../lib/ship/session";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import { forget } from "../../lib/ship/store";
@@ -125,20 +128,19 @@ const EVERY_SEAT: Seat["n"][] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 /**
  * Closes the page's client, signs all nine seats out, and deletes the keys once all of them are. The page's own list
  * of companies can be old, so it only gives the names, and one last item stands for any seat it does not know. Answers
- * the ones that may still be signed in, and then nothing is deleted.
+ * the ones that may still be signed in, and then nothing is deleted. "kept": every one is signed out, and the browser
+ * would not let something go, so nothing may be called deleted.
  */
-export async function leave({
-  seats,
-  close,
-  signOut,
-}: Pick<Session, "seats" | "close" | "signOut">): Promise<string[]> {
+export async function leave(
+  { seats, close, signOut }: Pick<Session, "seats" | "close" | "signOut">,
+  wipe: () => unknown = forget,
+): Promise<string[] | "kept"> {
   close();
   const open = new Set<Seat["n"]>();
   await Promise.all(EVERY_SEAT.map((n) => signOut(n).catch(() => open.add(n))));
   const left = seats.flatMap((seat) => (open.delete(seat.n) ? [seat.name] : []));
   if (open.size) left.push("any other company signed in here");
-  if (!left.length) forget();
-  return left;
+  return !left.length && wipe() === false ? "kept" : left;
 }
 
 /** The client of this page is closed, so a link has to load its page anew and not only show it. */
@@ -157,7 +159,7 @@ export function ForgetView({
   onDelete,
   onKeep,
 }: {
-  left: string[] | undefined;
+  left: string[] | "kept" | undefined;
   onRetry(): void;
   onDelete(): void;
   onKeep(): void;
@@ -165,7 +167,12 @@ export function ForgetView({
   return (
     <div className="notice" aria-busy={!left}>
       <div role="status">
-        {left ? (
+        {left === "kept" ? (
+          <>
+            <h1>{NOT_DELETED[0]}</h1>
+            <p>{NOT_DELETED[1]}</p>
+          </>
+        ) : left ? (
           <>
             <h1>Not every company is signed out.</h1>
             <p>
@@ -180,15 +187,20 @@ export function ForgetView({
       </div>
       {left && (
         <div className="ways">
-          <button type="button" className="press main" onClick={onRetry}>
+          {/* After a refused removal everyone is signed out, or was not asked to be. Only the deleting is left. */}
+          <button type="button" className="press main" onClick={left === "kept" ? onDelete : onRetry}>
             Try again
           </button>
-          <button type="button" className="press" onClick={onDelete}>
-            Delete the keys anyway
-          </button>
-          <button type="button" className="press" onClick={onKeep}>
-            Keep them
-          </button>
+          {left !== "kept" && (
+            <>
+              <button type="button" className="press" onClick={onDelete}>
+                Delete the keys anyway
+              </button>
+              <button type="button" className="press" onClick={onKeep}>
+                Keep them
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -196,12 +208,12 @@ export function ForgetView({
 }
 
 function Forgetting({ session }: { session: Session }) {
-  const [left, setLeft] = useState<string[]>();
+  const [left, setLeft] = useState<string[] | "kept">();
   const home = () => location.assign("/");
   const run = useCallback(async () => {
     setLeft(undefined);
     const still = await leave(session);
-    if (still.length) setLeft(still);
+    if (still === "kept" || still.length) setLeft(still);
     else location.assign("/");
   }, [session]);
   useEffect(() => {
@@ -222,8 +234,9 @@ function Forgetting({ session }: { session: Session }) {
       left={left}
       onRetry={run}
       onDelete={() => {
-        forget();
-        home();
+        const wipe: () => unknown = forget;
+        if (wipe() === false) setLeft("kept");
+        else home();
       }}
       // A fresh page signs the companies in again by itself.
       onKeep={() => location.reload()}
@@ -259,7 +272,8 @@ export function useSeatHeader(
 ) {
   const start = useContext(Forget);
   useShipHeader({
-    seat: seat ?? null,
+    // The header and its menu are about the company, never about an address made for one order.
+    seat: seat?.usual ?? seat ?? null,
     seats: session?.seats,
     shipment,
     silent: silent ?? shipment?.ledger.stale,
@@ -441,7 +455,10 @@ export async function tripFor(
   roles: readonly ("receiver" | "giver")[],
   first = session.me,
 ) {
-  const seats = first ? [first, ...session.seats.filter((seat) => seat !== first)] : session.seats;
+  // A seat found in an earlier round can be a company as it signs in this order. That company is not asked twice.
+  const seats = first
+    ? [first, ...session.seats.filter((seat) => seat !== (first.usual ?? first))]
+    : session.seats;
   if (!seats.length) throw session.fault ?? new ShipFault(401, "NO_SESSION", "");
   for (const seat of seats) {
     const shipment = await session
@@ -453,8 +470,10 @@ export async function tripFor(
         throw error;
       });
     const trip = shipment?.trips.find((t) => t.live && t.position === position);
-    if (shipment && trip && roles.some((role) => trip[role]?.address === seat.signer.address))
-      return { seat, shipment, trip };
+    // A stop of a private order can sign with an address made for it. What signs is what the trip names.
+    const acting = seatIn(seat, id);
+    if (shipment && trip && roles.some((role) => trip[role]?.address === acting.signer.address))
+      return { seat: acting, shipment, trip };
   }
   throw new ShipFault(404, "NOT_FOUND", "There is no shipment here for this company.");
 }
@@ -474,6 +493,70 @@ export function useTrip(id: string, position: number, roles: readonly Role[] | u
   }, [session, id, position, which]);
   const { data, fault, reload } = useRead(session && which ? read : null, 5000);
   return { session, data, fault, reload };
+}
+
+type Place = { slot: string; company: Company };
+/** An answer about a made address is an answer about every value that was checked, and about no other. */
+export const vouchedAs = (slot: string, { address, usual, name, statement }: Company) =>
+  JSON.stringify([slot, address, usual, name, statement]);
+/** What the check says about each made address. places: new after each read, and vouch remembers a yes for a minute. */
+export function useVouched(ref: string, places: readonly Place[]) {
+  const [said, setSaid] = useState<ReadonlyMap<string, Vouched["kind"]>>(() => new Map());
+  const check = useRef<ReturnType<typeof checker> | null>(null);
+  check.current ??= checker((as, kind) =>
+    setSaid((last) => {
+      if (last.get(as) === kind) return last;
+      const next = new Map(last);
+      if (kind) next.set(as, kind);
+      else next.delete(as);
+      return next;
+    }),
+  );
+  useEffect(() => check.current?.look(ref, places), [ref, places]);
+  return [said, () => check.current?.again(ref, places)] as const;
+}
+
+/** A silent Stellar is asked again after this long (ms). */
+const QUIET_MS = 15_000;
+/**
+ * Asks about each made address once, however often the page reads the same company again. Silence alone is asked again:
+ * after a while, or at once when the person says so. told with no answer means that it is being asked once more.
+ */
+export function checker(told: (as: string, kind?: Vouched["kind"]) => void) {
+  const due = new Map<string, number>();
+  const keyOf = (ref: string, { slot, company }: Place) => {
+    const as = vouchedAs(slot, company);
+    return [as, `${ref} ${as}`] as const;
+  };
+  function look(ref: string, places: readonly Place[], now = Date.now()) {
+    for (const place of places) {
+      const [as, key] = keyOf(ref, place);
+      if (now < (due.get(key) ?? 0)) continue;
+      due.set(key, Number.POSITIVE_INFINITY);
+      const heard = (kind: Vouched["kind"]) => {
+        if (kind === "silent") due.set(key, now + QUIET_MS);
+        told(as, kind);
+      };
+      void vouch(ref, [place]).then(
+        ({ kind }) => heard(kind),
+        // A check that broke is no answer.
+        () => heard("silent"),
+      );
+    }
+  }
+  return {
+    look,
+    again(ref: string, places: readonly Place[], now = Date.now()) {
+      for (const place of places) {
+        const [as, key] = keyOf(ref, place);
+        // Only what Stellar did not answer has a time to be asked again.
+        if (!Number.isFinite(due.get(key) ?? Number.NaN)) continue;
+        due.delete(key);
+        told(as);
+      }
+      look(ref, places, now);
+    },
+  };
 }
 
 /**

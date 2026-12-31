@@ -5,7 +5,7 @@ import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, type ReactNode, useCallback, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
 import {
   arrived,
@@ -37,11 +37,23 @@ import {
   useOnline,
   usePolled,
 } from "../../lib/ship/office";
+import { ON } from "../../lib/ship/private/on";
+import { StopFault, seatIn } from "../../lib/ship/private/stop";
+import { vouch } from "../../lib/ship/private/vouch";
+import {
+  AGAIN,
+  badReports,
+  CLOSED,
+  OLD_ORDER,
+  pressFault,
+  SHARE,
+  unreadReports,
+} from "../../lib/ship/private/words";
 import { proven, receiptHref } from "../../lib/ship/sent";
 import { saidNothing } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Seat, SlipProps } from "../../lib/ship/types";
-import { clock, day, hours, num, STATE_WORDS, xlm } from "../../lib/ship/words";
+import { clock, day, hours, num, STATE_WORDS, statusWords, xlm } from "../../lib/ship/words";
 import { MoneyLine, useWait } from "./desk";
 import { Act, Chart, Copy, TripRow, type Way } from "./journey";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
@@ -64,6 +76,7 @@ export function shareLink(shipment: Shipment, origin: string): string | null {
     destination: to.address,
     orderHash: orderHash(new TextEncoder().encode(orderFile)),
     waybillIds,
+    ...(shipment.privacy && { private: true as const }),
   })}`;
 }
 
@@ -144,7 +157,13 @@ function days(lines: readonly Line[]) {
   return [...found];
 }
 
-export type ShipmentAt = { returning: boolean; online: boolean; done: string | null };
+export type ShipmentAt = {
+  returning: boolean;
+  online: boolean;
+  done: string | null;
+  /** This page can make a result link for this order. */
+  result?: boolean;
+};
 type Does = "plan" | "refund" | "share" | "next" | null;
 export type ShipmentSlip = Omit<SlipProps, "onPress"> & {
   does: Does;
@@ -152,8 +171,8 @@ export type ShipmentSlip = Omit<SlipProps, "onPress"> & {
   href?: string;
   /** The quiet way to a proof that its carrier chose not to file, while the ledger still takes it. */
   late?: { label: string; href: string };
-  /** The person's customer can have the shipment link now, so a button that copies it stands beside. */
-  copies?: boolean;
+  /** The person's customer can have a link now, so a button that copies it stands beside, under these words. */
+  copies?: string;
   /** Quiet ways to other pages. shared: the page behind the shipment link. */
   ways?: { label: string; href: string | "shared" }[];
 };
@@ -213,12 +232,15 @@ export function shipmentSlip(
   const over = (t: Trip) => t.status === "cold" || t.status === "warm" || t.status === "refunded";
   if (shipper && arrived(shipment) && live.every(over)) {
     const who = `Order ${numberOf(shipment)} has arrived.`;
+    const older = !shipment.privacy;
     if (isDemo(me))
       return {
         ...slip(
           who,
-          "Copy the share link",
-          "Anyone with the link sees every trip, every price and the order. It cannot be changed or called back.",
+          older ? "Copy the share link" : SHARE.full.press,
+          older
+            ? "Anyone with the link sees every trip, every price and the order. It cannot be changed or called back."
+            : SHARE.full.what,
           "share",
         ),
         ways: [
@@ -226,11 +248,15 @@ export function shipmentSlip(
           { label: "Back to your company", href: "/board" },
         ],
       };
-    const small = "The shipment link shows your customer every trip, every price and the order.";
-    return {
-      ...slip(who, "Write the next order", small, "next", null, "/orders/new"),
-      copies: true,
-    };
+    const [small, copies] = older
+      ? [
+          "The shipment link shows your customer every trip, every price and the order.",
+          "Copy the link for your customer",
+        ]
+      : at.result
+        ? [SHARE.result.what, SHARE.result.way]
+        : [SHARE.full.what, SHARE.full.way];
+    return { ...slip(who, "Write the next order", small, "next", null, "/orders/new"), copies };
   }
   // A box that never came through a trip cannot leave on the next one.
   const broken = live.find((t) => t.status === "refunded" && t.deliveredAt === null);
@@ -403,10 +429,15 @@ export type ShipmentProps = {
   stale?: string;
   sorry?: string;
   link: string | null;
+  /** Where this page can make a result link. link: the one it has made. */
+  resultShare?: { link?: string; onPress(): void };
+  /** This company has to sign for its made address again. */
+  again?: { busy: boolean; onPress(): void };
   /** The one thing to do, under the money. */
   children?: ReactNode;
 };
-export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, children }: ShipmentProps) {
+export function ShipmentView(props: ShipmentProps) {
+  const { shipment, me, now, mine, stale, sorry, link, resultShare, again: lapsed, children } = props;
   const shipper = shipment.role === "shipper";
   const live = liveTrips(shipment.trips);
   const moving = live.find((t) => t.status === "moving" && now < t.terms.deliverBy);
@@ -446,6 +477,7 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, chil
           </p>
         )}
         <p className="lead">{orderLines(shipment).join(" ")}</p>
+        {!shipment.privacy && <p className="aside">{OLD_ORDER}</p>}
         {shipper && moving && (
           <p className="aside">
             You are watching as the shipper. You cannot see the seal or the temperature. Only{" "}
@@ -465,6 +497,23 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, chil
           <p className="saved" role="alert">
             {sorry}
           </p>
+        )}
+        {lapsed && (
+          <>
+            <p className="saved">{AGAIN.why}</p>
+            <p className="resign">
+              <button
+                type="button"
+                className="press"
+                aria-busy={lapsed.busy || undefined}
+                aria-disabled={lapsed.busy || undefined}
+                onClick={lapsed.busy ? undefined : lapsed.onPress}
+              >
+                {lapsed.busy && <span className="wait" aria-hidden="true" />}
+                {AGAIN.press}
+              </button>
+            </p>
+          </>
         )}
       </section>
       <Chart shipment={shipment} now={now} />
@@ -488,7 +537,8 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, chil
         </p>
       )}
       {children}
-      {shipper && <Share link={link} />}
+      {shipper &&
+        (shipment.privacy ? <PrivateShare link={link} result={resultShare} /> : <Share link={link} />)}
       <section className="more" aria-labelledby="goods">
         <h2 id="goods">Goods</h2>
         <ul className="list">
@@ -524,8 +574,14 @@ export function ShipmentView({ shipment, me, now, mine, stale, sorry, link, chil
               </li>
             );
           })}
-          {!counts.length && <li>No stop has counted yet.</li>}
+          {!counts.length && !shipment.badReports?.length && <li>No stop has counted yet.</li>}
         </ul>
+        {shipment.badReports?.map(({ position, count, unread }) => (
+          <Fragment key={position}>
+            {count > 0 && <p>{badReports(position, count)}</p>}
+            {unread > 0 && <p>{unreadReports(position, unread)}</p>}
+          </Fragment>
+        ))}
       </section>
       <section className="more" aria-labelledby="activity">
         <h2 id="activity">Activity</h2>
@@ -571,6 +627,123 @@ const Share = ({ link }: { link: string | null }) => (
   </section>
 );
 
+function PrivateShare({ link, result }: { link: string | null; result?: ShipmentProps["resultShare"] }) {
+  return (
+    <section className="more parts-of" aria-labelledby="share">
+      <h2 id="share">Share</h2>
+      {link ? (
+        <>
+          <h3>{SHARE.full.label}</h3>
+          <p>{SHARE.full.what}</p>
+          <Copy value={link} label={SHARE.full.label} button={SHARE.full.press} />
+          {result && (
+            <>
+              <h3>{SHARE.result.label}</h3>
+              <p>{SHARE.result.what}</p>
+              {result.link ? (
+                <Copy value={result.link} label={SHARE.result.label} button={SHARE.result.press} />
+              ) : (
+                <p>
+                  <button type="button" className="press" onClick={result.onPress}>
+                    {SHARE.result.press}
+                  </button>
+                </p>
+              )}
+            </>
+          )}
+          <p className="quiet">{SHARE.both}</p>
+        </>
+      ) : (
+        <p className="quiet">There is a link once the first trip is locked.</p>
+      )}
+    </section>
+  );
+}
+
+/** An order that this browser cannot open: what its money does, and nothing of its words. */
+export function ClosedOrder({
+  shipment,
+  now,
+  stale,
+  done,
+  sorry,
+  returning,
+  onBack,
+}: {
+  shipment: Shipment;
+  now: number;
+  stale?: string;
+  done?: string | null;
+  sorry?: string;
+  /** The try whose money is on its way back. */
+  returning?: Trip | null;
+  onBack(trip: Trip): void;
+}) {
+  return (
+    <div className="calm">
+      <div className="words alone">
+        {stale && <Stale>{stale}</Stale>}
+        <h1>{CLOSED.head}</h1>
+        <p className="lead">{shipment.role === "shipper" ? CLOSED.shipper : CLOSED.member}</p>
+        <div className="act">
+          <p className="said done" role="status">
+            {done}
+          </p>
+          <p className="said" role="status">
+            {sorry}
+          </p>
+        </div>
+        <ol className="list needs">
+          {shipment.trips.map((trip) => {
+            const money = moneyOf([trip]);
+            const busy = !!returning && returning.waybillId === trip.waybillId;
+            return (
+              <li key={`${trip.position}.${trip.attempt}`}>
+                <div>
+                  <p className="what">
+                    Trip {trip.position}. {statusWords(trip, now)}
+                  </p>
+                  <p className="fine">
+                    {xlm(money.carriers)} paid, {xlm(money.back)} back, {xlm(money.locked)} XLM locked.
+                  </p>
+                </div>
+                {refundWaiting(trip, now) && (
+                  <button
+                    type="button"
+                    className="press short"
+                    aria-busy={busy || undefined}
+                    aria-disabled={busy || undefined}
+                    onClick={busy ? undefined : () => onBack(trip)}
+                  >
+                    {busy && <i className="wait" aria-hidden="true" />}
+                    {busy ? "Returning" : "Take back"} {xlm(lockedNow(trip))} XLM
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+        <p className="fine test-money">Times are the ledger's, in UTC.</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The places where this company signs with an address made for the order, with a passkey that answers for it, while a
+ * trip there still waits for its pickup.
+ */
+export function madePlaces({ stops, trips, me }: Shipment) {
+  const waits = liveTrips(trips).filter((t) => ["planned", "waiting", "open"].includes(t.status));
+  return stops.flatMap(({ position, company }) =>
+    company?.usual?.startsWith("C") &&
+    company.address === me &&
+    waits.some((t) => t.position === position || t.position === position + 1)
+      ? [{ slot: `stop:${position}`, company }]
+      : [],
+  );
+}
+
 /** One shipment, as far as this company may see it. */
 export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: string }) {
   const office = useOffice();
@@ -582,43 +755,111 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
     [],
   );
   const { data, fault, reload } = usePolled(read, every);
-  const [returning, setReturning] = useState(false);
+  const [returning, setReturning] = useState<Trip | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [sorry, setSorry] = useState<string>();
-  const wait = useWait(returning, office?.me ?? null, data?.trips ?? []);
+  const wait = useWait(!!returning, office?.me ?? null, data?.trips ?? []);
   useHeader(office, data ?? null, data?.ledger.stale);
+  const places = useMemo(() => (data ? madePlaces(data) : []), [data]);
+  const [lapsed, setLapsed] = useState(false);
+  const [signing, setSigning] = useState(false);
+  const [resultLink, setResultLink] = useState<string>();
+  // Asked after each read. vouch remembers a yes for a minute, so Stellar is not asked each time.
+  useEffect(() => {
+    let gone = false;
+    if (!places.length) setLapsed(false);
+    else
+      void vouch(id, places).then(
+        (said) => gone || setLapsed(said.kind === "again"),
+        () => {},
+      );
+    return () => {
+      gone = true;
+    };
+  }, [id, places]);
   if (office === null) return <SignedOut />;
   if (!office || (!data && fault === undefined)) return <Loading />;
   if (!data) return <SorryPage fault={fault} who={office.me.name} online={online} onRetry={reload} />;
   const shipment = data;
   const { ledger } = shipment;
   const now = ledger.at ?? 0;
-  const link = shareLink(shipment, location.origin);
-  const { does, trip, href, late, copies, ways, ...slip } = shipmentSlip(shipment, office.me, now, {
-    returning,
-    online,
-    done,
-  });
+  const fit = (error: unknown) => {
+    const { head, line } = sorryWords(error, office.me.name, online);
+    return `${head} ${line}`.trim();
+  };
   async function back(from: Trip) {
     const press = office ? giveBack(office, id, shipment, from) : null;
     if (!press) return;
-    setReturning(true);
+    setReturning(from);
     setSorry(undefined);
     const now = await press;
     if (now.back) setDone(now.words);
     else setSorry(now.words);
     await reload();
-    setReturning(false);
+    setReturning(null);
   }
+  const offline = online
+    ? undefined
+    : `You are offline. Nothing is sent while you are.${ledger.at === null ? "" : ` This is what the page had at ${hours(ledger.at)}.`}`;
+  const old = fault ? sorryWords(fault, office.me.name, online).head : undefined;
+  const stale = offline ?? old ?? (ledger.stale ? staleWords(ledger) : undefined);
+  if (shipment.privacy === "closed")
+    return (
+      <ClosedOrder
+        shipment={shipment}
+        now={now}
+        stale={stale}
+        done={done}
+        sorry={sorry}
+        returning={returning}
+        onBack={back}
+      />
+    );
+  const link = shareLink(shipment, location.origin);
+  const makes = ON.result && shipment.privacy && link ? office.api.shareResult : undefined;
+  const { does, trip, href, late, copies, ways, ...slip } = shipmentSlip(shipment, office.me, now, {
+    returning: !!returning,
+    online,
+    done,
+    result: !!makes,
+  });
   /** Where the browser refuses the clipboard, the field under Share has the link. */
+  function put(text: string) {
+    void (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(
+      () => setDone("The link is copied."),
+      () => setSorry("The link was not copied. Copy it from the field under Share."),
+    );
+  }
   function copy() {
     if (!link) return setSorry("The link is not there yet. Load this page again.");
     setDone(null);
     setSorry(undefined);
-    void (navigator.clipboard?.writeText(link) ?? Promise.reject()).then(
-      () => setDone("The link is copied."),
-      () => setSorry("The link was not copied. Copy it from the field under Share."),
-    );
+    put(link);
+  }
+  /** The result page is written at the first press, and the same link is given from then on. */
+  async function copyResult() {
+    setDone(null);
+    setSorry(undefined);
+    let made = resultLink;
+    try {
+      made ??= `${location.origin}/result#${await office?.api.shareResult?.(id)}`;
+    } catch (error) {
+      return setSorry(fit(error));
+    }
+    setResultLink(made);
+    put(made);
+  }
+  async function signAgain() {
+    setSigning(true);
+    setSorry(undefined);
+    try {
+      await office?.api.vouchAgain?.(id);
+      setLapsed(false);
+      await reload();
+    } catch (error) {
+      setSorry(error instanceof StopFault ? pressFault[error.kind].join(" ") : fit(error));
+    }
+    setSigning(false);
   }
   function press() {
     if (!office) return;
@@ -626,29 +867,31 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
     else if (does === "share") copy();
     else if (href) router.push(href);
   }
-  const offline = online
-    ? undefined
-    : `You are offline. Nothing is sent while you are.${ledger.at === null ? "" : ` This is what the page had at ${hours(ledger.at)}.`}`;
-  const old = fault ? sorryWords(fault, office.me.name, online).head : undefined;
   return (
     <ShipmentView
       shipment={shipment}
       me={office.me}
       now={now}
-      mine={office.seats.map((s) => s.signer.address)}
-      stale={offline ?? old ?? (ledger.stale ? staleWords(ledger) : undefined)}
+      mine={office.seats.map((s) => seatIn(s, id).signer.address)}
+      stale={stale}
       sorry={sorry}
       link={link}
+      resultShare={makes ? { link: resultLink, onPress: () => void copyResult() } : undefined}
+      again={
+        lapsed && office.api.vouchAgain ? { busy: signing, onPress: () => void signAgain() } : undefined
+      }
     >
       <Act
         {...slip}
         small={wait ?? slip.small}
-        busy={returning}
+        busy={!!returning}
         off={!returning && slip.busy}
         onPress={press}
         ways={[
           ...(late ? [{ label: late.label, onPress: () => router.push(late.href) }] : []),
-          ...(copies && link ? [{ label: "Copy the link for your customer", onPress: copy }] : []),
+          ...(copies && link
+            ? [{ label: copies, onPress: makes ? () => void copyResult() : copy }]
+            : []),
           ...(ways ?? []).flatMap(({ label, href }): Way[] =>
             href !== "shared"
               ? [{ label, href }]
