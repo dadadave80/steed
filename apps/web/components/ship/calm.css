@@ -457,6 +457,10 @@
   & .entry input {
     min-width: 0;
   }
+  /* Safari lightens the text's colour for an empty date, and makes lime of the ink. Lime is for results. */
+  & .entry input[type="datetime-local"] {
+    color: CanvasText;
+  }
   & .entry .fault {
     font-size: var(--t-tag);
     font-weight: var(--w-strong);
@@ -1081,8 +1085,8 @@
     & .entry :is(input, select, textarea) {
       padding-inline: 14px;
     }
-    /* A number and its unit do not fit in a third of a phone: one deadline to a line. */
-    & .times {
+    /* A number and its unit do not fit in a third of a phone: one price or deadline to a line. */
+    & .thirds {
       grid-template-columns: minmax(0, 1fr);
       gap: var(--s2);
 
@@ -1095,9 +1099,12 @@
         text-align: right;
       }
     }
-    & .thirds:not(.times) {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.22fr);
-      gap: var(--s2);
+    /* A clock of twelve hours needs its AM or PM, too. */
+    & .duo.dated {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    & .route .duo ::placeholder {
+      font-size: 0.9375rem;
     }
     /* Its state stands over its button, so the name keeps its room. */
     & .crew .state {
@@ -1146,9 +1153,23 @@
     gap: 2px;
   }
 }
-@media (max-width: 359px) {
-  .ship .calm :is(.duo, .trio, .thirds, .asks, .copy) {
+@media (max-width: 379px) {
+  .ship .calm .route .duo {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 359px) {
+  .ship .calm :is(.duo, .trio, .asks, .copy) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ship .calm .crew > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ship .calm .crew .holds > .state {
+    grid-area: auto / 1;
+    justify-content: flex-start;
+    max-width: none;
+    margin-top: var(--s2);
   }
 }
 /* A short window: the bar would leave no room to read what it is about. */
