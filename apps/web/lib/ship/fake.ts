@@ -31,7 +31,7 @@ import {
 } from "@steed/sdk/waybill-types";
 import { Address, Keypair, StrKey, xdr } from "@stellar/stellar-sdk";
 import type { LinkedProof, Seen } from "../../components/ship/receipt-link";
-import { seedFor } from "./agreed";
+import { seedFor, wholeId } from "./agreed";
 import { asSeat, type PublicApi } from "./client";
 import {
   alone,
@@ -43,10 +43,13 @@ import {
   type Secrets,
   storeKept,
 } from "./play";
-import { gone, withPrivateReader } from "./private/adapter";
+import { withPrivate, withPrivateReader } from "./private/adapter";
+import { type Book, browserShelf, type Shelf } from "./private/book";
+import { emptyBook, fakeWire, memoryShelf, type WireState } from "./private/fake-wire";
+import { makeStop, signAgain } from "./private/stop";
 import { readings } from "./prove";
 import { DRAFT, SEATS, STOPS, TRIPS } from "./sample";
-import { runsFrom, StoreFault, stored } from "./store";
+import { canStore, runsFrom, StoreFault, stored } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 import { browserSeats } from "./wallet";
 
@@ -519,6 +522,8 @@ export type ApiState = {
   seen: Map<string, Waybill>;
   last: { ledger: number | null; at: number | null };
   made: number;
+  /** Its private orders. */
+  wire?: WireState;
 };
 export type FakeApi = {
   /** seat: the company itself, when more than its address is needed. */
@@ -528,8 +533,19 @@ export type FakeApi = {
   dump(): ApiState;
 };
 
-/** Shipments in memory, with the server's membership rule: a company sees a shipment it made, and the trips it is on. */
-export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}): FakeApi {
+/** A company of which only the address is known. It asks, and signs nothing. */
+function nameless(address: string): Seat {
+  const no = async (): Promise<never> => {
+    throw Error("Only the company itself signs.");
+  };
+  const signer: Signer = { address, message: no, authorize: no, transaction: no };
+  return { n: 9, name: "", short: "", what: "", signer };
+}
+/**
+ * Shipments in memory, with the server's membership rule: a company sees a shipment it made, and the trips it is on.
+ * With a shelf its companies write new orders privately, as the pages of a release do, and older ones stay as they are.
+ */
+export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}, shelf?: Shelf): FakeApi {
   const { rows, names, seen } = keep.state ?? {
     rows: [] as Row[],
     names: new Map<string, string>(),
@@ -695,8 +711,29 @@ export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}): FakeApi {
         [t.carrier, giver(row, t), receiver(row, t)].includes(address),
     );
 
+  const wire = fakeWire(chain, {
+    state: keep.state?.wire,
+    changed,
+    older: {
+      names,
+      uses: (address) =>
+        rows.some(({ shipper, stops, tries }) =>
+          [
+            shipper,
+            ...stops.map((s) => s.company),
+            ...tries.flatMap((t) => [t.carrier, t.from]),
+          ].includes(address),
+        ),
+    },
+  });
+  function as(me: string, seat = nameless(me)): ShipApi {
+    if (!shelf) return older(me);
+    // No passkey of this world is on the real ledger. The signature itself is still checked.
+    const ground = { owns: async () => "yes" as const, makeStop, signAgain };
+    return withPrivate(seat, older(me), wire.as(me), wire.reader, shelf, ground);
+  }
   /** Every route tells the keeper afterwards, whether it changed anything or not. */
-  function as(me: string): ShipApi {
+  function older(me: string): ShipApi {
     const routes = Object.entries(routesOf(me)).map(([route, call]) => [
       route,
       async (...given: unknown[]) => {
@@ -1037,11 +1074,10 @@ export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}): FakeApi {
       },
     };
   }
-  const none = { invite: gone, full: gone, result: gone };
   return {
     as,
-    reader: withPrivateReader(as(""), none),
-    dump: () => ({ rows, names, seen, last, made }),
+    reader: withPrivateReader(older(""), wire.reader),
+    dump: () => ({ rows, names, seen, last, made, wire: wire.dump() }),
   };
 }
 
@@ -1057,6 +1093,14 @@ const seedOf: Record<string, string> = {
   carrier3: "22",
   carrier2b: "32",
 };
+/** The keys of the sample companies, by address. A world without a browser is where they were made. */
+const sampleSecrets = () =>
+  Object.fromEntries(
+    Object.values(seedOf).map((pair) => {
+      const seed = pair.repeat(32);
+      return [fakeSigner(seed).address, seed];
+    }),
+  );
 /** The nine sample companies, with the protocol vectors' throwaway keys. */
 export function fakeSeats(): Seat[] {
   return SEATS.map(({ n, name: full, short, what, key }) => ({
@@ -1132,6 +1176,8 @@ export type World = {
   id: string;
   key: string;
   box: string;
+  /** The text of its order. */
+  order: string;
   /** What the play keeps in this browser: each shipment's secrets, and each waybill's readings and lies. */
   kept: Kept;
   /** A logger that tells the chain the truth, because the fake chain cannot check a proof. */
@@ -1144,66 +1190,104 @@ type WorldState = Pick<World, "id" | "key" | "box"> & {
   chain: ChainState;
   api: ApiState;
   kept: KeptState;
+  /** For a private sample. */
+  order?: string;
+  book?: Book;
 };
+/**
+ * older: the sample is an order that the server can read, as all were before private ones. private: only its companies
+ * can read it. shelf: where they keep it. Without one the world has its own, and an older world writes older orders.
+ */
+type Sample = { sample?: "older" | "private"; shelf?: Shelf };
 
 /** A new world with the sample shipment ready to lock. The shipper holds 10,000 XLM, as from the faucet. */
 export async function fakeWorld(
   clock: Clock = () => Math.floor(Date.now() / 1000),
   keep: Keep<WorldState> = {},
   seats: Seat[] = fakeSeats(),
+  { sample = "older", shelf }: Sample = {},
 ): Promise<World> {
   const changed = keep.changed ?? (() => {});
   const chain = fakeChain(clock, undefined, { state: keep.state?.chain, changed });
-  const api = fakeApi(chain, { state: keep.state?.api, changed });
   const state: KeptState = keep.state?.kept ?? { shipments: {}, runs: {} };
-  const whole = (id: string, key: string, box: string): World => ({
-    chain,
-    api,
-    seats,
-    id,
-    key,
-    box,
-    kept: fakeKept(state, changed),
-    logger: {
-      ...fakeLogger,
-      async file(trace) {
-        const filing = await fakeLogger.file(trace);
-        chain.truth(trace.id, filing);
-        return filing;
+  let book = keep.state?.book ?? emptyBook();
+  const hidden = sample === "private";
+  const own = shelf ?? (hidden ? memoryShelf(sampleSecrets(), { state, book, changed }) : undefined);
+  const server = (state?: ApiState, own?: Shelf) => fakeApi(chain, { state, changed }, own);
+  function whole(api: FakeApi, id: string, { key, box, order }: Secrets): World {
+    /** The sample's part of the shelf, so that a browser that lost it has the sample again after a reload. */
+    function copy() {
+      if (!hidden || !own) return {};
+      const now = own.book();
+      const plan = now.written[id];
+      if (shelf && plan) {
+        const ours = seats.map((s) => s.signer.address);
+        const names = Object.entries(now.names).filter(([address]) => ours.includes(address));
+        const taken = now.taken[id] ?? [];
+        book = {
+          ...{ names: Object.fromEntries(names), named: [] },
+          ...{ written: { [id]: plan }, taken: { [id]: taken } },
+        };
+      }
+      const held = own.held(id) ?? state.shipments[id];
+      state.shipments[id] = { ...held, key, box, order };
+      return { book };
+    }
+    copy();
+    return {
+      ...{ chain, api, seats, id, key, box, order },
+      kept: fakeKept(state, changed),
+      logger: {
+        ...fakeLogger,
+        async file(trace) {
+          const filing = await fakeLogger.file(trace);
+          chain.truth(trace.id, filing);
+          return filing;
+        },
       },
-    },
-    locks: new Set(),
-    dump: () => ({ id, key, box, chain: chain.dump(), api: api.dump(), kept: state }),
-  });
-  if (keep.state) return whole(keep.state.id, keep.state.key, keep.state.box);
+      locks: new Set(),
+      dump: () => ({
+        ...{ id, key, box, order, chain: chain.dump(), api: api.dump(), kept: state },
+        ...copy(),
+      }),
+    };
+  }
+  if (keep.state) {
+    const { id, key, box, order = DRAFT.orderFile } = keep.state;
+    return whole(server(keep.state.api, own), id, { key, box, order });
+  }
+  // An older sample is written as it was then, by pages that knew no other orders.
+  const api = server(undefined, hidden ? own : undefined);
   const of = (key: string) => seats[SEATS.findIndex((s) => s.key === key)] as Seat;
+  const by = (key: string) => api.as(of(key).signer.address, of(key));
   const shipper = of("shipper").signer.address;
   chain.fund(shipper, 10_000n * XLM);
-  for (const seat of seats) await api.as(seat.signer.address).nameCompany(seat.name);
-  const { id } = await api.as(shipper).create(DRAFT, "order-204");
+  for (const { signer, name } of seats) await api.as(signer.address).nameCompany(name);
+  // Another tab of this browser has another world, and an order of its own in it.
+  const request = hidden ? `order-204:${crypto.randomUUID()}` : "order-204";
+  const { id } = await by("shipper").create(DRAFT, request);
   const places = [
     ...STOPS.map((s) => [`stop:${s.position}`, s.company] as const),
     ...TRIPS.map((t) => [`carrier:${t.position}`, t.carrier] as const),
   ];
-  const invites = await api.as(shipper).invite(
+  const invites = await by("shipper").invite(
     id,
     places.map(([place, key]) => ({ slot: place, label: of(key).name })),
   );
   for (const [n, [, key]] of places.entries())
-    await api.as(of(key).signer.address).accept((invites[n] as { token: string }).token);
-  const [key, box] = ["4b".repeat(32), "b0".repeat(32)];
-  const sealed = shipmentId({
-    key,
-    sponsor: shipper,
-    origin: of("factory").signer.address,
-    destination: of("clinic").signer.address,
-    orderHash: orderHash(text(DRAFT.orderFile)),
-  });
-  await api.as(shipper).seal(id, key, sealed);
-  state.shipments[id] = { key, box, order: DRAFT.orderFile };
-  return whole(id, key, box);
+    await by(key).accept((invites[n] as { token: string }).token);
+  const plan = await by("shipper").get(id);
+  const kept = own?.held(id);
+  const [key, box] = [kept?.key ?? "4b".repeat(32), kept?.box ?? "b0".repeat(32)];
+  const held = { key, box, order: kept?.order ?? DRAFT.orderFile };
+  const sealed = wholeId({ ...plan, orderFile: held.order }, key, shipper);
+  if (!sealed) throw Error("Not every company has accepted the sample.");
+  // As a lock does it: the id is kept before the server hears of it.
+  if (hidden) own?.hold(id, { ...held, sealed, stops: STOPS.length });
+  else state.shipments[id] = held;
+  await by("shipper").seal(id, key, sealed);
+  return whole(hidden || !own ? api : server(api.dump(), own), id, held);
 }
-
 /** Session storage has this one key, and only a fake build writes it. */
 export const FAKE_KEY = "steed.ship.fake.1";
 // JSON has no bigint and no Map, so each is written as an object with one marked name.
@@ -1226,6 +1310,7 @@ const unpack = (words: string): unknown =>
 export async function storedWorld(
   storage: Pick<Storage, "getItem" | "setItem">,
   clock?: Clock,
+  sample?: Sample,
 ): Promise<World> {
   let world: World | undefined;
   const changed = () => {
@@ -1243,9 +1328,21 @@ export async function storedWorld(
       return undefined;
     }
   })();
-  world = await fakeWorld(clock, { state, changed });
+  if (state?.book && sample?.shelf) giveBack(sample.shelf, state, state.book);
+  world = await fakeWorld(clock, { state, changed }, undefined, sample);
   changed();
   return world;
+}
+/** Puts the sample back where a browser keeps its orders, when the browser has lost it. The tab has the rest of it. */
+function giveBack(shelf: Shelf, { id, kept }: WorldState, book: Book) {
+  const [held, plan] = [kept.shipments[id], book.written[id]];
+  if (!held || !plan || (shelf.held(id) && shelf.book().written[id])) return;
+  shelf.hold(id, held);
+  shelf.change((now) => {
+    now.names = { ...book.names, ...now.names };
+    now.written[id] = plan;
+    now.taken[id] = book.taken[id] ?? [];
+  });
 }
 /**
  * The same world, played by the companies this browser made. One that this world's ledger has never seen stays the
@@ -1278,20 +1375,14 @@ export function withCompanies(world: World): World {
   };
 }
 let page: Promise<World> | undefined;
-/** The fake build's one world. Every screen plays the same shipment, and it lasts as long as the tab, reloads included. */
+/**
+ * The fake build's one world. Every screen plays the same shipment, and it lasts as long as the tab, reloads included.
+ * The order's secrets and its plan are where a real build keeps them. A browser that keeps nothing can still look at it.
+ */
 export function pageWorld() {
   runsFrom(tabRuns);
-  page ??= storedWorld(sessionStorage).then((world) => {
-    const { id, key, box } = world;
-    // The plan and the trip screen find the shipment's secrets where a real build keeps them.
-    if (!storeKept.shipment(id))
-      try {
-        storeKept.saveShipment(id, { key, box, order: DRAFT.orderFile });
-      } catch {
-        // A browser that keeps nothing can still look at the shipment.
-      }
-    return withCompanies(world);
-  });
+  const shelf = canStore() ? browserShelf : undefined;
+  page ??= storedWorld(sessionStorage, undefined, { sample: "private", shelf }).then(withCompanies);
   return page;
 }
 /**
@@ -1375,8 +1466,11 @@ export function playWorld(world: World): PlayWorld {
     },
   };
 }
-const known = (world: World, id: string) =>
-  world.api.dump().rows.some((row) => row.id === id) ? id : world.id;
+const known = (world: World, id: string) => {
+  const { rows, wire } = world.api.dump();
+  const there = rows.some((row) => row.id === id) || wire?.orders.some((o) => o.ref === id);
+  return there ? id : world.id;
+};
 /**
  * Plays a shipment in a fake world. solo plays the sample's trip 1 alone and calls no server.
  * An id the world does not know plays the world's own shipment.
