@@ -3,8 +3,8 @@
 // an invitation, a whole trip on two devices as a company with a passkey and with a wallet, a carrier that lost all its
 // browser had, money taken back, a whole order of six companies in six browser profiles, and the earlier demos' own
 // sign-in. The money is read from Stellar and never from the page. At the end everything that any of these browsers sent
-// and everything that the server kept is searched for the words and the keys of the orders, and each full link is opened
-// once more with the server switched off.
+// and everything that the server kept is searched for the words and the keys of the orders, and each link is
+// opened once more with the server switched off.
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
 import {
@@ -15,11 +15,22 @@ import {
   type Page,
   webkit,
 } from "@playwright/test";
+import type { Outcome } from "@steed/sdk/private-wire";
 import { hash, Keypair, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
-import { ACCEPTED, CLOSED, KEEP_LINK_FIRST, STAYS } from "../../../apps/web/lib/ship/private/words";
+import { ON } from "../../../apps/web/lib/ship/private/on";
+import {
+  ACCEPTED,
+  CLOSED,
+  KEEP_LINK_FIRST,
+  PASSKEY_REMOVED,
+  RESULT,
+  SHARE,
+  STAYS,
+} from "../../../apps/web/lib/ship/private/words";
 import { balanceOf } from "../../../apps/web/lib/ship/testnet";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
 import { found } from "../../../packages/shipments/test/shapes";
+import { openResult, RESULT_ASKED } from "./result";
 import { copied, covered, unsaid } from "./says";
 import { type Site, throwawaySponsor, withSite } from "./serve";
 
@@ -91,6 +102,8 @@ const sent: string[] = [];
 const made = new Set<string>();
 /** Each full link that was copied, with what its trips came to on Stellar. */
 const shares = new Map<string, string[]>();
+/** Each result link that was copied, with what it says while Steed answers. */
+const results = new Map<string, Outcome>();
 /** The keys that this browser has now: of its orders, its places, its companies and its loggers. */
 async function secrets(page: Page) {
   if (!page.url().startsWith("http")) return;
@@ -196,9 +209,10 @@ async function person(context: BrowserContext, key?: Keypair) {
     forget: () => cdp.send("WebAuthn.clearCredentials", { authenticatorId: first }),
     /**
      * Plugs in a second device for the five prompts of a backup. Only the device that a prompt is meant for is touched,
-     * and the old passkey is asked first and fourth. Answers a way to read what the second one holds.
+     * and the old passkey is asked first and fourth. Answers a way to read what the second one holds. turns: whether each
+     * prompt from now on is for the second device, where they come in another order.
      */
-    async other() {
+    async other(turns = [false, true, true, false, true, false]) {
       const id = await device("usb");
       const touch = async (second: boolean) => {
         for (const [authenticatorId, enabled] of [
@@ -207,8 +221,8 @@ async function person(context: BrowserContext, key?: Keypair) {
         ] as const)
           await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled });
       };
-      await touch(false);
-      const next = [true, true, false, true, false];
+      const [now = false, ...next] = turns;
+      await touch(now);
       const turn = () => {
         const second = next.shift();
         if (second !== undefined) void touch(second);
@@ -735,6 +749,35 @@ async function earlier(p: Person, origin: string) {
   await address.waitFor({ timeout: 60_000 });
   assert.equal(await address.innerText(), made);
   say(`the earlier demos made an account, signed out and in again: ${made}`);
+
+  // A second passkey can take the first one off. What that does not undo is said before the approval.
+  const choose = async (name: string | RegExp, accepts: string) => {
+    await dialog(p).getByRole("button", { name }).click();
+    await dialog(p).getByLabel(accepts).check();
+  };
+  // The new device makes its passkey and tries it, the old one approves, and then only the new one is asked.
+  await p.other([true, true, false, true, true, true]);
+  await choose("Add backup passkey", "I understand the new key has full owner access.");
+  assert(!(await dialog(p).innerText()).includes(PASSKEY_REMOVED));
+  await inTurn(async () => {
+    await dialog(p).getByRole("button", { name: "Enroll and test passkey" }).click();
+    await dialog(p).getByText("Backup verified. You are now using it.").waitFor({ timeout: 90_000 });
+  });
+  for (const [change, accepts] of [
+    ["Replace", "I understand the new key has full owner access."],
+    ["Revoke", "I have another verified passkey for this account."],
+  ] as const) {
+    await choose(new RegExp(`^${change} .+ passkey 0$`), accepts);
+    assert.deepEqual(await unsaid(page, [PASSKEY_REMOVED]), []);
+    await shot(p, `08-${change.toLowerCase()}-a-passkey`);
+    if (change === "Replace") await dialog(p).getByRole("button", { name: "Cancel" }).click();
+  }
+  // The device that is left approves it, and signs in again.
+  const asked = p.prompts();
+  await dialog(p).getByRole("button", { name: "Revoke this passkey" }).click();
+  await dialog(p).getByText("Passkey revoked.").waitFor({ timeout: 90_000 });
+  assert.equal(await dialog(p).locator(".owner-row").count(), 1);
+  say(`a passkey was removed with ${p.prompts() - asked} prompts, after its page said what stays`);
 }
 
 const XLM = 10_000_000n;
@@ -1154,9 +1197,15 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string, clea
   shares.set(share, ["Proven sealed and cold"]);
   // The person's order is over. The next step is the next order, and the link is for the customer.
   await a.page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
-  await on(a, "Copy the full link").click();
-  await a.page.getByText("The link is copied.").first().waitFor();
+  await on(a, SHARE.full.press).click();
+  // With a link for the customer, the full one is only under Share, and its own button says that it copied.
+  await a.page
+    .getByText(ON.result ? "Copied" : "The link is copied.", { exact: true })
+    .first()
+    .waitFor();
   assert.equal(await a.page.evaluate(() => navigator.clipboard.readText()), share);
+  const result = ON.result ? await customer(a, b, stranger, pictures) : null;
+  if (result) results.set(result, "proven");
   assert(!/different box/.test(await a.page.locator("main").innerText()));
   await shot(a, `${pictures}-the-order-is-over`);
   await on(a, "Write the next order").click();
@@ -1178,6 +1227,51 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string, clea
   assert(!/played every company/.test(await stranger.page.locator("main").innerText()));
   await shot(stranger, `${pictures}-shared-page`);
   for (const one of [a, b]) say(`sent by one device: ${(await one.hashes()).join(" ")}`);
+}
+
+/**
+ * The link for the customer: made with one press, copied with the browser's own clipboard, and opened by somebody who has
+ * nothing else, over the real server.
+ */
+async function customer(a: Person, b: Person, reader: Person, pictures: string): Promise<string> {
+  await on(a, SHARE.result.way).click();
+  const field = a.page.getByLabel(SHARE.result.label, { exact: true });
+  await field.waitFor();
+  const link = await field.inputValue();
+  await a.page.getByText("The link is copied.").first().waitFor();
+  assert.equal(await a.page.evaluate(() => navigator.clipboard.readText()), link);
+  word("the result link", link.split("#r1.")[1] ?? "");
+  // While Steed is silent the page says so, and the press after that shows the result.
+  await reader.page.route(RESULT_ASKED, (route) => route.abort());
+  await reader.page.goto(link);
+  await reader.page.getByText(RESULT.silent[0], { exact: true }).waitFor();
+  assert.deepEqual(await unsaid(reader.page, RESULT.silent), []);
+  await shot(reader, `${pictures}-result-steed-is-silent`);
+  await reader.page.unroute(RESULT_ASKED);
+  await on(reader, "Try again").click();
+  await reader.page.getByRole("heading", { level: 1, name: RESULT.head.proven, exact: true }).waitFor();
+  // The button went with the answer. The focus is on the result then, and not lost.
+  await reader.page.waitForFunction(
+    (words) => document.activeElement?.textContent === words,
+    RESULT.head.proven,
+    { timeout: 3000 },
+  );
+  await reader.page.goto(new URL("/", link).href);
+  const never = new Map<string, string>([
+    ["HC-7713", "the order number"],
+    ["Keep the lid closed", "the note"],
+    ["Night Boats", "the carrier"],
+    ["Westport", "where it starts"],
+    ...(await Promise.all([a, b].map((one) => one.wallet()))).flatMap((one) =>
+      one ? [[one, "a company's address"] as const] : [],
+    ),
+  ]);
+  assert.equal(never.size, 6);
+  const answered = await openResult(reader.page, link, "proven", never);
+  assert(answered >= 3, "Steed was not asked");
+  await shot(reader, `${pictures}-result`);
+  say(`the result link opened, and Steed's ${answered} answers had a locked box and one word`);
+  return link;
 }
 
 /** The faucet is silent when the small account that pays the fees needs it. Then the money is locked and taken back. */
@@ -1671,6 +1765,17 @@ async function alone(someone: Maker, off: () => Promise<void>) {
   }
 }
 
+/** The server is off. The page of a result link has nothing to say then, and it does not say what it said before. */
+async function unanswered(someone: Maker) {
+  for (const [link, outcome] of results) {
+    const { page } = await someone();
+    await page.goto(link);
+    await page.getByText(RESULT.silent[0], { exact: true }).waitFor({ timeout: 90_000 });
+    assert(!(await page.locator("main").innerText()).includes(RESULT.head[outcome]));
+    say("with Steed off the result link says only that Steed is not answering");
+  }
+}
+
 type Look = Parameters<typeof chrome.newContext>[0];
 type Maker = (key?: Keypair, look?: Look) => Promise<Person>;
 const parts: Record<string, (someone: Maker, origin: string) => Promise<void>> = {
@@ -1732,6 +1837,7 @@ try {
             server,
           );
           await alone(maker("alone"), server.off);
+          await unanswered(maker("unanswered"));
         } catch (reason) {
           broken = true;
           console.error("What Steed may know did not hold:", reason);
