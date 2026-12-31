@@ -562,7 +562,8 @@ both("a report is refused here before it is sent, with the codes of the older ki
     fault(of(who).api.report(id, given));
   expect(await as("hub", { ...good, text: `${good.text} ` })).toBe(invalid);
   expect(await as("hub", { ...good, note: "Dry." })).toBe(invalid);
-  expect(await as("hub", { ...good, signature: `A${good.signature.slice(1)}` })).toBe(invalid);
+  const other = good.signature.startsWith("A") ? "B" : "A";
+  expect(await as("hub", { ...good, signature: other + good.signature.slice(1) })).toBe(invalid);
   expect(await as("hub", await count(side, "hub", waybill, { role: "giver" }))).toBe(invalid);
   expect(await as("hub", await count(side, "hub", "cd".repeat(32)))).toBe("409 SOURCE_MISMATCH");
   // The depot is a stop of the order, and not one of this trip.
