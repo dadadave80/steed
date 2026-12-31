@@ -5,8 +5,8 @@ import Link from "next/link";
 import { DownloadPin, GuideContents, Snippet } from "../../components/guide-tools";
 import { CopyValue, Transaction } from "../../components/parts";
 import { archiveOnly } from "../../lib/mode";
+import { ON } from "../../lib/private-orders";
 import { example, sampleDigest, samplePin } from "../../lib/samples";
-import { ON } from "../../lib/ship/private/on";
 import "../../components/paper.css";
 import "./guide.css";
 

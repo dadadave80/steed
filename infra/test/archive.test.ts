@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -173,6 +175,31 @@ test("the archive keeps v1's home page", () => {
     expect(lost).not.toContain("components/ship");
     expect(list).toContain("apps/web/components/shell.tsx");
     expect(list).toContain("apps/web/lib/ship-paths.ts");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("every file that the archive's code imports is in it", () => {
+  const { dir, list } = packet();
+  try {
+    const code = new Bun.Transpiler({ loader: "tsx" });
+    const lost = list
+      .filter((path) => /\.tsx?$/.test(path))
+      .flatMap((path) =>
+        code
+          .scanImports(readFileSync(join(dir, path), "utf8"))
+          .filter(({ path: asked }) => asked.startsWith("."))
+          .filter(
+            ({ path: asked }) =>
+              !["", ".ts", ".tsx", "/index.ts"].some((end) => {
+                const at = join(dir, dirname(path), asked + end);
+                return existsSync(at) && statSync(at).isFile();
+              }),
+          )
+          .map(({ path: asked }) => `${path} asks for ${asked}`),
+      );
+    expect(lost).toEqual([]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

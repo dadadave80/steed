@@ -60,7 +60,7 @@ export const previewFiles = [
   ).map((name) => `${name}.css`),
   ...names(
     "apps/web/lib/",
-    "access.ts budget-story.ts copied-fee.ts diagnostics.ts fresh-import.ts funding.ts mode.ts progress.ts proof-lab.ts receipts.ts release.ts sample-transfers.ts samples.ts settlement-story.ts ship-paths.ts start-recovery.ts wallet-review.ts",
+    "access.ts budget-story.ts copied-fee.ts diagnostics.ts fresh-import.ts funding.ts mode.ts private-orders.ts progress.ts proof-lab.ts receipts.ts release.ts sample-transfers.ts samples.ts settlement-story.ts ship-paths.ts start-recovery.ts wallet-review.ts",
   ),
   ...Object.keys(sampleHashes).map((name) => `apps/web/lib/samples/${name}.json`),
   ...names("apps/web/public/exhibits/", "dispatch.glb dispatch.webp disbursement.glb disbursement.webp"),

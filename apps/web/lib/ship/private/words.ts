@@ -258,7 +258,7 @@ export const ALL_PASSKEYS_LOST =
   "If you lose every passkey of this company, Steed cannot open your orders for you. Someone with the full link still can. Keep that link in a safe place.";
 export const BACKUP_OPENS =
   "The new passkey opens this company too. It cannot sign for an order that your first passkey accepted as a stop. Make it only on a device of your own.";
-export const PASSKEY_REMOVED = `${ON.stops ? "Orders that this passkey accepted as a stop can be signed only with it. Finish them first. " : ""}A device that you remove can still read the orders it opened.`;
+export { PASSKEY_REMOVED } from "../../private-orders";
 export const OLD_NAME = "Steed's server still knows your name from an earlier order.";
 export const OLD_ORDER = "This order was written before private orders. Steed's server can read it.";
 

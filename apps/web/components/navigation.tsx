@@ -18,7 +18,7 @@ import { usePathname, useRouter, useSelectedLayoutSegments } from "next/navigati
 import { useEffect, useRef, useState } from "react";
 import { passkeyRecovery } from "../lib/access";
 import { archiveOnly, protectedPreview } from "../lib/mode";
-import { PASSKEY_REMOVED } from "../lib/ship/private/words";
+import { PASSKEY_REMOVED } from "../lib/private-orders";
 import { CopyValue, Drawer, Mark, Spinner, useInteractive } from "./parts";
 import { errorMessage, UserNotice, useWorkspace } from "./workspace";
 
