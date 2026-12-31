@@ -5,11 +5,12 @@ import { type Browser, chromium, type Locator, type Page, webkit } from "@playwr
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { GROUND } from "../../../apps/web/components/ship/theme";
+import { FINGERPRINT, KEPT_HERE, STAYS, WHO_READS } from "../../../apps/web/lib/ship/private/words";
 import { EXAMPLE_RECEIPT, RELEASE } from "../../../apps/web/lib/ship/release";
 import { PLAY, SEATS, TRIPS } from "../../../apps/web/lib/ship/sample";
 import { STATE_WORDS, sealWords, xlm } from "../../../apps/web/lib/ship/words";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
-import { copied, covered, unsaid } from "./says";
+import { copied, covered, overclaimed, unsaid } from "./says";
 import { filesWith, readBuild, type Site, withSite } from "./serve";
 
 type Money = { toLock: string; locked: string; carriers: string; back: string };
@@ -101,15 +102,18 @@ const SAYS = {
   ],
   "a new order": [
     "It travels sealed, at 2 to 8 °C. Each carrier proves that for its own trip.",
-    "Addresses, amounts and times are public on Stellar. The goods and names are not. Steed's server can read the order.",
-    "Anyone with the shipment link can read it too.",
+    WHO_READS,
+    FINGERPRINT,
   ],
   "a new route": [
     "The first prices and times are only a start. Change them before you invite anybody.",
     "Lock and invite from this browser. If you clear it, money still comes back, but this order cannot be locked.",
     "Nothing is locked and nobody is asked yet.",
     "Every stop signs for the box.",
+    KEPT_HERE,
   ],
+  // The pretend company keeps no passkey, so what a lost passkey takes is not said of it here.
+  "the company's window": [STAYS],
   "inviting the companies": [
     "Send each company its own link. Every company must accept before you can lock.",
     "An invitation link works once, for 72 hours. Whoever opens it first gets the place.",
@@ -394,6 +398,7 @@ class Visitor {
       `The company's chip lies over the mark, or makes it ${mark} px wide`,
     );
     assert(wide <= 0, `The page scrolls sideways by ${wide} px. Furthest right: ${part}`);
+    assert.deepEqual(await overclaimed(this.page), [], "The page claims more than is true");
     if (this.way.still)
       assert.equal(moving, 0, "Something moves although the visitor asked for no motion");
   }
@@ -1641,6 +1646,13 @@ async function ownCompany(v: Visitor) {
     await says(v, "You have 10,000 test XLM. Write what you send, and who carries it.");
     assert(await page.getByRole("button", { name: "Try the demo" }).isVisible());
     await seen("a company with no order", "own-nothing-yet");
+    await page.locator(".chip[data-ready] button.seat").click();
+    await v.press(dialog.page().getByRole("button", { name: /^Address( and balance)?$/ }));
+    // The window slides in, and its words cannot be read until it has.
+    await v.until("No window", () => v.says("the company's window").then(() => true));
+    await seen("the company's window", "own-window");
+    await page.keyboard.press("Escape");
+    await v.until("The window stays", async () => !(await dialog.isVisible()));
     await pressed(v, "link", "Write an order");
   });
   await v.must("what is missing is said at its own field", async () => {
@@ -1813,6 +1825,12 @@ async function ownCompany(v: Visitor) {
     await other.goto("/board");
     await other.locator(".chip[data-ready] button.seat").click();
     await other.getByRole("button", { name: "Sign out" }).click();
+    // With a private order kept here, the company's window says what stays before it signs out.
+    await other
+      .getByRole("dialog")
+      .getByRole("button", { name: "Sign out" })
+      .click({ timeout: 2000 })
+      .catch(() => {});
     await v.until("The window stays", async () => !(await dialog.isVisible()));
     await other.close();
     const { sent } = await fakeLedger(v);
