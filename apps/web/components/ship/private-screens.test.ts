@@ -1,21 +1,30 @@
 // What the screens of a private order show, and what they must not.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { decodeLink, orderHash } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
+import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Guide from "../../app/docs/page";
+import { shortAddress } from "../../lib/ship/board";
+import * as stopAddress from "../../lib/ship/private/stop";
 import {
   AGAIN,
+  ALL_PASSKEYS_LOST,
+  BAD_REPLY,
   badReports,
   CLOSED,
+  LINK_AGAIN,
   OLD_ORDER,
+  REMOVED_KEEPS,
   SHARE,
+  signsHere,
   unreadReports,
 } from "../../lib/ship/private/words";
 import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
 import { ArrivalsView, arrivalRows } from "./arrivals";
 import { BoardView } from "./board";
+import { CopyLink, type PlanProps, PlanView, planLinks, signTogether } from "./plan";
 import { ARRIVED, closed, LOCKED, PLANNED, PRIVATE_TEXT } from "./private-samples";
 import { keptHere } from "./seat";
 import {
@@ -282,4 +291,155 @@ test("the guide says what is private and what is public, in the words of the spe
     "outsider can guess",
   ])
     expect(text).not.toContain(gone);
+});
+
+const planPage = (shipment: Shipment, more: Partial<PlanProps> = {}) =>
+  words(
+    renderToStaticMarkup(
+      createElement(PlanView, {
+        shipment,
+        me,
+        now: START,
+        at: { locking: false, busy: false, online: true, done: null },
+        links: {},
+        onDraft: async () => true,
+        onInvite: async () => {},
+        onRemove: async () => {},
+        onMine: async () => {},
+        ...more,
+      }),
+    ),
+  );
+const invite = (slot: string, more: object = {}) => ({
+  slot,
+  label: "Pier 9 Cold Store",
+  expiresAt: START + 100,
+  acceptedBy: null,
+  token: "i2.abc",
+  ...more,
+});
+/** The planned order with the stop between trip 1 and trip 2 still empty, and its invitation. */
+const waiting = (more: object = {}): Shipment => ({
+  ...PLANNED,
+  stops: PLANNED.stops.map((s) => (s.position === 1 ? { ...s, company: null } : s)),
+  invites: [invite("stop:1", more)],
+});
+
+test("a private order's invitation link is worked out again, and the browser's own note comes first", () => {
+  expect(planLinks("https://steed.test", waiting(), {})).toEqual({
+    "stop:1": "https://steed.test/invite#i2.abc",
+  });
+  expect(planLinks("https://steed.test", waiting(), { "stop:1": "kept" })).toEqual({ "stop:1": "kept" });
+  expect(planLinks("https://steed.test", waiting({ token: undefined }), {})).toEqual({});
+  const links = planLinks("https://steed.test", waiting(), {});
+  expect(planPage(waiting(), { links })).toContain("Waiting Cancel Copy link");
+  expect(planPage(waiting(), { links })).not.toContain("The link is not in this browser any more.");
+});
+
+test("a company that is in can be sent its link again, only in a private order", () => {
+  const shipment: Shipment = {
+    ...PLANNED,
+    invites: [invite("stop:1", { acceptedBy: { address: "x" } })],
+  };
+  const links = planLinks("https://steed.test", shipment, {});
+  expect(planPage(shipment, { links })).toContain(LINK_AGAIN.press);
+  expect(planPage(shipment)).not.toContain(LINK_AGAIN.press);
+  expect(planPage(SHIPMENT)).not.toContain(LINK_AGAIN.press);
+  const copied = spyOn(React, "useState").mockImplementation((() => [true, () => {}]) as never);
+  try {
+    const html = renderToStaticMarkup(
+      createElement(CopyLink, { link: "l", name: "n", label: "p", what: LINK_AGAIN.what("Pier 9") }),
+    );
+    expect(words(html)).toContain(LINK_AGAIN.what("Pier 9"));
+  } finally {
+    copied.mockRestore();
+  }
+});
+
+test("before a company is removed from a private order, the page says that it keeps what it read", () => {
+  expect(planPage(PLANNED)).toContain(`Is one of them wrong? Remove it now and invite again.`);
+  expect(planPage(PLANNED)).toContain(REMOVED_KEEPS);
+  const { privacy: _, ...older } = PLANNED;
+  expect(planPage(older as Shipment)).not.toContain(REMOVED_KEEPS);
+});
+
+test("an answer that does not check leaves its place empty and can be removed", () => {
+  const shipment = waiting({ bad: true, acceptedBy: { address: "x", name: null } });
+  const text = planPage(shipment);
+  expect(text).toContain(BAD_REPLY);
+  expect(text).not.toContain("Nobody is invited yet");
+  expect(text).not.toContain("Copy link");
+  const html = renderToStaticMarkup(
+    createElement(PlanView, {
+      shipment,
+      me,
+      now: START,
+      at: { locking: false, busy: false, online: true, done: null },
+      links: {},
+      onDraft: async () => true,
+      onInvite: async () => {},
+      onRemove: async () => {},
+    }),
+  );
+  expect(html).toContain('aria-label="Remove Pier 9 Cold Store from stop 2"');
+});
+
+test("a stop with an address made for the order shows who it is and what will sign", () => {
+  const usual = `C${"A".repeat(55)}`;
+  const made = PLANNED.stops[1]!.company!;
+  const shipment: Shipment = {
+    ...PLANNED,
+    stops: PLANNED.stops.map((s) =>
+      s.position === 1 ? { ...s, company: { ...made, name: "Pier Nine Ltd", usual } } : s,
+    ),
+  };
+  const text = planPage(shipment);
+  expect(text).toContain(`Pier Nine Ltd ${shortAddress(usual)}`);
+  expect(text).toContain(signsHere(shortAddress(made.address)));
+  expect(text).toContain("Copy");
+  expect(planPage(PLANNED)).not.toContain("made for it.");
+});
+
+test("a shipper with a passkey reads before the lock what losing every passkey costs", () => {
+  const signer = { address: `C${"A".repeat(55)}` } as NonNullable<PlanProps["me"]["signer"]>;
+  const passkey = { ...me, signer };
+  // While companies are still asked, and once everybody is in and the lock is next.
+  for (const shipment of [waiting(), PLANNED])
+    expect(planPage(shipment, { me: passkey })).toContain(ALL_PASSKEYS_LOST);
+  expect(planPage(PLANNED)).not.toContain(ALL_PASSKEYS_LOST);
+  const { privacy: _, ...older } = PLANNED;
+  expect(planPage(older as Shipment, { me: passkey })).not.toContain(ALL_PASSKEYS_LOST);
+});
+
+test("only an older order has a logger link to hand over", () => {
+  const hand = () => ({
+    link: "https://steed.test/trip#logger",
+    name: "Brine Line Marine",
+    address: SHIPMENT.trips[0]!.carrier!.address,
+    here: false,
+  });
+  expect(planPage(SHIPMENT, { hand: hand as never })).toContain("logger link");
+  expect(planPage(LOCKED, { hand: hand as never })).not.toContain("logger link");
+});
+
+test("whether a pickup takes two devices is asked of the address each company acts with in this order", () => {
+  const giver = LOCKED.trips[0]!.giver!.address;
+  const carrier = LOCKED.trips[0]!.carrier!.address;
+  const seats = [{ signer: { address: "usual" } }] as never;
+  const asked: string[] = [];
+  const spy = spyOn(stopAddress, "seatIn").mockImplementation(((_: unknown, id: string) => {
+    asked.push(id);
+    return { signer: { address: giver } };
+  }) as never);
+  try {
+    const one = {
+      ...PLANNED,
+      trips: [{ ...PLANNED.trips[0]!, carrier: { address: giver, name: null } }],
+    };
+    expect(signTogether(one, seats)).toBeNull();
+    expect(asked[0]).toBe(PLANNED.id);
+    expect(giver).not.toBe(carrier);
+  } finally {
+    spy.mockRestore();
+  }
 });

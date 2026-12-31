@@ -89,7 +89,7 @@ export const pressFault: Record<StopFault["kind"], Two> = {
 
 // The shipper's plan.
 export const ONE_LINK =
-  "This link opens one place. Whoever has it can join there and read that part of the order. Send it to one company. If nobody accepts, it ends after 72 hours.";
+  "Each link opens one place. Whoever has it can join there and read that part of the order. Send it to one company. If nobody accepts, it ends after 72 hours.";
 /** Beside a place that was accepted. */
 export const LINK_AGAIN = {
   press: "Copy the link again",

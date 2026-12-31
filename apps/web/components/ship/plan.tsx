@@ -44,6 +44,7 @@ import {
   deleteDraft,
   giveBack,
   handTo,
+  inviteLink,
   inviteTo,
   lockedWords,
   type Office,
@@ -60,6 +61,15 @@ import {
   usePolled,
   waybillsOf,
 } from "../../lib/ship/office";
+import { seatIn } from "../../lib/ship/private/stop";
+import {
+  ALL_PASSKEYS_LOST,
+  BAD_REPLY,
+  LINK_AGAIN,
+  ONE_LINK,
+  REMOVED_KEEPS,
+  signsHere,
+} from "../../lib/ship/private/words";
 import { askedForBackup, backupFirst, keepLinks, linksOf, saidNothing } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
@@ -177,12 +187,9 @@ export const orderName = (shipment: Shipment) => `Order ${numberOf(shipment)}.`;
  * What a shipper has to know before it locks: a pickup takes two signatures. Null when this browser holds both keys of
  * every pickup that is still to come.
  */
-export function signTogether(
-  shipment: Shipment,
-  seats: readonly { signer: { address: string } }[],
-): string | null {
+export function signTogether(shipment: Shipment, seats: readonly Seat[]): string | null {
   const here = (company: Company | null) =>
-    !!company && seats.some((seat) => seat.signer.address === company.address);
+    !!company && seats.some((seat) => seatIn(seat, shipment.id).signer.address === company.address);
   const apart = liveTrips(shipment.trips).filter(
     (t) => (unlocked(t) || t.status === "open") && !(here(t.giver) && here(t.carrier)),
   );
@@ -201,8 +208,6 @@ export type PlanState = {
 const LOCK_THERE = "Lock it in the browser that wrote this order.";
 /** What nobody can undo, over the button that starts it. The page above says it whole. */
 const NO_STOP = "Nobody can stop a trip after its pickup.";
-/** What an invitation is good for. */
-const ONE_LINK = "An invitation link works once, for 72 hours. Whoever opens it first gets the place.";
 type PlanSlip = Omit<SlipProps, "onPress"> & {
   does: "lock" | "next" | "later" | null;
   /** What to check before the press, over the button. */
@@ -319,6 +324,21 @@ export const deskSlip = (
     !!office.held(id)?.order,
   );
 
+/**
+ * The link of each place that has an invitation. A private order works it out again, so every browser that wrote the
+ * order can show it. The browser's own note comes first.
+ */
+export const planLinks = (
+  origin: string,
+  { invites = [] }: Pick<Shipment, "invites">,
+  kept: { [slot: string]: string },
+) => ({
+  ...Object.fromEntries(
+    invites.flatMap(({ slot, token }) => (token ? [[slot, inviteLink(origin, token)]] : [])),
+  ),
+  ...kept,
+});
+
 /** The places of a plan that somebody has. */
 const slotsTaken = (shipment: Shipment) => [
   ...shipment.stops.filter((s) => s.company).map((s) => `stop:${s.position}`),
@@ -340,10 +360,10 @@ export type PlanActions = {
 };
 export type PlanProps = PlanActions & {
   shipment: Shipment;
-  me: Pick<Seat, "n" | "name">;
+  me: Pick<Seat, "n" | "name"> & Partial<Pick<Seat, "signer">>;
   now: number;
   at: PlanState;
-  /** The invitation links this browser made, by place. The server keeps no copy of a link. */
+  /** The invitation link of each place: planLinks. */
   links: Record<string, string>;
   stale?: string;
   /** What a pickup between two devices takes (signTogether). */
@@ -371,8 +391,17 @@ const Address = ({ company }: { company: Company }) => (
 );
 
 /** Copies a link that has to reach somebody else. Its text stands in a field where one is asked for, or where the copy failed. */
-export function CopyLink(props: { link: string; name: string; label: string; field?: boolean }) {
-  const { link, name, label, field = true } = props;
+export function CopyLink(props: {
+  link: string;
+  name: string;
+  label: ReactNode;
+  field?: boolean;
+  /** A button that does not ask for attention. */
+  quiet?: boolean;
+  /** Said once it is copied. */
+  what?: string;
+}) {
+  const { link, name, label, field = true, quiet, what } = props;
   const [copied, setCopied] = useState<boolean>();
   return (
     <p className={field || copied === false ? "copy" : "copy bare"}>
@@ -381,7 +410,7 @@ export function CopyLink(props: { link: string; name: string; label: string; fie
       )}
       <button
         type="button"
-        className="press short"
+        className={quiet ? "link" : "press short"}
         onClick={() =>
           (navigator.clipboard?.writeText(link) ?? Promise.reject()).then(
             () => setCopied(true),
@@ -391,6 +420,7 @@ export function CopyLink(props: { link: string; name: string; label: string; fie
       >
         {copied ? "Copied" : label}
       </button>
+      {copied && what && <small role="status">{what}</small>}
       {copied === false && <small role="alert">Copy it from the field.</small>}
     </p>
   );
@@ -402,8 +432,10 @@ function Place(props: {
   company: Company | null;
   /** The name that the row already has: a stop's own, or the carrier's once there is one. */
   shown?: string;
-  invite?: { label: string; expiresAt: number };
+  invite?: { label: string; expiresAt: number; bad?: true };
   link?: string;
+  /** The link that lets the company in this place back in. A private order's. */
+  back?: string;
   now: number;
   busy: boolean;
   /** Undefined in a browser that cannot invite. */
@@ -413,7 +445,7 @@ function Place(props: {
   /** Undefined for a carrier's place: a shipper cannot carry its own trip. */
   onMine?(): void;
 }) {
-  const { slot, company, shown, invite, link, now, busy } = props;
+  const { slot, company, shown, invite, link, back, now, busy } = props;
   const { onInvite, onRemove, onMine } = props;
   const [typed, setTyped] = useState("");
   const off = (label: "Remove" | "Cancel", what: string) =>
@@ -428,12 +460,31 @@ function Place(props: {
         {label}
       </button>
     );
-  if (company)
+  if (company) {
+    const name = company.name ?? shown ?? shortAddress(company.address);
     return (
       <>
         <p className="holder">
-          <Who company={company} here={shown} /> <Address company={company} />
+          <Who company={company} here={shown} />{" "}
+          {/* Where the address was made for this order, the company is known by its own. */}
+          <Address company={company.usual ? { ...company, address: company.usual } : company} />
         </p>
+        {company.usual && (
+          <>
+            <CopyLink
+              link={company.usual}
+              name={`The address of ${name}`}
+              label={
+                <>
+                  Copy<span className="vh"> the address of {name}</span>
+                </>
+              }
+              field={false}
+              quiet
+            />
+            <p className="fine">{signsHere(shortAddress(company.address))}</p>
+          </>
+        )}
         <p className="state">
           <span className="yes">
             <Check aria-hidden="true" />
@@ -444,12 +495,34 @@ function Place(props: {
             `Remove ${company.name ?? shortAddress(company.address)} from ${placeName(slot)}`,
           )}
         </p>
+        {back && (
+          <CopyLink
+            link={back}
+            name="Invitation link"
+            label={LINK_AGAIN.press}
+            what={LINK_AGAIN.what(name)}
+            field={false}
+            quiet
+          />
+        )}
       </>
     );
+  }
   const over = !!invite && invite.expiresAt <= now;
   // A stop is invited by the name it has on the route. A carrier has none before the shipper writes it.
   const label = invite?.label ?? (shown === NEW_STOP.name ? "" : (shown ?? ""));
   const send = (name: string) => !busy && name && void onInvite?.(slot, name);
+  // Somebody answered with something that does not check: the place has nobody until it is cleared.
+  if (invite?.bad)
+    return (
+      <>
+        <p className="note">{BAD_REPLY}</p>
+        <div className="state">
+          <span className="no">{label}</span>
+          {off("Remove", `Remove ${label} from ${placeName(slot)}`)}
+        </div>
+      </>
+    );
   if (!label)
     return onInvite ? (
       <form
@@ -721,7 +794,12 @@ export function PlanView(props: PlanProps) {
   );
   const unsent = trips.every((t) => t.status === "planned") && !at.locking;
   const most = mostTrips(me);
-  const invite = (slot: string) => shipment.invites?.find((i) => i.slot === slot && !i.acceptedBy);
+  const invite = (slot: string) =>
+    shipment.invites?.find((i) => i.slot === slot && (i.bad || !i.acceptedBy));
+  const back = (slot: string) =>
+    shipment.invites?.some((i) => i.slot === slot && i.token) ? links[slot] : undefined;
+  // What a private order's shipper has to know, if its company is a passkey.
+  const lost = shipment.privacy && me.signer?.address.startsWith("C") && ALL_PASSKEYS_LOST;
   const change = async (to: Draft) => {
     if (await onDraft(to)) setEditing(null);
   };
@@ -748,7 +826,8 @@ export function PlanView(props: PlanProps) {
           const carries = trip?.carrier ? carrierName(trip) : invite(there)?.label;
           // After a lock, or once it was planned again, a trip says everything about itself.
           const full = !unsent || whole || !!trip?.attempt;
-          const handed = trip && hand?.(trip);
+          // A private order has no logger link: the key stands in the carrier's own page.
+          const handed = trip && !shipment.privacy && hand?.(trip);
           return [
             <li key={here} className="halt">
               <Disc />
@@ -780,6 +859,7 @@ export function PlanView(props: PlanProps) {
                     company={stop.company}
                     invite={invite(here)}
                     link={links[here]}
+                    back={back(here)}
                     now={now}
                     busy={at.busy}
                     onInvite={onInvite}
@@ -839,6 +919,7 @@ export function PlanView(props: PlanProps) {
                       company={trip.carrier}
                       invite={invite(there)}
                       link={links[there]}
+                      back={back(there)}
                       now={now}
                       busy={at.busy}
                       onInvite={onInvite}
@@ -897,6 +978,7 @@ export function PlanView(props: PlanProps) {
           Is one of them wrong? Remove it now and invite again. After the lock you cannot.
           {shipment.shipmentId &&
             " The first and the last stop cannot change, because the plan is sealed."}
+          {shipment.privacy && ` ${REMOVED_KEEPS}`}
         </p>
       )}
       {unsent && (
@@ -983,6 +1065,7 @@ export function PlanView(props: PlanProps) {
               </p>
               <p>{line}</p>
               {together && <p>{together}</p>}
+              {lost && <p>{lost}</p>}
               <details>
                 <summary className="link">Read every line you sign</summary>
                 {waiting.map((trip) => (
@@ -1010,6 +1093,7 @@ export function PlanView(props: PlanProps) {
               )}
               {together && <p className="fine">{together}</p>}
               {noStop && <p className="fine no-stop">{noStop}</p>}
+              {lost && <p className="fine">{lost}</p>}
             </details>
           </>
         )}
@@ -1383,7 +1467,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
         me={office.me}
         now={now}
         at={at}
-        links={{ ...linksOf(id), ...made }}
+        links={planLinks(location.origin, shipment, { ...linksOf(id), ...made })}
         stale={shipment.ledger.stale ? staleWords(shipment.ledger) : undefined}
         together={elsewhere ? null : signTogether(shipment, office.seats)}
         elsewhere={elsewhere}

@@ -10,6 +10,7 @@ import { liveTrips, needsYou, totalOf } from "../../lib/ship/board";
 import { fakePlay, fakeWorld, silence, type World } from "../../lib/ship/fake";
 import { type Lock, lockTrips } from "../../lib/ship/lock";
 import { inviteLink, lockedWords, returnedWords, takeBack, takeStop } from "../../lib/ship/office";
+import { ONE_LINK } from "../../lib/ship/private/words";
 import { DRAFT, SHIPMENT, START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
@@ -355,8 +356,7 @@ test("an empty place offers no lock, and says how many have accepted", () => {
     action: "Done for now",
     does: "later",
     busy: false,
-    small:
-      "6 of 7 have accepted. An invitation link works once, for 72 hours. Whoever opens it first gets the place.",
+    small: `6 of 7 have accepted. ${ONE_LINK}`,
   });
   // Nothing on the page asks for money before everybody is there.
   expect(slip.before).toBeUndefined();
