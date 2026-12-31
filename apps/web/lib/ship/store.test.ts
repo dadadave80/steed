@@ -171,7 +171,8 @@ test("a watcher hears a change and a forget, and an unchanged store is the same 
   // What this tab had open goes with the keys, also when a sign-out never answered.
   expect(invitation.link()).toBeNull();
   expect(heard).toBe(2);
-  expect(storage.held.size).toBe(0);
+  // Nothing stays but the mark that tells the other tabs of it.
+  expect([...storage.held.keys()]).toEqual(["steed.ship.deleted"]);
   expect(stored().companies).toEqual([]);
   stop();
   change(() => {});

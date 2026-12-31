@@ -5,7 +5,7 @@ import type { From, Kept, Reply, SeatPage } from "@steed/sdk/private-wire";
 import type { Mode, Terms } from "@steed/sdk/shipment-wire";
 import { Keypair } from "@stellar/stellar-sdk";
 import type { Held } from "../agreed";
-import { change, StoreFault, stored } from "../store";
+import { change, lastDeletion, outlived, StoreFault, stored, takeOut, writeText } from "../store";
 
 /** Local storage has this second key. Only this file reads or writes it. */
 export const BOOK_KEY = "steed.ship.private.1";
@@ -90,7 +90,10 @@ export type Shelf = {
   logger(ref: string, position: number, seed: string): void;
   /** Never throws. A book that cannot be read is an empty one. */
   book(): Book;
-  /** Reads the newest book, edits it, writes it and reads it back. Throws StoreFault when it was not kept. */
+  /**
+   * Reads the newest book, edits it, writes it and reads it back. Throws StoreFault when it was not kept, and always in a
+   * page from before the last "Delete the keys".
+   */
   change(edit: (book: Book) => void): Book;
   /** The secret of a company that this browser made, or null. */
   secret(address: string): string | null;
@@ -132,15 +135,11 @@ export const browserShelf: Shelf = {
   },
   book,
   change(edit) {
+    const since = lastDeletion();
+    if (outlived()) throw new StoreFault();
     const next = book();
     edit(next);
-    const text = JSON.stringify(next);
-    try {
-      localStorage.setItem(BOOK_KEY, text);
-    } catch {
-      throw new StoreFault();
-    }
-    if (read() !== text) throw new StoreFault();
+    writeText(BOOK_KEY, JSON.stringify(next), since);
     return next;
   },
   secret: (address) =>
@@ -148,9 +147,5 @@ export const browserShelf: Shelf = {
       ({ secret }) => Keypair.fromRawEd25519Seed(rawDigest(secret) as Buffer).publicKey() === address,
     )?.secret ?? null,
 };
-/** Deletes the whole book. forget() in store.ts calls it. */
-export function forgetBook() {
-  try {
-    localStorage.removeItem(BOOK_KEY);
-  } catch {}
-}
+/** Deletes the whole book. forget() in store.ts calls it. false: this browser did not let it go. */
+export const forgetBook = () => takeOut(() => globalThis.localStorage, BOOK_KEY);
