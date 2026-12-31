@@ -761,7 +761,17 @@ async function refusedOnLedger(part: Part, act: Act, payer: Signer, limits: stri
   const tx = TransactionBuilder.fromXDR(sent, TESTNET.networkPassphrase);
   const hash = Buffer.from(tx.hash()).toString("hex");
   const { status } = await node.pollTransaction(hash, { attempts: 30 });
-  const said = await node.simulateTransaction(tx);
+  // The public node turns questions away when it is busy. The pages ask again by themselves, and so does this.
+  const ask = async (left = 10): Promise<rpc.Api.SimulateTransactionResponse> => {
+    try {
+      return await node.simulateTransaction(tx);
+    } catch (error) {
+      if (!left || (error as { code?: number }).code !== -32004) throw error;
+      await Bun.sleep(2000);
+      return ask(left - 1);
+    }
+  };
+  const said = await ask();
   assert(rpc.Api.isSimulationError(said), "The contract takes this call");
   return { answer, hash, status, why: said.error.split("\n")[0] ?? "" };
 }
