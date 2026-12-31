@@ -14,7 +14,7 @@ import { browserShelf } from "../../../apps/web/lib/ship/private/book.ts";
 import { DRAFT, SEATS } from "../../../apps/web/lib/ship/sample.ts";
 import { type Browser, count, deskChain, deskOf, press, seatOf } from "./private-desk.ts";
 import { DAY, EVERYBODY, fault, served } from "./private-world.ts";
-import { address, sql, type Who, type World, world } from "./world.ts";
+import { address, sql, vectors, type Who, type World, world } from "./world.ts";
 
 const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 beforeAll(() => {
@@ -267,6 +267,7 @@ test("nothing of a private order leaves the browser as it is, and nothing of it 
   for (const { key: who } of SEATS) await client.signOut(seatOf(who as Who).n);
 
   // The words of the order, its links, and every key that opens or signs something of it.
+  for (const { key: who } of SEATS) word(`the key of ${who}`, vectors.parties[who as Who].seed);
   word("the full link", encodeLink(link));
   word("the result link", part);
   word("R", box);
