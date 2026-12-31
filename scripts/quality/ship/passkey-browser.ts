@@ -119,8 +119,11 @@ type Credential = {
   userHandle?: string;
   signCount: number;
 };
-/** One person with one device: a page, and an authenticator or a wallet that says yes to every prompt. */
-async function person(context: BrowserContext, key?: Keypair) {
+/**
+ * One person with one device: a page, and an authenticator or a wallet that says yes to every prompt. hasPrf: whether
+ * the device can give a page the secret answer that locks an address made for an order. Most can today.
+ */
+async function person(context: BrowserContext, key?: Keypair, hasPrf = true) {
   let prompts = 0;
   // A prompt that the person has not answered yet. The page waits, as it does for a real device or a real wallet.
   let answer = Promise.resolve();
@@ -167,6 +170,7 @@ async function person(context: BrowserContext, key?: Keypair) {
           hasUserVerification: true,
           isUserVerified: true,
           automaticPresenceSimulation: true,
+          hasPrf,
         },
       })
     ).authenticatorId;
@@ -403,6 +407,46 @@ async function signIn(p: Person, origin: string) {
   assert.equal(p.prompts() - before, 1);
   assert.equal(page.url(), address);
   say("a cleared browser came back to the same company with one prompt");
+}
+
+/**
+ * A company is made on a device that gives secret answers, and on one that does not. The passkey that the page made then
+ * says itself which it is: the first one answers a question the same way each time, and the other one gives nothing.
+ */
+async function answers(gives: Person, plain: Person, origin: string) {
+  for (const p of [gives, plain]) {
+    await p.page.goto(`${origin}/board`);
+    await opener(p).click();
+    const company = await create(p, "Harbor Street Clinic");
+    assert.match(company, /^C[A-Z2-7]{55}$/);
+    assert.equal(await balanceOf(company), 100_000_000_000n);
+    const given = await p.page.evaluate(async () => {
+      const ask = async (fill: number) => {
+        const got = await navigator.credentials.get({
+          publicKey: {
+            challenge: crypto.getRandomValues(new Uint8Array(32)),
+            userVerification: "required",
+            extensions: { prf: { eval: { first: new Uint8Array(32).fill(fill) } } },
+          },
+        });
+        if (!(got instanceof PublicKeyCredential)) throw Error("The device gave no passkey.");
+        const first = got.getClientExtensionResults().prf?.results?.first;
+        return first instanceof ArrayBuffer ? [...new Uint8Array(first)].join() : null;
+      };
+      return [await ask(1), await ask(1), await ask(2)];
+    });
+    const [one, again, other] = given;
+    if (p === gives) {
+      assert.equal(one?.split(",").length, 32, "The passkey gives 32 bytes");
+      assert.equal(one, again);
+      assert.notEqual(one, other);
+    } else assert.deepEqual(given, [null, null, null]);
+    say(
+      p === gives
+        ? `${company} is on a device that gives secret answers: the same one each time, another for another order`
+        : `${company} is on a device that gives none, and was made all the same`,
+    );
+  }
 }
 
 /** Every way out of the dialog leaves the page and its address as they were, and gives the focus back to the button. */
@@ -1672,10 +1716,16 @@ async function alone(someone: Maker, off: () => Promise<void>) {
 }
 
 type Look = Parameters<typeof chrome.newContext>[0];
-type Maker = (key?: Keypair, look?: Look) => Promise<Person>;
+type Maker = (key?: Keypair, look?: Look, hasPrf?: boolean) => Promise<Person>;
+/**
+ * A person whose device gives no secret answers. The parts that turn its check of the person off and on again need this
+ * one: Chromium's virtual device with secret answers stays locked after that, on a page without any of this code too.
+ */
+const plain = (someone: Maker) => someone(undefined, undefined, false);
 const parts: Record<string, (someone: Maker, origin: string) => Promise<void>> = {
-  dialog: async (someone, origin) => signIn(await someone(), origin),
+  dialog: async (someone, origin) => signIn(await plain(someone), origin),
   closes: (_, origin) => closes(origin),
+  answers: async (someone, origin) => answers(await someone(), await plain(someone), origin),
   home: async (someone, origin) => home(await someone(), origin),
   warned: async (someone, origin) => warned(await someone(), origin),
   shared: async (someone, origin) => shared(await someone(), origin),
@@ -1690,7 +1740,7 @@ const parts: Record<string, (someone: Maker, origin: string) => Promise<void>> =
     await trip(await someone(Keypair.random()), await someone(), await someone(), origin);
   },
   back: async (someone, origin) => back(await someone(), await someone(), origin),
-  three: async (someone, origin) => three(await someone(), await someone(), origin),
+  three: async (someone, origin) => three(await plain(someone), await someone(), origin),
   backup: async (someone, origin) => backup(await someone(), await someone(), await someone(), origin),
   company,
 };
@@ -1718,8 +1768,8 @@ try {
       const people: [string, Person][] = [];
       const maker =
         (name: string): Maker =>
-        async (key, look) => {
-          const one = await person(await chrome.newContext(look), key);
+        async (key, look, hasPrf) => {
+          const one = await person(await chrome.newContext(look), key, hasPrf);
           people.push([name, one]);
           return one;
         };

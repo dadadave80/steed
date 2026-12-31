@@ -9,17 +9,18 @@ import { type ProvingAssets, prove } from "@steed/prover/engine";
 import { isRef } from "@steed/sdk/private";
 import { carrierSeed, decodeLink, loggerSeed } from "@steed/sdk/shipment";
 import { checkShipment } from "@steed/sdk/shipment-check";
-import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { reportSigner } from "@steed/sdk/statement";
 import { heldHalf, keySigner, readHalf, waybillChain, waybillId } from "@steed/sdk/waybill";
 import type { Act, Chain, Filing, Signer, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
-import { rpc, TransactionBuilder } from "@stellar/stellar-sdk";
+import { rpc, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
 import { shareLink } from "../../../apps/web/components/ship/shipment";
 import { passkeyRecovery } from "../../../apps/web/lib/access";
 import { shipClient } from "../../../apps/web/lib/ship/client";
-import { lock } from "../../../apps/web/lib/ship/lock";
+import { type Desk, lock } from "../../../apps/web/lib/ship/lock";
 import {
   type Again,
+  giveBack,
   handTo,
   inviteTo,
   keep,
@@ -34,14 +35,22 @@ import {
 } from "../../../apps/web/lib/ship/office";
 import { type PasskeyGround, passkeySigner } from "../../../apps/web/lib/ship/passkey";
 import { makePlay, storeKept, type Trace } from "../../../apps/web/lib/ship/play";
+import { browserShelf } from "../../../apps/web/lib/ship/private/book";
+import { fill, START_WITH, short } from "../../../apps/web/lib/ship/private/fund";
+import { withSecrets } from "../../../apps/web/lib/ship/private/pretend-device";
+import { type Looks, readyToLock } from "../../../apps/web/lib/ship/private/ready";
+import { forPress, makeStop, type StopGround, seatIn } from "../../../apps/web/lib/ship/private/stop";
+import { vouch } from "../../../apps/web/lib/ship/private/vouch";
 import { invented, readings } from "../../../apps/web/lib/ship/prove";
-import { draftReport } from "../../../apps/web/lib/ship/report";
+import { deliverBox, draftReport, fileReport, onLedger } from "../../../apps/web/lib/ship/report";
 import { DRAFT } from "../../../apps/web/lib/ship/sample";
+import { noting } from "../../../apps/web/lib/ship/sent";
+import { ownOf } from "../../../apps/web/lib/ship/session";
 import { makeSignIn } from "../../../apps/web/lib/ship/sign-in";
 import { type SignedIn, SignInFault } from "../../../apps/web/lib/ship/sign-in-types";
-import { type Passkey, passkeyFor, stored } from "../../../apps/web/lib/ship/store";
+import { change, type Passkey, passkeyFor, stored } from "../../../apps/web/lib/ship/store";
 import { askFaucet, balanceOf } from "../../../apps/web/lib/ship/testnet";
-import type { Seat } from "../../../apps/web/lib/ship/types";
+import type { Seat, ShipApi } from "../../../apps/web/lib/ship/types";
 import { walletSeat } from "../../../apps/web/lib/ship/wallet";
 import { ownsNow, passkeysOf } from "../../../packages/accounts/src/owned";
 import { deploymentFor } from "../../../packages/accounts/src/owner";
@@ -52,7 +61,7 @@ import { loadProver } from "../../waybill-finish";
 import { steed, throwawaySponsor } from "./serve";
 
 const usage =
-  "Usage: bun --no-env-file scripts/quality/ship/passkey.ts --testnet [roles | mixed | back | again | swap | older-roles | older-again | older-swap]";
+  "Usage: bun --no-env-file scripts/quality/ship/passkey.ts --testnet [roles | mixed | back | again | swap | stops | older-roles | older-again | older-swap]";
 const XLM = 10_000_000n;
 const started = Date.now();
 const hex = (bytes = 32) => Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
@@ -134,7 +143,8 @@ function browser(
     fetch: ask,
     origin: () => ORIGIN,
     wait: Bun.sleep,
-    own: () => false,
+    // Seat 9 has the passkey. A company with a key of this browser signs in by itself.
+    own: (seat) => seat.n !== 9,
   });
   const ground: PasskeyGround = {
     origin: () => ORIGIN,
@@ -160,6 +170,7 @@ function browser(
     wait: Bun.sleep,
     callPasskey() {},
   });
+  const stopGround: StopGround = { origin: ground.origin, passkeys, passkeyFor };
   let seat: Seat | undefined;
   const mine = () => seat as Seat;
   const enter = async (made: SignedIn) => {
@@ -212,19 +223,35 @@ function browser(
       assert(answer.ok, await answer.clone().text());
       return (await answer.json()) as Shipment;
     },
+    /** The server's answers for another company of this browser. */
+    apiFor: (other: Seat) => client.shipApi(other),
+    ground: stopGround,
+    inOrder: (id: string) => seatIn(mine(), id, browserShelf, stopGround),
+    /** A company with an ordinary key, which this browser makes and keeps as the demo's are kept. */
+    demo: (name: string) =>
+      as(async () => {
+        const secret = hex();
+        change((store) => {
+          store.companies.push({ seat: 6, secret });
+        });
+        seat = { n: 6, name, short: name, what: "", signer: keySigner(secret) };
+        await faucet(seat.signer.address);
+        return seat.signer.address;
+      }),
     create: () => as(async () => enter(await follow(signIn.createPasskey))),
     comeBack: () => as(async () => enter(await follow(signIn.continueWithPasskey))),
     feeAccount: () => as(async () => keySigner(stored().feeKey as string).address),
     /** How often the device has asked its person. */
     prompts: () => [...passkeys.keys.values()].reduce((sum, key) => sum + key.counter, 0),
-    play: (id: string) =>
+    play: (id: string, api = client.shipApi) =>
       as(async () => {
         const play = makePlay(
           {
             chain,
             half: { read: readHalf, held: heldHalf },
             seats: [mine()],
-            api: client.shipApi,
+            api,
+            seatIn: (seat, at) => seatIn(seat, at, browserShelf, stopGround),
             kept: storeKept,
             logger: {
               ...readings,
@@ -868,6 +895,435 @@ async function swap({ api, part, assets, older }: Run) {
   );
 }
 
+/** A device whose passkeys give a secret answer, as most do today. */
+function withPrf() {
+  const device = new SyntheticAuthenticator();
+  device.assert = withSecrets(device.assert);
+  return device;
+}
+/** Everything that Stellar keeps of a transaction: its envelope with every signature and authorization, and its effects. */
+async function onStellar(hash: string): Promise<Buffer> {
+  for (let left = 30; ; left--) {
+    const response = await fetch(TESTNET.rpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: { hash } }),
+    });
+    const { result } = (await response.json()) as { result?: { [part: string]: unknown } };
+    const { envelopeXdr, resultXdr, resultMetaXdr } = result ?? {};
+    if (typeof envelopeXdr === "string" && typeof resultMetaXdr === "string")
+      return Buffer.concat(
+        [envelopeXdr, String(resultXdr ?? ""), resultMetaXdr].map((part) => Buffer.from(part, "base64")),
+      );
+    assert(left, `Stellar does not show ${hash}`);
+    await Bun.sleep(1000);
+  }
+}
+/** Every transaction that names this account, from Stellar's own list. Null when there is no such account. */
+async function listOf(
+  address: string,
+): Promise<{ hash: string; by: string; envelope: Buffer }[] | null> {
+  const url = `https://horizon-testnet.stellar.org/accounts/${address}/transactions?limit=200&include_failed=true`;
+  const response = await fetch(url);
+  if (response.status === 404) return null;
+  assert(response.ok, `The list of transactions answered ${response.status}`);
+  const said = (await response.json()) as {
+    _embedded: { records: { hash: string; source_account: string; envelope_xdr: string }[] };
+  };
+  return said._embedded.records.map(({ hash, source_account: by, envelope_xdr }) => {
+    return { hash, by, envelope: Buffer.from(envelope_xdr, "base64") };
+  });
+}
+/** The bytes that an address is on the ledger. */
+const raw = (address: string) =>
+  Buffer.from(
+    address.startsWith("C") ? StrKey.decodeContract(address) : StrKey.decodeEd25519PublicKey(address),
+  );
+
+/**
+ * Three companies that stop here with an address made for the order: two with a passkey and one with a key of its
+ * browser. Four trips, and every way that a made address signs: as the giver on both ways of a handover, for a box, a
+ * report, and for a refund before the pickup, after it and after a missing proof. Then every transaction of the order
+ * is read back from Stellar and searched for what the three companies use elsewhere.
+ *
+ * The server here is asked on its older routes, as the made address itself, and this part puts the order's private id
+ * and the companies' statements into its answers. What the pages of a private order send is not proved here.
+ */
+async function stops({ api, part, assets }: Run) {
+  const { say } = part;
+  const people = {
+    shipper: browser(api, part, assets),
+    // Its device gives no secret answers, so this one could not make an address. A carrier needs none.
+    carrier: browser(api, part, assets),
+    clinic: browser(api, part, assets, withPrf()),
+    depot: browser(api, part, assets, withPrf()),
+    hub: browser(api, part, assets),
+  };
+  const { shipper, carrier, clinic, depot, hub } = people;
+  await Promise.all([shipper.create(), carrier.create(), clinic.create()]);
+  await depot.create();
+  await hub.demo("Pier 9 Cold Hub");
+  // This one has paid for calls of its company before, so its fee account is there and full, and could be used.
+  const feePayer = await clinic.as(async () => clinic.signer().feePayer?.());
+  assert(feePayer && (await money(feePayer)) > 0n);
+  const names = new Map([
+    [clinic, "North Clinic"],
+    [depot, "Vale Depot"],
+    [hub, "Pier 9 Cold Hub"],
+  ]);
+
+  const [draftTrip] = DRAFT.trips;
+  assert(draftTrip);
+  const trip = (pickupBy: number, deliverBy: number, proveSecs: number) => {
+    return { ...draftTrip, pickupBy, deliverBy, proveSecs };
+  };
+  const draft = {
+    ...DRAFT,
+    stops: [...DRAFT.stops.slice(0, 4), { name: "Mill Lane Practice", place: "Rotterdam" }],
+    trips: [trip(300, 420, 600), trip(330, 480, 60), trip(360, 420, 600), trip(360, 420, 600)],
+  };
+  const slots = ["stop:0", "carrier:1", "stop:1", "carrier:2", "stop:2", "carrier:3", "stop:3"];
+  slots.push("carrier:4", "stop:4");
+  const { uuid, tokens, box } = await shipper.as(async () => {
+    const own = shipper.api();
+    await own.nameCompany("Passkey shipper");
+    const made = await own.create(draft, hex());
+    const invites = await own.invite(
+      made.id,
+      slots.map((slot) => ({ slot, label: slot })),
+    );
+    const { box } = keep(`p${made.id.replaceAll("-", "")}`, made, draft.orderFile);
+    return { uuid: made.id, box, tokens: new Map(invites.map((i) => [i.slot, i.token])) };
+  });
+  const ref = `p${uuid.replaceAll("-", "")}`;
+  assert(isRef(ref));
+  /** What a private order's page says of the company at each stop. One that stops twice signed for each place. */
+  const known = new Map<number, Company>();
+  const at = (position: number, company: Company | null) => {
+    const said = known.get(position);
+    return said && company?.address === said.address ? said : company;
+  };
+  const dressed = (answer: Partial<Shipment>) =>
+    answer.stops && answer.trips
+      ? {
+          ...answer,
+          stops: answer.stops.map((s) => ({ ...s, company: at(s.position, s.company) })),
+          trips: answer.trips.map((t) => ({
+            ...t,
+            giver: at(t.position - 1, t.giver),
+            receiver: at(t.position, t.receiver),
+          })),
+        }
+      : answer;
+  /** The server's answers with the order's private id, and with each made address as its company signed for it. */
+  const privately = (real: ShipApi): ShipApi =>
+    new Proxy(real, {
+      get: (of, name) => {
+        const call = Reflect.get(of, name);
+        if (typeof call !== "function") return call;
+        return async (first: unknown, ...rest: unknown[]) => {
+          const answer = await call(first === ref ? uuid : first, ...rest);
+          if (answer === undefined) return answer;
+          return dressed(JSON.parse(JSON.stringify(answer).replaceAll(uuid, ref)));
+        };
+      },
+    });
+
+  // Each stop accepts with one prompt for a place. The address signs in to the server as a company of its own.
+  type Stop = Browser & { signedIn?: ShipApi };
+  const accept = async (who: Stop, position: number, faucetPays: boolean) => {
+    const slot = `stop:${position}`;
+    await who.as(async () => {
+      const seat = who.seat();
+      const company = seat.signer.address;
+      const [secret, before] = [hex(), who.prompts()];
+      const taken = browserShelf.book().taken[ref] ?? [];
+      const last = taken.at(-1);
+      const had = last?.kept ? { address: last.address, kept: last.kept } : null;
+      const name = names.get(who) ?? null;
+      const made = await makeStop({ seat, ref, slot, round: 1, name, secret, had }, who.ground);
+      const { address, kept, statement } = made;
+      browserShelf.change((book) => {
+        const entry = { company, slot, round: 1, seat: secret, address, kept, page: null };
+        book.taken[ref] = [...(book.taken[ref] ?? []), entry];
+      });
+      assert.equal(who.prompts() - before, company.startsWith("C") ? 1 : 0, "One prompt for a place");
+      if (had) assert.equal(address, had.address, "One company has one address in an order");
+      known.set(position, { address, name, usual: company, statement });
+      if (faucetPays) await fill(address);
+      if (!who.signedIn) {
+        const signer = await forPress(who.inOrder(ref).signer);
+        assert.equal(signer.address, address);
+        who.signedIn = who.apiFor({ ...seat, n: 8, signer });
+      }
+      await who.signedIn.accept(tokens.get(slot) as string);
+      say(`${name} accepted stop ${position} with ${address}`);
+    });
+  };
+  const [one, two, three]: Stop[] = [clinic, hub, depot];
+  assert(one && two && three);
+  await accept(one, 0, true);
+  await accept(two, 1, true);
+  // Nobody fills this one up, so the shipper has to open it.
+  await accept(three, 2, false);
+  // Two companies stand at a second stop. Theirs is the same address, and their device is asked again.
+  await accept(two, 3, true);
+  await accept(one, 4, true);
+  await carrier.as(async () => {
+    for (const position of [1, 2, 3, 4])
+      await carrier.api().accept(tokens.get(`carrier:${position}`) as string);
+  });
+  const addressOf = (who: Stop) =>
+    [...known.values()].find(({ usual }) => usual === who.address())?.address as string;
+
+  // The lock looks at the three addresses, and the shipper's fee account opens the one that nobody paid for.
+  assert.equal(await balanceOf(addressOf(three)), null);
+  const opened: string[] = [];
+  const chain: Chain = {
+    ...part.chain,
+    async createAccounts(payer, addresses, each) {
+      const answer = await part.chain.createAccounts(payer, addresses, each);
+      assert(answer.kind === "ok", `createAccounts: ${JSON.stringify(answer)}`);
+      opened.push(answer.value.hash);
+      say(`the shipper opened ${addresses.join(" ")}  ${answer.value.hash}`);
+      return answer;
+    },
+  };
+  const looks: Looks = {
+    vouch,
+    short: (addresses, payer) =>
+      short(addresses, payer, {
+        balanceOf,
+        askFaucet: () => Promise.reject(Error("The faucet is off.")),
+        wait: Bun.sleep,
+      }),
+  };
+  await shipper.as(async () => {
+    const own = privately(shipper.api());
+    const { me, held, signed, sealed } = officeOf(shipper, part);
+    const ready: Desk["ready"] = (trips, shipment) =>
+      readyToLock(trips, shipment, { signer: me.signer, chain }, looks);
+    const desk: Desk = { me, api: own, chain, held, signed, sealed, ready };
+    const shown = await own.get(ref);
+    // A plan that names another company at a stop than the one that signed is not locked, on the real ledger too.
+    const liar = known.get(1);
+    assert(liar);
+    known.set(1, { ...liar, usual: depot.address() });
+    const count = part.sent.length;
+    const wrong = await lock(desk, ref, await own.get(ref));
+    assert.equal(wrong.answer.kind, "unready", JSON.stringify(wrong));
+    assert.equal(part.sent.length, count);
+    say(`refused: ${wrong.answer.kind === "unready" ? wrong.answer.words.join(" ") : ""}`);
+    known.set(1, liar);
+    const done = await lock(desk, ref, shown);
+    assert.deepEqual([done.answer.kind, done.locked], ["ok", [1, 2, 3, 4]], JSON.stringify(done));
+  });
+  assert.equal(opened.length, 1);
+  assert.equal(await balanceOf(addressOf(three)), START_WITH);
+
+  const page = async (who: Stop) => {
+    const play = await who.play(ref, (seat) => privately(who.signedIn ?? client(who, seat)));
+    return {
+      get: () => play.get(),
+      ok: async (
+        what: string,
+        press: (at: ReturnType<typeof play.get>) => Promise<{ kind: string }>,
+      ) => {
+        const before = who.prompts();
+        const answer = await who.as(() => press(play.get()));
+        assert.equal(answer.kind, "ok", `${what}: ${play.get().done ?? ""}`);
+        say(`${what}: ${play.get().done ?? ""}`);
+        return who.prompts() - before;
+      },
+    };
+  };
+  const client = (who: Stop, seat: Seat) => who.apiFor(seat);
+  const drives = await page(carrier);
+  const pages = new Map<Stop, Awaited<ReturnType<typeof page>>>();
+  for (const who of [one, two, three]) pages.set(who, await page(who));
+  const pageOf = (who: Stop) => pages.get(who) as Awaited<ReturnType<typeof page>>;
+  const live = async () => (await shipper.as(() => privately(shipper.api()).get(ref))).trips;
+  await carrier.as(async () => {
+    for (const { position, attempt } of await live())
+      assert.equal(
+        drives.get().logger.keep(position, carrierSeed(box, position, attempt, carrier.address())),
+        "kept",
+      );
+  });
+  /** Both ways of a handover on two devices: the carrier's half that the stop sends, or the stop's that the carrier sends. */
+  const handOver = async (from: Stop, position: number, stopSends: boolean) => {
+    const [first, last] = stopSends ? [carrier, from] : [from, carrier];
+    const [signs, sends] = stopSends ? [drives, pageOf(from)] : [pageOf(from), drives];
+    await first.as(() => signs.get().refresh());
+    await last.as(() => sends.get().refresh());
+    const before = from.prompts();
+    const half = await first.as(() => signs.get().half.sign(position));
+    assert(half.kind === "ok", signs.get().done ?? "No half");
+    await sends.ok(`pickup ${position}`, (play) => play.half.finish(position, half.value.hash));
+    assert.equal(from.prompts() - before, from === two ? 0 : 1, "One prompt for a handover");
+    await first.as(() => signs.get().refresh());
+  };
+  /** What the sign page and the report's page work with: the waybill as Stellar has it. */
+  const onPage = async (who: Stop, position: number) => {
+    const shipment = await privately(who.signedIn as ShipApi).get(ref);
+    const trip = shipment.trips.find((t) => t.live && t.position === position);
+    assert(trip);
+    const { shipments, runs } = stored();
+    const own: Parameters<typeof onLedger>[0]["own"] = (...asked) =>
+      ownOf({ shipments, runs, made: [] }, ...asked);
+    const chain = noting(part.chain, waybillId);
+    const read = await onLedger({ chain, waybillId, own }, ref, shipment, trip);
+    assert(read.kind === "ok", read.kind);
+    return { chain, ledger: read.value, shipment, signer: who.inOrder(ref).signer };
+  };
+  /** onSignPage: from the page of the invited stop. Else from the trip's page. */
+  const signFor = async (who: Stop, position: number, onSignPage: boolean) => {
+    await longEnough(part, (await live())[position - 1]?.waybillId as string);
+    const before = who.prompts();
+    if (onSignPage)
+      await who.as(async () => {
+        const { chain, ledger, signer } = await onPage(who, position);
+        const answer = await deliverBox(chain, ledger, signer);
+        assert.equal(answer.kind, "ok");
+      });
+    else {
+      await who.as(() => pageOf(who).get().refresh());
+      await pageOf(who).ok(`delivery ${position}`, (play) => play.press("deliver", position));
+    }
+    assert.equal(who.prompts() - before, who === two ? 0 : 1, "One prompt for a delivery");
+  };
+  const earned = await money(carrier.address());
+  await handOver(one, 1, true);
+  await signFor(two, 1, false);
+  await handOver(two, 2, false);
+  await signFor(three, 2, true);
+  await handOver(three, 3, true);
+  await carrier.as(() => drives.get().refresh());
+  await drives.ok("proof 1", (play) => play.press("prove", 1));
+
+  // Each receiver reports what it counted, signed by its made address alone.
+  const reports: string[] = [];
+  for (const [who, position] of [
+    [two, 1],
+    [three, 2],
+  ] as const) {
+    const before = who.prompts();
+    const saved = await who.as(async () => {
+      const { ledger, shipment, signer } = await onPage(who, position);
+      const expected = shipment.goods.reduce((sum, { quantity }) => sum + quantity, 0);
+      return fileReport({
+        api: privately(who.signedIn as ShipApi),
+        ...{ shipmentId: ref, signer, ledger, expected },
+        entry: { how: "intact", counted: expected, note: "" },
+        time: Math.floor(Date.now() / 1000),
+      });
+    });
+    assert.equal(who.prompts() - before, who === two ? 0 : 1, "One prompt for a report");
+    const stop = addressOf(who);
+    assert.equal(saved.signer.address, stop);
+    assert.equal(await reportSigner(saved.text, saved.signature), "key");
+    assert(!saved.text.includes(who.address()), "The report does not name the usual address");
+    reports.push(saved.text, saved.signature);
+    say(`${names.get(who)} reported trip ${position} as ${stop}`);
+  }
+
+  // The three late refunds, each by a made address. The money goes to the shipper, whoever asks.
+  const now = await live();
+  const id = (position: number) => now[position - 1]?.waybillId as string;
+  const late = async (position: number, who: Stop, due: bigint, state: Waybill["state"]) => {
+    const w = await waybill(part, id(position));
+    assert.equal(w.state, state);
+    const { pickup_by, deliver_by, prove_secs } = w.terms;
+    const until = { Open: pickup_by, Moving: deliver_by }[state as "Open" | "Moving"];
+    await ledgerAt(part, Number(until ?? w.delivered_at + prove_secs));
+    const before = await money(shipper.address());
+    await who.as(() => pageOf(who).get().refresh());
+    if (who === two) {
+      // From the order's page.
+      const { shipment } = pageOf(who).get();
+      const trip = shipment.trips.find((t) => t.live && t.position === position);
+      assert(trip);
+      const office = { me: who.seat(), chain, held: () => undefined, signed: storeNotes };
+      const back = await who.as(async () => giveBack(office, ref, shipment, trip));
+      assert(back?.back, back?.words ?? "Nothing came back");
+      say(`refund ${position}: ${back.words}`);
+    } else {
+      const prompts = await pageOf(who).ok(`refund ${position}`, (play) =>
+        play.press("refund", position),
+      );
+      assert.equal(prompts, 1, "One prompt for a refund");
+    }
+    assert.equal((await money(shipper.address())) - before, due * XLM);
+    assert.equal((await waybill(part, id(position))).state, "Refunded");
+  };
+  await late(2, three, 20n, "Delivered");
+  await late(3, two, 70n, "Moving");
+  await late(4, one, 80n, "Open");
+  assert.equal((await waybill(part, id(1))).state, "Cold");
+  // Trip 1 whole, trip 2 without its bonus, and the pickup of trip 3.
+  assert.equal((await money(carrier.address())) - earned, (80n + 60n + 10n) * XLM);
+
+  // Now everything that Stellar has of this order, searched for the three companies.
+  const usual: [string, Buffer][] = [];
+  for (const who of [one, two, three]) {
+    const name = names.get(who);
+    usual.push([`${name}'s usual address`, raw(who.address())]);
+    await who.as(async () => {
+      const { feeKey, companies } = stored();
+      if (feeKey) usual.push([`${name}'s fee account`, raw(keySigner(feeKey).address)]);
+      const passkey = passkeyFor(who.address());
+      assert(passkey || companies.length, "This company signs with something");
+      if (!passkey) return;
+      usual.push([`${name}'s passkey`, Buffer.from(passkey.publicKey, "base64url").subarray(1)]);
+      usual.push([`${name}'s passkey id`, Buffer.from(passkey.credentialId, "base64url")]);
+    });
+  }
+  const hashes = new Set([...part.sent, ...opened]);
+  const listed = new Map<string, string>();
+  for (const { address } of known.values()) {
+    const list = await listOf(address);
+    assert(list?.length, "A made address is on Stellar");
+    // The account was opened by the faucet or by the shipper, and by nobody the company is known to.
+    for (const { hash, by } of list) listed.set(hash, by);
+  }
+  for (const hash of listed.keys()) hashes.add(hash);
+  const all = new Map<string, Buffer>();
+  for (const hash of hashes) all.set(hash, await onStellar(hash));
+  for (const [hash, bytes] of all)
+    for (const [what, wanted] of usual) assert(!bytes.includes(wanted), `${what} stands in ${hash}`);
+  for (const said of reports)
+    for (const [what, wanted] of usual)
+      for (const form of ["hex", "base64", "base64url"] as const)
+        assert(!said.includes(wanted.toString(form)), `${what} stands in a report`);
+
+  // The search finds what is there: the shipper's own address and fee account, the carrier's, and each made address.
+  const holds = (address: string) =>
+    [...all.values()].filter((bytes) => bytes.includes(raw(address))).length;
+  const seen = [shipper.address(), await shipper.feeAccount(), carrier.address()].map(holds);
+  assert(seen.every(Boolean), "The search finds nothing at all");
+  for (const { address } of known.values()) assert(holds(address) >= 3, `${address} did more than that`);
+  // And who paid each call that a stop sent: its made address.
+  const payers = new Set([...listed.values()]);
+  for (const who of [one, two, three]) {
+    assert(payers.has(addressOf(who)), "The made address pays for its own calls");
+    assert(!payers.has(who.address()));
+    // The company did nothing on Stellar with its other accounts either.
+    const fees = await who.as(async () => stored().feeKey);
+    const list = fees ? await listOf(keySigner(fees).address) : null;
+    assert.equal(!!list?.length, who === one, "Only the fee account from before is on Stellar");
+    for (const { hash, envelope } of list ?? [])
+      for (const { address } of known.values())
+        assert(!envelope.includes(raw(address)), `A fee account met a made address in ${hash}`);
+    say(
+      `${names.get(who)}: ${fees ? "has a fee account, which met no made address" : "never needed a fee account"}`,
+    );
+  }
+  say(
+    `${all.size} transactions read back from Stellar. None holds a usual address, a fee account or a passkey of the ` +
+      `three stops. The shipper stands in ${seen[0]}, its fee account in ${seen[1]} and the carrier in ${seen[2]}`,
+  );
+}
+
 const older =
   (play: (run: Run) => Promise<void>) =>
   (run: Run): Promise<void> =>
@@ -878,6 +1334,7 @@ const parts = {
   back,
   again,
   swap,
+  stops,
   "older-roles": older(roles),
   "older-again": older(again),
   "older-swap": older(swap),
