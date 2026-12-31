@@ -173,7 +173,8 @@ export function dockerContext(entries: string[]) {
   const patterns = new Set(["**"]);
   for (const file of entries) {
     if (file === "vercel.json") continue;
-    const parts = file.replaceAll("[", "[[]").split("/");
+    // The builder reads these as a pattern too: "(ship)" would be a group and match "ship".
+    const parts = file.replace(/[[()]/g, "[$&]").split("/");
     for (let n = 1; n < parts.length; n++) {
       const folder = parts.slice(0, n).join("/");
       patterns.add(`!${folder}`);
