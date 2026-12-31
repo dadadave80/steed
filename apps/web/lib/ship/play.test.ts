@@ -7,7 +7,7 @@ import { type FakeChain, fakeWorld, playWorld, storedWorld } from "./fake";
 import { type Kept, type LivePlay, makePlay, nextPress, type PlayWorld, type Run } from "./play";
 import { PLAY, SHIPMENT, START } from "./sample";
 import { SOLO } from "./store";
-import { type Press, type ShipApi, ShipFault } from "./types";
+import { type Press, type Seat, type ShipApi, ShipFault } from "./types";
 import { answerWords } from "./words";
 
 const XLM = 10_000_000n;
@@ -902,6 +902,62 @@ test("a lock that landed is named whole when the ledger is quiet right after it"
     true,
     "Done as Alder Vale Medical: 235 XLM locked in 3 waybills. The result could not be read again, so this page may still show the trips from before.",
   ]);
+});
+
+test("a late refund is paid for by a company of its waybill, and by no other company of this browser", async () => {
+  // Trip 1 goes from the factory (5) to the hub (6) with the first carrier (2). Trip 2 has the second carrier (3).
+  // later: a company that was made in this browser afterwards, first in its list and on another trip.
+  for (const [held, pays, later] of [
+    [[1, 6], 1],
+    [[2, 6], 2],
+    [[5, 6], 5],
+    [[6], 6],
+    [[6], 6, 3],
+    [[5], 5, 4],
+  ] as const) {
+    const { world, chain, tab, pass } = await browser();
+    const whole = tab();
+    await whole.ready;
+    expect(code(await whole.get().press("lock", 1))).toBe("ok");
+    pass(600);
+    const payers: string[] = [];
+    const send: Chain["send"] = (act, by) => {
+      payers.push(by.payer.address);
+      return chain.send(act, by);
+    };
+    const seats = world.seats.filter((seat) => (held as readonly number[]).includes(seat.n));
+    const play = tab({ seats, chain: { ...chain, send } });
+    await play.ready;
+    if (later) seats.unshift({ ...(world.seats[later - 1] as Seat), n: later });
+    await play.refresh();
+    expect(play.get().next).toEqual({ press: "refund", position: 1, seat: pays });
+    expect(code(await play.get().press("refund", 1))).toBe("ok");
+    expect(payers).toEqual([world.seats[pays - 1]?.signer.address as string]);
+    expect(play.get().done).toBe(
+      `Done as ${world.seats[pays - 1]?.name}: 80 XLM went back to the shipper.`,
+    );
+  }
+});
+
+test("a company that is not on a trip is never asked to send its money back, not even with the shipper's seat number", async () => {
+  const { world, chain, tab, pass } = await browser();
+  const whole = tab();
+  await whole.ready;
+  await whole.get().press("lock", 1);
+  pass(600);
+  const [stranger, second] = [world.seats[8], world.seats[2]] as [Seat, Seat];
+  const seats: Seat[] = [{ ...stranger, n: 1 }, second];
+  const before = chain.sent.length;
+  const play = tab({ seats });
+  await play.ready;
+  // The second carrier sees its own trip only. Trip 1 is not its business.
+  expect(play.get().shipment.trips.map((t) => t.position)).toEqual([2]);
+  expect(code(await play.get().press("refund", 1))).toBe("failed");
+  expect(chain.sent).toHaveLength(before);
+  pass(4000);
+  await play.refresh();
+  expect(play.get().next).toEqual({ press: "refund", position: 2, seat: 3 });
+  expect(code(await play.get().press("refund", 2))).toBe("ok");
 });
 
 test("a refund that somebody else sent is not this press's, and names no amount", async () => {

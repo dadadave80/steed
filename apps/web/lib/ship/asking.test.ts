@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
-import type { Act, Answer, Landed, Signer, WaybillTerms } from "@steed/sdk/waybill-types";
+import type { Act, Answer, Landed, Signer, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import { askedWords, waitWords } from "../../components/ship/apart";
 import { pageSignedIn } from "./acting";
 import { type Asking, asking } from "./asking";
@@ -11,8 +11,9 @@ const [one] = SHIPMENT.trips;
 if (!one) throw Error("The sample has no trip");
 const id = "ab".repeat(32);
 const trips = [{ ...one, waybillId: id }];
+// The company with a passkey, an ordinary wallet and another passkey company are all on this waybill.
 const terms = {
-  carrier: one.carrier?.address,
+  ...{ sponsor: "C", carrier: one.carrier?.address, giver: "GW", receiver: "CO" },
   ...{ pickup_fee: 100_000_000n, delivery_fee: 500_000_000n, bonus: 200_000_000n },
 } as WaybillTerms;
 const ok = { kind: "ok", value: { hash: "", ledger: 1, at: 1 } } satisfies Answer<Landed>;
@@ -40,6 +41,10 @@ const passkey = (over: Partial<Signer> = {}): Signer =>
 /** The order in which the real chain asks: who pays, the company's own permission, then the payer. */
 const chain = noting(
   {
+    read: async (ids: readonly string[]) => ({
+      kind: "ok" as const,
+      value: ids.map((each) => ({ id: each, terms }) as Waybill),
+    }),
     async send(_act: Act, { payer, signers }: { payer: Signer; signers: Signer[] }) {
       await payer.feePayer?.();
       // Each company once. An ordinary address that pays gives its permission with the transaction.
