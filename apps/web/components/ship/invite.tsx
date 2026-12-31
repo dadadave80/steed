@@ -247,7 +247,7 @@ function Public({
     const key = keyOf(own);
     return (
       <div className="note">
-        <p>{madeWords(key)}</p>
+        <p>{madeWords(key, hasMade(preview))}</p>
         <p>{oneKey(key)}</p>
       </div>
     );
@@ -256,6 +256,8 @@ function Public({
     <p className="note">{choice === "plain" || choice === "barred" ? STOP_PUBLIC : whyUsual[choice]}</p>
   );
 }
+/** Whether this company signs another stop of the order with an address made for it. */
+const hasMade = ({ mine }: InvitePreview) => !!mine?.some((place) => place.made);
 /** A passkey company's address is a contract's. */
 const keyOf = ({ address }: { address: string }) => (address.startsWith("C") ? "passkey" : "browser");
 
@@ -285,7 +287,7 @@ export function Ways({
 }) {
   const made = !!own && choice === "made";
   // A company has one address in an order. One that made it already is not offered its usual one.
-  const either = made && !preview.mine?.some((place) => place.made);
+  const either = made && !hasMade(preview);
   const first = either && usualFirst === "own";
   const press = (how: How, address?: Address) => (still ? undefined : () => onAccept(how, address));
   const off = still || undefined;

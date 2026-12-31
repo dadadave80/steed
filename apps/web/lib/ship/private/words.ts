@@ -18,9 +18,11 @@ export const NOT_PRIVATE =
 export const KEPT_HERE =
   "This order's text is kept in this browser. Clear the browser and it is gone. Safari can do that by itself when you stay away for 7 days. After the first lock, keep the full link: it opens the order on any device.";
 
-// Accepting an invitation. key: how the company signs.
-export const madeWords = (key: "passkey" | "browser") =>
-  `Your usual address will not appear on Stellar for this order. ${key === "passkey" ? "Your passkey" : "This browser"} makes a new one for it. The shipper, the companies next to you, anyone with the full link and Steed's server can see that it is yours.`;
+// Accepting an invitation. key: how the company signs. had: it made its address at another stop of this order.
+export const madeWords = (key: "passkey" | "browser", had = false) => {
+  const makes = `${key === "passkey" ? "Your passkey" : "This browser"} makes a new one for it.`;
+  return `Your usual address will not appear on Stellar for this order. ${had ? "This stop uses the address that you made for it already." : makes} The shipper, the companies next to you, anyone with the full link and Steed's server can see that it is yours.`;
+};
 export const oneKey = (key: "passkey" | "browser") =>
   key === "passkey"
     ? "One approval. It moves no money. Only the passkey that accepts here can sign for this stop."
