@@ -39,6 +39,7 @@ export async function askPasskey(
   challenge: Uint8Array,
   { credentialId }: Pick<PasskeyOwner, "credentialId">,
   { origin, passkeys = browserPasskeys }: { origin: string; passkeys?: BrowserPasskeys },
+  extensions?: AuthenticationExtensionsClientInputs,
 ): Promise<AuthenticationResponseJSON> {
   requireAccount(passkeys.supported(), "UNSUPPORTED");
   const result = await passkeys
@@ -51,6 +52,7 @@ export async function askPasskey(
       rpId: relyingParty(origin).rpId,
       userVerification: "required",
       allowCredentials: [{ type: "public-key", id: credentialId }],
+      ...(extensions && { extensions }),
     })
     .catch((error: unknown) => {
       throw accountError(error);
@@ -71,6 +73,42 @@ export async function signChallenge(
     authenticatorData,
     clientDataJSON,
     signature: compact(Uint8Array.from(Buffer.from(signature, "base64"))),
+  };
+}
+
+/**
+ * Asks the device once for a signature over 32 bytes and for its secret answer to 32 other bytes (WebAuthn's PRF
+ * extension). The answer is the same each time on this device, and only a new prompt gives it. secret: 64 hex digits,
+ * or null where the device or the browser has none. away: the passkey is on another device or on a security key.
+ * Never use it for a prompt whose answer goes to Stellar or to a server.
+ */
+export async function askSecret(
+  input: Uint8Array,
+  owner: Pick<PasskeyOwner, "credentialId">,
+  {
+    challenge = crypto.getRandomValues(new Uint8Array(32)),
+    ...at
+  }: { origin: string; passkeys?: BrowserPasskeys; challenge?: Uint8Array },
+) {
+  const extensions = { prf: { eval: { first: Uint8Array.from(input) } } };
+  const result = await askPasskey(challenge, owner, at, extensions);
+  const { prf } = result.clientExtensionResults as { prf?: { results?: { first?: BufferSource } } };
+  const first = prf?.results?.first;
+  // The secret leaves this function in one value only.
+  result.clientExtensionResults = {};
+  const bytes =
+    first instanceof ArrayBuffer
+      ? new Uint8Array(first)
+      : first && new Uint8Array(first.buffer, first.byteOffset, first.byteLength);
+  const { authenticatorData, clientDataJSON, signature } = result.response;
+  return {
+    secret: bytes?.length === 32 ? Buffer.from(bytes).toString("hex") : null,
+    away: result.authenticatorAttachment === "cross-platform",
+    said: {
+      authenticatorData,
+      clientDataJSON,
+      signature: compact(Uint8Array.from(Buffer.from(signature, "base64"))),
+    },
   };
 }
 

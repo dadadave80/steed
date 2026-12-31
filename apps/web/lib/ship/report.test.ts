@@ -6,6 +6,8 @@ import type { Answer, Signer, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import { type Held, NOT_THE_LEDGER } from "./agreed";
 import { fakePlay, fakeWorld } from "./fake";
+import { perPress, StopFault, type StopSigner } from "./private/stop";
+import { pressFault } from "./private/words";
 import {
   countFiled,
   deliverBox,
@@ -336,6 +338,42 @@ async function order(delivered: Answer<null>, time: Answer<{ ledger: number; at:
   });
   return { calls, step: signed.step };
 }
+test("a key that a device has to open is asked for once in a press, after every check", async () => {
+  const w = await toTripTwo();
+  const { signer } = w.seat(depot);
+  const own = { asked: 0 };
+  const never = () => Promise.reject(Error("The key is locked."));
+  const locked = (open: () => Promise<Signer>): StopSigner => ({
+    address: signer.address,
+    message: never,
+    authorize: never,
+    transaction: never,
+    async open() {
+      own.asked++;
+      return open();
+    },
+  });
+  const press = (kind: StopFault["kind"] | null) =>
+    w.sign(2, depot, clean, {
+      signer: perPress(
+        locked(async () => {
+          if (kind) throw new StopFault(kind);
+          return signer;
+        }),
+      ),
+    });
+  expect(await press("closed")).toEqual({ step: "stopped", words: pressFault.closed.join(" ") });
+  const shipment = await w.made.api.as(signer.address).get(w.made.id);
+  expect((await w.read(2, shipment)).w.delivered_at).toBe(0);
+  expect(own.asked).toBe(1);
+  // The clock is wrong, so nobody is asked.
+  expect(
+    await w.sign(2, depot, clean, { signer: perPress(locked(async () => signer)), device: 1 }),
+  ).toMatchObject({ step: "stopped" });
+  expect(own.asked).toBe(1);
+  expect(await press(null)).toEqual({ step: "done" });
+  expect(own.asked).toBe(2);
+});
 const ledger = { kind: "ok", value: { ledger: 1, at: 1800000000 }, hash: "" } as const;
 const landed = { kind: "ok", value: null, hash: "" } as const;
 

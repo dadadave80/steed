@@ -16,7 +16,10 @@
     "./shipment": "./src/shipment.ts",
     "./shipment-wire": "./src/shipment-wire.ts",
     "./shipment-check": "./src/shipment-check.ts",
-    "./statement": "./src/statement.ts"
+    "./statement": "./src/statement.ts",
+    "./private": "./src/private.ts",
+    "./private-wire": "./src/private-wire.ts",
+    "./stop-address": "./src/stop-address.ts"
   },
   "dependencies": {
     "@steed/chain": "workspace:*",

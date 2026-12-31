@@ -2,8 +2,13 @@
 // another company is thrown away.
 import { type Session, walletMessage } from "@steed/accounts/protocol";
 import type { AuthRequest, Ceremony, ChallengeResponse } from "@steed/accounts/wire";
-import type { Company, Report, ShipError, Shipment } from "@steed/sdk/shipment-wire";
+import type { Outcome, ResultPage } from "@steed/sdk/private-wire";
+import type { ShipmentLink } from "@steed/sdk/shipment";
+import type { Company, Report, SharedShipment, ShipError, Shipment } from "@steed/sdk/shipment-wire";
 import { about, asOf } from "./asked";
+import type { FakeApi } from "./fake";
+import { withPrivate, withPrivateReader } from "./private/adapter";
+import { privateReader, privateWire } from "./private/wire";
 import { type Seat, type ShipApi, ShipFault } from "./types";
 
 type Net = {
@@ -15,7 +20,12 @@ type Net = {
 };
 type Way = { headers?: Record<string, string>; body?: unknown; credentials?: RequestCredentials };
 type Open = { address: string; csrf: string };
-export type PublicApi = Pick<ShipApi, "shared" | "preview">;
+export type PublicApi = Pick<ShipApi, "shared" | "preview"> & {
+  /** What a private order's full link opens. The key in the link is not sent. */
+  full(link: ShipmentLink): Promise<SharedShipment>;
+  /** What a result link opens, from the secret in it. */
+  result(secret: string): Promise<ResultPage & { outcome: Outcome }>;
+};
 
 const noSession = () => new ShipFault(401, "NO_SESSION", "Your sign-in ran out after an hour.");
 const other = () =>
@@ -197,7 +207,7 @@ export function shipClient(net: Net) {
     throw other();
   }
 
-  const reader = (headers: Record<string, string>): PublicApi => ({
+  const reader = (headers: Record<string, string>): Pick<ShipApi, "shared" | "preview"> => ({
     shared: (shipmentId, token) =>
       ask(`/public/shipments/${part(shipmentId)}`, {
         headers: { ...headers, "Steed-Read": token },
@@ -209,7 +219,9 @@ export function shipClient(net: Net) {
         credentials: "omit",
       }),
   });
-  function shipApi(seat: Seat): ShipApi {
+  function shipApi(acting: Seat): ShipApi {
+    // An address made for one order never signs in. Its company does.
+    const seat = acting.usual ?? acting;
     const shipment = (path: string, body?: unknown, key?: string) =>
       mine(seat, call<Shipment>(seat, path, body, key), (s) => s?.me);
     /** Every answer about one shipment is about the one that was asked for. */
@@ -218,7 +230,7 @@ export function shipClient(net: Net) {
     const company = (body?: unknown) =>
       mine(seat, call<Company>(seat, "/company", body), (c) => c?.address);
     const at = (id: string) => `/shipments/${part(id)}`;
-    return {
+    const old: ShipApi = {
       ...reader(seated(seat)),
       company: () => company(),
       nameCompany: (name) => company({ name }),
@@ -242,9 +254,11 @@ export function shipClient(net: Net) {
       report: (id, report) =>
         mine(seat, call<Report>(seat, `${at(id)}/reports`, report), (r) => r?.signer?.address),
     };
+    return withPrivate(seat, old, privateWire(call, seat), privateReader(ask, seated(seat)));
   }
   /** close: from then on no company signs in or asks for anything here. Only signOut still works. */
-  return { shipApi, signIn, signOut, close, publicApi: reader({}), resume };
+  const publicApi = withPrivateReader(reader({}), privateReader(ask, {}));
+  return { shipApi, signIn, signOut, close, publicApi, resume };
 }
 
 const live = shipClient({
@@ -272,12 +286,15 @@ function pretend<T extends object>(find: () => Promise<T>): T {
   });
 }
 
+/** The pretend server as this seat's company. An address made for one order asks as its company. */
+export const asSeat = (api: FakeApi, { usual, ...seat }: Seat) =>
+  usual ? api.as(usual.signer.address, usual) : api.as(seat.signer.address, seat);
 /** The server, asked as this seat's company. A company this browser made signs in by itself when it has to. */
 export const shipApi = (seat: Seat): ShipApi =>
-  standIn ? pretend(async () => (await standIn()).as(seat.signer.address)) : live.shipApi(seat);
+  standIn ? pretend(async () => asSeat(await standIn(), seat)) : live.shipApi(seat);
 /** What a link reader may ask, with no company and no cookie. */
 export const publicApi: PublicApi = standIn
-  ? pretend(async () => (await standIn()).as(""))
+  ? pretend(async () => (await standIn()).reader)
   : live.publicApi;
 /** Signs a company in to its seat. Call it for a wallet only when its owner presses a button. */
 export const signIn = (seat: Seat): Promise<void> => (standIn ? Promise.resolve() : live.signIn(seat));

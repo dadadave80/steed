@@ -50,7 +50,21 @@ export function tripNonce(key: string, shipmentId: string, index: number, attemp
     unsigned(attempt, 4),
   );
 }
-/** The ed25519 seed of the simulated logger for one try of one trip. */
+/**
+ * The ed25519 seed of the simulated logger for one try of one trip by one carrier. Another carrier for the same try has
+ * another logger, so a seed that was handed over before is worth nothing in the new carrier's waybill.
+ */
+export function carrierSeed(box: string, index: number, attempt: number, carrier: string): string {
+  return hashParts(
+    "steed/shipment/logger/2",
+    rawDigest(box),
+    unsigned(index, 4),
+    unsigned(attempt, 4),
+    Uint8Array.of(isSmart(carrier) ? 1 : 0),
+    account(carrier),
+  );
+}
+/** The seed as it was before it named the carrier. Only for waybills that were locked with it. */
 export function loggerSeed(box: string, index: number, attempt: number): string {
   return hashParts("steed/shipment/logger/1", rawDigest(box), unsigned(index, 4), unsigned(attempt, 4));
 }
@@ -67,11 +81,13 @@ export type ShipmentLink = {
   destination: string;
   orderHash: string;
   waybillIds: string[];
+  /** The order's words are locked, and the key in this link opens them. */
+  private?: true;
 };
 type LinkFault = { fault: "missing" | "version" | "damaged" | "contract" };
 const symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-function base64url(bytes: Uint8Array) {
+export function base64url(bytes: Uint8Array) {
   let text = "";
   for (let i = 0; i < bytes.length; i += 3) {
     const [a, b, c] = [bytes[i]!, bytes[i + 1], bytes[i + 2]];
@@ -81,7 +97,8 @@ function base64url(bytes: Uint8Array) {
   }
   return text;
 }
-function bytesOf(text: string) {
+/** The bytes of a base64url text without padding, or null. */
+export function bytesOf(text: string) {
   if (!/^[A-Za-z0-9_-]+$/.test(text) || text.length % 4 === 1) return null;
   const bytes = new Uint8Array(Math.floor((text.length * 3) / 4));
   let [bits, held, at] = [0, 0, 0];
@@ -99,13 +116,17 @@ function bytesOf(text: string) {
 
 /**
  * The part of a shared link after the "#", without the "#": "s1." and base64url. With a passkey company in it, it is
- * "s2." and one more byte that says which of the three they are.
+ * "s2." and one more byte that says which of the three they are. A private order's link is "s3." and always has that byte.
  */
 export function encodeLink(link: ShipmentLink): string {
   const count = link.waybillIds.length;
   if (count < 1 || count > 64) throw Error("A link lists 1 to 64 waybills");
   const kinds = kindsOf(link);
-  const head = kinds ? Uint8Array.of(2, kinds) : Uint8Array.of(1);
+  const head = link.private
+    ? Uint8Array.of(3, kinds)
+    : kinds
+      ? Uint8Array.of(2, kinds)
+      : Uint8Array.of(1);
   const parts = [
     head,
     new Uint8Array(StrKey.decodeContract(link.contract)),
@@ -133,14 +154,15 @@ export function decodeLink(
   const text = fragment.startsWith("#") ? fragment.slice(1) : fragment;
   if (!text) return { fault: "missing" };
   const version = /^s(\d+)\./.exec(text);
-  if (version && version[1] !== "1" && version[1] !== "2") return { fault: "version" };
+  const kind = Number(version?.[1]);
+  if (version && ![1, 2, 3].includes(kind)) return { fault: "version" };
   const payload = version && bytesOf(text.slice(3));
-  // The second kind has one more byte in front, so everything after it stands one further on.
-  const more = version?.[1] === "2" ? 1 : 0;
+  // From the second kind on there is one more byte in front, so everything after it stands one further on.
+  const more = kind > 1 ? 1 : 0;
   if (!payload || payload.length < 226 + more) return { fault: "damaged" };
-  if (payload[0] !== 1 + more) return { fault: "version" };
+  if (payload[0] !== kind) return { fault: "version" };
   const kinds = more ? payload[1]! : 0;
-  if (more && (kinds < 1 || kinds > 7)) return { fault: "damaged" };
+  if (kinds > 7 || (kind === 2 && !kinds)) return { fault: "damaged" };
   const count = payload[193 + more]!;
   if (count < 1 || count > 64 || payload.length !== 194 + more + 32 * count) return { fault: "damaged" };
   const cut = (from: number) => payload.subarray(from + more, from + more + 32);
@@ -154,6 +176,7 @@ export function decodeLink(
     destination: company(129, 4),
     orderHash: hex(cut(161)),
     waybillIds: Array.from({ length: count }, (_, n) => hex(cut(194 + 32 * n))),
+    ...(kind === 3 && { private: true as const }),
   };
   return link.contract === contract ? link : { fault: "contract" };
 }

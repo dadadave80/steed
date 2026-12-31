@@ -8,7 +8,7 @@ import type { Chain, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import { actingNow, keepActing, keepWallet, seatedNow } from "./acting";
 import { type agreed, type Held, notesOf, ownId, sameGoods } from "./agreed";
-import { close, faultWords, publicApi, shipApi, signIn, signOut } from "./client";
+import { asSeat, close, faultWords, publicApi, shipApi, signIn, signOut } from "./client";
 import { JoinFault } from "./join";
 import { ORDER_FILE, SEATS } from "./sample";
 import { noting } from "./sent";
@@ -283,8 +283,8 @@ export async function fakeSession(
   return {
     seats: world.seats,
     me: actingNow(world.seats, asked),
-    api: (seat) => world.api.as(seat.signer.address),
-    preview: (token) => world.api.as("").preview(token),
+    api: (seat) => asSeat(world.api, seat),
+    preview: (token) => world.api.reader.preview(token),
     chain: noting(world.chain, world.chain.waybillId),
     waybillId: world.chain.waybillId,
     own: (...asked) => {

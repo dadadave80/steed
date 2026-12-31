@@ -38,6 +38,7 @@ import {
 } from "@steed/sdk/waybill-types";
 import { Address, Keypair, StrKey, xdr } from "@stellar/stellar-sdk";
 import type { LinkedProof, Seen } from "../../components/ship/receipt-link";
+import { asSeat, type PublicApi } from "./client";
 import {
   alone,
   type Kept,
@@ -48,6 +49,7 @@ import {
   type Secrets,
   storeKept,
 } from "./play";
+import { gone, withPrivateReader } from "./private/adapter";
 import { readings } from "./prove";
 import { DRAFT, SEATS, STOPS, TRIPS } from "./sample";
 import { runsFrom, StoreFault, stored } from "./store";
@@ -524,7 +526,13 @@ export type ApiState = {
   last: { ledger: number | null; at: number | null };
   made: number;
 };
-export type FakeApi = { as(address: string): ShipApi; dump(): ApiState };
+export type FakeApi = {
+  /** seat: the company itself, when more than its address is needed. */
+  as(address: string, seat?: Seat): ShipApi;
+  /** What a link's reader may ask. */
+  reader: PublicApi;
+  dump(): ApiState;
+};
 
 /** Shipments in memory, with the server's membership rule: a company sees a shipment it made, and the trips it is on. */
 export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}): FakeApi {
@@ -1035,7 +1043,12 @@ export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}): FakeApi {
       },
     };
   }
-  return { as, dump: () => ({ rows, names, seen, last, made }) };
+  const none = { invite: gone, full: gone, result: gone };
+  return {
+    as,
+    reader: withPrivateReader(as(""), none),
+    dump: () => ({ rows, names, seen, last, made }),
+  };
 }
 
 const XLM = 10_000_000n;
@@ -1351,7 +1364,7 @@ export function playWorld(world: World): PlayWorld {
     get seats() {
       return world.seats;
     },
-    api: (seat) => world.api.as(seat.signer.address),
+    api: (seat) => asSeat(world.api, seat),
     kept,
     logger,
     waybillId: chain.waybillId,

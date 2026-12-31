@@ -3,6 +3,8 @@ import { orderHash, parseReport, type ReportFields, reportText } from "@steed/sd
 import type { Report, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Answer, Chain, Signer, Waybill } from "@steed/sdk/waybill-types";
 import { agreed, NOT_THE_LEDGER } from "./agreed";
+import { forPress, StopFault } from "./private/stop";
+import { pressFault } from "./private/words";
 import type { Session } from "./session";
 import { type ShipApi, ShipFault } from "./types";
 import { answerWords } from "./words";
@@ -128,7 +130,8 @@ export async function deliverBox(
   const { w } = ledger;
   if (w.delivered_at > 0) return { kind: "ok", value: null };
   if (w.state !== "Moving") return { kind: "failed", why: "other" };
-  const sent = await chain.send({ kind: "deliver", id: w.id }, { payer: signer, signers: [] });
+  const payer = await forPress(signer);
+  const sent = await chain.send({ kind: "deliver", id: w.id }, { payer, signers: [] });
   if (sent.kind === "ok") return { kind: "ok", value: null };
   // It may have landed all the same. The ledger says.
   const after = await chain.read([w.id]);
@@ -153,7 +156,8 @@ export async function fileReport({
   const { trip } = ledger;
   mustAgree(ledger, trip.receiver?.address === signer.address ? "receiver" : "giver", signer);
   const text = draftReport({ trip, stop: signer.address, expected, entry, time });
-  const signature = await signer.message(text).catch(async (error: unknown) => {
+  const by = await forPress(signer);
+  const signature = await by.message(text).catch(async (error: unknown) => {
     // The wallet's code is large, so the page loads it only when a wallet has something to say.
     const { walletWords } = await import("./wallet");
     throw new NotSigned(walletWords(error));
@@ -164,6 +168,7 @@ export async function fileReport({
 /** what: the sign screen calls it a count, the report screen a report. */
 export function unsavedWords(error: unknown, what: "count" | "report"): string {
   if (error instanceof NotTheLedger) return error.message;
+  if (error instanceof StopFault) return pressFault[error.kind].join(" ");
   if (error instanceof NotSigned) {
     const words = error.why?.join(" ") ?? answerWords({ kind: "failed", why: "wallet" });
     if (what === "report") return words;
@@ -223,6 +228,7 @@ export async function signForBox({
     answer = await deliver();
   } catch (error) {
     if (error instanceof NotTheLedger) return { step: "stopped", words: error.message };
+    if (error instanceof StopFault) return { step: "stopped", words: pressFault[error.kind].join(" ") };
     throw error;
   }
   if (answer.kind !== "ok") return { step: "undelivered", words: answerWords(answer) };

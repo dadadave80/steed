@@ -30,7 +30,8 @@ export interface ShipApi {
     invites: { slot: string; label: string }[],
   ): Promise<{ slot: string; token: string; expiresAt: number }[]>;
   removeInvite(id: string, slot: string): Promise<Shipment>;
-  accept(token: string): Promise<{ id: string }>;
+  /** as "made": the company makes an address for this one order and signs with it there. */
+  accept(token: string, as?: "made" | "usual"): Promise<{ id: string }>;
   seal(id: string, key: string, shipmentId: string): Promise<Shipment>;
   link(id: string, position: number, attempt: number, waybillId: string): Promise<Shipment>;
   saveTrip(
@@ -39,6 +40,10 @@ export interface ShipApi {
     plan: { attempt: number; terms: Terms; newCarrier: boolean; giver: "stop" | "carrier" | "shipper" },
   ): Promise<Shipment>;
   report(id: string, report: { text: string; signature: string; note: string }): Promise<Report>;
+  /** Private orders only. A stop signs again, with one prompt, that the address made for the order is its own. */
+  vouchAgain?(id: string): Promise<void>;
+  /** Private orders only. Writes the result page and gives the part of its link after the "#". */
+  shareResult?(id: string): Promise<string>;
   shared(shipmentId: string, readToken: string): Promise<SharedShipment>;
   preview(token: string): Promise<InvitePreview>;
 }
@@ -61,6 +66,8 @@ export type Seat = {
   short: string;
   what: string;
   signer: Signer;
+  /** The company as it is outside this order. Only where signer has an address made for the order. */
+  usual?: Seat;
 };
 export type Press =
   | "lock"

@@ -388,7 +388,10 @@ test("16 · a Stellar server that never answers costs less than 5 seconds", asyn
 
 test("17 · nothing here simulates, signs or sends a transaction", () => {
   const folder = join(import.meta.dir, "../src");
-  const source = readdirSync(folder).map((f) => readFileSync(join(folder, f), "utf8"));
+  const files = readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((f) =>
+    /\.ts$/.test(f),
+  );
+  const source = files.map((f) => readFileSync(join(folder, f), "utf8"));
   expect(source.length).toBeGreaterThan(5);
   for (const word of [
     "simulateTransaction",

@@ -33,7 +33,9 @@ function decode(text: string): Uint8Array<ArrayBuffer> {
 }
 
 /** What a passkey is asked to sign for a report. The words in front keep it apart from a sign-in and from money. */
-export const statementChallenge = (text: string) => sha256(utf8(`steed/stop-report/passkey/1\n${text}`));
+export const REPORT_TAG = "steed/stop-report/passkey/1";
+export const statementChallenge = (text: string, tag: string = REPORT_TAG) =>
+  sha256(utf8(`${tag}\n${text}`));
 const pack = (parts: Parts) =>
   `p1.${encode(utf8(JSON.stringify(Object.fromEntries(NAMES.map((name) => [name, parts[name]])))))}`;
 /** The device's answer as a report's signature. authenticatorData and clientDataJSON are base64url, as it gave them. */
@@ -48,7 +50,11 @@ export const packStatement = (
  * The passkey that signed exactly these words, or null. It asks nobody. A key that signed for another site answers for
  * that site's name, so the name in the answer has to be the one the device hashed.
  */
-export async function readStatement(text: string, signature: string): Promise<PasskeyProof | null> {
+export async function readStatement(
+  text: string,
+  signature: string,
+  tag: string = REPORT_TAG,
+): Promise<PasskeyProof | null> {
   try {
     if (!/^p1\.[A-Za-z0-9_-]{400,3000}$/.test(signature)) return null;
     const read = new TextDecoder("utf-8", { fatal: true });
@@ -77,7 +83,7 @@ export async function readStatement(text: string, signature: string): Promise<Pa
     const site = await sha256(utf8(new URL(String(said.origin)).hostname));
     if (
       said.type !== "webauthn.get" ||
-      said.challenge !== encode(await statementChallenge(text)) ||
+      said.challenge !== encode(await statementChallenge(text, tag)) ||
       said.crossOrigin === true ||
       data.length < 37 ||
       encode(data.subarray(0, 32)) !== encode(site) ||

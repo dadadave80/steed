@@ -1,3 +1,4 @@
+import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 
@@ -16,6 +17,12 @@ export function rawDigest(hex: string) {
 }
 export function hashParts(tag: string, ...parts: Uint8Array[]): string {
   return bytesToHex(sha256(concatBytes(utf8ToBytes(tag), ...parts)));
+}
+/** A new 32-byte secret from another one, for one use (HKDF-SHA256, RFC 5869). It does not lead back to the first. */
+export function derive(secret: string, label: string): string {
+  return bytesToHex(
+    hkdf(sha256, rawDigest(secret), undefined, utf8ToBytes(`steed/private/1/${label}`), 32),
+  );
 }
 export type Binding = {
   id: string;

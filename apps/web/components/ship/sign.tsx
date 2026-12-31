@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { isDemo, sameTurn } from "../../lib/ship/acting";
 import { refusalOf } from "../../lib/ship/board";
+import { perPress } from "../../lib/ship/private/stop";
 import {
   type Asked,
   answered,
@@ -284,11 +285,13 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
     setBusy(true);
     setMessage("");
     const device = Math.floor(Date.now() / 1000);
+    // The delivery and the count are one press, so a device that has to open the key is asked once.
+    const signer = perPress(seat.signer);
     const file = (ledger: OnLedger) =>
       fileReport({
         api: session.api(seat),
         shipmentId: id,
-        signer: seat.signer,
+        signer,
         ledger,
         expected: total,
         entry: answer,
@@ -315,7 +318,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
         const signed = await signForBox({
           chainTime: session.chain.time,
           device,
-          deliver: () => deliverBox(session.chain, ledger, seat.signer),
+          deliver: () => deliverBox(session.chain, ledger, signer),
           file: () => file(ledger),
         });
         if (signed.step === "done") over = true;
