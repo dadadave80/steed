@@ -68,6 +68,28 @@ test("after a sign-in on the page the headline takes the focus from the button u
   expect(at()).toBe("Accept as Night Boats");
 });
 
+test("the Tab key is the person's own choice of place, as a press on the page is", () => {
+  for (const [name, more, taken] of [
+    ["keydown", { key: "Tab" }, false],
+    ["pointerdown", {}, false],
+    // Enter pressed the button that is about to go.
+    ["keydown", { key: "Enter" }, true],
+  ] as const) {
+    jest.useFakeTimers();
+    const { doc, thing, hold, at } = page();
+    doc.headline = thing("Alder Vale Medical. Change company.");
+    doc.activeElement = thing("the last link of the page");
+    hold();
+    globalThis.dispatchEvent(Object.assign(new Event(name), more));
+    // The Tab key goes past the end of the page, and nothing on it has the focus.
+    doc.activeElement = doc.body;
+    jest.advanceTimersByTime(1000);
+    expect(at() !== "body", `${name} ${JSON.stringify(more)}`).toBe(taken);
+    jest.advanceTimersByTime(5000);
+    jest.useRealTimers();
+  }
+});
+
 test("what had the focus in a dialog that has closed does not keep it", () => {
   jest.useFakeTimers();
   const { doc, thing, hold, at } = page();

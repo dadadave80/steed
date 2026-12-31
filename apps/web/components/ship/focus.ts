@@ -28,13 +28,16 @@ export function holdFocus(
   look();
   const timer = setInterval(look, 100);
   const end = setTimeout(() => stop(), 5000);
-  // A press on the page is the person's own choice of place.
+  // A press on the page and the Tab key are the person's own choice of place.
   const press = () => stop();
+  const key = (event: Event) => (event as KeyboardEvent).key === "Tab" && stop();
   globalThis.addEventListener?.("pointerdown", press, { once: true });
+  globalThis.addEventListener?.("keydown", key);
   stop = () => {
     clearInterval(timer);
     clearTimeout(end);
     globalThis.removeEventListener?.("pointerdown", press);
+    globalThis.removeEventListener?.("keydown", key);
     stop = () => {};
   };
 }
