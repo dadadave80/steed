@@ -2,8 +2,9 @@
 // much, for which trip or how many times. The plan and the trip screen both lock through lockable, and every other
 // press compares the ledger with the screen through agreed.
 import { rawDigest } from "@steed/schema";
+import { isRef } from "@steed/sdk/private";
 import { carrierSeed, loggerSeed, orderHash, shipmentId, tripNonce } from "@steed/sdk/shipment";
-import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
@@ -97,6 +98,37 @@ export function agreed(
   return null;
 }
 
+/** Everything that a page can say about a company: its address, its name, whose address it is and who signed that. */
+function saidOf(company: Company | null | undefined) {
+  if (!company) return null;
+  const { address, name, usual, statement: s } = company;
+  const signed = s && [s.round, s.company, s.name, s.address, s.byCompany, s.byAddress];
+  return JSON.stringify([address, name, usual, signed]);
+}
+/**
+ * Whether two answers name the same company at a place. In a private order (id) the page also says whose an address is
+ * that was made for it, and that is checked in the newest answer. So it has to be what the person read, to the last
+ * signature. In an older order the address is the company, and its name may change.
+ */
+const sameCompany = (id: string, one: Company | null | undefined, two: Company | null | undefined) =>
+  isRef(id) ? saidOf(one) === saidOf(two) : one?.address === two?.address;
+/**
+ * Whether an answer about a private order names everybody at this trip as the screen did: its three companies, and those
+ * of its two stops. Of an older order the ledger's own addresses say enough.
+ */
+export function sameNames(saw: Shipment, answer: Shipment, position: number): boolean {
+  if (!isRef(answer.id)) return true;
+  const tripOf = ({ trips }: Shipment) => trips.find((t) => t.live && t.position === position);
+  const [shown, theirs] = [tripOf(saw), tripOf(answer)];
+  return (
+    PARTIES.every((role) => sameCompany(answer.id, shown?.[role], theirs?.[role])) &&
+    [position - 1, position].every((at) => {
+      const [one, two] = [saw, answer].map(({ stops }) => stops.find((s) => s.position === at)?.company);
+      return sameCompany(answer.id, one, two);
+    })
+  );
+}
+
 /**
  * Whether a server answer is still the plan the shipper saw when they pressed. Call it after every answer on the way to
  * a lock. Parties, stops, order, fees, bonus and time limits must be the same. A deadline that the shipper saw as an
@@ -112,7 +144,7 @@ export function planAgreed(saw: Shipment, answer: Shipment, now: number): string
     const same =
       theirs?.name === stop.name &&
       theirs.place === stop.place &&
-      theirs.company?.address === stop.company?.address;
+      sameCompany(answer.id, theirs.company, stop.company);
     if (!same) return `stop ${stop.position}`;
   }
   const live = (shipment: Shipment) => shipment.trips.filter((trip) => trip.live);
@@ -123,7 +155,7 @@ export function planAgreed(saw: Shipment, answer: Shipment, now: number): string
     const theirs = live(answer).find((t) => t.position === trip.position && t.attempt === trip.attempt);
     if (!theirs) return at;
     for (const role of PARTIES)
-      if (!trip[role] || theirs[role]?.address !== trip[role].address) return `${at} ${role}`;
+      if (!trip[role] || !sameCompany(answer.id, theirs[role], trip[role])) return `${at} ${role}`;
     for (const part of ["pickupFee", "deliveryFee", "bonus", "proveSecs"] as const)
       if (theirs.terms[part] !== trip.terms[part]) return `${at} ${part}`;
     for (const due of ["pickupBy", "deliverBy"] as const) {

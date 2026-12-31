@@ -15,6 +15,7 @@ import {
   waits,
 } from "./agreed";
 import type { Office } from "./office";
+import { madeAt, type Ready, readyToLock } from "./private/ready";
 import type { ShipApi } from "./types";
 
 export type Lock = {
@@ -39,7 +40,9 @@ export type Lock = {
     | { kind: "elsewhere" }
     /** The person closed the approval of a trip. late: its pickup time passed while the approval was read. */
     | { kind: "closed" }
-    | { kind: "late" };
+    | { kind: "late" }
+    /** An address that was made for this order does not check, or has no test money. words says which and why. */
+    | Exclude<Ready, { kind: "ok" }>;
   /** The trips this press locked, and those the ledger had already. */
   locked: number[];
   already: number[];
@@ -55,6 +58,11 @@ export type Ask = (approval: Approval) => Promise<boolean>;
 
 export type Desk = Pick<Office, "me" | "chain" | "held" | "signed" | "sealed"> & {
   api: Pick<ShipApi, "get" | "seal" | "link" | "saveTrip">;
+  /**
+   * Whether the stops of these trips can sign with the addresses made for them. A desk without it looks all the same,
+   * but its shipper opens no address that the faucet did not.
+   */
+  ready?(trips: Trip[], shipment: Shipment): Promise<Ready>;
 };
 type Reader = Pick<Desk, "chain" | "signed">;
 /** A lock the ledger shows is marked as landed, so that it still counts when a node no longer returns it. */
@@ -166,7 +174,7 @@ export async function lock(
   shown: Shipment,
   ask?: Ask,
 ): Promise<Lock & { next?: Shipment }> {
-  const { api, chain, sealed } = desk;
+  const { api, chain, sealed, ready = readyToLock } = desk;
   const { signer } = desk.me;
   const sponsor = signer.address;
   let saw = shown;
@@ -200,13 +208,27 @@ export async function lock(
   verdict = judge(seen);
   if (verdict.kind !== "go" && verdict.kind !== "seal") return no(verdict);
 
+  /** What ends a lock because of an address made for this order. An order without one asks nobody. */
+  const unready = async (trips: Trip[]): Promise<Lock["answer"] | null> => {
+    if (!madeAt(answer, trips).length) return null;
+    const found = await ready(trips, answer);
+    if (found.kind !== "ok") return found;
+    // Test money takes its time to come.
+    const later = await chain.time();
+    if (later.kind !== "ok") return later;
+    now = later.value.at;
+    return null;
+  };
+  const waiting =
+    verdict.kind === "go"
+      ? verdict.steps.flatMap((step) => (step.kind === "locked" ? [] : step.trip))
+      : saw.trips.filter((t) => t.live && waits(t)).sort((a, b) => a.position - b.position);
+  const before = await unready(waiting);
+  if (before) return stopped(before);
+
   /** The one trip that the person said yes to, with the times it was shown, and the waybill those terms make. */
   let approved: { trip: Trip; waybill: string } | undefined;
   if (ask) {
-    const waiting =
-      verdict.kind === "go"
-        ? verdict.steps.flatMap((step) => (step.kind === "locked" ? [] : step.trip))
-        : saw.trips.filter((t) => t.live && waits(t)).sort((a, b) => a.position - b.position);
     const trip = waiting[0] && timed(waiting[0], now);
     const terms = trip && termsOf(trip, sponsor, held, verdict.id);
     if (trip && !terms) return stopped({ kind: "unmatched", with: "plan" });
@@ -292,7 +314,7 @@ export async function lock(
   // The last answer decides. Each lock is for a waybill that this answer registers under its own trip.
   verdict = judge(seen);
   if (verdict.kind !== "go") return no(verdict);
-  const opens: { position: number; terms: WaybillTerms; called?: string }[] = [];
+  const opens: { trip: Trip; terms: WaybillTerms; called?: string }[] = [];
   for (const { kind, trip, ...step } of verdict.steps) {
     if (kind === "locked" || !wanted(trip)) continue;
     if (!("terms" in step) || !step.terms || trip.waybillId !== step.waybill)
@@ -302,7 +324,7 @@ export async function lock(
     const read =
       approved?.trip ?? saw.trips.find((t) => t.live && t.position === trip.position && waits(t));
     opens.push({
-      position: trip.position,
+      trip,
       terms: step.terms,
       called: read?.carrier?.name ?? undefined,
     });
@@ -316,10 +338,15 @@ export async function lock(
   );
   if (ask && (approved ? !opens.length && !taken : others))
     return stopped({ kind: "unmatched", with: "plan" });
+  const last = await unready(opens.map(({ trip }) => trip));
+  if (last) return { answer: last, locked: [], already };
+  if (opens.some(({ terms }) => now >= Number(terms.pickup_by)))
+    return { answer: { kind: "late" }, locked: [], already };
 
   const locked: number[] = [];
   let look = false;
-  for (const { position, terms, called } of opens) {
+  for (const { trip, terms, called } of opens) {
+    const { position } = trip;
     const landed = await send(desk, signer, terms, notes, look, called);
     if (landed === "locked") locked.push(position);
     else if (landed === "already") {

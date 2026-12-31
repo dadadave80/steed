@@ -3,6 +3,7 @@
 // The play of one shipment, or of one trip alone. It reads the ledger before it sends anything, so a closed tab,
 // a second tab or a lost answer never sends a step twice. The seal and the temperatures stay in this browser.
 import type { Slot } from "@steed/mission/waybill";
+import { isRef } from "@steed/sdk/private";
 import {
   LADDER,
   loggerSeed,
@@ -45,6 +46,7 @@ import {
   notesOf,
   ownId,
   type Place,
+  sameNames,
   sealedOf,
   seedFor,
   seedToHand,
@@ -54,6 +56,8 @@ import {
 } from "./agreed";
 import { gaps, planFirst, stranded } from "./board";
 import { known, type Lock, lock as lockBy, send } from "./lock";
+import { type Looks, readyToLock, readyToPickUp } from "./private/ready";
+import { LOGGER } from "./private/words";
 import { ORDER_FILE, SEATS, SHIPMENT } from "./sample";
 import { noting } from "./sent";
 import { SOLO } from "./setup";
@@ -166,6 +170,8 @@ export type PlayWorld = {
    * nobody can say. A world without it never looks a lost answer up.
    */
   failedThere?(waybillId: string, hash: string): Promise<boolean | null>;
+  /** What is looked at before a lock and a pickup. A world without it asks Stellar and its faucet. */
+  looks?: Looks;
 };
 
 export type Box = {
@@ -579,6 +585,11 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   /** What a carrier is told about a key that is not here. */
   const keyWords = (trip: Trip, key: Exclude<LoggerKey, "here">) => {
     const shipper = base.shipper.name ?? "the shipper";
+    // A private order has no link with the logger's key. The key stands in the carrier's own page.
+    if (isRef(id))
+      return key === "other"
+        ? LOGGER.wrong(shipper)
+        : LOGGER.none(xlm(BigInt(trip.terms.bonus)), shipper);
     return key === "other" ? wrongLogger(shipper) : noLogger(trip.terms.bonus, shipper);
   };
   /** The last seed that did not fit, and whether the server and the ledger were read since it was first tried. */
@@ -663,9 +674,10 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     if (answer.kind === "partial") return off(NOT_ALL_READ);
     if (answer.kind === "pending") return off(NOT_THE_RECORD);
     if (answer.kind === "unkept") return off(NOT_KEPT);
-    // This screen asks for no approval of its own, so the last two never come here.
-    if (answer.kind === "elsewhere" || answer.kind === "closed" || answer.kind === "late")
-      return { answer: failed("other") };
+    if (answer.kind === "unready") return off(answer.words.join(" "));
+    if (answer.kind === "late") return off(LATE_PLAN);
+    // This screen asks for no approval of its own, so nobody closes one.
+    if (answer.kind === "elsewhere" || answer.kind === "closed") return { answer: failed("other") };
     if (answer.kind !== "unmatched") return { answer };
     const words = {
       ledger: NOT_THE_LEDGER,
@@ -945,7 +957,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         keys,
         hand: (position) => {
           const t = trips.find((x) => x.live && x.position === position);
-          if (!t?.waybillId || solo) return null;
+          if (!t?.waybillId || solo || isRef(id)) return null;
           const { waybillId } = t;
           return seedToHand(
             t,
@@ -1130,6 +1142,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         ...desk,
         me: shipper,
         chain: { ...chain, send: sends },
+        ready: (trips, shipment) =>
+          readyToLock(trips, shipment, { signer: shipper.signer, chain }, world.looks),
         api: {
           get: shows((...given) => api.get(...given)),
           seal: shows((...given) => api.seal(...given)),
@@ -1230,6 +1244,14 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     const shown = saw.trips.find((x) => x.live && x.position === position);
     return !!shown && agreed(shown, saw.shipper.address, w, world.waybillId) === null;
   };
+  /**
+   * Why the carrier in this browser does not take the box yet: an address made for this order does not check, or has
+   * no test money. planned is the trip that agrees with its waybill on the ledger.
+   */
+  async function notReady(planned: Trip): Promise<string | null> {
+    const found = await readyToPickUp(planned, base, world.looks);
+    return found.kind === "ok" ? null : found.words.join(" ");
+  }
   /** Asks one company's key for its half of a pickup. Nothing is sent. */
   async function signHalf(position: number): Promise<Answer<{ hash: string; until: number }>> {
     if (busy || pagePlays !== null || stopped) return failed("other");
@@ -1255,11 +1277,14 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       const signs = { [as]: me.signer.address };
       if (agreed(planned, base.shipper.address, w, world.waybillId, { ...ownOf(planned, w), signs }))
         return says(failed("other"), NOT_THE_LEDGER);
-      if (!shownAt(saw, position, w)) return says(failed("other"), NOT_THE_PLAN);
+      if (!shownAt(saw, position, w) || !sameNames(saw, base, position))
+        return says(failed("other"), NOT_THE_PLAN);
       if (as === "carrier" && keyOf(planned, w) === "other")
         return says(failed("other"), `${keyWords(planned, "other")} Nothing was signed.`);
       const elsewhere = boxElsewhere(position);
       if (elsewhere) return says(failed("other"), elsewhere);
+      const wait = as === "carrier" ? await notReady(planned) : null;
+      if (wait) return says(failed("other"), wait);
       const signed = await chain.half({ kind: "pickup", id: w.id }, me.signer);
       if (signed.kind !== "ok") return says(signed, answerWords(signed));
       // The other company may send it while this page is closed.
@@ -1327,7 +1352,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       agreed(planned, base.shipper.address, w, world.waybillId, { ...ownOf(planned, w), signs })
     )
       return { answer: failed("other"), said: NOT_THE_LEDGER };
-    if (!shownAt(saw, position, w)) return { answer: failed("other"), said: NOT_THE_PLAN };
+    if (!shownAt(saw, position, w) || (p === "pickup" && !sameNames(saw, base, position)))
+      return { answer: failed("other"), said: NOT_THE_PLAN };
     const name = short(world.seats, t.carrier);
     const fee = (...parts: bigint[]) => xlm(parts.reduce((a, b) => a + b, 0n));
     const { pickup_fee: pickup, delivery_fee: delivery, bonus } = w.terms;
@@ -1373,6 +1399,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
           answer: failed("other"),
           said: `${keyWords(planned, "other")} Nothing was signed and nothing was sent.`,
         };
+      const wait = w.state === "Open" && carrier ? await notReady(planned) : null;
+      if (wait) return { answer: failed("other"), said: wait };
       // The carrier pays the fee, but for a carrier who signed on another device.
       const [payer, other] = takes === held ? [gives, takes] : [takes, gives];
       // Noted before the send, because the page may be closed before Stellar answers. Taken back if nothing was signed.
