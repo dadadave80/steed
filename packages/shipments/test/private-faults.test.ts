@@ -354,6 +354,9 @@ for (const [title, name, error, after] of steps)
       const desk = deskOf(shipper, ledger);
       expect(await thrown(press(desk, seen))).toBeInstanceOf(ShipFault);
       expect(ledger.sent).toEqual([]);
+      // What the server refused is not registered. After silence it may be, and the browser remembers its id.
+      const { trips = [] } = shipper.shelf.book().written[order.id] ?? {};
+      expect(trips.filter((t) => t.waybillId)).toHaveLength(error === refusal ? from : from + 1);
       const lock = await press(desk, await shipper.api.get(order.id));
       expect(lock).toMatchObject({ answer: { kind: "ok" }, locked: [1, 2, 3] });
       expect(ledger.sent).toHaveLength(3);

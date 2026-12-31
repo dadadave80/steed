@@ -123,9 +123,9 @@ const refused = (error: unknown) =>
   error.status < 500 &&
   !["OTHER_COMPANY", "OTHER_SHIPMENT"].includes(error.code);
 
-/** The same routes, with words that fit an order. */
-const plainly = <T extends object>(routes: T): T =>
-  new Proxy(routes, {
+/** The same routes, with words that fit an order. client.ts calls it while this module may still be loading. */
+function plainly<T extends object>(routes: T): T {
+  return new Proxy(routes, {
     get(from, name) {
       const ask: unknown = Reflect.get(from, name);
       if (typeof ask !== "function") return ask;
@@ -143,6 +143,7 @@ const plainly = <T extends object>(routes: T): T =>
       };
     },
   });
+}
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const digest = (text: string) => hashParts("", bytes(text));

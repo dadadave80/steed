@@ -26,7 +26,7 @@ import {
   written,
 } from "./private-desk.ts";
 import { EVERYBODY, fault, pretend, REFUSED, type Side, served } from "./private-world.ts";
-import { address, type Who, world } from "./world.ts";
+import { address, pair, type Who, world } from "./world.ts";
 
 const { stops } = ON;
 beforeAll(() => void Object.assign(ON, { stops: true }));
@@ -319,6 +319,103 @@ for (const [title, slot, who, given] of FALSE)
     const lock = await press(deskOf(other, ledger), seen);
     expect([lock.answer, ledger.sent]).toEqual([{ kind: "unmatched", with: "plan" }, []]);
   });
+
+test("a made address counts for the company that signed for it, whoever the server names beside it", async () => {
+  const side = pretend();
+  const hub = Keypair.random();
+  const { shipper, id, ledger } = await order(side, { "stop:1": hub });
+  const lets = told(side, (seats) =>
+    seats.map((s) => (s.slot === "stop:1" ? { ...s, company: address("clinic") } : s)),
+  );
+  const other = browserOf(lets, "shipper", { shelf: shipper.shelf });
+  const seen = await other.api.get(id);
+  expect(seen.invites?.filter((i) => i.bad).map((i) => i.slot)).toEqual(["stop:1"]);
+  expect((await press(deskOf(other, ledger), seen)).answer).toEqual({ kind: "unmatched", with: "plan" });
+  expect(ledger.sent).toEqual([]);
+});
+
+test("a stop that a waybill names keeps its address there, and an older answer brings none back", async () => {
+  const side = pretend();
+  const [one, two, three] = [Keypair.random(), Keypair.random(), Keypair.random()];
+  const { shipper, id, token, ledger } = await order(side, { "stop:1": one, "stop:2": three });
+  const later = async (slot: string, who: Who, made: Keypair, acceptedAt: number) => {
+    const reply = await replyOf(who, token(slot), { ref: id, slot, round: 1 }, { made });
+    const lets = told(side, (seats) =>
+      seats.map((s) => (s.slot === slot ? { ...s, reply, signs: made.publicKey(), acceptedAt } : s)),
+    );
+    return browserOf(lets, "shipper", { shelf: shipper.shelf });
+  };
+  const at = (seen: Shipment, n: number) => seen.stops[n]?.company?.address;
+  const first = await press(deskOf(shipper, ledger), await shipper.api.get(id), 1);
+  expect(first.locked).toEqual([1]);
+  const other = await later("stop:1", "hub", two, side.now() + 60);
+  expect(at(await other.api.get(id), 1)).toBe(one.publicKey());
+  await expect(press(deskOf(other, ledger), await other.api.get(id))).rejects.toMatchObject({
+    code: "ADDRESS_CHANGED",
+  });
+  expect(ledger.sent).toHaveLength(1);
+  const old = await later("stop:2", "depot", two, side.now() - 60);
+  expect(at(await old.api.get(id), 2)).toBe(three.publicKey());
+});
+
+/** Places that do not go together. The honest server refuses the second one, and this one lets it through. */
+const CLASHES: [string, string, Who, boolean][] = [
+  ["a carrier that hands the box to itself", "carrier:1", "factory", false],
+  ["a carrier that receives the box from itself", "carrier:1", "hub", false],
+  ["the shipper as a carrier", "carrier:1", "shipper", false],
+  ["the shipper with an address of its own", "stop:0", "shipper", true],
+  ["a stop that carries the box to itself", "stop:2", "carrier2", false],
+  ["a stop that carries the box on from itself", "stop:2", "carrier3", false],
+  ["a carrier of another trip with an address of its own", "stop:0", "carrier3", true],
+  ["one company with two addresses", "stop:3", "hub", true],
+];
+for (const [title, slot, who, own] of CLASHES)
+  test(`a place that does not go with another one stays empty, whatever a server lets through: ${title}`, async () => {
+    const side = pretend();
+    const { shipper, id, token, ledger } = await order(side);
+    const made = own ? Keypair.random() : null;
+    const reply = await replyOf(who, token(slot), { ref: id, slot, round: 1 }, { made });
+    const lets = told(side, (seats) => {
+      const changed = { reply, company: address(who), signs: made?.publicKey() ?? null };
+      // It comes last, as it would from a company that answered after the others.
+      const late = Math.max(...seats.map((s) => s.acceptedAt ?? 0)) + 1;
+      return seats.map((s) => (s.slot === slot ? { ...s, ...changed, acceptedAt: late } : s));
+    });
+    const other = browserOf(lets, "shipper", { shelf: shipper.shelf });
+    const seen = await other.api.get(id);
+    expect(seen.invites?.filter((i) => i.bad).map((i) => i.slot)).toEqual([slot]);
+    expect((await press(deskOf(other, ledger), seen)).answer).toEqual({
+      kind: "unmatched",
+      with: "plan",
+    });
+    expect(ledger.sent).toEqual([]);
+  });
+
+test("one address never stands for two companies of an order", async () => {
+  // The address that the hub made, or the clinic's own one. Whoever answers has its key too.
+  const hub = Keypair.random();
+  for (const [who, slot, shared] of [
+    ["clinic", "stop:3", hub],
+    ["clinic", "stop:3", pair("depot")],
+    ["depot", "stop:2", pair("clinic")],
+  ] as const) {
+    const side = pretend();
+    const { shipper, id, token, ledger } = await order(side, { "stop:1": hub });
+    const reply = await replyOf(who, token(slot), { ref: id, slot, round: 1 }, { made: shared });
+    const lets = told(side, (seats) => {
+      const late = Math.max(...seats.map((s) => s.acceptedAt ?? 0)) + 1;
+      const changed = { reply, signs: shared.publicKey(), acceptedAt: late };
+      return seats.map((s) => (s.slot === slot ? { ...s, ...changed } : s));
+    });
+    const other = browserOf(lets, "shipper", { shelf: shipper.shelf });
+    const seen = await other.api.get(id);
+    expect(seen.invites?.filter((i) => i.bad).map((i) => i.slot)).toEqual([slot]);
+    expect((await press(deskOf(other, ledger), seen)).answer).toEqual({
+      kind: "unmatched",
+      with: "plan",
+    });
+  }
+});
 
 test("a page with a statement that does not check counts as not opened, for a carrier and for a link's reader", async () => {
   // The shipper's own browser was changed: it writes a stranger's name beside an address.

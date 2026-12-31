@@ -4,6 +4,7 @@
 import { expect, test } from "bun:test";
 import type { MySeat, OrderFacts, PrivateWire, SeatFacts, TripFacts } from "@steed/sdk/private-wire";
 import type { Shipment } from "@steed/sdk/shipment-wire";
+import { wholeId } from "../../../apps/web/lib/ship/agreed.ts";
 import { memoryShelf } from "../../../apps/web/lib/ship/private/fake-wire.ts";
 import { DRAFT } from "../../../apps/web/lib/ship/sample.ts";
 import { ShipFault } from "../../../apps/web/lib/ship/types.ts";
@@ -320,6 +321,56 @@ test("the carrier's name on a plan comes from its own locked answer, and no serv
   // Read once, they stay what they were.
   const later = browserOf(lying(honest, "shipper", swap), "shipper", { shelf: again.shipper.shelf });
   expect(names(await later.api.get(again.id))).toEqual(right as [string, string][]);
+});
+
+test("an invitation is one from the company that its page names", async () => {
+  const side = pretend();
+  const { shipper, id } = await written(side);
+  const [link] = await shipper.api.invite(id, [{ slot: "stop:1", label: "x" }]);
+  const token = link?.token as string;
+  const changed = (change: object): Side => ({
+    ...side,
+    reader: {
+      ...side.reader,
+      invite: async (asked) => ({ ...(await side.reader.invite(asked)), ...change }) as never,
+    },
+  });
+  for (const change of [
+    { shipper: address("clinic") },
+    { ref: `p${"0".repeat(32)}` },
+    { slot: "stop:2" },
+    { round: 2 },
+  ]) {
+    const { api, shelf } = browserOf(changed(change), "hub");
+    for (const work of [api.preview(token), api.accept(token)])
+      expect(await fault(work)).toBe("409 DAMAGED");
+    expect(shelf.book().taken).toEqual({});
+  }
+  expect((await browserOf(side, "hub").api.preview(token)).shipper.address).toBe(address("shipper"));
+});
+
+test("an order is sealed and linked under its own id and key alone", async () => {
+  const side = pretend();
+  const { shipper, id } = await filled(side);
+  const seen = await shipper.api.get(id);
+  const whole = wholeId(seen, seen.key as string, address("shipper")) as string;
+  const other = "ab".repeat(32);
+  const no = "409 SOURCE_MISMATCH";
+  // Before this browser has fixed the id, nothing is sealed or registered.
+  expect(await fault(shipper.api.seal(id, seen.key as string, whole))).toBe(no);
+  expect(await fault(shipper.api.link(id, 1, 0, other))).toBe(no);
+  const { shelf } = shipper;
+  const held = shelf.held(id);
+  if (!held?.order) throw Error("The order is gone");
+  const { order } = held;
+  shelf.hold(id, { ...held, order, sealed: other });
+  expect(await fault(shipper.api.link(id, 1, 0, other))).toBe(no);
+  expect(await fault(shipper.api.seal(id, seen.key as string, other))).toBe(no);
+  shelf.hold(id, { ...held, order, sealed: whole });
+  expect(await fault(shipper.api.seal(id, other, whole))).toBe(no);
+  expect(await fault(shipper.api.seal(id, seen.key as string, other))).toBe(no);
+  expect((await shipper.api.seal(id, seen.key as string, whole)).shipmentId).toBe(whole);
+  expect((await side.wire("shipper").get(id)).trips).toEqual([]);
 });
 
 test("an answer for another company is thrown away, and changes nothing in this browser", async () => {
