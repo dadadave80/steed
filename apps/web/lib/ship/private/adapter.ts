@@ -698,10 +698,24 @@ export function withPrivate(
   /** Takes an invitation back, on the server first. One that never arrived there is gone already. */
   async function takeBack(ref: string, place: WrittenSeat) {
     await wire.uninvite(ref, place.slot, place.round);
-    edit(ref, (plan) => {
-      for (const s of plan.seats) if (seatName(s) === seatName(place)) s.end = "gone";
-    });
+    edit(ref, (plan) => endOf(plan, place, "gone"));
   }
+  function endOf(plan: Written, place: WrittenSeat, end: "gone" | "past") {
+    for (const s of plan.seats) if (seatName(s) === seatName(place)) s.end = end;
+  }
+  /**
+   * Whether a carrier that leaves its trip has carried an earlier try of it. Then it goes on reading that one, and it
+   * may be the one that hands the box to the next carrier, so the server must still know it.
+   */
+  const staysOn = (own: Own, facts: OrderFacts, place: WrittenSeat) =>
+    kindOf(place.slot) === "carrier" &&
+    isGood(place) &&
+    own.written.trips.some(
+      (t) =>
+        t.waybillId !== null &&
+        t.carrier === place.reply.address &&
+        (!t.live || onServer(facts, t)?.state === "refunded"),
+    );
   /** The facts alone, with none of the replies. */
   const factsOf = (ref: string) => wire.get(ref, NEVER);
   const newestAt = (own: Own, slot: string) =>
@@ -884,6 +898,10 @@ export function withPrivate(
         if (isEnd(own, slot) && isFixed(own)) throw applied();
         const place = newestAt(own, slot);
         if (!place) return facts;
+        if (staysOn(own, facts, place)) {
+          edit(ref, (plan) => endOf(plan, place, "past"));
+          return facts;
+        }
         await takeBack(ref, place);
         return factsOf(ref);
       }),
@@ -922,13 +940,11 @@ export function withPrivate(
         // Its waybill is on no ledger, and the server looks once more before it lets go of it.
         const news = there && !again;
         if (news) await wire.forgetWaybill(ref, now);
-        const over = place && !(again && isGood(place));
+        const over = place && !staysOn(own, facts, place);
         if (over) await takeBack(ref, place);
         edit(ref, (plan) => {
           plan.trips = planned(plan.trips);
-          // It goes on reading its own tries.
-          for (const s of plan.seats)
-            if (place && !s.end && seatName(s) === seatName(place)) s.end = "past";
+          if (place && !over) endOf(plan, place, "past");
           plan.edits++;
           plan.editedAt = clock(facts);
         });

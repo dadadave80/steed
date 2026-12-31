@@ -9,6 +9,7 @@ import { planAgain } from "../../../apps/web/lib/ship/office.ts";
 import { gone, withPrivateReader } from "../../../apps/web/lib/ship/private/adapter.ts";
 import { DRAFT } from "../../../apps/web/lib/ship/sample.ts";
 import {
+  type Browser,
   browserOf,
   count,
   deskChain,
@@ -240,8 +241,11 @@ both("a fixed order keeps its text and its two ends, and its terms may still cha
   expect((await shipper.api.savePlan(id, 0, { ...DRAFT, trips })).trips[2]?.terms.bonus).toBe("5");
 });
 
-/** Trip 2 starts, its time runs out, and it is planned again with another carrier. */
-async function secondTry(side: Side, picked: boolean) {
+/**
+ * Trip 2 starts, its time runs out, and it is planned again with another carrier. late: first with the same one, which
+ * the shipper then removes, or changes in the plan.
+ */
+async function secondTry(side: Side, picked: boolean, late?: "removed" | "changed") {
   const order = await locked(side);
   const { shipper, id, people, desk } = order;
   await side.wait(5);
@@ -253,7 +257,12 @@ async function secondTry(side: Side, picked: boolean) {
   await side.wait(5);
   const terms = { ...first.terms, pickupBy: 900, deliverBy: 1800, bonus: "350000000" };
   const seen = await shipper.api.get(id);
-  await planAgain(desk, id, seen, liveTrip(seen, 2), { ...terms, carrier: { label: "Marlow" } });
+  const carrier = late ? ("same" as const) : { label: "Marlow" };
+  await planAgain(desk, id, seen, liveTrip(seen, 2), { ...terms, carrier });
+  if (late) expect(liveTrip(await shipper.api.get(id), 2).carrier?.address).toBe(address("carrier2"));
+  if (late === "removed") await shipper.api.removeInvite(id, "carrier:2");
+  if (late === "changed")
+    await shipper.api.saveTrip(id, 2, { attempt: 1, terms, newCarrier: true, giver: "carrier" });
   const planned = await shipper.api.get(id);
   const next = browserOf(side, "carrier2b");
   people.set("carrier2b", next);
@@ -309,6 +318,40 @@ both("a second try has a new carrier, and the first one goes on reading its own"
     ]);
   }
   expect((await shipper.api.get(id)).log?.map((l) => l.kind)).toContain("trip.replaced");
+});
+for (const late of ["removed", "changed"] as const)
+  both(
+    `a carrier that is ${late} after a new try was planned still hands over the box`,
+    async (side) => {
+      const order = await secondTry(side, true, late);
+      const { shipper, id, planned, next, terms, of, desk, ledger } = order;
+      expect(liveTrip(planned, 2)).toMatchObject({ attempt: 1, status: "planned", carrier: null });
+      if (late === "removed") {
+        // The shipper was to sign for the carrier that has the box and goes on. Now somebody else carries on.
+        const seen = await shipper.api.get(id);
+        expect(liveTrip(seen, 2).giver?.address).toBe(address("shipper"));
+        expect((await press(desk, seen)).answer).toEqual({ kind: "unmatched", with: "holder" });
+        await shipper.api.saveTrip(id, 2, { attempt: 1, terms, newCarrier: false, giver: "carrier" });
+      }
+      const seen = await shipper.api.get(id);
+      expect(liveTrip(seen, 2)).toMatchObject({
+        carrier: { address: address("carrier2b") },
+        giver: { address: address("carrier2") },
+      });
+      expect(await press(desk, seen)).toMatchObject({ answer: { kind: "ok" }, locked: [2] });
+      expect(ledger.sent).toHaveLength(4);
+      await side.wait(5);
+      // It has had the box since its first try, so it reads both.
+      const attempts = async (one: Browser) => (await one.api.get(id)).trips.map((t) => t.attempt);
+      expect(await attempts(of("carrier2"))).toEqual([0, 1]);
+      expect(await attempts(next)).toEqual([1]);
+    },
+  );
+both("a carrier that is removed before it carried anything reads nothing more", async (side) => {
+  const { shipper, id, next } = await secondTry(side, true);
+  expect((await next.api.get(id)).trips).toHaveLength(1);
+  await shipper.api.removeInvite(id, "carrier:2");
+  expect(await fault(next.api.get(id))).toBe(REFUSED.none);
 });
 both("a try that was never picked up starts from its stop again", async (side) => {
   const { shipper, id, next, of, desk } = await secondTry(side, false);
