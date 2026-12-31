@@ -7,6 +7,7 @@ import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { GROUND } from "../../../apps/web/components/ship/theme";
 import { loggerKey } from "../../../apps/web/lib/ship/agreed";
 import { FAKE_KEY, fakeSigner, storedWorld } from "../../../apps/web/lib/ship/fake";
+import { ON } from "../../../apps/web/lib/ship/private/on";
 import {
   CARRIER_PUBLIC,
   CLOSED,
@@ -20,6 +21,7 @@ import {
   STAYS,
   STOP_PUBLIC,
   WHO_READS,
+  whyUsual,
 } from "../../../apps/web/lib/ship/private/words";
 import { EXAMPLE_RECEIPT, RELEASE } from "../../../apps/web/lib/ship/release";
 import { PLAY, SEATS, STOPS, TRIPS } from "../../../apps/web/lib/ship/sample";
@@ -147,7 +149,8 @@ const SAYS = {
     "Both companies sign the pickup. On two devices, one signs and sends the other a link.",
   ],
   "an invitation to be a stop": [
-    STOP_PUBLIC,
+    // The company that is signed in there sent the order itself.
+    ON.stops ? whyUsual.shipper : STOP_PUBLIC,
     "Your signature pays the carrier. A report you sign moves no money.",
     "This name is what they call themselves. Check the address.",
   ],
@@ -2465,7 +2468,11 @@ async function testnet(site: Site, solo: boolean) {
     await v.must("the companies are set up", async () => {
       companies = await setUp(v);
     });
-    await v.check("the faucet was asked once", async () => assert.equal(faucet, 1));
+    // One account pays for the companies. Each address that a stop made for the order gets its own.
+    const asked = ON.stops && RELEASE !== "trip" ? 1 + STOPS.length : 1;
+    await v.check(`the faucet was asked ${asked === 1 ? "once" : `${asked} times`}`, async () =>
+      assert.equal(faucet, asked),
+    );
     if (solo) {
       if (v.path() !== "/waybill") await v.page.goto("/waybill");
       await play(v, SOLO, "");
