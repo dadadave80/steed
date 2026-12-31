@@ -1,10 +1,13 @@
 // The companies of a private order as their own browsers have them: each with its own shelf, its own signer and the
 // adapter that the pages use. Works over the real server and over the pretend one.
 import { hashParts } from "@steed/schema";
-import type { PrivateWire } from "@steed/sdk/private-wire";
+import { readPart, replyKey, sealBox, tokenOf } from "@steed/sdk/private";
+import type { PrivateWire, Reply } from "@steed/sdk/private-wire";
 import { type ReportFields, reportText } from "@steed/sdk/shipment";
 import type { Draft, Shipment } from "@steed/sdk/shipment-wire";
+import { type Statement, stopAddressText } from "@steed/sdk/stop-address";
 import type { WaybillTerms } from "@steed/sdk/waybill-types";
+import type { Keypair } from "@stellar/stellar-sdk";
 import { type Book as Notebook, notesOf, sealedOf } from "../../../apps/web/lib/ship/agreed.ts";
 import { fakeSeats } from "../../../apps/web/lib/ship/fake.ts";
 import { type Lock, lockTrips } from "../../../apps/web/lib/ship/lock.ts";
@@ -140,21 +143,23 @@ export function deskOf(browser: Browser, ledger: ReturnType<typeof deskChain>): 
     sealed: sealedOf({ shipment: shelf.held, saveShipment: shelf.hold }),
   };
 }
-export async function press(desk: Office, shown: Shipment): Promise<Lock> {
-  const lock = await lockTrips(desk, shown.id, shown);
+/** most: how many trips the person says yes to, one after another. Left out: all in one press. */
+export async function press(desk: Office, shown: Shipment, most?: number): Promise<Lock> {
+  let left = most ?? 0;
+  const ask = most === undefined ? undefined : async () => left-- > 0;
+  const lock = await lockTrips(desk, shown.id, shown, ask, async () => {});
   if (!lock) throw Error("Another press is still going");
   return lock;
 }
 
 /** The sample order, with every company in its place, each in a browser of its own and with its name. */
-export async function written(side: Side, draft: Draft = DRAFT) {
-  const shipper = browserOf(side, "shipper");
+export async function written(side: Side, draft: Draft = DRAFT, shipper = browserOf(side, "shipper")) {
   await shipper.api.nameCompany(nameOf("shipper"));
   const { id } = await shipper.api.create(draft, "one");
   return { shipper, id };
 }
-export async function filled(side: Side) {
-  const { shipper, id } = await written(side);
+export async function filled(side: Side, given: { shipper?: Browser } = {}) {
+  const { shipper, id } = await written(side, DRAFT, given.shipper);
   const links = await shipper.api.invite(
     id,
     EVERYBODY.map(([slot, who]) => ({ slot, label: `for ${who}` })),
@@ -171,8 +176,8 @@ export async function filled(side: Side) {
   return { shipper, id, tokens, people, of };
 }
 /** The same, and every trip locked. */
-export async function locked(side: Side) {
-  const order = await filled(side);
+export async function locked(side: Side, given: { shipper?: Browser } = {}) {
+  const order = await filled(side, given);
   const ledger = deskChain(side);
   const desk = deskOf(order.shipper, ledger);
   const lock = await press(desk, await order.shipper.api.get(order.id));
@@ -199,4 +204,59 @@ export async function count(
     ...change,
   });
   return { text, signature: await seatOf(who).signer.message(text), note };
+}
+
+/** The two signatures under an address that a company made for this order. */
+export async function vouched(
+  who: Who,
+  { ref, slot, round }: Pick<Reply, "ref" | "slot" | "round">,
+  made: Keypair,
+  { name = nameOf(who), ...change }: Partial<Statement> = {},
+): Promise<Statement> {
+  const words = { round, company: address(who), name, address: made.publicKey() };
+  const text = stopAddressText({ ref, slot }, words);
+  return {
+    ...words,
+    byCompany: await seatOf(who).signer.message(text),
+    byAddress: Buffer.from(made.signMessage(text)).toString("base64"),
+    ...change,
+  };
+}
+type Change = { made?: Keypair | null; statement?: Partial<Statement>; change?: Partial<Reply> };
+/** What a company answers to an invitation, written by hand: also what its own browser would never write. */
+export async function replyOf(
+  who: Who,
+  link: string,
+  at: Pick<Reply, "ref" | "slot" | "round">,
+  { made = null, statement, change }: Change = {},
+): Promise<string> {
+  const { ref, slot, round } = at;
+  const reply: Reply = {
+    ...{ v: 1, ref, slot, round },
+    company: { address: address(who), name: nameOf(who) },
+    address: made?.publicKey() ?? address(who),
+    statement: made && (await vouched(who, at, made, statement)),
+    ...change,
+  };
+  const secret = readPart("i2", link) as string;
+  return sealBox(replyKey(secret), `reply|${ref}|${slot}|${round}`, reply);
+}
+/** Takes a place by hand, or answers for it once more. */
+export async function answer(
+  side: Side,
+  who: Who,
+  link: string,
+  at: Pick<Reply, "ref" | "slot"> & { round?: number },
+  given: Change = {},
+) {
+  const whole = { round: 1, ...at };
+  const reply = await replyOf(who, link, whole, given);
+  const mark = "00".repeat(8);
+  const kept = {
+    ...{ credentialId: null, mark },
+    box: await sealBox("ab".repeat(32), `kept|${at.ref}|${address(who)}|${mark}`, { v: 1 }),
+  };
+  const token = tokenOf(readPart("i2", link) as string);
+  const signs = given.made?.publicKey();
+  return side.wire(who).accept({ token, reply, ...(signs && { signs, kept: JSON.stringify(kept) }) });
 }
