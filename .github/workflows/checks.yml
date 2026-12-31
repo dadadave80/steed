@@ -1,7 +1,9 @@
 name: Verify Steed
 
 on:
+  # A branch is checked once, by its pull request.
   push:
+    branches: [main]
   pull_request:
   merge_group:
   workflow_dispatch:
