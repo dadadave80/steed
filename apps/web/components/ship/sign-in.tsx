@@ -13,6 +13,15 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { type Book, browserShelf } from "../../lib/ship/private/book";
+import { ON } from "../../lib/ship/private/on";
+import {
+  ALL_PASSKEYS_LOST,
+  BACKUP_OPENS,
+  KEEP_LINK_FIRST,
+  OLD_NAME,
+  STAYS,
+} from "../../lib/ship/private/words";
 import { type Others, SIGN_IN, type SignInStep, type Ways } from "../../lib/ship/sign-in-types";
 import { isSolo, type Store, stored, type Unread, watchStore } from "../../lib/ship/store";
 import { TEST_MONEY, xlm } from "../../lib/ship/words";
@@ -524,7 +533,9 @@ export function BackupView({
         ))}
       </ol>
       <p className="note">
-        The new passkey can do everything that this one can. Make it only on a device of your own.
+        {ON.stops
+          ? BACKUP_OPENS
+          : "The new passkey can do everything that this one can. Make it only on a device of your own."}
       </p>
       <div className="does">
         <button
@@ -606,8 +617,11 @@ export function MineView({
   onKnow,
   onBackup,
   onDone,
+  book = browserShelf.book(),
 }: {
   own: NonNullable<Store["wallet"]>;
+  /** What this browser keeps of private orders. A test brings its own. */
+  book?: Book;
   landed: boolean;
   online: boolean;
   balance(): Promise<bigint | null>;
@@ -636,6 +650,7 @@ export function MineView({
   const off = !online || undefined;
   const money = moneyNow(own.unread, stroops);
   const { warns, unsure } = sharedNow(own, now);
+  const holds = Object.values(book.taken).some((places) => places.some((p) => p.company === address));
   return (
     <>
       <p className="lead">Signed in with {own.passkey ? "a passkey" : "Varial"}.</p>
@@ -661,6 +676,8 @@ export function MineView({
           Stellar did not answer, so Steed could not check whether another passkey opens this company.
         </p>
       )}
+      {own.passkey && <p className="hint">{ALL_PASSKEYS_LOST}</p>}
+      {book.named.includes(address) && <p className="hint">{OLD_NAME}</p>}
       <dl>
         {own.passkey && (
           <div>
@@ -680,6 +697,10 @@ export function MineView({
       <p className="hint">{TEST_MONEY}</p>
       {/* This is the company's menu. Right after a sign-in it only has what has to be read. */}
       {!landed && <ThemeChoice />}
+      <p className="note">
+        {STAYS}
+        {holds && ` ${KEEP_LINK_FIRST}`}
+      </p>
       <div className="does">
         {landed && (
           <button type="button" className="press main" onClick={onDone}>

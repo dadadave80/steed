@@ -18,6 +18,7 @@ import { usePathname, useRouter, useSelectedLayoutSegments } from "next/navigati
 import { useEffect, useRef, useState } from "react";
 import { passkeyRecovery } from "../lib/access";
 import { archiveOnly, protectedPreview } from "../lib/mode";
+import { PASSKEY_REMOVED } from "../lib/ship/private/words";
 import { CopyValue, Drawer, Mark, Spinner, useInteractive } from "./parts";
 import { errorMessage, UserNotice, useWorkspace } from "./workspace";
 
@@ -231,16 +232,22 @@ export function AccessProgress({ active, step }: { active: boolean; step: Accoun
 export function OwnerInstructions({ request }: { request: Task }) {
   if (request.type === "revoke")
     return (
-      <p className="muted">Approve removal with your current passkey, then use it to sign in again.</p>
+      <>
+        <p className="muted">Approve removal with your current passkey, then use it to sign in again.</p>
+        <p className="muted">{PASSKEY_REMOVED}</p>
+      </>
     );
   return (
-    <p className="muted">
-      Create and verify the new passkey. Use your current passkey to approve it, then sign in with the
-      new one.
-      {request.type === "replace" && (
-        <> Use the replacement to remove owner {request.id}, then sign in with it again.</>
-      )}
-    </p>
+    <>
+      <p className="muted">
+        Create and verify the new passkey. Use your current passkey to approve it, then sign in with the
+        new one.
+        {request.type === "replace" && (
+          <> Use the replacement to remove owner {request.id}, then sign in with it again.</>
+        )}
+      </p>
+      {request.type === "replace" && <p className="muted">{PASSKEY_REMOVED}</p>}
+    </>
   );
 }
 
