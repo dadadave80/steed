@@ -387,6 +387,8 @@ test("an answer that does not check leaves its place empty and can be removed", 
     }),
   );
   expect(html).toContain('aria-label="Remove Pier 9 Cold Store from stop 2"');
+  // The stop's row has the name already.
+  expect(html).not.toContain('<span class="no">Pier 9 Cold Store</span>');
 });
 
 test("a company is named beside its made address only once the check said yes, and about these very values", () => {

@@ -530,11 +530,14 @@ function Place(props: {
   if (invite?.bad)
     return (
       <>
+        {/* A stop named after its company says the name once. */}
+        {label !== shown && (
+          <p className="holder">
+            <b>{label}</b>
+          </p>
+        )}
+        <div className="state">{off("Remove", `Remove ${label} from ${placeName(slot)}`)}</div>
         <p className="note">{BAD_REPLY}</p>
-        <div className="state">
-          <span className="no">{label}</span>
-          {off("Remove", `Remove ${label} from ${placeName(slot)}`)}
-        </div>
       </>
     );
   if (!label)

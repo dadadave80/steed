@@ -717,6 +717,10 @@
   & .logger-link .copy {
     grid-template-columns: minmax(0, 1fr);
   }
+  & .words.alone > .copy {
+    margin-top: var(--s3);
+    justify-items: start;
+  }
   & .again {
     display: grid;
     gap: var(--s4);
@@ -1111,6 +1115,10 @@
         max-width: none;
         text-align: center;
       }
+    }
+    /* What stands above it becomes public by the press. A bar that stays in the window would lie over those words. */
+    & .act.bar.flows {
+      position: static;
     }
   }
   .ship .window.wide {

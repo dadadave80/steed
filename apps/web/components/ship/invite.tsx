@@ -490,7 +490,7 @@ export function InviteView({
         </section>
         {/* Said once it is known what this company may choose, and before anything can be pressed. */}
         {(!own || ready) && <Public preview={preview} own={own} choice={choice} stops={stops} />}
-        <div className="act bar">
+        <div className="act bar flows">
           <div className="said" role="status">
             {busy && (
               <p>
