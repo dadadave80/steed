@@ -7,7 +7,7 @@ import { encodeLink, orderHash, type ShipmentLink } from "@steed/sdk/shipment";
 import type { Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { origin } from "../../../apps/api/test/browser.ts";
-import { type Held, seedFor } from "../../../apps/web/lib/ship/agreed.ts";
+import { type Held, seedFor, wholeId } from "../../../apps/web/lib/ship/agreed.ts";
 import { shipClient } from "../../../apps/web/lib/ship/client.ts";
 import { planAgain } from "../../../apps/web/lib/ship/office.ts";
 import { browserShelf } from "../../../apps/web/lib/ship/private/book.ts";
@@ -203,14 +203,25 @@ test("nothing of a private order leaves the browser as it is, and nothing of it 
   await shipper.api.remove(draft);
   for (const { key } of SEATS) await of(key as Who).api.list();
 
+  // A lock is sent and never arrives. A day later its trip is planned once more, for the same money.
+  const ledger = deskChain(side);
+  const desk = deskOf(shipper, ledger);
+  const before = await shipper.api.get(id);
+  const sealed = wholeId(before, before.key as string, address("shipper")) as string;
+  desk.sealed.keep(id, sealed, order.stops.length);
+  await shipper.api.link(id, 1, 0, "1".repeat(64));
+  w.wait(DAY);
+  await shipper.api.saveTrip(id, 1, {
+    ...{ attempt: 0, terms: (before.trips[0] as Trip).terms, newCarrier: false, giver: "stop" },
+  });
+  expect(sent.some((line) => line.endsWith("/waybill/remove"))).toBe(true);
+
   // Until the lock the server has never seen a price.
   const plan = await shipper.api.get(id);
   expect(plan.stops.map((s) => s.name)).toEqual(order.stops.map((s) => s.name));
   expect(found(prices, sent.join("\n"))).toEqual([]);
   expect(found(prices, await rows(w))).toEqual([]);
 
-  const ledger = deskChain(side);
-  const desk = deskOf(shipper, ledger);
   expect(await press(desk, plan)).toMatchObject({ answer: { kind: "ok" }, locked: [1, 2, 3] });
   const live = (s: Shipment, position: number) =>
     s.trips.find((t) => t.live && t.position === position) as Trip;
