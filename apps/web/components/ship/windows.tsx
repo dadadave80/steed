@@ -14,6 +14,7 @@ import {
   tripTotal,
 } from "../../lib/ship/board";
 import type { Approval, Ask } from "../../lib/ship/lock";
+import { beforePickup, signsHere } from "../../lib/ship/private/words";
 import { day, hours, xlm } from "../../lib/ship/words";
 import { nameOf } from "./ticket";
 import { Whole } from "./whole";
@@ -88,7 +89,10 @@ export function Window({
 
 const when = (secs: number) => `${day(secs)}, ${hours(secs)} UTC`;
 
-/** Every line that a lock signs for one trip. terms: what is about to be signed, when it is made already. */
+/**
+ * Every line that a lock signs for one trip. terms: what is about to be signed, when it is made already. By then the
+ * lock has checked whose each address made for the order is.
+ */
 export function TermLines({
   trip,
   shipper,
@@ -107,6 +111,13 @@ export function TermLines({
           <>
             <b>{nameOf(company)}</b>
             <Whole address={company.address} />
+            {company.usual && (
+              <p className="fine">
+                {terms
+                  ? beforePickup.ok(shortAddress(company.usual), company.name)
+                  : signsHere(shortAddress(company.address))}
+              </p>
+            )}
           </>
         ) : (
           "Nobody yet"

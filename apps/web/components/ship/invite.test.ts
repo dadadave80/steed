@@ -584,6 +584,10 @@ test("before the buttons, each place says what of the company becomes public", a
   for (const words of [madeWords("passkey"), oneKey("passkey")]) expect(made.before).toContain(words);
   expect(made.html).toContain(USUAL_PUBLIC);
   expect(made.before).not.toContain(STOP_PUBLIC);
+  // At a second place the company signs with the address that it has, and the page promises no new one.
+  const had = says({ ...stop, mine: [{ slot: "stop:2", made: true }] }, { own, choice: "made" });
+  expect(had.before).toContain(madeWords("passkey", true));
+  expect(had.before).not.toContain("a new one");
   // A key in this browser asks no device, and says so.
   expect(says(stop, { own: { ...own, address: browserKey }, choice: "made" }).before).toContain(
     madeWords("browser"),

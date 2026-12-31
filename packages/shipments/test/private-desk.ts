@@ -20,7 +20,7 @@ import { vouch } from "../../../apps/web/lib/ship/private/vouch.ts";
 import { DRAFT, SEATS } from "../../../apps/web/lib/ship/sample.ts";
 import type { Seat, ShipApi } from "../../../apps/web/lib/ship/types.ts";
 import type { ChainTerms } from "./ledger.ts";
-import { EVERYBODY, type Side } from "./private-world.ts";
+import { EVERYBODY, heldBy, type Side } from "./private-world.ts";
 import { address, type Who } from "./world.ts";
 
 const seats = fakeSeats();
@@ -262,6 +262,7 @@ export const making = (who: Who, made: Keypair): Partial<Ground> => ({
     address: made.publicKey(),
     statement: await vouched(who, at, made, { name }),
     kept: await keptOf(who, at.ref),
+    held: heldBy(made, { ...at, company: address(who) }),
   }),
   signAgain: async (_seat, at, { round, name }) => vouched(who, { ...at, round }, made, { name }),
 });
@@ -277,6 +278,9 @@ export async function answer(
   const reply = await replyOf(who, link, whole, given);
   const kept = JSON.stringify(await keptOf(who, at.ref));
   const token = tokenOf(readPart("i2", link) as string);
-  const signs = given.made?.publicKey();
-  return side.wire(who).accept({ token, reply, ...(signs && { signs, kept }) });
+  const made = given.made && {
+    signs: given.made.publicKey(),
+    held: heldBy(given.made, { ...whole, company: address(who) }),
+  };
+  return side.wire(who).accept({ token, reply, ...(made && { ...made, kept }) });
 }

@@ -215,7 +215,7 @@ export function namedOnce(keep: (n: Seat["n"]) => void = keepActing) {
     last = n;
   };
 }
-type Party = { address: string; name: string | null } | null;
+type Party = { address: string; usual?: string; name: string | null } | null;
 type PickupTrip = { live: boolean; position: number; status: string; carrier: Party; giver: Party };
 const shownOnly = async (): Promise<never> => {
   throw new Error("This company is only shown here. It signs nothing.");
@@ -234,7 +234,8 @@ export function askedAtPickup(
   trip: Omit<PickupTrip, "position"> | undefined,
 ): Seat | null {
   if (!asked || !isDemo(asked) || !trip?.live || trip.status !== "open") return null;
-  const two = [trip.carrier, trip.giver];
+  // The header names a company by its usual address, and a stop may sign this order with another one.
+  const two = [trip.carrier, trip.giver].map((c) => c && { ...c, address: c.usual ?? c.address });
   if (!two.some((company) => company?.address === named)) return null;
   const found = two.find((c) => c && c.address !== named && c.name === asked.name);
   const sample = SEATS.find((s) => s.n === asked.n);

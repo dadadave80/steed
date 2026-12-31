@@ -18,9 +18,11 @@ export const NOT_PRIVATE =
 export const KEPT_HERE =
   "This order's text is kept in this browser. Clear the browser and it is gone. Safari can do that by itself when you stay away for 7 days. After the first lock, keep the full link: it opens the order on any device.";
 
-// Accepting an invitation. key: how the company signs.
-export const madeWords = (key: "passkey" | "browser") =>
-  `Your usual address will not appear on Stellar for this order. ${key === "passkey" ? "Your passkey" : "This browser"} makes a new one for it. The shipper, the companies next to you, anyone with the full link and Steed's server can see that it is yours.`;
+// Accepting an invitation. key: how the company signs. had: it made its address at another stop of this order.
+export const madeWords = (key: "passkey" | "browser", had = false) => {
+  const makes = `${key === "passkey" ? "Your passkey" : "This browser"} makes a new one for it.`;
+  return `Your usual address will not appear on Stellar for this order. ${had ? "This stop uses the address that you made for it already." : makes} The shipper, the companies next to you, anyone with the full link and Steed's server can see that it is yours.`;
+};
 export const oneKey = (key: "passkey" | "browser") =>
   key === "passkey"
     ? "One approval. It moves no money. Only the passkey that accepts here can sign for this stop."
@@ -166,7 +168,7 @@ export const KEEP_BOX = "Keep the box until this page says Picked up.";
 export const readyWords = (name: string) => `${name} is ready. Confirm first, then take the box.`;
 export const AGAIN = {
   press: "Sign for the address again",
-  why: "The passkey that accepted no longer opens your company, so nobody can check that this order's address is yours. Sign once with the passkey you use now. It moves no money.",
+  why: "The passkey that accepted no longer opens your company, so nobody can check that this order's address is yours. Sign once for each of your stops with the passkey you use now. It moves no money.",
 } as const;
 
 // Sharing.
@@ -261,7 +263,7 @@ export const FORGETS =
 export const ALL_PASSKEYS_LOST =
   "If you lose every passkey of this company, Steed cannot open your orders for you. Someone with the full link still can. Keep that link in a safe place.";
 export const BACKUP_OPENS =
-  "The new passkey opens this company too. It cannot sign for an order that your first passkey accepted as a stop. Make it only on a device of your own.";
+  "The new passkey opens this company too. It cannot sign for an order that another passkey accepted as a stop. Make it only on a device of your own.";
 export { PASSKEY_REMOVED } from "../../private-orders";
 export const OLD_NAME = "Steed's server still knows your name from an earlier order.";
 export const OLD_ORDER = "This order was written before private orders. Steed's server can read it.";

@@ -7,6 +7,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Guide from "../../app/docs/page";
 import { shortAddress } from "../../lib/ship/board";
+import { ON } from "../../lib/ship/private/on";
 import * as stopAddress from "../../lib/ship/private/stop";
 import * as checks from "../../lib/ship/private/vouch";
 import {
@@ -301,8 +302,21 @@ test("the guide says what is private and what is public, in the words of the spe
   ])
     expect(text).toContain(said);
   // What is not switched on is not said, and nothing older claims more or less than is true.
+  const made =
+    "A stop can sign with an address made for that one order. Its usual address then does not appear on Stellar for it. " +
+    "The shipper, the companies next to it, readers of the full link and Steed's server can see whose it is.";
+  const was = { ...ON };
+  try {
+    for (const stops of [true, false]) {
+      Object.assign(ON, { stops });
+      const now = words(renderToStaticMarkup(createElement(Guide))).replaceAll("’", "'");
+      expect(now.includes(made)).toBe(stops);
+      expect(now.includes("an address made for")).toBe(stops);
+    }
+  } finally {
+    Object.assign(ON, was);
+  }
   for (const gone of [
-    "A stop can sign with an address made for that one order.",
     "Two links to share",
     "The result link",
     "shipment link",

@@ -300,7 +300,7 @@ test("no POST route changes another company's order, for every route there is", 
     ])
       expect(code(await w.post("carrier3", path(ref), body, headers))).toEqual(none);
   }
-  const answer = await taking(o, "stop:1", { signs: made });
+  const answer = await taking(o, "stop:1", { signs: made, by: address("hub") });
   for (const who of ["clinic", "shipper", "carrier3"] as Who[]) {
     expect(code(await w.post(who, "/private/invites/open", { token: answer.token }))).toEqual(none);
     expect(code(await w.post(who, "/private/invites/accept", answer))).toEqual(none);

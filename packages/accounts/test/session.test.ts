@@ -537,3 +537,101 @@ test.serial(
     }
   },
 );
+
+/** A device that keeps what it was asked at each registration, and refuses one that asks for a secret answer. */
+function asking(refusal?: () => Error) {
+  const keys = new SyntheticAuthenticator();
+  const { register, assert } = keys;
+  const asked: (object | undefined)[] = [];
+  const signed: (object | undefined)[] = [];
+  keys.register = async (options) => {
+    asked.push(options.extensions);
+    if (refusal && options.extensions && "prf" in options.extensions) throw refusal();
+    const made = await register(options);
+    return { ...made, clientExtensionResults: { credProps: { rk: true }, prf: { enabled: true } } };
+  };
+  keys.assert = (options) => {
+    signed.push(options.extensions);
+    return assert(options);
+  };
+  return { keys, asked, signed };
+}
+const withSteed = async (
+  work: (
+    steed: (keys: SyntheticAuthenticator) => ReturnType<typeof createSteedAccounts>,
+  ) => Promise<void>,
+) => {
+  const rpc = simulatedRpc();
+  try {
+    const harness = authHarness({ sponsor: rpc.sponsor });
+    // Every press has a controller of its own, as on the page.
+    await work((passkeys) =>
+      createSteedAccounts({ origin: ORIGIN, passkeys, fetch: harness.profile().fetch }),
+    );
+  } finally {
+    rpc.stop();
+  }
+};
+const codeOf = (work: Promise<unknown>) =>
+  work.then(
+    () => "made",
+    (error) => error.code,
+  );
+
+test.serial(
+  "a new passkey is asked for a secret answer of its own, and a sign-in never is",
+  async () => {
+    await withSteed(async (steed) => {
+      const { keys, asked, signed } = asking();
+      const controller = steed(keys);
+      await controller.createPasskey();
+      await controller.addBackup({ acceptFullOwnership: true });
+      expect(asked).toHaveLength(2);
+      // What the server asked for stays, and the request holds no words to answer.
+      for (const extensions of asked) expect(extensions).toEqual({ credProps: true, prf: {} });
+      expect(signed.length).toBeGreaterThan(2);
+      for (const extensions of signed) expect(extensions && "prf" in extensions).toBeFalsy();
+    });
+  },
+);
+
+test.serial(
+  "a browser that refuses to be asked for it still makes a company at the next press",
+  async () => {
+    await withSteed(async (steed) => {
+      for (const refusal of [
+        () => new TypeError("Unknown extension"),
+        () => new DOMException("Not supported", "NotSupportedError"),
+      ]) {
+        const { keys, asked } = asking(refusal);
+        expect(await codeOf(steed(keys).createPasskey())).toBe("UNAVAILABLE");
+        expect(await codeOf(steed(keys).createPasskey())).toBe("made");
+        expect(asked).toEqual([{ credProps: true, prf: {} }, { credProps: true }]);
+      }
+    });
+  },
+);
+
+test.serial(
+  "a closed window is no refusal, and a browser that says so each time still makes a company",
+  async () => {
+    await withSteed(async (steed) => {
+      // The person closed the window once. The next passkey can hold a one-time address as well.
+      const once = asking();
+      once.keys.cancel = true;
+      expect(await codeOf(steed(once.keys).createPasskey())).toBe("CANCELLED");
+      once.keys.cancel = false;
+      expect(await codeOf(steed(once.keys).createPasskey())).toBe("made");
+      expect(once.asked).toEqual(Array(2).fill({ credProps: true, prf: {} }));
+      // A browser may call its own refusal a closed window. After the second one it is asked without.
+      const always = asking(() => new DOMException("Dismissed", "NotAllowedError"));
+      for (const said of ["CANCELLED", "CANCELLED", "made"])
+        expect(await codeOf(steed(always.keys).createPasskey())).toBe(said);
+      expect(always.asked.map((extensions) => !!extensions && "prf" in extensions)).toEqual([
+        true,
+        true,
+        false,
+      ]);
+    });
+  },
+);

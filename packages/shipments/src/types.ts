@@ -21,9 +21,9 @@ export type ShipmentOptions = {
   contract?: string;
   clock?: () => number;
   /**
-   * Whether a stop may answer with an address that was made for one order. Off as long as no page offers it. The server
-   * takes such an address without a signature of its key, so with this on a stop can name anybody's: it learns who is in
-   * the order, and it can keep a company out. Ask for that signature before this is turned on.
+   * Whether a stop may answer with an address that was made for one order. It may, unless this says false. The address
+   * signs for the company that names it, so nobody can name another one's. Turned off, an order that has such an
+   * address goes on with it, but its stop cannot sign for it again.
    */
   madeAddresses?: boolean;
 };

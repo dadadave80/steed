@@ -62,7 +62,7 @@ test("companies with a passkey do everything a company does, on every private ro
   const made = Keypair.random();
   // The key of the made address is locked under the hub's own passkey, so the box names it.
   const kept = (await keptKey(o)).replace('"credentialId":null', `"credentialId":"${hub.credentialId}"`);
-  const answer = { ...(await taking(o, "stop:1", { signs: made })), kept };
+  const answer = { ...(await taking(o, "stop:1", { signs: made, by: hub.address })), kept };
   // The usual address of a company with a passkey is a contract, and never a made address for somebody else.
   expect(await fault(side.wire("hub").accept({ ...answer, signs: hub.address }))).toBe(REFUSED.bad);
   expect((await side.wire("hub").accept(answer)).seat).toMatchObject({ signs: made.publicKey(), kept });

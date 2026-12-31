@@ -65,6 +65,28 @@ function signedBy(address: string, text: string, signature: string) {
   }
 }
 /**
+ * What the new address alone signs for the server, which cannot read a statement: that this company has its key. Else a
+ * stop could name anybody's address as its own.
+ */
+export const heldText = (
+  { ref, slot }: { ref: string; slot: string },
+  { round, company, address }: Pick<Statement, "round" | "company" | "address">,
+): string =>
+  [
+    "Steed stop address held 1",
+    "This message moves no money.",
+    `Order ${ref}`,
+    `Place ${slot}`,
+    `Invitation ${round}`,
+    `Company ${company}`,
+    `Address ${address}`,
+  ].join("\n");
+export const isHeld = (
+  at: { ref: string; slot: string },
+  words: Pick<Statement, "round" | "company" | "address">,
+  signature: string | undefined,
+): boolean => signature !== undefined && signedBy(words.address, heldText(at, words), signature);
+/**
  * Who signed for the address at this place: "key" for an ordinary company, the passkey for one with a passkey.
  * Whether that passkey still opens the company only the ledger says (ownsNow). Null: it does not check.
  */

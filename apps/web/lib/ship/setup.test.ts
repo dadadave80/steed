@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { moneyOf } from "@steed/sdk/shipment";
+import { moneyOf, orderHash, shipmentId } from "@steed/sdk/shipment";
 import { heldHalf, readHalf } from "@steed/sdk/waybill";
 import type { Held } from "./agreed";
 import {
@@ -19,6 +19,9 @@ import {
 import { type Lock, lockTrips } from "./lock";
 import { storeNotes, storeSealed } from "./office";
 import { makePlay, storeKept } from "./play";
+import { browserShelf } from "./private/book";
+import { ON } from "./private/on";
+import { makeStop } from "./private/stop";
 import { DRAFT, SEATS } from "./sample";
 import { type Ground, SetupFault, type SetupRow, setUp, setupWords } from "./setup";
 import { change, StoreFault, stored } from "./store";
@@ -711,6 +714,9 @@ test("the fake build's page plays the companies that Home made, also where it wa
       setItem: (key: string, value: string) => void tab.set(key, value),
     },
   });
+  const { NEXT_PUBLIC_STEED_SHIP_FAKE: fake } = process.env;
+  // As in that build: the money of an address made for the order is looked up on the page's own ledger.
+  process.env.NEXT_PUBLIC_STEED_SHIP_FAKE = "1";
   try {
     const world = await pageWorld();
     const { chain } = world;
@@ -729,7 +735,7 @@ test("the fake build's page plays the companies that Home made, also where it wa
       setUp(false, async () => ({
         ...ground,
         chain,
-        api: (seat) => world.api.as(seat.signer.address),
+        api: (seat) => world.api.as(seat.signer.address, seat),
         faucet: async (address) => chain.fund(address, 10_000n * XLM),
         exist: async (addresses) => new Set(addresses.filter((a) => chain.balance(a) > 0n)),
       })),
@@ -740,6 +746,9 @@ test("the fake build's page plays the companies that Home made, also where it wa
     const play = await pagePlay(id);
     await play.ready;
     expect(play.get().me.signer.address).toBe(own[0] as string);
+    // Its stops sign with an address made for the order, where this build has them.
+    const signs = play.get().shipment.stops.map(({ company }) => company?.address as string);
+    expect(signs.map((address) => own.includes(address))).toEqual(signs.map(() => !ON.stops));
     expect((await play.get().press("lock", 1)).kind).toBe("ok");
     expect(chain.held()).toBe(235n * XLM);
     // The fake ledger ends with the tab, and so do the notes of what was locked on it.
@@ -749,5 +758,150 @@ test("the fake build's page plays the companies that Home made, also where it wa
     expect(stored().runs).toEqual({});
   } finally {
     Reflect.deleteProperty(globalThis, "sessionStorage");
+    if (fake === undefined) delete process.env.NEXT_PUBLIC_STEED_SHIP_FAKE;
+    else process.env.NEXT_PUBLIC_STEED_SHIP_FAKE = fake;
   }
 });
+
+/** The same land, where Steed's orders are private and a stop can accept with an address made for the order. */
+function hidden() {
+  const here = land();
+  const ref = `p${"5e".repeat(16)}`;
+  const { rows, names } = here.api.dump();
+  const asked: [string, string | undefined][] = [];
+  const paid: { by: string; to: string[]; each: bigint }[] = [];
+  const ground: Ground = {
+    ...here.ground,
+    chain: {
+      async createAccounts(payer, addresses, each) {
+        paid.push({ by: payer.address, to: [...addresses], each });
+        return here.ground.chain.createAccounts(payer, addresses, each);
+      },
+    },
+    api(seat) {
+      const api = here.ground.api(seat);
+      return {
+        ...api,
+        async create(...given) {
+          const made = await api.create(...given);
+          for (const row of rows) if (row.id === made.id) row.id = ref;
+          return { ...made, id: ref };
+        },
+        async accept(token, as) {
+          const { id } = await api.accept(token);
+          const row = rows.find((r) => r.id === id)!;
+          const { slot } = row.invites.find((invite) => invite.token === token)!;
+          asked.push([slot, as]);
+          const stop = row.stops[Number(slot.slice(5))];
+          if (as !== "made" || !stop) return { id };
+          const company = seat.signer.address;
+          const made = await makeStop(
+            { seat, ref: id, slot, round: 1, name: seat.name, secret: "5a".repeat(32), had: null },
+            { origin: () => "http://localhost:4310", passkeyFor: () => undefined },
+          );
+          const { address, kept } = made;
+          browserShelf.change((book) => {
+            const taken = { company, slot, round: 1, seat: "5a".repeat(32), address, kept, page: null };
+            book.taken[id] = [...(book.taken[id] ?? []), taken];
+          });
+          names.set(address, seat.name);
+          stop.company = address;
+          return { id };
+        },
+      };
+    },
+  };
+  return { ...here, ground, ref, rows, asked, paid };
+}
+const withStops = async (work: () => Promise<void>, stops = true) => {
+  const was = { ...ON };
+  Object.assign(ON, { stops });
+  try {
+    await work();
+  } finally {
+    Object.assign(ON, was);
+  }
+};
+
+test("the companies of the demo accept their stops with addresses made for the order, and the shipper opens them", () =>
+  withStops(async () => {
+    const { chain, ground, ref, rows, asked, paid } = hidden();
+    const { id, rows: told } = await all(setUp(false, async () => ground));
+    expect(id).toBe(ref);
+    expect(steps(told, "accepted")).toEqual([2, 3, 4, 5, 6, 7, 8]);
+    expect(asked.sort()).toEqual([
+      ["carrier:1", "usual"],
+      ["carrier:2", "usual"],
+      ["carrier:3", "usual"],
+      ["stop:0", "made"],
+      ["stop:1", "made"],
+      ["stop:2", "made"],
+      ["stop:3", "made"],
+    ]);
+    const row = rows.find((r) => r.id === ref)!;
+    const stops = row.stops.map(({ company }) => company as string);
+    const eight = browserSeats(fakeSigner).map(({ signer }) => signer.address);
+    expect(stops.some((address) => eight.includes(address))).toBe(false);
+    // One transaction for the seven companies, and one for the four made addresses.
+    expect(paid.map(({ by, to, each }) => [by, to.length, each])).toEqual([
+      [shipperOf(), 7, 50n * XLM],
+      [shipperOf(), 4, 2n * XLM],
+    ]);
+    expect(paid[1]?.to.sort()).toEqual([...stops].sort());
+    expect(stops.map((address) => chain.balance(address))).toEqual(stops.map(() => 2n * XLM));
+    // The id is made of the addresses that sign.
+    const { key, order, sealed } = stored().shipments[ref] as Held & { sealed: string };
+    const text = new TextEncoder().encode(order);
+    const ends = { origin: stops[0] as string, destination: stops[3] as string };
+    expect(sealed).toBe(shipmentId({ key, sponsor: shipperOf(), ...ends, orderHash: orderHash(text) }));
+    expect(row.shipmentId).toBe(sealed);
+    // A second press goes on with the same order and pays nobody again.
+    expect((await all(setUp(false, async () => ground))).id).toBe(ref);
+    expect(paid).toHaveLength(2);
+  }));
+
+test("without made addresses the demo's stops accept with their usual ones", () =>
+  withStops(async () => {
+    const { ground, asked, paid } = hidden();
+    await all(setUp(false, async () => ground));
+    expect(new Set(asked.map(([, as]) => as))).toEqual(new Set(["usual"]));
+    expect(paid).toHaveLength(1);
+  }, false));
+
+test("a server that puts another address at a stop, and calls it ours, stops the set-up before the seal", () =>
+  withStops(async () => {
+    const { ground, rows, ref } = hidden();
+    const lying: Ground = {
+      ...ground,
+      api: (seat) => ({
+        ...ground.api(seat),
+        async get(id) {
+          const shipment = await ground.api(seat).get(id);
+          const hub = shipment.stops[1];
+          const usual = browserSeats(fakeSigner).find(({ n }) => n === 6)?.signer.address;
+          if (hub?.company)
+            hub.company = { address: fakeSigner("ee".repeat(32)).address, name: "", usual };
+          return shipment;
+        },
+      }),
+    };
+    const fault = await caught(all(setUp(false, async () => lying)));
+    expect((fault as ShipFault).code).toBe("STALE_REVISION");
+    expect(rows.find((row) => row.id === ref)?.shipmentId).toBeNull();
+    expect(stored().shipments[ref]).not.toHaveProperty("sealed");
+  }));
+
+test("made addresses that nobody could open do not stop the set-up: the lock looks at their money again", () =>
+  withStops(async () => {
+    const { ground, ref, paid } = hidden();
+    const poor: Ground = {
+      ...ground,
+      chain: {
+        createAccounts: (payer, addresses, each) =>
+          paid.length
+            ? Promise.resolve({ kind: "failed", why: "other" })
+            : ground.chain.createAccounts(payer, addresses, each),
+      },
+    };
+    expect((await all(setUp(false, async () => poor))).id).toBe(ref);
+  }));

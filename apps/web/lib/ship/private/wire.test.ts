@@ -15,7 +15,7 @@ test("a request has the fields of its route, whatever else the caller's object h
   const seat = { slot: "stop:1", round: 1, revision: 2, box: "A" };
   const trip = { ...id, waybillId: "1".repeat(64), carrier: "C", giver: "G", receiver: "R" };
   const filed = { ...id, waybillId: trip.waybillId, box: "A" };
-  const answer = { token: "t", reply: "A", signs: "G", kept: "{}" };
+  const answer = { token: "t", reply: "A", signs: "G", kept: "{}", held: "S" };
   const result = { digest: "d", box: "A", trips: 3 };
   await wire.create({ ...more, ref, read: "r" });
   await wire.invite(ref, [{ ...more, ...seat, digest: "d" }]);

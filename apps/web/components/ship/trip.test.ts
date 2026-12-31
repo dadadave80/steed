@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { moneyOf } from "@steed/sdk/shipment";
-import type { Trip } from "@steed/sdk/shipment-wire";
+import type { Company, Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain } from "@steed/sdk/waybill-types";
 import * as navigation from "next/navigation";
 import { createElement } from "react";
@@ -1284,6 +1284,30 @@ test("the trip screen asks about each made address of its carrier's pickup, and 
   expect(own.asked).toEqual([play.get().shipment.id, { slot: "stop:0", company: giver }]);
   expect(own.html).toContain(who);
   expect(screen(factory).asked).toEqual([play.get().shipment.id]);
+});
+
+test("a company that is the first and the last stop with one address is asked about at the place of each trip", async () => {
+  const { play, carrier } = await locked();
+  const { shipment } = play.get();
+  const { address } = shipment.trips[0]!.receiver!;
+  // One company signs for one address at each of its places, so the two are the same up to what was signed.
+  const own = (by: string): Company => {
+    const [name, usual] = ["Pier Nine", `C${"A".repeat(55)}`];
+    const statement = { round: 1, company: usual, name, address, byCompany: by, byAddress: by };
+    return { address, name, usual, statement };
+  };
+  const receiver = own("stop:1");
+  const stops = shipment.stops.map((stop) =>
+    stop.position < 2 ? { ...stop, company: own(`stop:${stop.position}`) } : stop,
+  );
+  const at = seen(play, { me: carrier }, { receiver });
+  const words = (slot: string) =>
+    tripWords({ ...at, shipment: { ...at.shipment, stops } }, 1, false, {
+      vouched: new Map([[vouchedAs(slot, receiver), "ok" as const]]),
+    });
+  expect(words("stop:1").vouched).toEqual([beforePickup.ok("CAAA…AAAA", "Pier Nine")]);
+  expect(words("stop:1").slip.does).toEqual({ press: "pickup", position: 1 });
+  expect(words("stop:0").slip.does).toBeNull();
 });
 
 test("in a private order a carrier without its logger's key is sent to its own link", async () => {

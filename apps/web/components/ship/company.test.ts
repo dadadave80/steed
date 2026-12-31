@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { Shipment } from "@steed/sdk/shipment-wire";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { fakePlay, fakeWorld } from "../../lib/ship/fake";
@@ -90,6 +91,30 @@ test("a seat found with an address made for the order stands for its company, wh
   asked.length = 0;
   await tripFor(watched, "fake-1", 9, ["receiver"], made).catch(() => {});
   expect(asked.filter((n) => n === 8)).toEqual([8]);
+});
+
+test("a stop whose device cannot open the order is told so, also where it signs with an address made for the order", async () => {
+  const held = await session(depot);
+  const closed = (privacy: Shipment["privacy"], me: string): Session => ({
+    ...held,
+    seats: [held.me!],
+    api: (seat) => ({
+      ...held.api(seat),
+      get: async (id) => {
+        const shipment = await held.api(seat).get(id);
+        // On Stellar the stop has an address that this browser does not know.
+        const trips = shipment.trips.map((t) => ({ ...t, receiver: { address: "GMADE", name: null } }));
+        return { ...shipment, privacy, me, trips };
+      },
+    }),
+  });
+  const found = await tripFor(closed("closed", "GMADE"), "fake-1", 2, ["receiver"]);
+  expect(found).toMatchObject({ seat: { n: depot }, shipment: { privacy: "closed" } });
+  // Another company's stop stays closed to it, and an order that opened believes only what this browser keeps.
+  for (const session of [closed("closed", "GOTHER"), closed("open", "GMADE")])
+    expect(await tripFor(session, "fake-1", 2, ["receiver"]).catch((e: ShipFault) => e.status)).toBe(
+      404,
+    );
 });
 
 test("an answer about another shipment is not read, on a page or in a list", async () => {

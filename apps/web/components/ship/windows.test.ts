@@ -1,10 +1,12 @@
 // What stands on the screen before a device asks for a passkey, because the device itself shows no amount.
 import { expect, test } from "bun:test";
-import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { shortAddress } from "../../lib/ship/board";
+import { beforePickup, signsHere } from "../../lib/ship/private/words";
 import { SHIPMENT, START } from "../../lib/ship/sample";
-import { ApprovalWindow, BackupWindow } from "./windows";
+import { ApprovalWindow, BackupWindow, TermLines } from "./windows";
 
 const words = (html: string) =>
   html
@@ -51,6 +53,24 @@ test("an approval names the trip, its carrier with the whole address, its amount
     expect(plain).toContain(company?.address as string);
   // The amounts and the carrier are read before the button is reached.
   expect(text.indexOf("Kestrel Freight")).toBeLessThan(text.indexOf("Approve 115 XLM"));
+});
+
+test("beside an address made for the order stands whose it is, which the lock has checked by then", () => {
+  const usual = `C${"A".repeat(55)}`;
+  const giver = { ...(trip.giver as Company), usual };
+  const made = { ...trip, giver };
+  const line = beforePickup.ok("CAAA…AAAA", giver.name);
+  const text = words(
+    approval({ approval: { trip: made, terms: { logger: "ab" }, waybill: "w", locked: [] } as never }),
+  );
+  expect(text.split(line)).toHaveLength(2);
+  expect(words(approval())).not.toContain("signed for this address");
+  // The same lines on the plan stand there before anybody was asked, so they name no company.
+  const plan = words(
+    renderToStaticMarkup(createElement(TermLines, { trip: made, shipper: SHIPMENT.shipper })),
+  );
+  expect(plan).toContain(signsHere(shortAddress(giver.address)));
+  expect(plan).not.toContain("CAAA…AAAA");
 });
 
 test("an approval says what is locked already, and what closing it does", () => {

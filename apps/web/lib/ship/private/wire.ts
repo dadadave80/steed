@@ -66,9 +66,9 @@ export function privateWire(
           ...{ position, attempt, waybillId, box },
         })
       ).report,
-    accept: ({ token, reply, signs, kept }) =>
+    accept: ({ token, reply, signs, kept, held }) =>
       ask<Mine & { ref: string; seat: MySeat }>("/private/invites/accept", {
-        ...{ token, reply, signs, kept },
+        ...{ token, reply, signs, kept, held },
       }),
     open: (token) => ask<Mine & { ref: string; seat: MySeat }>("/private/invites/open", { token }),
     forgetName: () => ask<Mine & { kept: boolean }>("/private/names/forget", {}),

@@ -18,6 +18,7 @@ import {
 import { compact, deploymentFor, verifyAssertion, verifyOwnerAuthorization } from "./owner";
 import {
   AccountError,
+  accountError,
   assertAuthorizedCall,
   type Enrollment,
   loginChallenge,
@@ -48,6 +49,12 @@ export type EnrollmentStep = "verify-new" | "approve-add";
 /** A new passkey, and the request for its account that Steed was too busy to send. */
 export type UnsentPasskey = { made: Enrollment; payload: RelayPayload };
 type Connected = { kit: SmartAccountKit; owner: VerifiedOwner };
+
+/**
+ * How often each browser has ended a request for a passkey with a secret answer. A plain refusal counts twice, and a
+ * closed window once, because a browser can call its own refusal that. From two on, it is asked for a passkey alone.
+ */
+const refusals = new WeakMap<BrowserPasskeys, number>();
 
 function url64(value: Uint8Array) {
   return Buffer.from(value)
@@ -174,6 +181,25 @@ export class Passkeys {
     await current?.kit.disconnect();
   }
 
+  /**
+   * Asks for the new passkey, and for one that can give a secret answer later (WebAuthn's PRF extension). Some devices
+   * give that only to a passkey that was made with it. Nothing is asked of the secret here, and none comes back.
+   */
+  private async enroll(options: PublicKeyCredentialCreationOptionsJSON) {
+    const ended = refusals.get(this.browser) ?? 0;
+    if (ended > 1) return this.browser.register(options);
+    const extensions = { ...options.extensions, prf: {} };
+    try {
+      return await this.browser.register({ ...options, extensions });
+    } catch (error) {
+      const { code } = accountError(error);
+      // A passkey that is there already, or a wrong web address, says nothing about the extension.
+      if (code === "CANCELLED") refusals.set(this.browser, ended + 1);
+      else if (code === "UNAVAILABLE") refusals.set(this.browser, 2);
+      throw error;
+    }
+  }
+
   async register(
     challenge: EnrollmentChallenge,
     onStep?: (step: EnrollmentStep) => void,
@@ -190,7 +216,7 @@ export class Passkeys {
     );
     let registration: RegistrationResponseJSON | undefined;
     const enrollmentKit = this.createKit(new MemoryStorage(), async () => {
-      registration = await this.browser.register(options);
+      registration = await this.enroll(options);
       onStep?.("verify-new");
       return registration;
     });

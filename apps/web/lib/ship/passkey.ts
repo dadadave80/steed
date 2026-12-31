@@ -1,6 +1,6 @@
 // How a company with a passkey signs. Its address is a smart account on Stellar, which cannot pay network fees itself,
-// so a small ordinary account of this browser pays them. That account is never a company in a call and never pays
-// anybody anything else.
+// so a small ordinary account of this browser pays them. That account is never a company in a call. Besides the fees it
+// pays only the 2 XLM that open an address made for a shipper's order (private/fund.ts).
 import type { BrowserPasskeys } from "@steed/accounts/sign";
 import { parseReport } from "@steed/sdk/shipment";
 import type { Signer } from "@steed/sdk/waybill-types";

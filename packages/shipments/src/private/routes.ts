@@ -2,6 +2,7 @@ import { ServiceError } from "@steed/db";
 import type { Query } from "@steed/db/connection";
 import { digest } from "@steed/db/private";
 import type { ReportFacts, ResultFacts, TripFacts } from "@steed/sdk/private-wire";
+import { isHeld } from "@steed/sdk/stop-address";
 import { type SQL, sql } from "drizzle-orm";
 import { Hono, type Context as HonoContext } from "hono";
 import { z } from "zod";
@@ -107,8 +108,13 @@ const shapes = {
       reply: boxOf("reply"),
       signs: address.regex(/^G/).optional(),
       kept: z.string().max(2_000).refine(isKept).optional(),
+      held: z
+        .string()
+        .regex(/^[A-Za-z0-9+/]{86}==$/)
+        .optional(),
     })
-    .refine((answer) => (answer.signs === undefined) === (answer.kept === undefined)),
+    .refine((answer) => (answer.signs === undefined) === (answer.kept === undefined))
+    .refine((answer) => answer.held === undefined || answer.signs !== undefined),
   token: z.strictObject({ token: hex64 }),
   result: z.strictObject({ digest: hex64, box: boxOf("result"), trips: position }),
 };
@@ -168,7 +174,7 @@ export function privateRoutes(
   ctx: Context,
   read: LedgerReader,
   older: () => Promise<void> = async () => {},
-  made = false,
+  made = true,
 ) {
   const { db, scope, now } = ctx;
   const follow = follower(ctx, read);
@@ -622,7 +628,7 @@ export function privateRoutes(
   });
   app.post("/invites/accept", async (c) => {
     const me = company(c);
-    const { token, reply, signs, kept } = await body(c, shapes.accept);
+    const { token, reply, signs, kept, held } = await body(c, shapes.accept);
     if (signs !== undefined && !made) throw new ServiceError("BAD_REQUEST");
     const answer = await db.write(async (q) => {
       await lock(q, (await invitation(q, token)).row.ref);
@@ -631,6 +637,12 @@ export function privateRoutes(
       if (seat.company === null && seat.expiresAt <= now()) throw new ServiceError("EXPIRED");
       if (seat.reply === reply && seat.signs === (signs ?? null) && seat.kept === (kept ?? null))
         return opened(q, token, me);
+      // Before anything is said about the address: the answer to a stranger's one tells who is in the order.
+      if (signs !== undefined && signs !== seat.signs) {
+        const words = { round: seat.round, company: me, address: signs };
+        if (!isHeld({ ref: row.ref, slot: seat.slot }, words, held))
+          throw new ServiceError("BAD_REQUEST");
+      }
       if (clashes(row, seat, me, signs)) throw new ServiceError("BAD_REQUEST");
       const old = seat.company && addressOf({ ...seat, company: seat.company });
       // A waybill or the shipment's id names the address, so the place cannot move to another one any more.

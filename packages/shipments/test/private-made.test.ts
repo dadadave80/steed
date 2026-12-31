@@ -1,7 +1,7 @@
 // A stop that signs with an address made for the order. The two signatures under it say whose it is, and every reader
 // checks them alone. Nobody's word goes further than that: not the server's, not another company's, and the two ends of
 // an order keep the address that the first lock was signed with.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { readPart, tokenOf } from "@steed/sdk/private";
 import type { OrderFacts, SeatFacts } from "@steed/sdk/private-wire";
 import { orderHash } from "@steed/sdk/shipment";
@@ -10,11 +10,26 @@ import type { Statement } from "@steed/sdk/stop-address";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import { fakeChain } from "../../../apps/web/lib/ship/fake.ts";
-import { type Ground, gone, withPrivateReader } from "../../../apps/web/lib/ship/private/adapter.ts";
+import {
+  type Ground,
+  gone,
+  withPrivate,
+  withPrivateReader,
+} from "../../../apps/web/lib/ship/private/adapter.ts";
 import type { Taken } from "../../../apps/web/lib/ship/private/book.ts";
 import { emptyBook, fakeWire, memoryShelf } from "../../../apps/web/lib/ship/private/fake-wire.ts";
 import { ON } from "../../../apps/web/lib/ship/private/on.ts";
-import { StopFault } from "../../../apps/web/lib/ship/private/stop.ts";
+import { deviceCompany } from "../../../apps/web/lib/ship/private/pretend-device.ts";
+import { type Looks, readyToLock, readyToPickUp } from "../../../apps/web/lib/ship/private/ready.ts";
+import {
+  forPress,
+  makeStop,
+  StopFault,
+  seatIn,
+  signAgain,
+} from "../../../apps/web/lib/ship/private/stop.ts";
+import { vouch } from "../../../apps/web/lib/ship/private/vouch.ts";
+import { beforeLock, beforePickup } from "../../../apps/web/lib/ship/private/words.ts";
 import { ShipFault } from "../../../apps/web/lib/ship/types.ts";
 import {
   answer,
@@ -25,6 +40,7 @@ import {
   keptOf,
   making,
   nameOf,
+  olderPart,
   press,
   replyOf,
   vouched,
@@ -204,6 +220,107 @@ both("signing for the address again changes the signature and nothing else", asy
   expect((await shipper.api.get(id)).stops).toEqual(before.stops);
   // Nobody signs for an address that it does not have.
   expect(await codeOf(of("depot").api.vouchAgain?.(id) ?? Promise.resolve())).toBe("NOT_FOUND");
+});
+
+test("a stop that removed the passkey it accepted with signs again with another one, before the lock and before the pickup", async () => {
+  const side = pretend();
+  const { shipper, id } = await written(side);
+  const links = await shipper.api.invite(
+    id,
+    EVERYBODY.map(([slot, who]) => ({ slot, label: who })),
+  );
+  const token = (slot: string) => links.find((l) => l.slot === slot)?.token as string;
+  const people = new Map<Who, ReturnType<typeof browserOf>>();
+  for (const [slot, who] of EVERYBODY.filter(([slot]) => slot !== "stop:1")) {
+    people.set(who, browserOf(side, who));
+    await people.get(who)?.api.accept(token(slot));
+  }
+
+  // The stop between trip 1 and trip 2 has a passkey, and what opens it is asked of Stellar.
+  const name = "Corner Pharmacy";
+  const device = await deviceCompany(name);
+  const { own, ground } = device;
+  let opens = own.passkey.credentialId;
+  const owns = async ({ credentialId }: { credentialId: string }) =>
+    credentialId === opens ? "yes" : "no";
+  const looks: Looks = {
+    vouch: (ref, places) => vouch(ref, places, owns),
+    short: async () => [],
+  };
+  const shelf = memoryShelf();
+  const stop = withPrivate(
+    device.seat,
+    olderPart("hub", []),
+    side.as(device.address),
+    side.reader,
+    shelf,
+    {
+      owns,
+      makeStop: (asked) => makeStop(asked, ground),
+      signAgain: (seat, at, before) => signAgain(seat, at, before, ground),
+      fill: async () => {},
+    },
+  );
+  await stop.nameCompany(name);
+  await stop.accept(token("stop:1"), "made");
+  const made = (await stop.get(id)).me;
+  expect(made).not.toBe(device.address);
+  /** Another passkey opens the company from now on, and the one before does not. */
+  const changes = async (ruleId: number) => {
+    own.passkey = await device.enroll(ruleId);
+    opens = own.passkey.credentialId;
+  };
+  const signs = async () => {
+    const before = own.asked.length;
+    await side.wait(2);
+    await stop.vouchAgain?.(id);
+    expect(own.asked.length - before).toBe(1);
+  };
+
+  const ledger = deskChain(side);
+  const desk = {
+    ...deskOf(shipper, ledger),
+    ready: ((trips, shipment) => readyToLock(trips, shipment, undefined, looks)) satisfies ReturnType<
+      typeof deskOf
+    >["ready"],
+  };
+  const stopped = { kind: "unready", words: beforeLock.again(name) };
+  await changes(1);
+  expect((await press(desk, await shipper.api.get(id))).answer).toEqual(stopped as never);
+  expect(ledger.sent).toEqual([]);
+  await signs();
+  expect((await press(desk, await shipper.api.get(id))).locked).toEqual([1, 2, 3]);
+  expect(ledger.sent.map((t) => [t.giver, t.receiver])).toEqual([
+    [address("factory"), made],
+    [made, address("depot")],
+    [address("depot"), address("clinic")],
+  ]);
+
+  // Between the lock and the pickup, and later than a yes from Stellar is remembered.
+  const carrier = people.get("carrier2") as ReturnType<typeof browserOf>;
+  const looksAt = async () => {
+    const shipment = await carrier.api.get(id);
+    const trip = shipment.trips.find((t) => t.position === 2);
+    if (!trip) throw Error("The carrier does not see its trip");
+    return readyToPickUp(trip, shipment, looks);
+  };
+  await side.wait(5);
+  expect(await looksAt()).toEqual({ kind: "ok" });
+  await changes(2);
+  setSystemTime(Date.now() + 61_000);
+  try {
+    expect(await looksAt()).toEqual({ kind: "unready", words: beforePickup.again(name) });
+    await signs();
+    // The shipper's browser hands the new signature on, the next time that it opens the order.
+    expect((await looksAt()).kind).toBe("unready");
+    expect((await shipper.api.get(id)).stops[1]?.company?.address).toBe(made);
+    await side.wait(5);
+    expect(await looksAt()).toEqual({ kind: "ok" });
+  } finally {
+    setSystemTime();
+  }
+  // The address never changed, and the passkey that made it is still the one that opens it.
+  expect((await forPress(seatIn(device.seat, id, shelf, ground).signer)).address).toBe(made);
 });
 
 const ends = { "stop:0": "factory", "stop:3": "clinic" } as const;
