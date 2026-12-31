@@ -27,6 +27,7 @@ import {
   type ToHand,
   wholeId,
 } from "./agreed";
+import { asking } from "./asking";
 import {
   carrierName,
   deadline,
@@ -42,6 +43,9 @@ import {
 import { faultWords, shipApi, signedIn, signIn } from "./client";
 import type { Lock } from "./lock";
 import { storeKept } from "./play";
+import { type Ready, readyToLock } from "./private/ready";
+import { forPress, StopFault, seatIn } from "./private/stop";
+import { pressFault } from "./private/words";
 import { SEATS } from "./sample";
 import { noting } from "./sent";
 import { SIGN_IN } from "./sign-in-types";
@@ -93,6 +97,8 @@ export type Office = {
   signed: Notes;
   /** The shipment id this browser fixed for each shipment. */
   sealed: Sealed;
+  /** Whether the stops of these trips can sign with the addresses made for them. A lock asks before it signs. */
+  ready?(trips: Trip[], shipment: Shipment): Promise<Ready>;
 };
 
 const random = () =>
@@ -124,16 +130,18 @@ async function fakeOffice({ pageWorld, pageKept }: typeof import("./fake")): Pro
   const world = await pageWorld();
   const me = seated(world.seats) as Seat;
   const spare = world.seats.find((s) => s.n === SPARE);
+  const chain = noting(world.chain, waybillId);
   return {
     me,
     seats: world.seats,
     api: shipApi(me),
-    chain: noting(world.chain, waybillId),
+    chain,
     spare: spare ? { name: spare.name, address: spare.signer.address, ready: async () => spare } : null,
     secrets: keep,
     held: (id) => stored().shipments[id],
     signed: notesOf(pageKept),
     sealed: storeSealed,
+    ready: (trips, shipment) => readyToLock(trips, shipment, { signer: me.signer, chain }),
   };
 }
 
@@ -206,6 +214,7 @@ async function browserOffice(): Promise<Office | null> {
     held: (id) => stored().shipments[id],
     signed: storeNotes,
     sealed: storeSealed,
+    ready: (trips, shipment) => readyToLock(trips, shipment, { signer: me.signer, chain }),
   };
 }
 
@@ -402,18 +411,21 @@ export async function takeBack(
 ): Promise<Returned> {
   // The keys are those of the shipment the page asked for. An answer under another id is not compared with any.
   if (shipment.id !== route) return { answer: { kind: "unmatched" }, money: 0n };
+  const { signer } = seatIn(me, route);
   const id = trip.waybillId ?? "";
   const read = await chain.read([id]);
   if (read.kind !== "ok") return { answer: read, money: 0n };
   const w = read.value[0];
   const signedHere = signed.all().some((note) => note.id === id && note.terms);
-  if (!w || !isThisTrip(w, shipment, trip, me.signer.address, held(route), signedHere))
+  if (!w || !isThisTrip(w, shipment, trip, signer.address, held(route), signedHere))
     return { answer: { kind: "unmatched" }, money: 0n };
   if (ended(w.state)) return { answer: { kind: "over", state: w.state }, money: 0n };
   const { pickup_fee, delivery_fee, bonus } = w.terms;
   const money =
     bonus + (w.state === "Delivered" ? 0n : delivery_fee) + (w.state === "Open" ? pickup_fee : 0n);
-  const answer = await chain.send({ kind: "refund", id }, { payer: me.signer, signers: [] });
+  asking.about({ kind: "refund", id });
+  const payer = await forPress(signer);
+  const answer = await chain.send({ kind: "refund", id }, { payer, signers: [] });
   if (answer.kind !== "refused" || (answer.code !== 304 && answer.code !== 306))
     return { answer, money };
   const again = await chain.read([id]);
@@ -464,8 +476,13 @@ export function giveBack(
   if (!id || returning.has(id)) return null;
   returning.add(id);
   return takeBack(office, route, shipment, trip)
-    .catch((): Returned => ({ answer: { kind: "failed", why: "other" }, money: 0n }))
+    .catch((error: unknown): Returned | Said =>
+      error instanceof StopFault
+        ? { words: pressFault[error.kind].join(" "), back: false, over: false }
+        : { answer: { kind: "failed", why: "other" }, money: 0n },
+    )
     .then((back) => {
+      if ("words" in back) return back;
       const { answer } = back;
       const over = answer.kind === "ok" || answer.kind === "over";
       return {
@@ -487,15 +504,17 @@ export function lockedWords(lock: Lock, trips: readonly Trip[], who: string, rea
   // no longer true.
   if (
     locked.length &&
-    ["unmatched", "partial", "pending", "elsewhere", "unkept"].includes(answer.kind)
+    ["unmatched", "partial", "pending", "elsewhere", "unkept", "unready"].includes(answer.kind)
   ) {
     const now = trips.filter((t) => locked.includes(t.position));
     const money = xlm(now.reduce((sum, t) => sum + tripTotal(t), 0n));
     const why = lockedWords({ answer, locked: [], already: [] }, trips, who, read);
     return `${money} XLM is locked in ${plural(now.length, "waybill")}. ${why
       .replace("Nothing was signed and nothing was sent.", "Nothing more was signed.")
-      .replace("so nothing was signed and nothing was sent.", "so nothing more was signed.")}`;
+      .replace("so nothing was signed and nothing was sent.", "so nothing more was signed.")
+      .replace("Nothing was signed.", "Nothing more was signed.")}`;
   }
+  if (answer.kind === "unready") return answer.words.join(" ");
   if (answer.kind === "unmatched") {
     if (answer.with === "ledger" || answer.with === "note") return NOT_THE_LEDGER;
     if (answer.with === "shipment") return NOT_THE_SHIPMENT;

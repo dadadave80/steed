@@ -211,7 +211,7 @@ export async function signAgain(
 export type StopSigner = Signer & { open(): Promise<Signer> };
 const opens = (signer: Signer): signer is StopSigner => "open" in signer;
 /** It has no fee account and no authorization of its own kind: the address pays and signs for itself. */
-const signsAs = (address: string, open: StopSigner["open"]): StopSigner => ({
+const madeSigner = (address: string, open: StopSigner["open"]): StopSigner => ({
   address,
   open,
   message: async (text) => (await open()).message(text),
@@ -248,6 +248,12 @@ async function openStop(
   return opened.signer;
 }
 
+/** The company's place in this order that this browser keeps, if there is one. */
+const placeOf = (company: string, id: string, shelf: Shelf) =>
+  isRef(id) ? shelf.book().taken[id]?.findLast((taken) => taken.company === company) : undefined;
+/** The address that this company signs with in this order. company is its usual one, and the answer where none was made. */
+export const signsAs = (company: string, id: string, shelf: Shelf = browserShelf): string =>
+  placeOf(company, id, shelf)?.address ?? company;
 /** The seats that seatIn has given, so that the same company, order and place give the same object. */
 const given = new WeakMap<Seat, Map<string, { entry: string; seat: Seat }>>();
 /**
@@ -257,7 +263,7 @@ const given = new WeakMap<Seat, Map<string, { entry: string; seat: Seat }>>();
 export function seatIn(seat: Seat, id: string, shelf: Shelf = browserShelf, ground = browser): Seat {
   const usual = usualOf(seat);
   const company = usual.signer.address;
-  const entry = isRef(id) && shelf.book().taken[id]?.findLast((taken) => taken.company === company);
+  const entry = placeOf(company, id, shelf);
   if (!entry || entry.address === company) return usual;
   const { address, kept } = entry;
   const now = JSON.stringify([address, kept]);
@@ -266,7 +272,7 @@ export function seatIn(seat: Seat, id: string, shelf: Shelf = browserShelf, grou
   const last = before.get(id);
   if (last?.entry === now) return last.seat;
   const open = () => openStop(entry, id, shelf, ground);
-  const made: Seat = { ...usual, signer: signsAs(address, open), usual };
+  const made: Seat = { ...usual, signer: madeSigner(address, open), usual };
   before.set(id, { entry: now, seat: made });
   return made;
 }
@@ -277,7 +283,7 @@ export function seatIn(seat: Seat, id: string, shelf: Shelf = browserShelf, grou
 export function perPress(signer: Signer): Signer {
   if (!opens(signer)) return signer;
   let opened: Promise<Signer> | undefined;
-  return signsAs(signer.address, () => {
+  return madeSigner(signer.address, () => {
     opened ??= signer.open();
     return opened;
   });

@@ -17,6 +17,7 @@ import {
   tripTotal,
   unlocked,
 } from "./board";
+import { signsAs } from "./private/stop";
 import { saidNothing } from "./store";
 import { clock, xlm } from "./words";
 
@@ -254,7 +255,8 @@ export function nextOf(
 /**
  * The one button under a next step. The company itself gets the press. In the demo this browser holds the other
  * companies too, so the button steps into the one that is next and opens the screen where its press is. A company that
- * this browser does not hold gets no button: nobody acts as somebody else. shared: the link a stranger reads.
+ * this browser does not hold gets no button: nobody acts as somebody else. me and seats: the addresses that sign this
+ * order. shared: the link a stranger reads.
  */
 export function nextPress(
   next: Next,
@@ -282,7 +284,7 @@ export type Step = {
 };
 /**
  * The step a list shows: the one of the shipment that waits for somebody, and after the last trip the end of the
- * newest one. Null when there is no shipment.
+ * newest one. Null when there is no shipment. me and seats: the companies' usual addresses.
  */
 export function stepOf(
   shipments: readonly Shipment[],
@@ -298,12 +300,18 @@ export function stepOf(
     (newest ? { shipment: newest, next: nextStep(newest, now, saidNothing, ours) } : null);
   if (!found) return null;
   const { shipment, next } = found;
+  // A stop may sign this order with an address made for it, and a next step names that one.
+  const own = signsAs(me, shipment.id);
+  const here = seats.map(({ n, signer }) => ({
+    n,
+    signer: { address: signsAs(signer.address, shipment.id) },
+  }));
   return {
     shipment,
     next,
     line: next.line,
-    press: nextPress(next, me, seats, shared?.(shipment)),
-    mine: next.who?.address === me,
+    press: nextPress(next, own, here, shared?.(shipment)),
+    mine: next.who?.address === own,
   };
 }
 
