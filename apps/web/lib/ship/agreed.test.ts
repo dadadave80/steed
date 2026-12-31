@@ -121,6 +121,12 @@ test("a logger's seed names its carrier, and a waybill may name that key or the 
   expect(seedFor(box, first, carrierG, publicC)).toBeUndefined();
   expect(seedFor(box, { position: 1, attempt: 1 }, carrierG, publicG)).toBeUndefined();
   expect(seedFor(box, { position: 2, attempt: 0 }, carrierG, publicG)).toBeUndefined();
+  // A server can name a carrier by words that are no address. No key goes with them, and no page breaks on them.
+  for (const words of ["", "Brine Line Marine", `${carrierG.slice(0, -1)}V`]) {
+    expect(loggersOf(box, first, words)).toEqual([]);
+    for (const logger of [null, publicG, loggerKey(rule1)])
+      expect(seedFor(box, first, words, logger)).toBeUndefined();
+  }
 });
 
 test("a new lock signs for the carrier's own logger, and a trip without a company has no terms", () => {

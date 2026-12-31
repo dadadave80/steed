@@ -142,11 +142,17 @@ export const loggerKey = (seed: string) =>
   hex(Keypair.fromRawEd25519Seed(rawDigest(seed) as Buffer).rawPublicKey());
 /** One try of one trip. */
 export type Place = Pick<Trip, "position" | "attempt">;
-/** The seeds that a waybill of this try may name: its carrier's own, then the one from before seeds named a carrier. */
-const seedsOf = (box: string, { position, attempt }: Place, carrier: string) => [
-  carrierSeed(box, position, attempt, carrier),
-  loggerSeed(box, position, attempt),
-];
+/**
+ * The seeds that a waybill of this try may name: its carrier's own, then the one from before seeds named a carrier. None
+ * for a carrier whose address cannot be read: a server can say anything.
+ */
+function seedsOf(box: string, { position, attempt }: Place, carrier: string): string[] {
+  try {
+    return [carrierSeed(box, position, attempt, carrier), loggerSeed(box, position, attempt)];
+  } catch {
+    return [];
+  }
+}
 /** The logger keys that go with them. A new lock always signs for the first. */
 export const loggersOf = (box: string, place: Place, carrier: string): string[] =>
   seedsOf(box, place, carrier).map(loggerKey);
