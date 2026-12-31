@@ -17,9 +17,16 @@ import {
   tripTotal,
 } from "../../lib/ship/board";
 import { type Office, useOffice, useOnline } from "../../lib/ship/office";
-import { FINGERPRINT, KEPT_HERE, NOTE_READERS, WHO_READS } from "../../lib/ship/private/words";
+import {
+  FINGERPRINT,
+  KEPT_HERE,
+  NOT_PRIVATE,
+  NOTE_READERS,
+  WHO_READS,
+} from "../../lib/ship/private/words";
 import { StoreFault, stored } from "../../lib/ship/store";
 import { useOfTurn, useTurn } from "../../lib/ship/turn";
+import { ShipFault } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { useFits } from "./live-map";
 import { Loading, SignedOut, SorryLine, useHeader } from "./office-parts";
@@ -577,10 +584,12 @@ export async function saveOrder(
   office: Pick<Office, "api" | "held" | "secrets">,
   draft: Draft,
   key: string,
+  pretend = process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1",
 ) {
   const { id, key: made, orderFile } = await office.api.create(draft, key);
-  // An older order is kept here, with the text as it was typed.
   if (!isRef(id)) {
+    // Every new order is private. Only the pretend world still writes an older one, kept with the text as typed.
+    if (!pretend) throw new ShipFault(409, "NOT_PRIVATE", NOT_PRIVATE);
     if (office.secrets(id, { key: made }, draft.orderFile).order !== draft.orderFile)
       throw new StoreFault();
     return id;
@@ -594,12 +603,12 @@ export async function saveOrder(
  * The presses of one order page. The same order pressed twice goes out under one idempotency key, so it stays one
  * shipment, also when the first answer never came or this browser did not keep the order.
  */
-export function orderPresses(newKey: () => string = () => crypto.randomUUID()) {
+export function orderPresses(newKey: () => string = () => crypto.randomUUID(), pretend?: boolean) {
   let last = { body: "", key: "" };
   return (office: Pick<Office, "api" | "held" | "secrets">, draft: Draft) => {
     const body = JSON.stringify(draft);
     if (last.body !== body) last = { body, key: newKey() };
-    return saveOrder(office, draft, last.key);
+    return saveOrder(office, draft, last.key, pretend);
   };
 }
 

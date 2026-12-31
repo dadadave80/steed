@@ -11,6 +11,9 @@ export const WHO_READS =
 export const FINGERPRINT =
   "A fingerprint of the order goes into every waybill, so nobody can swap the order later.";
 export const NOTE_READERS = "You and anyone with the full link can read it.";
+/** A guard that no honest build reaches: a new order came back without a private order's id. */
+export const NOT_PRIVATE =
+  "Steed did not save this as a private order. Its server may be able to read what you typed. Nothing is locked.";
 export const KEPT_HERE =
   "This order's text is kept in this browser. Clear the browser and it is gone. Safari can do that by itself when you stay away for 7 days. After the first lock, keep the full link: it opens the order on any device.";
 
