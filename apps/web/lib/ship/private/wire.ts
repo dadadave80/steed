@@ -13,6 +13,10 @@ import { type Seat, ShipFault } from "../types";
 type Way = { headers?: Record<string, string>; body?: unknown; credentials?: RequestCredentials };
 type Mine = { me: string };
 
+/**
+ * Every body is written out field by field. An object of the book has the order's words and prices beside what its route
+ * takes, and none of them may go along by being passed on.
+ */
 export function privateWire(
   call: <T>(seat: Seat, path: string, body?: unknown, key?: string) => Promise<T>,
   seat: Seat,
@@ -28,9 +32,9 @@ export function privateWire(
   return {
     list: (before) =>
       ask<OrderPage>(`/private/orders${before ? `?before=${encodeURIComponent(before)}` : ""}`),
-    async create(order) {
-      const facts = await ask<OrderFacts>("/private/orders", order);
-      if (facts.ref === order.ref) return facts;
+    async create({ ref, read }) {
+      const facts = await ask<OrderFacts>("/private/orders", { ref, read });
+      if (facts.ref === ref) return facts;
       throw new ShipFault(409, "OTHER_SHIPMENT", "This answer was about another order.", true);
     },
     get: (ref, since = 0) => one(ref, since ? `?since=${since}` : ""),
@@ -38,20 +42,37 @@ export function privateWire(
     invite: async (ref, invites) =>
       (
         await ask<Mine & { invites: { slot: string; expiresAt: number }[] }>(at(ref, "/invites"), {
-          invites,
+          invites: invites.map(({ slot, round, digest, revision, box }) => ({
+            ...{ slot, round, digest, revision, box },
+          })),
         })
       ).invites,
     uninvite: async (ref, slot, round) =>
       void (await ask<Mine>(at(ref, "/invites/remove"), { slot, round })),
-    pages: async (ref, pages) => void (await ask<Mine>(at(ref, "/pages"), pages)),
-    waybill: (ref, trip) => one(ref, "/waybill", trip),
-    forgetWaybill: (ref, trip) => one(ref, "/waybill/remove", trip),
-    report: async (ref, report) =>
-      (await ask<Mine & { report: ReportFacts }>(at(ref, "/reports"), report)).report,
-    accept: (answer) => ask<Mine & { ref: string; seat: MySeat }>("/private/invites/accept", answer),
+    pages: async (ref, { full, seats }) =>
+      void (await ask<Mine>(at(ref, "/pages"), {
+        ...(full && { full: { revision: full.revision, box: full.box } }),
+        ...(seats && {
+          seats: seats.map(({ slot, round, revision, box }) => ({ slot, round, revision, box })),
+        }),
+      })),
+    waybill: (ref, { position, attempt, waybillId, carrier, giver, receiver }) =>
+      one(ref, "/waybill", { position, attempt, waybillId, carrier, giver, receiver }),
+    forgetWaybill: (ref, { position, attempt }) => one(ref, "/waybill/remove", { position, attempt }),
+    report: async (ref, { position, attempt, waybillId, box }) =>
+      (
+        await ask<Mine & { report: ReportFacts }>(at(ref, "/reports"), {
+          ...{ position, attempt, waybillId, box },
+        })
+      ).report,
+    accept: ({ token, reply, signs, kept }) =>
+      ask<Mine & { ref: string; seat: MySeat }>("/private/invites/accept", {
+        ...{ token, reply, signs, kept },
+      }),
     open: (token) => ask<Mine & { ref: string; seat: MySeat }>("/private/invites/open", { token }),
     forgetName: () => ask<Mine & { kept: boolean }>("/private/names/forget", {}),
-    result: async (ref, result) => void (await ask<Mine>(at(ref, "/result"), result)),
+    result: async (ref, { digest, box, trips }) =>
+      void (await ask<Mine>(at(ref, "/result"), { digest, box, trips })),
   };
 }
 export function privateReader(

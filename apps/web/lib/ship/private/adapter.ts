@@ -940,7 +940,7 @@ export function withPrivate(
         await lockFull({ ...own, written: { ...own.written, trips: planned(own.written.trips) } });
         // Its waybill is on no ledger, and the server looks once more before it lets go of it.
         const news = there && !again;
-        if (news) await wire.forgetWaybill(ref, now);
+        if (news) await wire.forgetWaybill(ref, { position, attempt: now.attempt });
         const over = place && !staysOn(own, facts, place);
         if (over) await takeBack(ref, place);
         edit(ref, (plan) => {

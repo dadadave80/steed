@@ -1,0 +1,419 @@
+// What the shipper's browser refuses by itself, before the server is asked, and what it puts right when an answer comes
+// late, wrong or not at all. Over the real server and over the pretend one.
+import { expect, test } from "bun:test";
+import type { PrivateWire } from "@steed/sdk/private-wire";
+import type { Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
+import { wholeId } from "../../../apps/web/lib/ship/agreed.ts";
+import { silence } from "../../../apps/web/lib/ship/fake.ts";
+import type { Shelf } from "../../../apps/web/lib/ship/private/book.ts";
+import { memoryShelf } from "../../../apps/web/lib/ship/private/fake-wire.ts";
+import { DRAFT } from "../../../apps/web/lib/ship/sample.ts";
+import { StoreFault } from "../../../apps/web/lib/ship/store.ts";
+import { ShipFault } from "../../../apps/web/lib/ship/types.ts";
+import {
+  between,
+  browserOf,
+  count,
+  deskChain,
+  deskOf,
+  filled,
+  locked,
+  nameOf,
+  written,
+} from "./private-desk.ts";
+import { DAY, fault, pretend, REFUSED, type Side, served } from "./private-world.ts";
+import { address, type Who, world } from "./world.ts";
+
+const liveTrip = (s: Shipment, position: number) =>
+  s.trips.find((t) => t.live && t.position === position) as Trip;
+const cases: [string, (side: Side) => Promise<void>][] = [];
+const both = (name: string, run: (side: Side) => Promise<void>) => cases.push([name, run]);
+/** Everything that one company's browser asks of the server for private orders, in the order it goes out. */
+function watched(side: Side, who: Who = "shipper") {
+  const asked: [name: string, given: unknown[]][] = [];
+  const seen = between(
+    side,
+    who,
+    (wire) =>
+      new Proxy(wire, {
+        get: (from, name: keyof PrivateWire) =>
+          typeof from[name] === "function"
+            ? (...given: unknown[]) => {
+                asked.push([name, given]);
+                return (from[name] as (...all: unknown[]) => unknown)(...given);
+              }
+            : from[name],
+        ownKeys: (from) => Reflect.ownKeys(from),
+        getOwnPropertyDescriptor: (from, name) => ({
+          ...Reflect.getOwnPropertyDescriptor(from, name),
+          configurable: true,
+        }),
+      }),
+  );
+  return { side: seen, asked, writes: () => asked.map(([name]) => name).filter((n) => n !== "get") };
+}
+/** A server that says no to one thing, or nothing at all. */
+const refusing = (side: Side, name: keyof PrivateWire, error: Error) =>
+  between(side, "shipper", () => ({ [name]: () => Promise.reject(error) }));
+const lost = new ShipFault(503, "PENDING_CHAIN", "Nobody answered.", true);
+
+both("a company whose answer does not check goes before its place is offered again", async (side) => {
+  const { shipper, id, of } = await filled(side);
+  await shipper.api.get(id);
+  shipper.shelf.change((book) => {
+    const place = book.written[id]?.seats.find((s) => s.slot === "stop:1");
+    if (place) place.reply = "bad";
+  });
+  const seen = await shipper.api.get(id);
+  expect(seen.stops[1]?.company).toBeNull();
+  expect(seen.invites?.find((i) => i.slot === "stop:1")).toMatchObject({
+    acceptedBy: null,
+    bad: true,
+  });
+  const [link] = await shipper.api.invite(id, [{ slot: "stop:1", label: "the hub, once more" }]);
+  expect(await fault(of("hub").api.get(id))).toBe(REFUSED.none);
+  await of("hub").api.accept(link?.token as string);
+  const after = await shipper.api.get(id);
+  expect(after.stops[1]?.company).toEqual({ address: address("hub"), name: nameOf("hub") });
+  expect(after.invites?.find((i) => i.slot === "stop:1")?.bad).toBeUndefined();
+});
+
+both("a place is offered 60 times, and what is asked for wrongly is not sent", async (side) => {
+  const eye = watched(side);
+  const { shipper, id } = await written(eye.side);
+  await shipper.api.invite(id, [{ slot: "stop:1", label: "x" }]);
+  const before = eye.writes();
+  for (const wanted of [
+    [],
+    [
+      { slot: "stop:1", label: "a" },
+      { slot: "stop:1", label: "b" },
+    ],
+    [{ slot: "stop:4", label: "x" }],
+    [{ slot: "carrier:0", label: "x" }],
+    [{ slot: "carrier:4", label: "x" }],
+  ])
+    expect(await fault(shipper.api.invite(id, wanted))).toBe(REFUSED.bad);
+  expect(await fault(shipper.api.removeInvite(id, "stop:4"))).toBe(REFUSED.bad);
+  shipper.shelf.change((book) => {
+    const place = book.written[id]?.seats[0];
+    if (place) place.round = 60;
+  });
+  await expect(shipper.api.invite(id, [{ slot: "stop:1", label: "x" }])).rejects.toMatchObject({
+    code: "TOO_MANY",
+    message: expect.stringContaining("This place was offered too many times."),
+  });
+  expect(eye.writes()).toEqual(before);
+  expect(shipper.shelf.book().written[id]?.seats).toHaveLength(1);
+});
+
+/** These trips of a locked order are over, before their pickup. */
+async function over(side: Side, ...positions: number[]) {
+  const order = await locked(side);
+  await side.wait(5);
+  const seen = await order.shipper.api.get(order.id);
+  for (const n of positions)
+    side.chain.set(liveTrip(seen, n).waybillId as string, { state: "refunded", closed: side.now() });
+  await side.wait(5);
+  const terms = { ...liveTrip(seen, 1).terms, pickupBy: 900, deliverBy: 1800 };
+  return { ...order, to: { terms, newCarrier: false } as const };
+}
+both("an order has 12 tries, and the 13th is not sent", async (side) => {
+  const eye = watched(side);
+  const { shipper, id, to } = await over(eye.side, 2);
+  shipper.shelf.change((book) => {
+    const plan = book.written[id];
+    const over = plan?.trips.find((t) => t.position === 3);
+    for (let n = 1; over && plan && plan.trips.length < 12; n++)
+      plan.trips.push({ ...over, live: false, attempt: n, waybillId: String(n).padStart(64, "0") });
+  });
+  const before = eye.writes().length;
+  await expect(shipper.api.saveTrip(id, 2, { ...to, attempt: 1, giver: "stop" })).rejects.toMatchObject({
+    code: "TOO_MANY",
+    message: expect.stringContaining("This order was planned again too many times."),
+  });
+  expect(eye.writes()).toHaveLength(before);
+  for (const position of [0, 4])
+    expect(await fault(shipper.api.saveTrip(id, position, { ...to, attempt: 1, giver: "stop" }))).toBe(
+      REFUSED.bad,
+    );
+});
+
+both("which places can be offered follows the trips", async (side) => {
+  const { shipper, id, to } = await over(side, 2, 3);
+  const slots = ["carrier:1", "carrier:2", "carrier:3", "stop:0", "stop:1", "stop:2", "stop:3"];
+  /** Which of the places take an invitation. The book is put back each time. */
+  const open = async () => {
+    const free: string[] = [];
+    for (const slot of slots) {
+      const shelf = memoryShelf();
+      shelf.hold(id, shipper.shelf.held(id) as never);
+      shelf.change((book) => Object.assign(book, structuredClone(shipper.shelf.book())));
+      const only = between(side, "shipper", () => ({
+        invite: async () => [],
+        uninvite: async () => undefined as never,
+      }));
+      const said = await fault(
+        browserOf(only, "shipper", { shelf }).api.invite(id, [{ slot, label: "x" }]),
+      );
+      if (said === "done") free.push(slot);
+      else expect(said).toBe(REFUSED.already);
+    }
+    return free;
+  };
+  // Only a carrier can be asked to a trip that is over. The stops still hold their places.
+  expect(await open()).toEqual(["carrier:2", "carrier:3"]);
+  await shipper.api.saveTrip(id, 2, { ...to, attempt: 1, giver: "stop" });
+  expect(await open()).toEqual(["carrier:3"]);
+  await shipper.api.saveTrip(id, 3, { ...to, attempt: 1, giver: "stop" });
+  expect(await open()).toEqual([]);
+  // Nobody can leave trip 1, which is locked. Between the two others everybody can still be another company.
+  for (const slot of ["carrier:1", "stop:0", "stop:1"])
+    expect(await fault(shipper.api.removeInvite(id, slot))).toBe(REFUSED.already);
+  for (const slot of ["stop:2", "carrier:2", "carrier:3"]) await shipper.api.removeInvite(id, slot);
+  expect(await open()).toEqual(["carrier:2", "carrier:3", "stop:2"]);
+});
+
+/** Every place is taken and the order's id is fixed, as a lock leaves it before it sends anything. */
+async function fixed(side: Side) {
+  const order = await filled(side);
+  const { shipper, id } = order;
+  const seen = await shipper.api.get(id);
+  const desk = deskOf(shipper, deskChain(side));
+  desk.sealed.keep(id, wholeId(seen, seen.key as string, address("shipper")) as string, 1);
+  return order;
+}
+both("a waybill that never reached the ledger is let go of before its trip changes", async (side) => {
+  const eye = watched(side);
+  const { shipper, id, of } = await fixed(eye.side);
+  const [one, two] = ["1".repeat(64), "2".repeat(64)];
+  // Only the live try, and only a waybill's id.
+  for (const [attempt, waybill] of [
+    [1, one],
+    [0, "x"],
+    [0, one.toUpperCase().replace("1", "A")],
+  ] as const)
+    expect(await fault(shipper.api.link(id, 1, attempt, waybill))).toBe(REFUSED.bad);
+  expect((await side.wire("shipper").get(id)).trips).toEqual([]);
+
+  await shipper.api.link(id, 1, 0, one);
+  expect((await side.wire("shipper").get(id)).trips.map((t) => t.waybillId)).toEqual([one]);
+  // The server lets go of it once the lock can no longer arrive.
+  await side.wait(DAY);
+  const { terms } = liveTrip(await shipper.api.get(id), 1);
+  const to = { attempt: 0, terms: { ...terms, bonus: "7" }, newCarrier: true, giver: "stop" } as const;
+  eye.asked.length = 0;
+  const next = await shipper.api.saveTrip(id, 1, to);
+  // The old prices were locked nowhere, so they go nowhere: the server is told which try it is, and no more.
+  expect(eye.asked.find(([name]) => name === "forgetWaybill")?.[1]).toEqual([
+    id,
+    { position: 1, attempt: 0 },
+  ]);
+  expect((await side.wire("shipper").get(id)).trips).toEqual([]);
+  expect(liveTrip(next, 1)).toMatchObject({ waybillId: null, carrier: null, terms: { bonus: "7" } });
+  // The carrier goes with the old plan: it never carried anything, so it reads nothing more.
+  expect(next.invites?.some((i) => i.slot === "carrier:1")).toBe(false);
+  expect(await fault(of("carrier1").api.get(id))).toBe(REFUSED.none);
+  // It was planned once, and never again.
+  expect(next.log?.filter((l) => l.kind === "trip.replaced")).toEqual([]);
+
+  const [link] = await shipper.api.invite(id, [{ slot: "carrier:1", label: "x" }]);
+  expect(await fault(shipper.api.link(id, 1, 0, two))).toBe(REFUSED.bad);
+  await browserOf(side, "carrier2b").api.accept(link?.token as string);
+  await shipper.api.link(id, 1, 0, two);
+  expect((await side.wire("shipper").get(id)).trips.map((t) => t.waybillId)).toEqual([two]);
+});
+
+both("a locked trip takes no other waybill", async (side) => {
+  const eye = watched(side);
+  const { shipper, id } = await locked(eye.side);
+  await side.wait(5);
+  await shipper.api.get(id);
+  const before = eye.writes().length;
+  const book = structuredClone(shipper.shelf.book());
+  expect(await fault(shipper.api.link(id, 1, 0, "3".repeat(64)))).toBe(REFUSED.already);
+  expect(eye.writes()).toHaveLength(before);
+  expect(shipper.shelf.book()).toEqual(book);
+});
+
+both("a page for a company that was removed is never sent again", async (side) => {
+  const eye = watched(side);
+  const { shipper, id } = await filled(eye.side);
+  await shipper.api.removeInvite(id, "stop:1");
+  eye.asked.length = 0;
+  const [first, ...rest] = DRAFT.trips as [Draft["trips"][0], ...Draft["trips"]];
+  await shipper.api.savePlan(id, 0, { ...DRAFT, trips: [{ ...first, bonus: "9" }, ...rest] });
+  await shipper.api.get(id);
+  const sent = eye.asked.flatMap(([name, given]) =>
+    name === "pages" ? ((given[1] as { seats?: { slot: string }[] }).seats ?? []) : [],
+  );
+  const slots = sent.map((s) => s.slot);
+  expect(slots).toContain("carrier:1");
+  expect(slots).not.toContain("stop:1");
+});
+
+both("an answer that comes in behind a newer one is still taken", async (side) => {
+  const { shipper, id } = await written(side);
+  const links = await shipper.api.invite(id, [
+    { slot: "stop:1", label: "x" },
+    { slot: "stop:2", label: "x" },
+  ]);
+  const accept = async (who: Who, n: number) => {
+    const one = browserOf(side, who);
+    await one.api.nameCompany(nameOf(who));
+    await one.api.accept(links[n]?.token as string);
+  };
+  await accept("hub", 0);
+  await side.wait(1);
+  await accept("depot", 1);
+  // The first reading does not have the hub's answer yet, as if it were still being written.
+  let hidden = true;
+  const late = between(side, "shipper", (wire) => ({
+    async get(ref, since) {
+      const facts = await wire.get(ref, since);
+      const seats = facts.seats?.map((s) =>
+        hidden && s.slot === "stop:1"
+          ? { ...s, company: null, signs: null, reply: null, acceptedAt: null }
+          : s,
+      );
+      return seats ? { ...facts, seats } : facts;
+    },
+  }));
+  const browser = browserOf(late, "shipper", { shelf: shipper.shelf });
+  const names = async () => (await browser.api.get(id)).stops.map((s) => s.company?.name ?? null);
+  expect(await names()).toEqual([null, null, nameOf("depot"), null]);
+  hidden = false;
+  expect(await names()).toEqual([null, nameOf("hub"), nameOf("depot"), null]);
+});
+
+both("an order whose keys are not its own is not read as this browser's", async (side) => {
+  const eye = watched(side);
+  const { shipper, id } = await filled(eye.side);
+  const other = (await shipper.api.create(DRAFT, "two")).id;
+  const [mine, theirs] = [id, other].map((ref) => shipper.shelf.held(ref)) as [never, never];
+  type Kept = { key: string; box: string; order: string };
+  const [own, strange] = [mine as Kept, theirs as Kept];
+  for (const wrong of [
+    { ...own, box: strange.box },
+    { ...own, key: strange.key },
+    { ...own, box: "" },
+    { ...strange },
+    { ...own, order: "{}" },
+  ]) {
+    shipper.shelf.hold(id, wrong);
+    eye.asked.length = 0;
+    expect((await shipper.api.get(id)).privacy).toBe("closed");
+    expect(await fault(shipper.api.savePlan(id, 0, DRAFT))).toBe(REFUSED.none);
+    expect(await fault(shipper.api.invite(id, [{ slot: "stop:1", label: "x" }]))).toBe(REFUSED.none);
+    expect(eye.writes()).toEqual([]);
+  }
+  shipper.shelf.hold(id, own);
+  expect((await shipper.api.get(id)).privacy).toBe("open");
+});
+
+both("an order that is too long says so, and is kept nowhere", async (side) => {
+  const eye = watched(side);
+  const shipper = browserOf(eye.side, "shipper");
+  const { goods, ...order } = JSON.parse(DRAFT.orderFile);
+  const long = { ...order, goods, note: "\u20ac".repeat(20_000) };
+  const said = await shipper.api
+    .create({ ...DRAFT, orderFile: JSON.stringify(long) }, "one")
+    .catch((e) => e);
+  expect(said).toBeInstanceOf(ShipFault);
+  expect(["TOO_LONG", "BAD_REQUEST"]).toContain(said.code);
+  expect([eye.asked, shipper.shelf.book().written]).toEqual([[], {}]);
+});
+
+both("an order stays with its keys until the server has let go of it", async (side) => {
+  const { shipper, id } = await fixed(side);
+  const kept = () => [!!shipper.shelf.held(id), !!shipper.shelf.book().written[id]];
+  const with_ = (error: Error) =>
+    browserOf(refusing(side, "remove", error), "shipper", { shelf: shipper.shelf }).api;
+  expect(await fault(with_(lost).remove(id))).toBe("503 PENDING_CHAIN");
+  expect(kept()).toEqual([true, true]);
+  // A waybill may be on Stellar, whatever the server says it has forgotten.
+  await shipper.api.link(id, 1, 0, "1".repeat(64));
+  const none = new ShipFault(404, "NOT_FOUND", "", false);
+  expect(await fault(with_(none).remove(id))).toBe(REFUSED.none);
+  expect(kept()).toEqual([true, true]);
+  const { id: draft } = await shipper.api.create(DRAFT, "two");
+  await with_(none).remove(draft);
+  expect([shipper.shelf.held(draft), shipper.shelf.book().written[draft]]).toEqual([
+    undefined,
+    undefined,
+  ]);
+});
+
+both("a report whose answer nobody can read is not called filed", async (side) => {
+  const { id, of, shipper } = await locked(side);
+  await side.wait(5);
+  const waybill = liveTrip(await shipper.api.get(id), 1).waybillId as string;
+  side.chain.set(waybill, { state: "moving", picked: side.now() });
+  side.chain.set(waybill, { state: "delivered", delivered: side.now() });
+  await side.wait(5);
+  const said = await count(side, "hub", waybill);
+  const odd = between(side, "hub", () => ({ report: async () => ({ me: address("hub") }) as never }));
+  const { api } = browserOf(odd, "hub", { shelf: of("hub").shelf });
+  expect(await fault(api.report(id, said))).toBe("502 BAD_ANSWER");
+});
+
+for (const [name, run] of cases) {
+  test(`the server: ${name}`, async () => {
+    await using w = await world();
+    await run(served(w));
+  });
+  test(`the pretend server: ${name}`, async () => {
+    try {
+      await run(pretend());
+    } finally {
+      silence(0);
+    }
+  });
+}
+
+/** A shelf whose book is not written from the given write on, as a browser that is full. */
+function fullAfter(writes: number): Shelf & { room: number } {
+  const shelf = memoryShelf();
+  const own = {
+    ...shelf,
+    room: writes,
+    change(edit: Parameters<Shelf["change"]>[0]) {
+      if (own.room-- <= 0) throw new StoreFault();
+      return shelf.change(edit);
+    },
+  };
+  return own;
+}
+test("a browser that is full keeps no half of an order, and nothing is sent", async () => {
+  const eye = watched(pretend());
+  const shelf = fullAfter(0);
+  let ref = "";
+  const hold = shelf.hold;
+  shelf.hold = (id, held) => {
+    ref = id;
+    hold(id, held);
+  };
+  await expect(
+    browserOf(eye.side, "shipper", { shelf }).api.create(DRAFT, "one"),
+  ).rejects.toBeInstanceOf(StoreFault);
+  expect(ref).toMatch(/^p[0-9a-f]{32}$/);
+  expect([shelf.held(ref), shelf.book().written, eye.asked]).toEqual([undefined, {}, []]);
+});
+test("a plan that could not be kept leaves the text of the one before", async () => {
+  const side = pretend();
+  const shelf = fullAfter(1000);
+  const { shipper, id } = await written(side, DRAFT, browserOf(side, "shipper", { shelf }));
+  const text = shelf.held(id)?.order;
+  shelf.room = 0;
+  const other = { ...DRAFT, orderFile: DRAFT.orderFile.replace("400", "401") };
+  await expect(shipper.api.savePlan(id, 0, other)).rejects.toBeInstanceOf(StoreFault);
+  expect(shelf.held(id)?.order).toBe(text as string);
+  shelf.room = 1000;
+  expect((await shipper.api.get(id)).orderFile).toBe(text as string);
+});
+test("what is no refusal of the server is given on as it is", async () => {
+  const { shipper, id } = await written(pretend());
+  const broken = Error("The network went away");
+  const { api } = browserOf(refusing(pretend(), "get", broken), "shipper", { shelf: shipper.shelf });
+  await expect(api.get(id)).rejects.toBe(broken);
+});
