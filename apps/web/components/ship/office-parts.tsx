@@ -9,6 +9,7 @@ import { noOffice, type Office, type Sorry, sorryWords } from "../../lib/ship/of
 import { CLOSED } from "../../lib/ship/private/words";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import { ShipFault } from "../../lib/ship/types";
+import { KeptOrders } from "./forget";
 import { useShipHeader } from "./frame";
 import { WayOut } from "./sign-in";
 import "./calm.css";
@@ -58,7 +59,7 @@ export function Loading() {
   );
 }
 
-export function SorryPage({ fault, who, online, onRetry }: SorryProps) {
+export function SorryPage({ fault, who, online, onRetry, children }: SorryProps) {
   const { head, line, go }: Sorry = sorryWords(fault, who, online);
   const other = fault instanceof ShipFault && fault.code === "OTHER_COMPANY";
   return (
@@ -77,14 +78,21 @@ export function SorryPage({ fault, who, online, onRetry }: SorryProps) {
             </button>
           )}
         </div>
+        {children}
       </div>
     </div>
   );
 }
-type SorryProps = { fault: unknown; who: string; online: boolean; onRetry(): void };
+type SorryProps = {
+  fault: unknown;
+  who: string;
+  online: boolean;
+  onRetry(): void;
+  children?: ReactNode;
+};
 
 /** What went wrong with a press, in one line of the page. Where only a sign-in helps, its button stands beside. */
-export function SorryLine({ fault, who, online }: Omit<SorryProps, "onRetry">) {
+export function SorryLine({ fault, who, online }: Omit<SorryProps, "onRetry" | "children">) {
   const { head, line, go } = sorryWords(fault, who, online);
   return (
     <>
@@ -108,7 +116,9 @@ export const SignedOut = () => (
     who=""
     online
     onRetry={() => location.reload()}
-  />
+  >
+    <KeptOrders className="note" />
+  </SorryPage>
 );
 
 /** A line over what the page already had, when the server or Stellar did not answer the last question. */

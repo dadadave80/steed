@@ -303,7 +303,7 @@ export function OrderView(props: {
           <>
             <h1 tabIndex={-1}>What are you sending?</h1>
             <p className="lead">
-              It travels sealed, at 2 to 8 °C. Each carrier proves that for its own trip.
+              It travels sealed, at 2 to 8&nbsp;°C. Each carrier proves that for its own trip.
             </p>
             {copied}
             <form className="steps" onSubmit={toRoute} noValidate>
@@ -317,7 +317,7 @@ export function OrderView(props: {
                       onChange={line(g.id, "name")}
                       fault={faults[`name${n}`]}
                       max={60}
-                      focus={n === 0}
+                      focus={n === 0 || g.id >= (start?.typed.goods.length || 1)}
                     />
                     <Field
                       label="How many"
@@ -400,6 +400,8 @@ export function OrderView(props: {
                   <textarea
                     id={note}
                     rows={3}
+                    // biome-ignore lint/a11y/noAutofocus: the press on "Add a note" asks for it
+                    autoFocus={!start?.typed.note}
                     value={typed.note}
                     aria-invalid={faults.note ? true : undefined}
                     aria-describedby={faults.note ? `${note}-fault` : undefined}

@@ -74,7 +74,7 @@ function OneTrip() {
           <b>50 XLM</b> when the receiver signs for the box
         </li>
         <li>
-          <b>20 XLM</b> if the box stays sealed, and between 2 and 8 °C
+          <b>20 XLM</b> if the box stays sealed, and between 2 and 8&nbsp;°C
         </li>
       </ul>
     </section>
@@ -344,7 +344,7 @@ function Below() {
         </ol>
         <p className="home-total">
           205 XLM to three carriers + 30 back to the shipper = 235 XLM. Example. Order 204, 400 vaccine
-          doses, 2 to 8 °C.
+          doses, 2 to 8&nbsp;°C.
         </p>
       </section>
       <section>
@@ -447,7 +447,7 @@ export function Home({
               full
               caption={
                 <span className="home-foot">
-                  <span>Example: Order 204, 400 vaccine doses, 2 to 8 °C.</span>{" "}
+                  <span>Example: Order 204, 400 vaccine doses, 2 to 8&nbsp;°C.</span>{" "}
                   <span>Trips, seals and loggers are simulated. Map data: U.S. Geological Survey.</span>
                 </span>
               }

@@ -32,6 +32,7 @@ import {
   inviteFault,
   isOver,
   type Joined,
+  keyWay,
   NoInvitation,
   sentAs,
   takeToken,
@@ -153,7 +154,7 @@ test("a carrier's invitation says the three amounts, the deadlines and that noth
     "From Pier 9 Cold Store, East dock, to Bayline Depot, East shore.",
     "15 XLM when you and Pier 9 Cold Store sign the pickup.",
     "70 XLM when Bayline Depot signs for the box.",
-    "30 XLM if the box stays sealed, and between 2 and 8 °C.",
+    "30 XLM if the box stays sealed, and between 2 and 8\u00a0°C.",
     "Pick up within 25 minutes of the lock. Deliver within 35 minutes.",
     "This money is not locked yet. You will see it locked before you move.",
     "This name is what they call themselves. Check the address.",
@@ -172,7 +173,7 @@ test("a carrier reads before it accepts that the shipper itself signs at the end
   const own =
     "Alder Vale Medical also signs for the box at the end of this trip. It decides whether your delivery is paid.";
   const nobody =
-    "Nobody has taken Harbor Street Clinic yet. Whoever does decides whether your delivery is paid.";
+    "Nobody has accepted as Harbor Street Clinic yet. Whoever does decides whether your delivery is paid.";
   expect(says(true)).toContain(own);
   // Before the buttons, because after the accept it is too late to know it.
   expect(says(true).indexOf(own)).toBeLessThan(says(true).indexOf("Sign in to accept"));
@@ -191,6 +192,37 @@ test("a carrier reads before it accepts that the shipper itself signs at the end
   expect((await shipper.preview(carrier!.token)).shipperSigns).toBeNull();
   await shipper.accept(stop!.token);
   expect((await shipper.preview(carrier!.token)).shipperSigns).toBe(true);
+});
+
+test("an invitation says what is in the box", async () => {
+  const { preview } = await open("carrier:1");
+  const goods = [
+    { name: "Vaccine, single-dose vials", quantity: 400, unit: "doses" },
+    { name: "Insulin", quantity: 1200, unit: "pens" },
+  ];
+  expect(view({ ...preview, goods })).toContain(
+    "In the box: 400 doses of vaccine, single-dose vials, 1,200 pens of insulin.",
+  );
+  // An older order's invitation has none, and then the page claims nothing.
+  expect(view({ ...preview, goods: undefined })).not.toContain("In the box");
+});
+
+test("the way in stays in the window while nobody is signed in, and an accept never lies over its terms", async () => {
+  const { preview } = await open("carrier:2");
+  const own = { name: "Kestrel Freight", address: "GKESTREL" };
+  const foot = (html: string) => /<div class="(act bar[^"]*)">(.*)$/s.exec(html) as unknown as string[];
+  const [, slim, inside] = foot(view(preview)) as [string, string, string];
+  expect(slim).toBe("act bar slim");
+  expect(inside).toContain("Sign in to accept");
+  expect(inside).toContain("Signing in accepts nothing.");
+  // What accepts by itself stands in the page, under what it promises.
+  expect(inside).not.toContain("accept with a key made in this browser");
+  expect(view(preview)).toContain("accept with a key made in this browser");
+  for (const over of [{ own }, { sent: "key" as const }, { own, sent: "own" as const }]) {
+    const [, classes, words] = foot(view(preview, over)) as [string, string, string];
+    expect(classes).toBe("act bar flows");
+    expect(words.match(/press main/g)).toHaveLength(1);
+  }
 });
 
 test("a stop's invitation says what its signature does", async () => {
@@ -265,7 +297,7 @@ test("a used invitation says so", async () => {
     "Invitations last 72 hours. Ask Alder Vale Medical for a new one.",
   ]);
   expect(inviteFault(new ShipFault(400, "BAD_REQUEST", ""), "Alder Vale Medical")[0]).toBe(
-    "A carrier cannot also be the shipper or a stop on its own trip.",
+    "Steed did not take this company for this place.",
   );
 });
 
@@ -301,8 +333,8 @@ test("the server's no to the invitation itself ends it, and silence does not", a
 
 test("an accepted carrier goes to its work and a stop to its arrivals", async () => {
   for (const [slot, words, href] of [
-    ["carrier:1", "Go to your work", "/work"],
-    ["stop:3", "Go to your arrivals", "/arrivals"],
+    ["carrier:1", "Go to Carrying", "/work"],
+    ["stop:3", "Go to Receiving", "/arrivals"],
   ] as const) {
     const { preview } = await open(slot);
     const html = view(preview, { accepted: true });
@@ -624,10 +656,25 @@ test("each button of a place sends the address that its words promise", async ()
   expect(text(view(carrier, { own: { name: null, address: passkey }, choice: "barred" }))).toContain(
     whyUsual.barred,
   );
-  expect(buttons(preview, { own: null })).toEqual([
-    ["Sign in to accept", "press main", "sign in"],
-    [byKey, "link", ["key", undefined]],
+  expect(buttons(preview, { own: null })).toEqual([["Sign in to accept", "press main", "sign in"]]);
+  // Nobody is signed in: the key made here stands apart, and it accepts.
+  const byKeyOf = (over: Partial<Parameters<typeof keyWay>[0]>) => {
+    const sent: unknown[] = [];
+    const onAccept = (...given: unknown[]) => void sent.push(given);
+    const [one] = find(keyWay({ preview, stops: false, still: false, onAccept, ...over })).filter(
+      (e) => e.type === "button",
+    );
+    one?.props.onClick?.();
+    return [written(one?.props.children), one?.props.className, ...sent];
+  };
+  expect(byKeyOf({})).toEqual([byKey, "link", ["key", undefined]]);
+  expect(byKeyOf({ usual: true })).toEqual([WITH_USUAL, "press", ["key", "usual"]]);
+  expect(byKeyOf({ sent: true })).toEqual([
+    "Try again with the key made here",
+    "press main",
+    ["key", undefined],
   ]);
+  expect(byKeyOf({ still: true })).toEqual([byKey, "link"]);
   // While an answer is on its way, a press does nothing.
   for (const [, , ...sent] of buttons(preview, { choice: "made", still: true }))
     expect(sent).toEqual([]);

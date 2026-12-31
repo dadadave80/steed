@@ -54,8 +54,15 @@
     outline-offset: 3px;
   }
   /* It takes the focus when the button that had it is gone. It is no control, so nothing marks it. */
-  & h1:focus {
+  & main [tabindex="-1"]:focus {
     outline: none;
+  }
+  & h1 {
+    scroll-margin-top: 110px;
+  }
+  & [id^="trip-"],
+  & [id^="report-"] {
+    scroll-margin-top: 110px;
   }
   & .vh {
     position: absolute;
@@ -683,6 +690,12 @@
     }
   }
 
+  /* It goes to the next line as one piece, and breaks inside only where it is longer than a line. */
+  & .unbroken {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
   /* An address in groups of four, so that two people can read it to each other. */
   & .whole {
     display: block;

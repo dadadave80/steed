@@ -37,6 +37,8 @@ import { RELEASE } from "../../lib/ship/release";
 import { DELETED_HERE, deletedElsewhere, type Store, stored, watchStore } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
 import { NOT_AUDITED, TEST_MONEY } from "../../lib/ship/words";
+import { HEADLINE, holdFocus, keepFocus } from "./focus";
+import { Forget, Forgetting } from "./forget";
 import { partOf, type Role, SeatChip } from "./seat";
 import { SignInContext, SignInDialog } from "./sign-in";
 import { dropSeat, type Opening, signInFlow } from "./sign-in-flow";
@@ -54,7 +56,6 @@ export type Header = {
    */
   shipment?: Shipment | null;
   onLook?(n: Seat["n"]): void;
-  onForget?(): void;
   /** How many things wait under Work and under Arrivals. */
   waiting?: { work?: number; arrivals?: number };
   /** Stellar gave no answer. */
@@ -154,7 +155,7 @@ function SignInButton({ className, onOpen }: { className?: string; onOpen(): voi
  * person's own company is signed in in this browser. A demo company beside it is only played, so the way in stays.
  */
 export function Chip({
-  header: { seat, seats, shipment, onLook, onForget },
+  header: { seat, seats, shipment, onLook },
   own,
   signedIn,
   onOpen,
@@ -173,7 +174,6 @@ export function Chip({
           seats={seats ?? [seat]}
           shipment={shipment}
           onLook={onLook ?? (() => {})}
-          onForget={onForget}
         />
         {beside}
       </>
@@ -250,6 +250,12 @@ export function ShipFrame(props: { children?: ReactNode; apart?: string; lost?: 
   const path = lost ? "/" : address;
   const [header, setHeader] = useState<Header>(nobody);
   const [said, setSaid] = useState({ n: 0, text: "" });
+  /** The keys and the orders of this browser are being deleted, in the place of the page. */
+  const [forgets, setForgets] = useState(false);
+  const [forget] = useState(() => () => {
+    signIn.shut();
+    setForgets(true);
+  });
   // The server does not know the seat, so the chip stays out of sight until the page does.
   const [ready, setReady] = useState(false);
   const store = useSyncExternalStore<Kept>(watchStore, stored, () => nothing);
@@ -305,6 +311,7 @@ export function ShipFrame(props: { children?: ReactNode; apart?: string; lost?: 
   const [signIn] = useState(() => ({
     balance: flow.balance,
     justClosed: flow.justClosed,
+    shut: () => flow.close(),
     open(at?: Opening) {
       // Safari gives no focus to a button that is pressed. The dialog gives the focus back to what had it.
       const pressed = window.event?.target;
@@ -325,6 +332,13 @@ export function ShipFrame(props: { children?: ReactNode; apart?: string; lost?: 
     document.addEventListener("focusin", clearOfFoot);
     return () => document.removeEventListener("focusin", clearOfFoot);
   }, []);
+  useEffect(() => keepFocus(), []);
+  // A new page starts at its headline, also for who does not see it. The browser does this only for a page of its own.
+  const last = useRef(path);
+  useEffect(() => {
+    if (last.current !== path) holdFocus(HEADLINE);
+    last.current = path;
+  }, [path]);
   // A seat in an address becomes the acting company on every screen, also on the ones that read no seat themselves.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the address is read again on every new path
   useEffect(() => {
@@ -414,33 +428,45 @@ export function ShipFrame(props: { children?: ReactNode; apart?: string; lost?: 
   );
   return (
     <Context value={frame}>
-      <SignInContext value={signIn}>
-        <OneLook value={apart !== undefined}>
-          {apart === undefined ? top : <div className={`ship over ${apart}`}>{top}</div>}
-          <main id="main">{children}</main>
-          {apart === undefined && (
-            <footer className="ship-foot">
-              <div>
-                <p>{TEST_MONEY}</p>
-                <p>{NOT_AUDITED}</p>
-                <nav aria-label="More">
-                  <Link className="link" href="/verify">
-                    Check a link
-                  </Link>
-                  <Link className="link" href="/docs">
-                    Docs
-                  </Link>
-                  <a className="link" href={SOURCE}>
-                    Source on GitHub
-                  </a>
-                </nav>
-              </div>
-              <ThemeChoice />
-            </footer>
-          )}
-          {apart === undefined ? over : <div className={`ship over ${apart}`}>{over}</div>}
-        </OneLook>
-      </SignInContext>
+      <Forget value={forget}>
+        <SignInContext value={signIn}>
+          <OneLook value={apart !== undefined}>
+            {apart === undefined ? top : <div className={`ship over ${apart}`}>{top}</div>}
+            <main id="main">
+              {!forgets ? (
+                children
+              ) : apart === undefined ? (
+                <Forgetting />
+              ) : (
+                <div className={`ship ${apart}`}>
+                  <Forgetting />
+                </div>
+              )}
+            </main>
+            {apart === undefined && (
+              <footer className="ship-foot">
+                <div>
+                  <p>{TEST_MONEY}</p>
+                  <p>{NOT_AUDITED}</p>
+                  <nav aria-label="More">
+                    <Link className="link" href="/verify">
+                      Check a link
+                    </Link>
+                    <Link className="link" href="/docs">
+                      Docs
+                    </Link>
+                    <a className="link" href={SOURCE}>
+                      Source on GitHub
+                    </a>
+                  </nav>
+                </div>
+                <ThemeChoice />
+              </footer>
+            )}
+            {apart === undefined ? over : <div className={`ship over ${apart}`}>{over}</div>}
+          </OneLook>
+        </SignInContext>
+      </Forget>
     </Context>
   );
 }

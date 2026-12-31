@@ -105,7 +105,7 @@ test("a sealed and cold trip holds four claims, and nobody can check the logger"
   const html = page(await receipt(coldBox, link(cold)));
   expect(html).toContain("All 80 XLM went\nto the carrier.");
   expect(html).toContain(
-    "The logger's record shows the seal closed and 2 to 8 °C in all 16 readings, so the bonus of 20 was paid too.",
+    "The logger's record shows the seal closed and 2 to 8\u00a0°C in all 16 readings, so the bonus of 20 was paid too.",
   );
   expect(html).toContain("to the carrier. Proven sealed and cold.");
   expect(claim(html, "This waybill is on Stellar")).toEqual([
@@ -118,9 +118,9 @@ test("a sealed and cold trip holds four claims, and nobody can check the logger"
   ]);
   expect(claim(html, "The proof fits this waybill")).toEqual([
     "Holds",
-    "It shows that all 16 readings had the seal closed and were inside 2 to 8 °C. Your browser checked it just now.",
+    "It shows that all 16 readings had the seal closed and were inside 2 to 8\u00a0°C. Your browser checked it just now.",
   ]);
-  expect(claim(html, "The limit was 2 to 8 °C")?.[0]).toBe("Holds");
+  expect(claim(html, "The limit was 2 to 8\u00a0°C")?.[0]).toBe("Holds");
   expect(html).toContain("The same rule fails any reading with the seal opened.");
   expect(claim(html, "The logger told the truth")?.[0]).toBe("Cannot be checked");
   // The same end as the shared page. A company here can be a real one, so nobody "plays every role".
@@ -134,7 +134,7 @@ test("a trip that failed never says which of the two rules it broke", async () =
   const html = page(await receipt(warmBox, link(warm)));
   expect(html).toContain("60 XLM to the carrier.\n20 back to the shipper.");
   expect(html).toContain(
-    "The logger's record shows an open seal, or a reading outside 2 to 8 °C, so the other 20 went back. The contract cannot say which.",
+    "The logger's record shows an open seal, or a reading outside 2 to 8\u00a0°C, so the other 20 went back. The contract cannot say which.",
   );
   expect(html).toContain("back to the shipper. Proven opened or out of range.");
   expect(claim(html, "The money adds up")?.[1]).toBe(
@@ -142,7 +142,7 @@ test("a trip that failed never says which of the two rules it broke", async () =
   );
   expect(claim(html, "The proof fits this waybill")).toEqual([
     "Holds",
-    "It shows that the box was opened, or was outside 2 to 8 °C. Your browser checked it just now.",
+    "It shows that the box was opened, or was outside 2 to 8\u00a0°C. Your browser checked it just now.",
   ]);
   // Every "opened" about the box stands beside the other half of the answer.
   for (const [said] of html.matchAll(/[^.\n]*\b(?:box was|[Pp]roven) opened[^.\n]*/g))
@@ -159,7 +159,7 @@ test("a trip with no proof says so, and does not say what happened to the box", 
     "No proof was accepted, so there is nothing to check.",
   ]);
   expect(claim(html, "The money adds up")?.[0]).toBe("Holds");
-  expect(claim(html, "The limit was 2 to 8 °C")?.[0]).toBe("Holds");
+  expect(claim(html, "The limit was 2 to 8\u00a0°C")?.[0]).toBe("Holds");
   expect(html).not.toMatch(/Proven|stayed sealed|was opened/);
 });
 
@@ -267,7 +267,11 @@ test("a silent chain shows no amount at all, and is not called a refusal", async
     "Cannot check now",
     "Stellar did not answer. Try again in a moment.",
   ]);
-  for (const name of ["The money adds up", "The proof fits this waybill", "The limit was 2 to 8 °C"])
+  for (const name of [
+    "The money adds up",
+    "The proof fits this waybill",
+    "The limit was 2 to 8\u00a0°C",
+  ])
     expect(claim(html, name)).toEqual([
       "Cannot check now",
       "This needs the waybill from Stellar first.",

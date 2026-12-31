@@ -10,13 +10,13 @@ import type { Step } from "../../lib/ship/next";
 import { CLOSED } from "../../lib/ship/private/words";
 import { countFiled } from "../../lib/ship/report";
 import { proven, receiptHref } from "../../lib/ship/sent";
+import { eachTurn } from "../../lib/ship/turn";
 import { clock, day, num } from "../../lib/ship/words";
 import {
   allShipments,
   called,
   counted,
   Fault,
-  forgettable,
   Loading,
   NextLine,
   NoCompany,
@@ -41,6 +41,10 @@ export type ArrivalRow = {
 };
 
 const carrierOf = (trip: Trip) => called(trip.carrier, "the carrier");
+
+/** A trip whose money is not on the ledger yet. Only the shipper can change that. */
+const unlockedWords = ({ shipper }: Shipment) =>
+  `${called(shipper, "The shipper")} has not locked it yet.`;
 
 /** A closed order's one row: what it is, its date and its state. Its goods and places are not known here. */
 function closedRow(shipment: Shipment, seat: number): ArrivalRow {
@@ -91,12 +95,16 @@ function rowsOf(shipment: Shipment, seat: number): ArrivalRow[] {
     if (trip.status === "refunded") continue;
     const { deliverBy } = trip.terms;
     const carrier = carrierOf(trip);
-    const locked = trip.status === "open" || trip.status === "moving";
+    // Nobody carries it before that, and nothing can be signed.
+    if (trip.status !== "open" && trip.status !== "moving") {
+      row("coming", trip, [`${order} ${unlockedWords(shipment)}`], []);
+      continue;
+    }
     const late = trip.status === "moving" && now >= deliverBy;
     const lines = [
       `${order} ${
         trip.status === "moving" ? `Arriving with ${carrier}.` : `${carrier} has not picked it up yet.`
-      }${locked ? ` Due by ${clock(deliverBy, now)}.` : " Not locked yet."}`,
+      } Due by ${clock(deliverBy, now)}.`,
     ];
     const left = Math.ceil((deliverBy - now) / 60);
     if (late) lines[0] = `${order} ${carrier} did not deliver by ${clock(deliverBy, now)}.`;
@@ -112,6 +120,8 @@ function rowsOf(shipment: Shipment, seat: number): ArrivalRow[] {
         }`,
       );
     const ready = trip.status === "moving" && !late && now >= (trip.pickedAt ?? 0) + 15;
+    if (trip.status === "moving" && !late && !ready)
+      lines.push("You can sign for it 15 seconds after the pickup.");
     const acts: Act[] = [
       late
         ? {
@@ -157,7 +167,11 @@ function rowsOf(shipment: Shipment, seat: number): ArrivalRow[] {
     }
     const since = before?.deliveredAt ?? null;
     if (trip.position > 1 && since === null) continue;
-    const lines = since === null ? [`${order} Ready for ${carrier}.`] : [`${order} ${here(since)}`];
+    const waits = trip.status === "planned" || trip.status === "waiting";
+    const lines =
+      since !== null
+        ? [`${order} ${here(since)}`]
+        : [`${order} ${waits ? "It leaves from you." : `Ready for ${carrier}.`}`];
     const { pickupBy } = trip.terms;
     const withdrawn = trip.status === "refunded" && (trip.closedAt ?? 0) < pickupBy;
     const expired = trip.status === "refunded" || (trip.status === "open" && now >= pickupBy);
@@ -168,10 +182,8 @@ function rowsOf(shipment: Shipment, seat: number): ArrivalRow[] {
     else if (expired)
       lines.push(`Nobody picked it up by ${clock(pickupBy, now)}. The box is still with you.`);
     else if (trip.status === "open") lines.push(`${carrier} picks it up by ${clock(pickupBy, now)}.`);
-    else lines.push("Not locked yet.");
-    const acts: Act[] = expired
-      ? []
-      : [{ label: `Hand over to ${carrier}`, ...(trip.status === "open" ? { href: page(trip) } : {}) }];
+    else lines.push(unlockedWords(shipment));
+    const acts: Act[] = expired || waits ? [] : [{ label: `Hand over to ${carrier}`, href: page(trip) }];
     row("here", trip, lines, [...acts, ...owed(before)], true);
   }
 
@@ -276,7 +288,7 @@ export function ArrivalsView({
   );
 }
 
-export const Arrivals = forgettable(function Arrivals() {
+export const Arrivals = eachTurn(function Arrivals() {
   const session = useSession("stop");
   const me = session?.me;
   const read = useCallback(() => allShipments(session!.api(me!)), [session, me]);

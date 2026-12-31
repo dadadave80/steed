@@ -37,7 +37,10 @@ const rows = async (w: Awaited<ReturnType<typeof world>>, n: number) => {
 
 test("a carrier sees 15, 70, 30, its deadlines, and that the money can still be withdrawn", async () => {
   const w = await world();
-  expect((await rows(w, 3))[0]).toMatchObject({ group: "coming", line: "Not locked yet." });
+  expect((await rows(w, 3))[0]).toMatchObject({
+    group: "coming",
+    line: "Alder Vale Medical has not locked it yet.",
+  });
   await w.press("lock", 1);
   const html = await page(w, 3);
   for (const words of [
@@ -47,7 +50,7 @@ test("a carrier sees 15, 70, 30, its deadlines, and that the money can still be 
     "115 XLM locked",
     "15 XLM at the pickup",
     "70 XLM when Bayline Depot signs for the box",
-    "30 XLM if the box stays sealed, and between 2 and 8 °C",
+    "30 XLM if the box stays sealed, and between 2 and 8\u00a0°C",
     "Pick up by 08:25. Deliver by 08:35.",
     "This money can still be withdrawn until you pick up.",
     "Read the terms",

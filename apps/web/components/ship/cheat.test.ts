@@ -214,7 +214,7 @@ test("a box left shut earns all 80, and the shipper's two lies are refused first
   const end = tripWords(play.get(), 1);
   expect(end.title).toBe("Brine Line Marine earned all 80.");
   expect(end.lead).toBe(
-    "The contract never saw the seal or a temperature. It saw a proof that all 16 readings had the seal closed and were inside 2 to 8 °C.",
+    "The contract never saw the seal or a temperature. It saw a proof that all 16 readings had the seal closed and were inside 2 to 8\u00a0°C.",
   );
   const markup = renderToStaticMarkup(
     createElement(TripView, { play: play.get(), position: 1, go() {} }),

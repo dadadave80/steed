@@ -10,6 +10,7 @@ import type { Step } from "../../lib/ship/next";
 import { CLOSED } from "../../lib/ship/private/words";
 import { proven, receiptHref } from "../../lib/ship/sent";
 import { saidNothing } from "../../lib/ship/store";
+import { eachTurn } from "../../lib/ship/turn";
 import { clock, day, statusTone, statusWords, type Tone, xlm } from "../../lib/ship/words";
 import {
   allShipments,
@@ -17,7 +18,6 @@ import {
   counted,
   deadlines,
   Fault,
-  forgettable,
   Loading,
   NextLine,
   NoCompany,
@@ -75,7 +75,7 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
     state,
     tone: statusTone(trip, now),
     money: locked ? `${xlm(locked)} XLM locked` : "",
-    terms: `${xlm(pickup)} XLM at the pickup, ${xlm(delivery)} XLM when ${to} signs for the box, ${xlm(bonus)} XLM if the box stays sealed, and between 2 and 8 °C. ${deadlines(terms, now)}`,
+    terms: `${xlm(pickup)} XLM at the pickup, ${xlm(delivery)} XLM when ${to} signs for the box, ${xlm(bonus)} XLM if the box stays sealed, and between 2 and 8\u00a0°C. ${deadlines(terms, now)}`,
     href: page,
   };
   const open = (group: WorkRow["group"], action: string, line: string) => ({
@@ -92,8 +92,10 @@ function workRow(shipment: Shipment, trip: Trip, seat: number, silent: typeof sa
     terms: "",
     href: trip.waybillId ? receiptHref(trip.waybillId, proven(status)) : page,
   });
-  if (status === "planned" || status === "waiting")
-    return open("coming", "Read the terms", "Not locked yet.");
+  if (status === "planned" || status === "waiting") {
+    const line = `${called(shipment.shipper, "The shipper")} has not locked it yet.`;
+    return { ...open("coming", "Read the terms", line), state: line };
+  }
   const expired = `Expired. Nobody signed the pickup by ${clock(terms.pickupBy, now)}.`;
   if (status === "open") {
     if (now >= terms.pickupBy) return done(expired);
@@ -282,7 +284,7 @@ export function WorkView({ shipments, seat, own = false, step }: WorkProps) {
   );
 }
 
-export const Work = forgettable(function Work() {
+export const Work = eachTurn(function Work() {
   const session = useSession("carrier");
   const me = session?.me;
   const read = useCallback(() => allShipments(session!.api(me!)), [session, me]);

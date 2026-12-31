@@ -165,11 +165,13 @@ export function TripForm(props: {
   // The dates follow what is typed. Terms that cannot be saved have none.
   const read = readTerms(typed, units);
   const when = "terms" in read ? lockedNowWords(read.terms, now) : "";
-  function submit(event: FormEvent) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    const form = event.currentTarget;
     setFaults("faults" in read ? read.faults : {});
-    if ("terms" in read) onSave(read.terms, way);
+    if ("terms" in read) return onSave(read.terms, way);
+    requestAnimationFrame(() => form.querySelector<HTMLElement>("[aria-invalid]")?.focus());
   }
   return (
     <form onSubmit={submit} noValidate>
@@ -205,7 +207,7 @@ export function TripForm(props: {
       </fieldset>
       <p className="fine lock-times">
         {when} The time to prove runs from the delivery. The last price is paid only if the box is proven
-        sealed, at 2 to 8 °C.
+        sealed, at 2 to 8&nbsp;°C.
       </p>
       <div className="act">
         <button type="submit" className="press short" aria-disabled={busy || undefined}>

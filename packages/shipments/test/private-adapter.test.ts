@@ -119,6 +119,8 @@ both(
         label: "Port hub",
       },
       ...{ role: "stop", position: 1, tripCount: 3, terms: null, shipperSigns: null, mine: [] },
+      // Whoever is asked reads what it would carry or sign for, before it accepts.
+      goods: [{ name: "Vaccine, single-dose vials", quantity: 400, unit: "doses" }],
       from: { name: "Sorrel Biologics", place: "West pier" },
       to: { name: "Bayline Depot", place: "East shore" },
       expiresAt: side.now() + 3 * DAY,

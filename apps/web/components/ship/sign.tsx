@@ -6,7 +6,7 @@ import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { plainText } from "@steed/sdk/stop-address";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { isDemo, sameTurn } from "../../lib/ship/acting";
+import { goTo, isDemo, sameTurn } from "../../lib/ship/acting";
 import { refusalOf } from "../../lib/ship/board";
 import { perPress } from "../../lib/ship/private/stop";
 import { COUNT_READERS, ONE_APPROVAL } from "../../lib/ship/private/words";
@@ -26,13 +26,13 @@ import {
   unsavedWords,
   validCount,
 } from "../../lib/ship/report";
+import { eachTurn } from "../../lib/ship/turn";
 import { usePlay } from "../../lib/ship/types";
 import { answerWords, clock, NOT_INSIDE, num, xlm } from "../../lib/ship/words";
 import {
   called,
   counted,
   Fault,
-  forgettable,
   Loading,
   NoCompany,
   reportHref,
@@ -51,6 +51,7 @@ import { useSay } from "./frame";
 import { Act, Amounts, Chart, Role } from "./journey";
 import { ClosedHere } from "./office-parts";
 import { lower } from "./order-text";
+import { Unbroken } from "./whole";
 
 const choices = [
   ["intact", "Intact"],
@@ -209,7 +210,7 @@ export function signSlip({
     return reported
       ? {
           kind: "done",
-          action: guided ? "Go to the next step" : "Go to your arrivals",
+          action: guided ? "Go to the next step" : goTo(true, "/arrivals"),
           small: `Signed. ${called(trip.carrier, "The carrier")} has its ${paid}.`,
         }
       : missing
@@ -244,7 +245,7 @@ export function signSlip({
   };
 }
 
-export const SignFor = forgettable(function SignFor({ id, position }: { id: string; position: number }) {
+export const SignFor = eachTurn(function SignFor({ id, position }: { id: string; position: number }) {
   const { session, data, fault, reload } = useTrip(id, position, ["receiver"]);
   const play = usePlay(id);
   const online = useOnline();
@@ -373,11 +374,13 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
       <section className="say" aria-label="The box">
         <Role>{whoYouAre(seat, trip)}</Role>
         <h1>
-          {trip.deliveredAt !== null
-            ? `Order ${shipment.number} is signed for.`
-            : here
-              ? `Sign for Order ${shipment.number}.`
-              : `${name} brings you Order ${shipment.number}.`}
+          <Unbroken>
+            {trip.deliveredAt !== null
+              ? `Order ${shipment.number} is signed for.`
+              : here
+                ? `Sign for Order ${shipment.number}.`
+                : `${name} brings you Order ${shipment.number}.`}
+          </Unbroken>
         </h1>
         <p className="lead">
           {signed ? (
@@ -387,7 +390,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
           ) : (
             <>
               You should have {num(total)} {unit} of{" "}
-              {shipment.goods.map((g) => lower(g.name)).join(" and ")}. Keep between 2 and 8 °C.
+              {shipment.goods.map((g) => lower(g.name)).join(" and ")}. Keep between 2 and 8&nbsp;°C.
             </>
           )}
         </p>

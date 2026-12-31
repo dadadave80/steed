@@ -776,7 +776,7 @@ test("one address in two places is a note, not a fault", async () => {
   const self = trip(1, { swap: { receiver: address("shipper") } });
   const next = trip(2, { swap: { giver: address("shipper") } });
   const html = page(await view([self, next, trip(3)]));
-  expect(html).toContain("One address is both the shipper and a stop here.");
+  expect(html).toContain("The shipper is also a stop here, and signs for the box itself.");
   expect(html).toContain(EXAMPLE.headline);
 });
 

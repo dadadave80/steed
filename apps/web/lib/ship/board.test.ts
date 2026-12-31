@@ -6,12 +6,14 @@ import {
   boxAt,
   boxLeft,
   INVITE_SECS,
+  isGivenUp,
   left,
   lockWords,
   needsYou,
   planFault,
   rowWords,
   shipmentWords,
+  shortCount,
   stroops,
   totalOf,
 } from "./board";
@@ -379,7 +381,7 @@ test("no line says that every trip is proven while one of them is not there with
   ];
   expect(says(all)).toEqual([
     "Order 204 arrived. Every trip is proven sealed and cold.",
-    "Arrived 15 January. Every trip proven sealed and cold.",
+    "Arrived 15 January. 380 of 400 counted at Bayline Depot, opened. Every trip proven sealed and cold.",
     undefined,
   ]);
   const why = "There is no proof for trip 2 yet. Check the goods before anyone uses them.";
@@ -394,7 +396,9 @@ test("no line says that every trip is proven while one of them is not there with
   for (const s of [without, dead])
     expect(says(s)).toEqual([
       `Order 204 arrived. ${why}`,
-      "Arrived 15 January. Not every trip is proven sealed and cold.",
+      expect.stringMatching(
+        /^Arrived 15 January\. (380 .+ )?Not every trip is proven sealed and cold\.$/,
+      ),
       why,
     ]);
 });
@@ -425,6 +429,111 @@ test("an arrived shipment with a failed trip says to check the goods, and never 
   // The clinic sees trip 3 only. One proven trip is not every trip.
   const clinic: Shipment = { ...done, role: "member", trips: done.trips.slice(2) };
   expect(shipmentWords(clinic, at("08:45"))).toBe("The box is at Harbor Street Clinic since 08:41.");
+});
+
+test("a box that was refused asks for nothing once its money is back, and is never counted from the year 1970", () => {
+  const refused = {
+    ...change(order204, 3, { status: "moving" }),
+    reports: [
+      {
+        ...report(order204, 3, 0, "opened", at("08:41")),
+        text: report(order204, 3, 0, "opened", at("08:41")).text.replace("opened", "refused"),
+      },
+    ],
+  };
+  expect(needsYou([refused], at("08:45"))[0]).toMatchObject({ kind: "refused", by: at("08:50") });
+  // The money went back. No trip is watched any more, so the answer has no ledger time.
+  const back = change(refused, 3, { status: "refunded", closedAt: at("08:51") });
+  for (const now of [0, at("08:52")]) {
+    const found = needsYou([back], now);
+    expect(found.map((n) => n.kind)).toEqual(["again", "report"]);
+    expect(found.map((n) => n.by)).toEqual([null, null]);
+    expect(found.map((n) => n.why).join(" ")).not.toMatch(/can still sign|can come back/);
+  }
+});
+
+test("an order that waits for a new plan says who really has its box", () => {
+  const why = (shipment: Shipment) =>
+    needsYou([shipment], at("08:52")).find((n) => n.kind === "again")?.why;
+  const [one, two, three] = order204.trips as [Trip, Trip, Trip];
+  const back = { status: "refunded", deliveredAt: null, closedAt: at("08:30") } as const;
+  const none = { ...back, pickedAt: null };
+  // Trip 1 was picked up and never signed for, so trip 2 went back with it. The box is with trip 1's carrier.
+  const lost = {
+    ...order204,
+    trips: [
+      { ...one, ...back },
+      { ...two, ...none },
+      { ...three, ...none },
+    ],
+  };
+  const each = needsYou([lost], at("08:52")).filter((n) => n.kind === "again");
+  expect(each.map((n) => n.why)).toEqual(
+    Array(3).fill("Its money came back before the box arrived. Brine Line Marine still has the box."),
+  );
+  // It never left, and it stands where the last trip ended.
+  expect(
+    why({
+      ...order204,
+      trips: [
+        { ...one, ...none },
+        { ...two, ...none },
+      ],
+    }),
+  ).toEndWith("The box is still at Sorrel Biologics.");
+  expect(why({ ...order204, trips: [one, { ...two, ...none }] })).toEndWith(
+    "The box is still at Pier 9 Cold Store.",
+  );
+  // The shipper may give up such an order. Not while money of another trip is locked.
+  const asides = (s: Shipment) =>
+    needsYou([s], at("08:52")).flatMap((n) => (n.kind === "again" ? [n.aside] : []));
+  expect(asides(lost)).toEqual(["204/again/1.0", "204/again/2.0", "204/again/3.0"]);
+  expect(isGivenUp(lost, asides(lost) as string[])).toBe(true);
+  expect(isGivenUp(lost, ["204/again/1.0"])).toBe(false);
+  expect(isGivenUp(order204, asides(lost) as string[])).toBe(false);
+  const held = {
+    ...lost,
+    trips: [lost.trips[0], lost.trips[1], { ...three, status: "open", pickedAt: null }],
+  };
+  expect(asides(held as Shipment)).toEqual([undefined, undefined]);
+});
+
+test("a company that sees a part of an order is told of its own trips, and of no other", () => {
+  const done = change(order204, 3, { status: "cold", deliveredAt: at("08:41"), closedAt: at("08:42") });
+  const last: Shipment = { ...done, role: "member", trips: done.trips.slice(2) };
+  expect(rowWords(last, 0)).toEqual({
+    words: "Arrived 15 January. Trip 3 is proven sealed and cold.",
+    tone: "outline",
+  });
+  // Trip 2 of this order was proven opened.
+  expect(rowWords({ ...last, trips: done.trips.slice(1) }, 0)).toEqual({
+    words: "Arrived 15 January. Trip 2 is not proven sealed and cold.",
+    tone: "orange",
+  });
+  expect(rowWords({ ...last, trips: [done.trips[0], done.trips[2]] as Trip[] }, 0).words).toBe(
+    "Arrived 15 January. Trips 1 and 3 are proven sealed and cold.",
+  );
+  expect(rowWords({ ...done, reports: [] }, 0).words).toBe(
+    "Arrived 15 January. Not every trip is proven sealed and cold.",
+  );
+});
+
+test("an order that arrived with goods missing says so in one line, and one that is whole says nothing", () => {
+  const done = change(order204, 3, { status: "cold", deliveredAt: at("08:41"), closedAt: at("08:42") });
+  const counted = (...reports: Report[]) => shortCount({ ...done, reports });
+  const [middle, end] = [
+    report(done, 2, 398, "intact", at("08:28")),
+    report(done, 3, 398, "intact", at("08:41")),
+  ];
+  expect(counted()).toBeNull();
+  expect(counted(middle, end)).toBe("398 of 400 counted at Harbor Street Clinic.");
+  expect(counted(middle)).toBe("398 of 400 counted at Bayline Depot.");
+  // The last stop has the last word, and so has its second count.
+  expect(counted(middle, report(done, 3, 400, "intact", at("08:41")))).toBeNull();
+  expect(counted(end, report(done, 3, 400, "opened", at("08:43")))).toBe(
+    "400 of 400 counted at Harbor Street Clinic, opened.",
+  );
+  expect(shortCount({ ...order204, reports: [middle] })).toBeNull();
 });
 
 test("the shipment line follows the box", () => {

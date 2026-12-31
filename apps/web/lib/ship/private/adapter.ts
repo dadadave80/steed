@@ -1530,6 +1530,7 @@ async function previewOf(
       role: carrier ? "carrier" : "stop",
       position,
       tripCount: page.tripCount,
+      goods: page.goods,
       from: stop(position - 1),
       to: stop(carrier ? position : position + 1),
       terms: carrier && trip ? trip.terms : null,

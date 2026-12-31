@@ -16,6 +16,7 @@ import { isDemo, screenOf } from "../../lib/ship/acting";
 import {
   boardMoney,
   capital,
+  isGivenUp,
   left,
   liveTrips,
   type Need,
@@ -39,22 +40,25 @@ import {
 } from "../../lib/ship/office";
 import { CLOSED } from "../../lib/ship/private/words";
 import { SHIPMENT, START } from "../../lib/ship/sample";
-import { stored, watchStore } from "../../lib/ship/store";
+import { setAside, stored, watchStore } from "../../lib/ship/store";
 import { eachTurn } from "../../lib/ship/turn";
 import type { Seat } from "../../lib/ship/types";
 import { clock, day, hours, xlm } from "../../lib/ship/words";
 import { useSetUp } from "./companies";
 import { sharedPath, useStep } from "./company";
+import { HEADLINE, holdFocus } from "./focus";
 import { useFits } from "./live-map";
 import { wayOf } from "./map-facts";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { goodsWords } from "./order-text";
 import { BESIDE, piece, ShipmentArt } from "./route-art";
 import { useBalance } from "./sign-in";
+import { Unbroken } from "./whole";
 
 export const needKey = (need: Pick<Need, "shipment" | "kind" | "position" | "waybill" | "href">) =>
   [need.shipment, need.kind, need.position, need.waybill ?? need.href].join("/");
 
+const nothing: readonly string[] = [];
 const playsDemo = () => stored().companies.some((c) => c.seat !== 9);
 /** An order whose words this browser cannot open. Nothing is written or drawn from it but what its trips say. */
 const shut = (shipment: Shipment) => shipment.privacy === "closed";
@@ -127,6 +131,9 @@ export type BoardProps = {
   /** Said over the page when the last answer was missing or old. */
   stale?: string;
   onReturn(need: Need): void;
+  /** What the shipper has read or given up here. */
+  aside?: readonly string[];
+  onAside?(need: Need): void;
   onOlder?(): void;
   online?: boolean;
   /** Who is next when nothing needs the shipper, and the one button if there is one. */
@@ -147,8 +154,8 @@ function By({ need, now, stale }: { need: Need; now: number; stale: boolean }) {
   return (
     <>
       By {clock(need.by, now)}
-      {stale ? "." : ", "}
-      {!stale && <span className={time.soon ? "hot" : undefined}>{time.words}.</span>}
+      {stale || !now ? "." : ", "}
+      {!stale && now > 0 && <span className={time.soon ? "hot" : undefined}>{time.words}.</span>}
     </>
   );
 }
@@ -210,6 +217,8 @@ export function BoardView(props: BoardProps) {
     sorry,
     stale,
     onReturn,
+    aside = nothing,
+    onAside,
     onOlder,
     online = true,
     step,
@@ -276,7 +285,7 @@ export function BoardView(props: BoardProps) {
           </div>
           {carries > 0 && (
             <p className="note">
-              You carry {plural(carries, "trip")}. <Link href="/work">Go to your work.</Link>
+              You carry {plural(carries, "trip")}. <Link href="/work">Go to Carrying.</Link>
             </p>
           )}
           <MoneyBar shipments={[]} now={now} balance={balance} />
@@ -296,6 +305,7 @@ export function BoardView(props: BoardProps) {
   const closedIds = new Set(shipments.filter(shut).map((s) => s.id));
   const [first, ...others] = needsYou(shipments, now)
     .filter((need) => need.kind === "refund" || !closedIds.has(need.shipment))
+    .filter((need) => !need.aside || !aside.includes(need.aside))
     .map((need) => (closedIds.has(need.shipment) ? { ...need, order: "", andThen: null } : need));
   const drawn = shipments.filter((s) => !shut(s));
   const shown = drawn.find((s) => s.id === first?.shipment) ?? drawn[0];
@@ -305,7 +315,11 @@ export function BoardView(props: BoardProps) {
     const returning = busy.includes(needKey(need));
     if (!need.waybill)
       return (
-        <Link className={look} href={need.href}>
+        <Link
+          className={look}
+          href={need.href}
+          onClick={need.kind === "report" && onAside ? () => onAside(need) : undefined}
+        >
           {need.action}
         </Link>
       );
@@ -323,11 +337,26 @@ export function BoardView(props: BoardProps) {
     );
   };
   const after = (need: Need) =>
-    need.andThen && (
+    need.andThen ? (
       <Link className="link" href={`/shipments/${need.shipment}/plan#trip-${need.position}`}>
         {need.andThen}
       </Link>
+    ) : (
+      // Reading a report takes it off by itself.
+      need.aside &&
+      need.kind !== "report" &&
+      onAside && (
+        <button
+          type="button"
+          className="link"
+          aria-label={`${need.kind === "again" ? "Give it up" : "Set it aside"}. Order ${need.order}, ${need.what}`}
+          onClick={() => onAside(need)}
+        >
+          {need.kind === "again" ? "Give it up" : "Set it aside"}
+        </button>
+      )
     );
+  const write = !first && !step;
   return (
     <div className="calm">
       <div className={art ? "words" : "words alone"}>
@@ -336,7 +365,9 @@ export function BoardView(props: BoardProps) {
           You are <b>{me.name}</b>, the shipper.
           {ledger.at !== null && ` It is ${hours(ledger.at)} on the ledger.`}
         </p>
-        <h1>{first ? `${first.what}.` : (step?.line ?? "Nothing needs you now.")}</h1>
+        <h1>
+          <Unbroken>{first ? `${first.what}.` : (step?.line ?? "Nothing needs you now.")}</Unbroken>
+        </h1>
         {first && (
           <p className="lead">
             {first.order && `Order ${first.order}. `}
@@ -360,6 +391,16 @@ export function BoardView(props: BoardProps) {
           {!first && step?.press && (
             <Link className="press main" href={step.press.href}>
               {step.press.label}
+            </Link>
+          )}
+          {write && (
+            <Link className="press main" href="/orders/new">
+              Write an order
+            </Link>
+          )}
+          {!first && step?.more && (
+            <Link className="link" href={step.more.href}>
+              {step.more.label}
             </Link>
           )}
           {first?.waybill && !online && <p className="fine">Needs a connection</p>}
@@ -398,9 +439,11 @@ export function BoardView(props: BoardProps) {
         )}
         <div className="part">
           <h2 id="all">{plural(shipments.length, "shipment")}</h2>
-          <Link className="link" href="/orders/new">
-            Write an order
-          </Link>
+          {!write && step?.press?.href !== "/orders/new" && (
+            <Link className="link" href="/orders/new">
+              Write an order
+            </Link>
+          )}
         </div>
         <ol className="list rows" aria-labelledby="all">
           {shipments.map((shipment) => {
@@ -477,7 +520,13 @@ export const Board = eachTurn(function Board() {
   // The link a stranger reads is made only for a shipment that has ended.
   const me = office?.me.signer.address ?? "";
   const seats = office?.seats;
-  const open = data?.shipments.filter((s) => !shut(s));
+  const aside = useSyncExternalStore(
+    watchStore,
+    () => stored().aside,
+    () => nothing,
+  );
+  // What the shipper gave up waits for nobody.
+  const open = data?.shipments.filter((s) => !shut(s) && !isGivenUp(s, aside));
   const plain = open && seats ? stepOf(open, data?.ledger.at ?? 0, me, seats) : null;
   const ended = plain && !plain.next.who ? plain.shipment : null;
   const endedAt = ended && `${ended.id}/${ended.updatedAt}`;
@@ -502,7 +551,11 @@ export const Board = eachTurn(function Board() {
       : null;
   // A carrier or a stop of the demo ships nothing itself. Its board still says what is next in the demo.
   const others = useStep(data && !data.shipments.length ? seats : undefined, office?.me);
-  const step = own ?? others;
+  // The end of a person's own order leads to the next one. The demo's leads to the page that a stranger reads.
+  const ends = own && !own.next.who && office && !isDemo(office.me);
+  const step = ends
+    ? { ...own, press: { label: "Write the next order", href: "/orders/new" }, more: own.press }
+    : (own ?? others);
   const read9 = useBalance();
   const first = office?.me.n === 9 && !!data && !data.shipments.length;
   const [balance, setBalance] = useState<bigint | null>();
@@ -535,6 +588,19 @@ export const Board = eachTurn(function Board() {
     await reload();
     setBusy((last) => last.filter((k) => k !== key));
   }
+  function setNeedAside(need: Need) {
+    if (!need.aside) return;
+    const kept = setAside(need.aside);
+    // The report's own page opens now.
+    if (need.kind === "report") return;
+    setDone(
+      kept
+        ? `${need.kind === "again" ? "Given up" : "Set aside"}. Order ${need.order} stays in the list below.`
+        : "This browser could not keep that, so it stays here.",
+    );
+    // The button goes with what it said, and it had the focus.
+    holdFocus(HEADLINE);
+  }
   const list = isDemo(office.me) ? screenOf(office.me) : "/board";
   return (
     <BoardView
@@ -547,6 +613,8 @@ export const Board = eachTurn(function Board() {
       stale={oldWords(data.ledger, fault, office.me.name, online)}
       online={online}
       onReturn={back}
+      aside={aside}
+      onAside={setNeedAside}
       onOlder={() => setPages((n) => n + 1)}
       step={step}
       list={list === "/board" ? undefined : list}

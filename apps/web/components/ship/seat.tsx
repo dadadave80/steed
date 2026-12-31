@@ -3,14 +3,14 @@
 import { moneyOf } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import { ChevronDown } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
 import { browserShelf } from "../../lib/ship/private/book";
 import { seatIn } from "../../lib/ship/private/stop";
-import { FORGETS } from "../../lib/ship/private/words";
 import { RELEASE } from "../../lib/ship/release";
 import type { Seat } from "../../lib/ship/types";
 import { TEST_MONEY, xlm } from "../../lib/ship/words";
+import { Forget, forgetWords } from "./forget";
 import { Balance, useBalance, useOwn, useSignIn } from "./sign-in";
 import type { Opening } from "./sign-in-flow";
 import { ThemeChoice } from "./theme-choice";
@@ -115,8 +115,6 @@ type MenuProps = {
   onLook(n: Seat["n"]): void;
   /** The other rows say what they can do only from the shipper's view. */
   shipment?: Shipment | null;
-  /** Deletes the companies' keys from this browser. */
-  onForget?(): void;
 };
 const counts = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
 
@@ -176,7 +174,8 @@ export function SeatMenu({ seat, seats, onLook, shipment, close }: MenuProps & {
 
 /** Who you are, on every screen, and the menu that lets you look around as another company. */
 export function SeatChip(props: MenuProps) {
-  const { seat, seats, shipment, onForget } = props;
+  const { seat, seats, shipment } = props;
+  const forget = useContext(Forget);
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
   const [sure, setSure] = useState(false);
@@ -185,6 +184,7 @@ export function SeatChip(props: MenuProps) {
   const own = useOwn();
   /** The person's own company, when it signed in and was not made in this browser. */
   const held = own && seats.some((s) => !isDemo(s) && s.signer.address === own.address) ? own : null;
+  const deletion = forgetWords(seats, held);
   // The balance is read when the menu is opened, not on every page.
   const [open, setOpen] = useState(false);
   const close = () => menu.current?.hidePopover();
@@ -260,8 +260,7 @@ export function SeatChip(props: MenuProps) {
         <p className="note">{TEST_MONEY}</p>
         {sure ? (
           <p className="note" role="alert">
-            This deletes their keys. Money still locked can come back to the shipper's address after its
-            deadline. {FORGETS}
+            {deletion.words}
           </p>
         ) : null}
         <p className="links">
@@ -271,10 +270,10 @@ export function SeatChip(props: MenuProps) {
                 type="button"
                 onClick={() => {
                   close();
-                  onForget?.();
+                  forget();
                 }}
               >
-                Forget them now
+                {deletion.press}
               </button>
               <button type="button" onClick={() => setSure(false)}>
                 Keep them
@@ -300,11 +299,9 @@ export function SeatChip(props: MenuProps) {
                   </button>
                 )
               )}
-              {onForget && (
-                <button type="button" onClick={() => setSure(true)}>
-                  Forget these companies
-                </button>
-              )}
+              <button type="button" onClick={() => setSure(true)}>
+                {deletion.ask}
+              </button>
               <button type="button" onClick={close}>
                 Close
               </button>

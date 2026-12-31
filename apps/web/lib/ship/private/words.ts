@@ -200,8 +200,8 @@ export const FULL = {
   bad: "The address of this stop could not be tied to a company.",
   again: "The passkey that signed for this address no longer opens its company.",
   silent: "Stellar did not answer, so this address is not checked yet.",
-  shipperStop: "One company is both the shipper and a stop here.",
-  carrierStop: "One company is both a carrier and a stop here.",
+  shipperStop: "The shipper is also a stop here, and signs for the box itself.",
+  carrierStop: "A carrier is also a stop here.",
 } as const;
 
 // The page behind a result link.

@@ -2,16 +2,7 @@
 
 import type { Company, Ledger, Shipment, Terms, Trip } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
-import {
-  createContext,
-  type FunctionComponent,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isDemo, SIGN_IN_ENDED, screenOf as screenFor, signInTo, wayBack } from "../../lib/ship/acting";
 import { about } from "../../lib/ship/asked";
 import { span } from "../../lib/ship/board";
@@ -19,11 +10,10 @@ import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
 import { owes, type Step, stepOf } from "../../lib/ship/next";
 import { seatIn } from "../../lib/ship/private/stop";
 import { type Vouched, vouch } from "../../lib/ship/private/vouch";
-import { NOT_DELETED } from "../../lib/ship/private/words";
 import type { Kind, Session } from "../../lib/ship/session";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
-import { forget, StoreFault } from "../../lib/ship/store";
-import { eachTurn, useOfTurn, useTurn } from "../../lib/ship/turn";
+import { StoreFault } from "../../lib/ship/store";
+import { useOfTurn, useTurn } from "../../lib/ship/turn";
 import { type Seat, type ShipApi, ShipFault } from "../../lib/ship/types";
 import { clock, hours } from "../../lib/ship/words";
 import { useShipHeader } from "./frame";
@@ -125,144 +115,6 @@ export function useStep(seats: Seat[] | undefined, me: Seat | null | undefined):
   return { line: data.line, press: data.press, mine: data.mine };
 }
 
-const EVERY_SEAT: Seat["n"][] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-/**
- * Closes the page's client, signs all nine seats out, and deletes the keys once all of them are. The page's own list
- * of companies can be old, so it only gives the names, and one last item stands for any seat it does not know. Answers
- * the ones that may still be signed in, and then nothing is deleted. "kept": every one is signed out, and the browser
- * would not let something go, so nothing may be called deleted.
- */
-export async function leave(
-  { seats, close, signOut }: Pick<Session, "seats" | "close" | "signOut">,
-  wipe: () => boolean = forget,
-): Promise<string[] | "kept"> {
-  close();
-  const open = new Set<Seat["n"]>();
-  await Promise.all(EVERY_SEAT.map((n) => signOut(n).catch(() => open.add(n))));
-  const left = seats.flatMap((seat) => (open.delete(seat.n) ? [seat.name] : []));
-  if (open.size) left.push("any other company signed in here");
-  return !left.length && !wipe() ? "kept" : left;
-}
-
-/** The client of this page is closed, so a link has to load its page anew and not only show it. */
-export function afresh(press: MouseEvent, go: (href: string) => void) {
-  const link = (press.target as Element | null)?.closest<HTMLAnchorElement>("a[href]");
-  const elsewhere = press.button || press.metaKey || press.ctrlKey || press.shiftKey || press.altKey;
-  if (!link || link.target || elsewhere) return;
-  press.preventDefault();
-  go(link.href);
-}
-
-/** left: undefined while the server is being asked. */
-export function ForgetView({
-  left,
-  onRetry,
-  onDelete,
-  onKeep,
-}: {
-  left: string[] | "kept" | undefined;
-  onRetry(): void;
-  onDelete(): void;
-  onKeep(): void;
-}) {
-  return (
-    <div className="notice" aria-busy={!left}>
-      <div role="status">
-        {left === "kept" ? (
-          <>
-            <h1>{NOT_DELETED[0]}</h1>
-            <p>{NOT_DELETED[1]}</p>
-          </>
-        ) : left ? (
-          <>
-            <h1>Not every company is signed out.</h1>
-            <p>
-              Steed did not confirm it for {left.join(", ")}. Nothing was deleted. The keys are still in
-              this browser.
-            </p>
-            <p>If you delete the keys now, a sign-in that is still open ends within an hour.</p>
-          </>
-        ) : (
-          <h1>Signing your companies out.</h1>
-        )}
-      </div>
-      {left && (
-        <div className="ways">
-          {/* After a refused removal everyone is signed out, or was not asked to be. Only the deleting is left. */}
-          <button type="button" className="press main" onClick={left === "kept" ? onDelete : onRetry}>
-            Try again
-          </button>
-          {left !== "kept" && (
-            <>
-              <button type="button" className="press" onClick={onDelete}>
-                Delete the keys anyway
-              </button>
-              <button type="button" className="press" onClick={onKeep}>
-                Keep them
-              </button>
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Forgetting({ session }: { session: Session }) {
-  const [left, setLeft] = useState<string[] | "kept">();
-  const home = () => location.assign("/");
-  const run = useCallback(async () => {
-    setLeft(undefined);
-    const still = await leave(session);
-    if (still === "kept" || still.length) setLeft(still);
-    else location.assign("/");
-  }, [session]);
-  useEffect(() => {
-    run();
-  }, [run]);
-  useEffect(() => {
-    const here = location.href;
-    const press = (event: MouseEvent) => afresh(event, (href) => location.assign(href));
-    addEventListener("click", press, true);
-    return () => {
-      removeEventListener("click", press, true);
-      // The back button showed another page in this same document.
-      if (location.href !== here) location.reload();
-    };
-  }, []);
-  return (
-    <ForgetView
-      left={left}
-      onRetry={run}
-      onDelete={() => {
-        if (forget()) home();
-        else setLeft("kept");
-      }}
-      // A fresh page signs the companies in again by itself.
-      onKeep={() => location.reload()}
-    />
-  );
-}
-
-const Forget = createContext<(session: Session) => void>(() => {});
-/**
- * A page whose seat menu can forget the companies. The page goes away first, so none of its reads signs one in again.
- * It starts anew after each sign-in and sign-out, unless it keeps by itself what is not the company's.
- */
-export function forgettable<P extends object>(Screen: FunctionComponent<P>, keeps = false) {
-  const Page = keeps ? Screen : eachTurn(Screen);
-  return function Forgettable(props: P) {
-    const [session, setSession] = useState<Session>();
-    return session ? (
-      <Forgetting session={session} />
-    ) : (
-      <Forget value={setSession}>
-        <Page {...props} />
-      </Forget>
-    );
-  };
-}
-
 /** Puts the company that acts, and the shipment on screen, in the header. */
 export function useSeatHeader(
   session: Session | null | undefined,
@@ -270,7 +122,6 @@ export function useSeatHeader(
   shipment?: Shipment,
   silent?: boolean,
 ) {
-  const start = useContext(Forget);
   useShipHeader({
     // The header and its menu are about the company, never about an address made for one order.
     seat: seat?.usual ?? seat ?? null,
@@ -281,9 +132,6 @@ export function useSeatHeader(
     onLook: (n) => {
       const next = session?.seats.find((s) => s.n === n);
       if (next) location.assign(screenOf(next));
-    },
-    onForget: () => {
-      if (session) start(session);
     },
   });
 }

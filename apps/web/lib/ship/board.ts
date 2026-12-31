@@ -35,6 +35,8 @@ export type Need = {
   /** The waybill whose money the button returns. Without one the button opens href. */
   waybill: string | null;
   href: string;
+  /** What the shipper may set aside once it has seen it, under this key. No money waits for it. */
+  aside?: string;
 };
 
 /** The next ledger may already hold the missing call, so a deadline counts as passed this many seconds later. */
@@ -230,7 +232,34 @@ export function shipmentWords(shipment: Shipment, now: number): string {
     : `The box is at ${stop} since ${clock(box.since, now)}.`;
 }
 
-/** The board row's state line, for the trip in play. */
+/**
+ * The count of an order that has arrived, when goods are missing or the box was not whole: the last stop's last word, or
+ * where it says nothing the last count before it. Null when every count is right.
+ */
+export function shortCount(shipment: Shipment) {
+  if (!arrived(shipment)) return null;
+  const counts = [...shipment.reports]
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .flatMap((report) => readReport(shipment, report) ?? [])
+    .filter(({ trip, by }) => trip.receiver?.address === by.address);
+  const last = counts
+    .filter(({ trip }) => !counts.some((other) => other.trip.position > trip.position))
+    .at(-1);
+  if (!last || (last.condition === "intact" && last.counted >= last.expected)) return null;
+  return `${num(last.counted)} of ${num(last.expected)} counted at ${stopName(shipment, last.trip.position)}${
+    last.condition === "intact" || last.condition === "missing" ? "" : `, ${CONDITIONS[last.condition]}`
+  }.`;
+}
+const stopName = ({ stops }: Pick<Shipment, "stops">, position: number) =>
+  stops.find((s) => s.position === position)?.name ?? `stop ${position + 1}`;
+/** Where the box stands or who has it, for an order that waits for a new plan. */
+function whereBox(shipment: Shipment): string {
+  const box = boxAt(shipment);
+  if (box && !box.trip.deliveredAt) return `${carrierName(box.trip)} still has the box.`;
+  return `The box is still at ${stopName(shipment, box?.trip.position ?? 0)}.`;
+}
+
+/** The board row's state line, for the trip in play. A carrier or a stop is told of its own trips, and of no other. */
 export function rowWords(shipment: Shipment, now: number): { words: string; tone: Tone } {
   const trips = liveTrips(shipment.trips);
   if (trips.every((trip) => trip.status === "planned"))
@@ -246,11 +275,24 @@ export function rowWords(shipment: Shipment, now: number): { words: string; tone
     };
   }
   const box = boxAt(shipment);
+  if (box && arrived(shipment) && shipment.role !== "shipper") {
+    const [cold, not] = [true, false].map((is) =>
+      trips.filter((t) => (t.status === "cold") === is).map((t) => t.position),
+    ) as [number[], number[]];
+    const which = not.length ? not : cold;
+    return {
+      words: `Arrived ${day(box.since)}. Trip${which.length > 1 ? "s" : ""} ${listed(which)} ${
+        which.length > 1 ? "are" : "is"
+      }${not.length ? " not" : ""} proven sealed and cold.`,
+      tone: not.length ? "orange" : "outline",
+    };
+  }
   if (box && arrived(shipment)) {
     const cold = !unproven(shipment);
+    const short = shortCount(shipment);
     return {
-      words: `Arrived ${day(box.since)}. ${cold ? "Every" : "Not every"} trip ${cold ? "" : "is "}proven sealed and cold.`,
-      tone: cold ? "outline" : "orange",
+      words: `Arrived ${day(box.since)}. ${short ? `${short} ` : ""}${cold ? "Every" : "Not every"} trip ${cold ? "" : "is "}proven sealed and cold.`,
+      tone: cold && !short ? "outline" : "orange",
     };
   }
   const last = trips.find((t) => t.status === "refunded") ?? (trips[trips.length - 1] as Trip);
@@ -420,8 +462,7 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
         ...need,
         due,
       });
-    const stop = (position: number) =>
-      shipment.stops.find((s) => s.position === position)?.name ?? `stop ${position + 1}`;
+    const stop = (position: number) => stopName(shipment, position);
     const live = liveTrips(shipment.trips);
 
     for (const trip of shipment.trips) {
@@ -499,13 +540,16 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
             ? (before?.deliveredAt ?? null)
             : (shipment.log?.findLast((l) => l.kind === "waybill.registered" && l.position === 1)?.at ??
               shipment.createdAt);
+        const holder = boxWith(shipment, trip);
         if (since !== null && 4 * (due - now) < due - since)
           add({
             ...open,
             rank: 4,
             kind: "pickup",
             what: `Nobody has picked up trip ${position} yet`,
-            why: `The window closes at ${clock(due, now)}. After that ${back} can come back and the box stays at ${stop(position - 1)}.`,
+            why: `The window closes at ${clock(due, now)}. After that ${back} can come back and the box stays ${
+              holder ? `with ${holder.name ?? shortAddress(holder.address)}` : `at ${stop(position - 1)}`
+            }.`,
             andThen: "Replace this trip",
           });
       }
@@ -519,8 +563,12 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
       const count = readReport(shipment, report);
       if (!count || (count.condition === "intact" && count.counted >= count.expected)) continue;
       const { trip } = count;
-      // Once the deadline has passed, its money is what needs the shipper.
-      if (refusalOf(shipment.reports, trip) === report && now < trip.terms.deliverBy) {
+      // Once the deadline has passed, its money is what needs the shipper. Once that is back, nobody can sign any more.
+      if (
+        trip.status === "moving" &&
+        refusalOf(shipment.reports, trip) === report &&
+        now < trip.terms.deliverBy
+      ) {
         add({
           rank: 3,
           kind: "refused",
@@ -541,6 +589,7 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
         why: `${num(count.counted)} of ${num(count.expected)}, ${CONDITIONS[count.condition]}. A report moves no money.`,
         action: "Read the report",
         href: `${home}#report-${report.id}`,
+        aside: `${shipment.id}/report/${report.id}`,
       });
     }
 
@@ -556,6 +605,7 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
         what: "Not every trip is proven sealed and cold",
         why: unproven(shipment),
         action: "Open the shipment",
+        aside: `${shipment.id}/unproven`,
       });
 
     const [gap, ...others] = gaps(shipment, now);
@@ -565,10 +615,6 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
     // Money that is locked for the trips after this one waits for a box that does not move.
     for (const trip of live.filter(stranded)) {
       const full = noMoreTries(shipment, trip);
-      const holder = holderOf(shipment.trips, trip);
-      const where = holder
-        ? `${holder.name ?? shortAddress(holder.address)} still has the box.`
-        : `The box is still at ${stop(trip.position - 1)}.`;
       add({
         rank: 4,
         kind: "again",
@@ -576,9 +622,10 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
         what: full
           ? `Trip ${trip.position} cannot be planned again`
           : `Trip ${trip.position} has to be planned again`,
-        why: full ?? `Its money came back before the box arrived. ${where}`,
+        why: full ?? `Its money came back before the box arrived. ${whereBox(shipment)}`,
         action: full ? "Open the plan" : `Plan trip ${trip.position} again`,
         href: `${home}/plan#trip-${trip.position}`,
+        ...(!moneyOf(shipment.trips).locked && { aside: givenUp(shipment.id, trip) }),
       });
     }
 
@@ -648,6 +695,14 @@ export function needsYou(shipments: readonly Shipment[], now: number): Need[] {
     }
   }
   return found.sort((a, b) => a.rank - b.rank || a.due - b.due).map(({ due: _, ...need }) => need);
+}
+
+/** What the shipper sets aside when it gives a trip up whose money came back. A new try of it asks again. */
+const givenUp = (id: string, { position, attempt }: Trip) => `${id}/again/${position}.${attempt}`;
+/** Whether the shipper gave this order up: its box stands still, no money is locked, and that was set aside. */
+export function isGivenUp({ id, trips }: Pick<Shipment, "id" | "trips">, aside: readonly string[]) {
+  const still = liveTrips(trips).filter(stranded);
+  return !!still.length && still.every((trip) => aside.includes(givenUp(id, trip)));
 }
 
 /** The lock button's words for the trips that one press locks. */
