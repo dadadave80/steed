@@ -2,13 +2,15 @@
 // checks them alone. Nobody's word goes further than that: not the server's, not another company's, and the two ends of
 // an order keep the address that the first lock was signed with.
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readPart, tokenOf } from "@steed/sdk/private";
 import type { OrderFacts, SeatFacts } from "@steed/sdk/private-wire";
 import { orderHash } from "@steed/sdk/shipment";
 import type { Shipment } from "@steed/sdk/shipment-wire";
+import type { Statement } from "@steed/sdk/stop-address";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import { fakeChain } from "../../../apps/web/lib/ship/fake.ts";
-import { gone, withPrivateReader } from "../../../apps/web/lib/ship/private/adapter.ts";
+import { type Ground, gone, withPrivateReader } from "../../../apps/web/lib/ship/private/adapter.ts";
 import type { Taken } from "../../../apps/web/lib/ship/private/book.ts";
 import { emptyBook, fakeWire, memoryShelf } from "../../../apps/web/lib/ship/private/fake-wire.ts";
 import { ON } from "../../../apps/web/lib/ship/private/on.ts";
@@ -451,6 +453,49 @@ test("a page with a statement that does not check counts as not opened, for a ca
   const bare = browserOf(side, "carrier1", { shelf: memoryShelf({}, { book }) });
   expect((await bare.api.get(id)).privacy).toBe("closed");
   expect(await fault(reader.full(link))).toBe("409 DAMAGED");
+});
+
+both("an address whose two signatures do not check is sent to nobody", async (side) => {
+  const { shipper, id } = await written(side);
+  const [link] = await shipper.api.invite(id, [{ slot: "stop:1", label: "x" }]);
+  const token = link?.token as string;
+  const [made, other] = [Keypair.random(), Keypair.random()];
+  const good = making("hub", made);
+  const wrong = (change: Partial<Statement>): Partial<Ground> => ({
+    ...good,
+    async makeStop(given) {
+      const one = await (good.makeStop as Ground["makeStop"])(given);
+      return { ...one, statement: { ...one.statement, ...change } };
+    },
+  });
+  for (const change of [
+    { byCompany: "A".repeat(88) },
+    { byAddress: "A".repeat(88) },
+    { address: other.publicKey() },
+    { name: "Another name" },
+  ]) {
+    const { api, shelf } = browserOf(side, "hub", { ground: wrong(change) });
+    await expect(api.accept(token, "made")).rejects.toEqual(new StopFault("unable"));
+    expect(shelf.book().taken).toEqual({});
+  }
+  expect((await side.reader.invite(tokenOf(readPart("i2", token) as string))).accepted).toBe(false);
+  // The same when a company signs for the address again: the first answer stays.
+  const hub = browserOf(side, "hub", { ground: good });
+  await hub.api.accept(token, "made");
+  const before = (await side.wire("hub").get(id)).mine[0]?.reply as string;
+  const bad = browserOf(side, "hub", {
+    shelf: hub.shelf,
+    ground: {
+      signAgain: async (_seat, at, { round, name }) => vouched("hub", { ...at, round }, other, { name }),
+    },
+  });
+  expect(await codeOf(bad.api.vouchAgain?.(id) ?? Promise.resolve())).not.toBe("done");
+  const off = browserOf(side, "hub", {
+    shelf: hub.shelf,
+    ground: { signAgain: async (_seat, _at, before) => ({ ...before, byCompany: "A".repeat(88) }) },
+  });
+  await expect(off.api.vouchAgain?.(id)).rejects.toEqual(new StopFault("unable"));
+  expect((await side.wire("hub").get(id)).mine[0]?.reply).toBe(before);
 });
 
 test("while made addresses are off, one is neither made nor believed", async () => {

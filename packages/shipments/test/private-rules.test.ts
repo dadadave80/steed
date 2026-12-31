@@ -1,15 +1,17 @@
 // What the shipper's browser refuses by itself, before the server is asked, and what it puts right when an answer comes
 // late, wrong or not at all. Over the real server and over the pretend one.
 import { expect, test } from "bun:test";
-import type { PrivateWire } from "@steed/sdk/private-wire";
+import type { MySeat, PrivateWire } from "@steed/sdk/private-wire";
 import type { Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
-import { wholeId } from "../../../apps/web/lib/ship/agreed.ts";
+import { seedFor, wholeId } from "../../../apps/web/lib/ship/agreed.ts";
 import { silence } from "../../../apps/web/lib/ship/fake.ts";
+import { planAgain } from "../../../apps/web/lib/ship/office.ts";
+import { withPrivate } from "../../../apps/web/lib/ship/private/adapter.ts";
 import type { Shelf } from "../../../apps/web/lib/ship/private/book.ts";
-import { memoryShelf } from "../../../apps/web/lib/ship/private/fake-wire.ts";
+import { memoryShelf, type ShelfState } from "../../../apps/web/lib/ship/private/fake-wire.ts";
 import { DRAFT } from "../../../apps/web/lib/ship/sample.ts";
 import { StoreFault } from "../../../apps/web/lib/ship/store.ts";
-import { ShipFault } from "../../../apps/web/lib/ship/types.ts";
+import { type ShipApi, ShipFault } from "../../../apps/web/lib/ship/types.ts";
 import {
   between,
   browserOf,
@@ -19,6 +21,8 @@ import {
   filled,
   locked,
   nameOf,
+  press,
+  seatOf,
   written,
 } from "./private-desk.ts";
 import { DAY, fault, pretend, REFUSED, type Side, served } from "./private-world.ts";
@@ -360,6 +364,88 @@ both("a report whose answer nobody can read is not called filed", async (side) =
   expect(await fault(api.report(id, said))).toBe("502 BAD_ANSWER");
 });
 
+both(
+  "a carrier's logger signs with the key of its newest try, on every device that opens the order",
+  async (side) => {
+    const { shipper, id, of, tokens, desk, to } = await over(side, 2);
+    const seen = await shipper.api.get(id);
+    await planAgain(desk, id, seen, liveTrip(seen, 2), { ...to.terms, carrier: "same" });
+    const seedOf = async (attempt: number) => {
+      const seen = await shipper.api.get(id);
+      const trip = seen.trips.find((t) => t.position === 2 && t.attempt === attempt) as Trip;
+      const { box } = shipper.shelf.held(id) as { box: string };
+      return seedFor(box, trip, address("carrier2"), null);
+    };
+    /** The keys of loggers that a new browser of the carrier has, after it opened its link or after one more reading. */
+    const kept = async (how: "link" | "reading") => {
+      const state: ShelfState = { shipments: {} };
+      const { api, shelf } = browserOf(side, "carrier2", { shelf: memoryShelf({}, { state }) });
+      if (how === "link") await api.accept(tokens.get("carrier:2") as string);
+      else {
+        shelf.change((book) => {
+          book.taken = of("carrier2").shelf.book().taken;
+        });
+        await api.get(id);
+      }
+      return state.loggers ?? {};
+    };
+    const first = await seedOf(0);
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    for (const how of ["link", "reading"] as const)
+      expect(await kept(how)).toEqual({ [`${id}/2`]: String(first) });
+    expect(await press(desk, await shipper.api.get(id))).toMatchObject({ locked: [2] });
+    await side.wait(5);
+    const second = await seedOf(1);
+    expect(second).not.toBe(first);
+    for (const how of ["link", "reading"] as const)
+      expect(await kept(how)).toEqual({ [`${id}/2`]: String(second) });
+  },
+);
+
+both(
+  "a place that the server describes as somebody else's stays what this company answered",
+  async (side) => {
+    const { id, of, tokens } = await filled(side);
+    const before = await of("hub").api.get(id);
+    const stranger = address("depot");
+    const lie = (place: MySeat): MySeat => ({ ...place, signs: stranger });
+    const lying = between(side, "hub", (wire) => ({
+      async get(ref, since) {
+        const facts = await wire.get(ref, since);
+        return { ...facts, mine: facts.mine.map(lie) };
+      },
+      async open(token) {
+        const answer = await wire.open(token);
+        return { ...answer, seat: lie(answer.seat) };
+      },
+    }));
+    const again = browserOf(lying, "hub", { shelf: of("hub").shelf });
+    expect((await again.api.get(id)).me).toBe(before.me);
+    expect(of("hub").shelf.book().taken[id]).toMatchObject([{ address: address("hub"), kept: null }]);
+    // Another device has only the server's word for it, and takes up nothing with an answer that does not fit.
+    const other = browserOf(lying, "hub");
+    expect(await fault(other.api.accept(tokens.get("stop:1") as string))).toBe("409 DAMAGED");
+    expect(other.shelf.book().taken[id]).toBeUndefined();
+  },
+);
+
+both("a link that is not whole is asked about nowhere", async (side) => {
+  const seen: string[] = [];
+  const reader = new Proxy(side.reader, {
+    get: (from, name: keyof typeof side.reader) => {
+      seen.push(name);
+      return from[name];
+    },
+  });
+  const eye = watched({ ...side, reader }, "hub");
+  const { api, asked } = browserOf(eye.side, "hub");
+  for (const token of ["i2.", "i2.x", `i2.${"A".repeat(42)}`, `i2.${"A".repeat(44)}`]) {
+    expect(await fault(api.preview(token))).toBe("409 DAMAGED");
+    expect(await fault(api.accept(token))).toBe("409 DAMAGED");
+  }
+  expect([seen, eye.asked, asked]).toEqual([[], [], []]);
+});
+
 for (const [name, run] of cases) {
   test(`the server: ${name}`, async () => {
     await using w = await world();
@@ -413,6 +499,41 @@ test("a plan that could not be kept leaves the text of the one before", async ()
   expect(shelf.held(id)?.order).toBe(text as string);
   shelf.room = 1000;
   expect((await shipper.api.get(id)).orderFile).toBe(text as string);
+});
+test("a name of more than one line, or of none, is not kept", async () => {
+  const { api, shelf } = browserOf(pretend(), "hub");
+  await api.nameCompany("Hollin Hub");
+  for (const name of ["", "  ", "a\nb", "x".repeat(61)])
+    await expect(api.nameCompany(name)).rejects.toMatchObject({
+      message: "Use one line of at most 60 characters.",
+    });
+  expect(shelf.book().names).toEqual({ [address("hub")]: "Hollin Hub" });
+});
+test("an older order's invitation goes the older way, with the name that its pages read there", async () => {
+  const side = pretend();
+  const told: unknown[] = [];
+  const older = {
+    preview: async (token: string) => told.push(["preview", token]),
+    nameCompany: async (name: string) => told.push(["name", name]),
+    accept: async (token: string) => {
+      told.push(["accept", token]);
+      return { id: "older" };
+    },
+  } as unknown as ShipApi;
+  const shelf = memoryShelf();
+  const api = withPrivate(seatOf("hub"), older, side.wire("hub"), side.reader, shelf);
+  const token = "A".repeat(43);
+  await api.preview(token);
+  expect(await api.accept(token)).toEqual({ id: "older" });
+  await api.nameCompany("Hollin Hub");
+  expect(await api.accept(token)).toEqual({ id: "older" });
+  expect(told).toEqual([
+    ["preview", token],
+    ["accept", token],
+    ["name", "Hollin Hub"],
+    ["accept", token],
+  ]);
+  expect(shelf.book().taken).toEqual({});
 });
 test("what is no refusal of the server is given on as it is", async () => {
   const { shipper, id } = await written(pretend());
