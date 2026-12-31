@@ -12,7 +12,7 @@ This integration check uses the same settlement contract as the app. Only the lo
 | `external-close` with a definitively expired claim |                  30 |           0 |                 10 |             4 |
 | `external-after-claim`                             |                  30 |           3 |                 10 |             1 |
 
-All cases require a provisioned, disposable [Testnet release](../../../README.md#try-fresh-testnet-settlement). A flight reserves 100 Testnet XLM. A payment case reserves 44 and pays for a 0.01 XLM report. Each case incurs network fees. They use an isolated local database per case. Run one at a time with the same private directory and the same sponsor configuration. Leave competing jobs on the same project identities idle. To use an [admission policy](../../../packages/provision/README.md), set the reviewed `STEED_FUNDING_GATEWAY` before starting.
+All cases require a provisioned, disposable [Testnet release](../../../EARLIER-DEMOS.md#try-fresh-testnet-settlement). A flight reserves 100 Testnet XLM. A payment case reserves 44 and pays for a 0.01 XLM report. Each case incurs network fees. They use an isolated local database per case. Run one at a time with the same private directory and the same sponsor configuration. Leave competing jobs on the same project identities idle. To use an [admission policy](../../../packages/provision/README.md), set the reviewed `STEED_FUNDING_GATEWAY` before starting.
 
 ## File a delayed handoff or leave it missing
 

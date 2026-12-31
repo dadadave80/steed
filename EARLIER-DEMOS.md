@@ -1,0 +1,318 @@
+# Steed's earlier demos
+
+Steed began with a drone delivery and a payment agent. Both still run, on their own contract and with their own receipts. This page is about them only. [Shipments, the main product, are in the README](README.md).
+
+**Settle autonomous work on Stellar.** A dispatch company hires an independent operator for 100 XLM. The dock reports a handoff, but one of 16 scheduled samples is outside the corridor. Should the operator lose the entire fee?
+
+Steed releases **75 XLM** for the reported handoff. The contract holds the **25 XLM** route bonus until the filing deadline, then returns it to the sponsor when someone closes the agreement. The same settlement contract can pay a software agent for three transfers and release just **1 more XLM** when it proves the fourth.
+
+[Open the earlier demos](https://usesteed.vercel.app/app) · [Generate a proof](https://usesteed.vercel.app/lab) · [Ten receipts](https://usesteed.vercel.app/examples) · [Run a fresh delivery](#how-to-run-the-earlier-demos) · [Contract actions](#delegate-a-dispatch-budget) · [SDK](packages/sdk/README.md)
+
+| [Bay delivery](https://usesteed.vercel.app/missions)                                                                                                             | [Stipend payments](https://usesteed.vercel.app/payments)                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [![Delivery drone crossing the bay between two loading docks](apps/web/public/exhibits/dispatch.webp)](https://usesteed.vercel.app/examples/delivery?revision=1) | [![Payment agent matching invoices to transfers](apps/web/public/exhibits/disbursement.webp)](https://usesteed.vercel.app/examples/payments?revision=1) |
+| Sample 11 was 75 m from the agreed point. The limit was 50 m. [Follow the 25 XLM refund](https://usesteed.vercel.app/examples/delivery).                         | Two invoice lines reference the same transfer. [See the corrected settlement](https://usesteed.vercel.app/examples/payments).                           |
+
+**Testnet only.** XLM here has no monetary value. Flights and beneficiaries are simulated. The proof checks a rule against committed data. The simulator and the receiving dock remain responsible for the flight record’s accuracy. The code and single-contributor test setup are unaudited.
+
+## How to run the earlier demos
+
+Open the [live Testnet desk](https://usesteed.vercel.app/app), choose **Account** and select **Continue as guest**. Steed sponsors these simulated jobs. You need no wallet, installation or funds. Funding creates public Stellar Testnet transactions.
+
+1. **[Dispatch a drone](https://usesteed.vercel.app/missions).** Select **Stay inside**, review the 100 XLM reserve and fund the flight. After the handoff, prove the route and open your receipt. Compare it with this [100 XLM receipt](https://usesteed.vercel.app/r/1499d88a0b2dd591f777b48bffebf63de4dbcc). The default **Off route at 11** scenario earns 75 XLM and holds 25 XLM until closing.
+2. **[Run the payment agent](https://usesteed.vercel.app/payments).** Keep x402 selected and review the 44 XLM mandate. The first invoice lists payment 03 twice. Prove the [three earned fees](https://usesteed.vercel.app/r/8621a5e1b6dfb83ebf826a1a62a791069d879a), complete payment 04, then prove the [last 1 XLM](https://usesteed.vercel.app/r/cae8c734c16264221244bf618950693205ccfe). The public app uses the deterministic fallback. The report costs 0.01 Testnet XLM separately.
+3. **Verify a receipt.** Open the public receipt. It checks its own proof, amounts, ledger record and revision. Select **Verify again** to repeat the check. Save the public link or download JSON before the guest session ends.
+
+A workspace can reserve **144 Testnet XLM per rolling hour**, enough for one flight and one stipend run. Shared [sponsorship limits](infra/README.md#sponsorship-limits) also apply. Reopen a pending job from the desk before starting another. The worker can sleep between requests. [Saved examples](https://usesteed.vercel.app/examples) remain available when new funding is paused.
+
+The [live manifest](https://usesteed.vercel.app/api/v1/public/deployments/current) uses a separate [settlement contract](https://stellar.expert/explorer/testnet/contract/CBONZBXBQS543B2CJHUJP5BFPPN5AEA77DMYYJEEPI46TGWKK6LXZOR7) from the saved examples. For the three linked guest receipts, the [canonical manifest digest](packages/provision/src/release.ts) is `f343d9d9d66cacac08dda2789e40330359f81b225950b935a2a14c86ed986759`.
+
+**To experiment without submitting a transaction**, change sample 11 from 50 to 51 metres in the [proof lab](https://usesteed.vercel.app/lab). Generate each proof. The bonus changes at the boundary. In the [fee check](https://usesteed.vercel.app/verify#fee-check), select **Bay delivery** and **Check the copy**. The altered 100/0 split adds up but fails the check. **Use original fee** restores the supported 75/25 result.
+
+**With Git and [Bun 1.5.0](https://bun.sh/)** on macOS or Linux, install once and check the evidence offline.
+
+```sh
+git clone https://github.com/dadadave80/steed.git
+cd steed
+bun install --frozen-lockfile
+bun run judge
+```
+
+Expect six agreements, ten receipt revisions, six valid claim proofs and rejected alterations. Four closes return unused reserves without a new claim proof. Add `bun run judge --network` for 29 transaction checks and twelve unsigned verifier simulations on Testnet. Neither command signs or submits a transaction. Testnet’s public RPC keeps transactions for about seven days. After that, the network check compares the receipts with the contract’s stored records. While those records last, it still passes and names the hashes, transfer ledgers and token movements it could not check. The records expire too, around 13 January 2027 for these six agreements unless someone extends them. Expired records or a Testnet reset leave the network check inconclusive. Offline verification cannot determine which revision is current.
+
+**To create a separate Testnet settlement from your terminal**, run the following command from that checkout.
+
+```sh
+bun run judge:fresh --confirm-testnet-writes
+```
+
+This explicitly authorizes a Friendbot grant, disposable accounts, deployment of isolated verifier and settlement instances, and a synthetic flight. The CLI checks the published Wasm, funds the agreement, records the handoff, generates a proof locally and verifies the 100 XLM payout. No personal key, account, Rust build or hosted Steed service is required.
+
+On 24 December 2026, an empty Bun cache took 51 seconds to install and the [fresh claim](https://stellar.expert/explorer/testnet/tx/a444c67920946729fae9b41bc26dbb2caafc13ae793e015aaa0cfcb68f7c76ae) took another 74 seconds. A recheck took four seconds and confirmed the original transaction. Network timing varies.
+
+- Repeat the command to resume or verify the same job. Add `--name second` for a separate run. If Friendbot is unavailable, check the original run before requesting another grant.
+- Keep the state under `~/.config/steed/full-orbit` private. Only share the three files inside the printed `public/` directory.
+- Open the [fresh receipt verifier](https://usesteed.vercel.app/verify#fresh). Supply `receipt.json`, `deployment.json` and the digest from your terminal. For a third-party receipt, obtain the expected digest through a separate trusted channel. A receipt cannot pick its own trusted verifier.
+
+### Verify a result in a minute
+
+```sh
+bun run verify check --pin apps/web/lib/samples/deployment.json --file apps/web/lib/samples/payments.json
+```
+
+Expect valid proof and economics, 40,000,000 stroops paid in fees and a final increase of 10,000,000 stroops. Offline, ledger status stays unavailable and freshness stays unknown. The [verification guide](https://usesteed.vercel.app/docs#verification) covers files, deployment digests, historical receipts and independent checks.
+
+## Six agreements on one settlement contract
+
+The linked receipt names identify the agreement and revision. Amounts are cumulative Testnet XLM. The last column links to the exact **fee or refund transfer in stroops** at that revision. A stipend moves in a separate transaction. 1 XLM equals 10,000,000 stroops.
+
+| Receipt                                                                          | Outcome                    | Stipends sent | Fee paid | Fee held | Principal held | Returned |                                                                                                          Transfer in stroops |
+| -------------------------------------------------------------------------------- | -------------------------- | ------------: | -------: | -------: | -------------: | -------: | ---------------------------------------------------------------------------------------------------------------------------: |
+| [D644A1 · 1](https://usesteed.vercel.app/examples/delivery?revision=1)           | Off route at 11            |             — |       75 |       25 |              — |        0 |   [750,000,000](https://stellar.expert/explorer/testnet/tx/0de09a91929aa5c89fbcb14aad9c06bbe6ff317cb156ab8c59d0f1329732fab7) |
+| [D644A1 · 2](https://usesteed.vercel.app/examples/delivery)                      | Bonus returned             |             — |       75 |        0 |              — |       25 |   [250,000,000](https://stellar.expert/explorer/testnet/tx/b35a921c4af4eaff774e205b967ba7c1320049d12560e5086caa1c5b62f1369c) |
+| [CF19E3 · 1](https://usesteed.vercel.app/examples/clean)                         | All 16 samples inside      |             — |      100 |        0 |              — |        0 | [1,000,000,000](https://stellar.expert/explorer/testnet/tx/7b9bafea53c9048a19d6a481ba05817acf4880f321ca864ca4bbf7dd88669f5a) |
+| [549415 · 1](https://usesteed.vercel.app/examples/missing-handoff)               | No handoff claim           |             — |        0 |        0 |              — |      100 | [1,000,000,000](https://stellar.expert/explorer/testnet/tx/b085071bc47e8faafe0ffd95d87ddf84b83c6f98818824c986ab5855431dc0df) |
+| [E8AD2A · 1](https://usesteed.vercel.app/examples/payments?revision=1)           | Three stipends             |            30 |        3 |        1 |             10 |        0 |    [30,000,000](https://stellar.expert/explorer/testnet/tx/25d21c5c5e66be378b16859c6e82ed045200408e3b17fa70d69628a79d8a7830) |
+| [E8AD2A · 2](https://usesteed.vercel.app/examples/payments)                      | Correction paid            |            40 |        4 |        0 |              0 |        0 |    [10,000,000](https://stellar.expert/explorer/testnet/tx/fb42a70370156f83f20c402a413442fbe71123fe8405a854933de8002df18681) |
+| [2B0D6E · 1](https://usesteed.vercel.app/examples/partial-refund?revision=1)     | Three stipends             |            30 |        3 |        1 |             10 |        0 |    [30,000,000](https://stellar.expert/explorer/testnet/tx/a23925388908e04f0fcff777112ca8cf9261dbe620e2460cdbece6f350912799) |
+| [2B0D6E · 2](https://usesteed.vercel.app/examples/partial-refund)                | Missing fourth stipend     |            30 |        3 |        0 |              0 |       11 |   [110,000,000](https://stellar.expert/explorer/testnet/tx/19cd135c04b8473287e01d4946a8010c99653afc848e9cefcb15d69381bd555d) |
+| [2E7332 · 1](https://usesteed.vercel.app/examples/unfiled-correction?revision=1) | Three stipends             |            30 |        3 |        1 |             10 |        0 |    [30,000,000](https://stellar.expert/explorer/testnet/tx/bf3edf524a726cf022ecc2206cb09950af2bfd500a04f5642ed6eb852e3781d7) |
+| [2E7332 · 2](https://usesteed.vercel.app/examples/unfiled-correction)            | Fourth sent, proof missing |            40 |        3 |        0 |              0 |        1 |    [10,000,000](https://stellar.expert/explorer/testnet/tx/1e3b0081ec7cc52114f9184b616ec7c8aaeb8f0d222dd6b4316302da4735053d) |
+
+Why [11 XLM](https://usesteed.vercel.app/examples/partial-refund) or [1 XLM](https://usesteed.vercel.app/examples/unfiled-correction)? A missing stipend leaves 10 XLM in escrow plus its unearned 1 XLM fee. If the fourth stipend reached the recipient but its proof never arrived, only the last fee can return. [Check a refund directly on Stellar](https://usesteed.vercel.app/recover?example=partial-refund).
+
+| Identifier                                               | Pinned value                                                                                                                                                                    |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Settlement contract                                      | [`CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2`](https://stellar.expert/explorer/testnet/contract/CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2)         |
+| Settlement Wasm SHA-256                                  | [`9e700c8bbddbb124ce5aa2e46aa093732b7f7b906eeeee27c25b2f4cc042c0cd`](https://stellar.expert/explorer/testnet/contract/CDEG76MOE44XJSM7TTW73JUEZG4MEPWFZBX3A4HPDPOWXUBS3J263CW2) |
+| Flight verifier                                          | [`CA425XQXYOU7X7XUUQZCVIIRWSOIFESPFPZDKMLS2OM7GTLBAWOALBT3`](https://stellar.expert/explorer/testnet/contract/CA425XQXYOU7X7XUUQZCVIIRWSOIFESPFPZDKMLS2OM7GTLBAWOALBT3)         |
+| Payment verifier                                         | [`CCCDQZHKHS3EBJTUOIGMPTYMX6B3SKWLAV7RD7HJ42QJXO3FVNO2H63W`](https://stellar.expert/explorer/testnet/contract/CCCDQZHKHS3EBJTUOIGMPTYMX6B3SKWLAV7RD7HJ42QJXO3FVNO2H63W)         |
+| Shared verifier Wasm SHA-256                             | [`de49a218ab5639787458f194b9aad4d7cfe33293a9dec042d83d5f75b665d2ac`](https://stellar.expert/explorer/testnet/contract/CA425XQXYOU7X7XUUQZCVIIRWSOIFESPFPZDKMLS2OM7GTLBAWOALBT3) |
+| [Manifest](apps/web/lib/samples/deployment.json) SHA-256 | `ba985cffdca020c11162a51371a76f15a2885d479ba7744dcca8e2b200baca7a`                                                                                                              |
+
+<details>
+<summary>Inspect all 29 transactions, including funding, handoffs and individual transfers</summary>
+
+The [public transaction map](apps/web/lib/samples/transfers.json) supplies the funding, simulator and stipend references. Receipt histories supply claim and closing transactions. A handoff records evidence without moving the fee. Amounts exclude network charges.
+
+**[D644A1 · Off route at 11](apps/web/lib/samples/delivery.json)**
+
+|  Ledger | Operation      | XLM | Stellar Expert transaction                                                                                                                                                        |
+| ------: | -------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6397017 | Fund escrow    | 100 | [`eb1cf4c36aab5ded9c87bfc43fa8f50bbc258c6bcf8601457225bbe2e5086275`](https://stellar.expert/explorer/testnet/tx/eb1cf4c36aab5ded9c87bfc43fa8f50bbc258c6bcf8601457225bbe2e5086275) |
+| 6397023 | Record handoff |   0 | [`264a32175657c9912228c4c3756c34188562e7012dafa12638fd76e6afe91c0b`](https://stellar.expert/explorer/testnet/tx/264a32175657c9912228c4c3756c34188562e7012dafa12638fd76e6afe91c0b) |
+| 6397025 | Pay fee        |  75 | [`0de09a91929aa5c89fbcb14aad9c06bbe6ff317cb156ab8c59d0f1329732fab7`](https://stellar.expert/explorer/testnet/tx/0de09a91929aa5c89fbcb14aad9c06bbe6ff317cb156ab8c59d0f1329732fab7) |
+| 6397199 | Return balance |  25 | [`b35a921c4af4eaff774e205b967ba7c1320049d12560e5086caa1c5b62f1369c`](https://stellar.expert/explorer/testnet/tx/b35a921c4af4eaff774e205b967ba7c1320049d12560e5086caa1c5b62f1369c) |
+
+**[CF19E3 · All 16 samples inside](apps/web/lib/samples/clean.json)**
+
+|  Ledger | Operation      | XLM | Stellar Expert transaction                                                                                                                                                        |
+| ------: | -------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6397140 | Fund escrow    | 100 | [`a91df09e9847692b81d141642d85085b50851c0eaf3375efede7c2d8d155effa`](https://stellar.expert/explorer/testnet/tx/a91df09e9847692b81d141642d85085b50851c0eaf3375efede7c2d8d155effa) |
+| 6397145 | Record handoff |   0 | [`5dae3a9426624089fa29b0f708c3069faad15a794354d80fff2e8a30520bdb33`](https://stellar.expert/explorer/testnet/tx/5dae3a9426624089fa29b0f708c3069faad15a794354d80fff2e8a30520bdb33) |
+| 6397147 | Pay fee        | 100 | [`7b9bafea53c9048a19d6a481ba05817acf4880f321ca864ca4bbf7dd88669f5a`](https://stellar.expert/explorer/testnet/tx/7b9bafea53c9048a19d6a481ba05817acf4880f321ca864ca4bbf7dd88669f5a) |
+
+**[549415 · No handoff claim](apps/web/lib/samples/missing-handoff.json)**
+
+|  Ledger | Operation      | XLM | Stellar Expert transaction                                                                                                                                                        |
+| ------: | -------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6399455 | Fund escrow    | 100 | [`6e1ca49ea197a93890be2a2f26fec419d0d05880072fa6cecebac3f75a1daaff`](https://stellar.expert/explorer/testnet/tx/6e1ca49ea197a93890be2a2f26fec419d0d05880072fa6cecebac3f75a1daaff) |
+| 6399485 | Return balance | 100 | [`b085071bc47e8faafe0ffd95d87ddf84b83c6f98818824c986ab5855431dc0df`](https://stellar.expert/explorer/testnet/tx/b085071bc47e8faafe0ffd95d87ddf84b83c6f98818824c986ab5855431dc0df) |
+
+**[E8AD2A · Three stipends](apps/web/lib/samples/payments.json)**
+
+|  Ledger | Operation     | XLM | Stellar Expert transaction                                                                                                                                                        |
+| ------: | ------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6397171 | Fund escrow   |  44 | [`9c28ac54cd623ab0ecd14008e22fa8e1b2b4c9ebafca0621daca0a0a6f3b65f6`](https://stellar.expert/explorer/testnet/tx/9c28ac54cd623ab0ecd14008e22fa8e1b2b4c9ebafca0621daca0a0a6f3b65f6) |
+| 6397173 | Pay stipend 1 |  10 | [`8877cbad75d6c5d987fd34dbe68186757c680d79587a4c272c5ec7cbf649028d`](https://stellar.expert/explorer/testnet/tx/8877cbad75d6c5d987fd34dbe68186757c680d79587a4c272c5ec7cbf649028d) |
+| 6397174 | Pay stipend 2 |  10 | [`310a8a09884c2eb3839cd40d5c1ab62c2a1276adaa42ab0d7b3ca596c1d06b6e`](https://stellar.expert/explorer/testnet/tx/310a8a09884c2eb3839cd40d5c1ab62c2a1276adaa42ab0d7b3ca596c1d06b6e) |
+| 6397175 | Pay stipend 3 |  10 | [`c2a2d57fc6d52037385bed9bb7e7456aff7779563ebc36459d2890ab7c66f44e`](https://stellar.expert/explorer/testnet/tx/c2a2d57fc6d52037385bed9bb7e7456aff7779563ebc36459d2890ab7c66f44e) |
+| 6397180 | Pay fee       |   3 | [`25d21c5c5e66be378b16859c6e82ed045200408e3b17fa70d69628a79d8a7830`](https://stellar.expert/explorer/testnet/tx/25d21c5c5e66be378b16859c6e82ed045200408e3b17fa70d69628a79d8a7830) |
+| 6397182 | Pay stipend 4 |  10 | [`1169eca99b143465d80412694d9a97da6a97cbc3f2efbe0cc5e68ca75ed96b9c`](https://stellar.expert/explorer/testnet/tx/1169eca99b143465d80412694d9a97da6a97cbc3f2efbe0cc5e68ca75ed96b9c) |
+| 6397184 | Pay fee       |   1 | [`fb42a70370156f83f20c402a413442fbe71123fe8405a854933de8002df18681`](https://stellar.expert/explorer/testnet/tx/fb42a70370156f83f20c402a413442fbe71123fe8405a854933de8002df18681) |
+
+**[2B0D6E · Three stipends](apps/web/lib/samples/partial-refund.json)**
+
+|  Ledger | Operation      | XLM | Stellar Expert transaction                                                                                                                                                        |
+| ------: | -------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6399204 | Fund escrow    |  44 | [`165c00f2d135ad3c6f76acce6d4c63b2c7b2353a47048818f4498da91d300821`](https://stellar.expert/explorer/testnet/tx/165c00f2d135ad3c6f76acce6d4c63b2c7b2353a47048818f4498da91d300821) |
+| 6399207 | Pay stipend 1  |  10 | [`e44b625843934126000ae432d95a18540f3473cd2178877e2d54cf7b89e70b90`](https://stellar.expert/explorer/testnet/tx/e44b625843934126000ae432d95a18540f3473cd2178877e2d54cf7b89e70b90) |
+| 6399208 | Pay stipend 2  |  10 | [`eb334fe35ab41df22341dd731d290716567afb4414ecffc02796be25ce136482`](https://stellar.expert/explorer/testnet/tx/eb334fe35ab41df22341dd731d290716567afb4414ecffc02796be25ce136482) |
+| 6399209 | Pay stipend 3  |  10 | [`9af635987e01d7d9947d638bac78f8598f02a31a514a6b282da4e4ea9e5c82fb`](https://stellar.expert/explorer/testnet/tx/9af635987e01d7d9947d638bac78f8598f02a31a514a6b282da4e4ea9e5c82fb) |
+| 6399213 | Pay fee        |   3 | [`a23925388908e04f0fcff777112ca8cf9261dbe620e2460cdbece6f350912799`](https://stellar.expert/explorer/testnet/tx/a23925388908e04f0fcff777112ca8cf9261dbe620e2460cdbece6f350912799) |
+| 6399241 | Return balance |  11 | [`19cd135c04b8473287e01d4946a8010c99653afc848e9cefcb15d69381bd555d`](https://stellar.expert/explorer/testnet/tx/19cd135c04b8473287e01d4946a8010c99653afc848e9cefcb15d69381bd555d) |
+
+**[2E7332 · Three stipends](apps/web/lib/samples/unfiled-correction.json)**
+
+|  Ledger | Operation      | XLM | Stellar Expert transaction                                                                                                                                                        |
+| ------: | -------------- | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6399246 | Fund escrow    |  44 | [`5306e4338063a0a7fbe10fb08d77d5ba4ab15d3ab669ba54bab505f9587d2eed`](https://stellar.expert/explorer/testnet/tx/5306e4338063a0a7fbe10fb08d77d5ba4ab15d3ab669ba54bab505f9587d2eed) |
+| 6399248 | Pay stipend 1  |  10 | [`08170787dc3cd02472d365392ed818bdb956d76b6e0326702b0866704258cfef`](https://stellar.expert/explorer/testnet/tx/08170787dc3cd02472d365392ed818bdb956d76b6e0326702b0866704258cfef) |
+| 6399249 | Pay stipend 2  |  10 | [`883812f556d93ec818f9ae515bfdfb9700957df62950dd6b890d6e29a6bd6e0a`](https://stellar.expert/explorer/testnet/tx/883812f556d93ec818f9ae515bfdfb9700957df62950dd6b890d6e29a6bd6e0a) |
+| 6399250 | Pay stipend 3  |  10 | [`29b55e58da2ce4a12281c265dca1f7d175957fd04e2b66891b88c4f0c2ef92fd`](https://stellar.expert/explorer/testnet/tx/29b55e58da2ce4a12281c265dca1f7d175957fd04e2b66891b88c4f0c2ef92fd) |
+| 6399254 | Pay fee        |   3 | [`bf3edf524a726cf022ecc2206cb09950af2bfd500a04f5642ed6eb852e3781d7`](https://stellar.expert/explorer/testnet/tx/bf3edf524a726cf022ecc2206cb09950af2bfd500a04f5642ed6eb852e3781d7) |
+| 6399257 | Pay stipend 4  |  10 | [`1c021925c0e10723810d035d93d5af1d6be138c1648b5d47f535d3e52005cde8`](https://stellar.expert/explorer/testnet/tx/1c021925c0e10723810d035d93d5af1d6be138c1648b5d47f535d3e52005cde8) |
+| 6399284 | Return balance |   1 | [`1e3b0081ec7cc52114f9184b616ec7c8aaeb8f0d222dd6b4316302da4735053d`](https://stellar.expert/explorer/testnet/tx/1e3b0081ec7cc52114f9184b616ec7c8aaeb8f0d222dd6b4316302da4735053d) |
+
+</details>
+
+## Delegate a dispatch budget
+
+A sponsor can authorize an independent dispatcher to launch only a fixed list of jobs. The [dispatch contract](contracts/dispatch/src/lib.rs) locks in the owner and settlement address. One grant binds up to four exact plans, a dispatcher, a deadline, a generation and a gross cap. Launching consumes a slot and spending authority atomically.
+
+[Walk through the budget](https://usesteed.vercel.app/budgets) · [Contract `CDLB2IRTE7RMCTGWGCM454ISPLY7Z75BHDQ4ZCF7LN5JHJ5VJ465HQUH`](https://stellar.expert/explorer/testnet/contract/CDLB2IRTE7RMCTGWGCM454ISPLY7Z75BHDQ4ZCF7LN5JHJ5VJ465HQUH) · [Wasm `bd356df9a8cff7eb746667b44b6201659ba0d13b3bbd636ea818087df5141435`](https://stellar.expert/explorer/testnet/contract/CDLB2IRTE7RMCTGWGCM454ISPLY7Z75BHDQ4ZCF7LN5JHJ5VJ465HQUH)
+
+The recorded owner deposited 144 XLM and permitted 100 XLM of launches. One 44 XLM job paid a 10 XLM stipend and a 1 XLM fee. Its 33 XLM refund restored the budget to 133 XLM, but only 56 XLM of launch authority remained. A 100 XLM flight was refused in simulation. The owner cancelled the grant and withdrew 133 XLM.
+
+| Caller     | Action                                            | Enforced limit                                                                                                                |
+| ---------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Owner      | Deposit via a native asset transfer, then `grant` | Exact operator, worker, policy, funding source, durations and commitments per slot                                            |
+| Dispatcher | `launch`                                          | Current generation, permitted slot, balance, time and unused gross cap                                                        |
+| Owner      | `cancel` or `stop`                                | Cancel prevents future launches. Stop revokes spending on one funded job. Earlier eligible work can still earn fees.          |
+| Owner      | `withdraw`                                        | After the grant ends, only unreserved funds can return to the fixed owner.                                                    |
+| Reader     | `config`, `status`, `plan`                        | Inspect the fixed release, available balance and authorization before signing.                                                |
+| Any caller | Settlement `close(id)`                            | At or after the on-chain filing deadline, unused funds return to the original sponsor. For delegated jobs that is the budget. |
+
+[Manage your own Testnet budget](https://usesteed.vercel.app/budgets/manage) with a funded single-signature Varial wallet. Deposit 44 Testnet XLM, choose four synthetic beneficiaries and save the private plan before authorizing the job. The named worker opens that plan to send and prove the stipends. The browser compares the funded terms, ordered transfers and reviewed transaction before submission. Keep the plan private and available to the worker. It contains the ticket openings needed for this run.
+
+The [dispatch SDK example](examples/dispatch-budget/README.md) includes the public report, exact transaction review and a separate opt-in deployment. To inspect the ten saved transactions without a wallet, use the read-only command below.
+
+```sh
+bun --no-env-file --no-install examples/dispatch-budget/index.ts --check
+```
+
+<details>
+<summary>Inspect the ten budget transactions on Stellar Expert</summary>
+
+|  Ledger | Action       | XLM | Transaction                                                                                                                                                                       |
+| ------: | ------------ | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 6421071 | Deploy       |   0 | [`ef31c076d83291a2b6495b853f0532c1db27851c723c30a8f083e75d7d71ea54`](https://stellar.expert/explorer/testnet/tx/ef31c076d83291a2b6495b853f0532c1db27851c723c30a8f083e75d7d71ea54) |
+| 6421072 | Deposit      | 144 | [`2f525545d1b61a3a0dfe892d6c18ceca579169f299e8642d88e14ae39cfb425a`](https://stellar.expert/explorer/testnet/tx/2f525545d1b61a3a0dfe892d6c18ceca579169f299e8642d88e14ae39cfb425a) |
+| 6421073 | Authorize    |   0 | [`a6d94666b029f70b3f1413967b0a57c31a24fdeaf3d56a5def031cc45ac7de31`](https://stellar.expert/explorer/testnet/tx/a6d94666b029f70b3f1413967b0a57c31a24fdeaf3d56a5def031cc45ac7de31) |
+| 6421074 | Launch       |  44 | [`b2bb98b50ae3a904b7e34c131989f2a6baa2902d8368a72e80e5c7507ca57ced`](https://stellar.expert/explorer/testnet/tx/b2bb98b50ae3a904b7e34c131989f2a6baa2902d8368a72e80e5c7507ca57ced) |
+| 6421076 | Send stipend |  10 | [`fa8d35797a77bd94eab74aee363a62397588d661f337d002abdd0e8b4f9a48c1`](https://stellar.expert/explorer/testnet/tx/fa8d35797a77bd94eab74aee363a62397588d661f337d002abdd0e8b4f9a48c1) |
+| 6421077 | Release fee  |   1 | [`7e7213e248e5635f61cb30b7548dc6bd78421b33e58704a711ce1ffaa224a651`](https://stellar.expert/explorer/testnet/tx/7e7213e248e5635f61cb30b7548dc6bd78421b33e58704a711ce1ffaa224a651) |
+| 6421079 | Stop work    |   0 | [`1e7cfe86e85ca12e4b76d4439731d64f39c9f649527898755c241ff7d8c77181`](https://stellar.expert/explorer/testnet/tx/1e7cfe86e85ca12e4b76d4439731d64f39c9f649527898755c241ff7d8c77181) |
+| 6421096 | Close        |  33 | [`ccd9448e69b899e8f741b8eebcd74fe8bb3d26859c8ac0fd69f3e930d03d3f7a`](https://stellar.expert/explorer/testnet/tx/ccd9448e69b899e8f741b8eebcd74fe8bb3d26859c8ac0fd69f3e930d03d3f7a) |
+| 6421098 | Cancel       |   0 | [`5f5d40c0f46a5a07a2ecedb7d223d52923ac8bef101a72d78b435d673bef7ceb`](https://stellar.expert/explorer/testnet/tx/5f5d40c0f46a5a07a2ecedb7d223d52923ac8bef101a72d78b435d673bef7ceb) |
+| 6421099 | Withdraw     | 133 | [`5823bf9a1ef82ba0dca977f58dee4968b25273815010e670903f8925a3a01023`](https://stellar.expert/explorer/testnet/tx/5823bf9a1ef82ba0dca977f58dee4968b25273815010e670903f8925a3a01023) |
+
+</details>
+
+## Run both applications locally
+
+Use a macOS or Linux development environment with Git, Bun 1.5.0, [rustup](https://rustup.rs/), a native build toolchain and [Stellar CLI 30.1.0](https://developers.stellar.org/docs/tools/cli/install-cli). The [Rust toolchain](rust-toolchain.toml) selects Rust 1.100.0 and the `wasm32v1-none` target. The first build downloads dependencies. The frozen proof artifacts are checked in. You can run the demo without Circom, Docker, PostgreSQL, a separate Node.js installation or an AI subscription.
+
+```sh
+bun install --frozen-lockfile
+rustup show
+bun run doctor --full
+bun run demo
+```
+
+Open [the desk on localhost:4310](http://localhost:4310/app). The launcher builds the Wasm contracts and browser worker, starts a production Next.js build, then runs Hono and a worker with local SQLite. This rehearsal computes proofs and executes contracts locally with simulated authorization. The demos on the desk make no Testnet payments. This rehearsal does not run the shipment server, so it cannot play the shipment on the home page. [`bun run shipments`](README.md#how-to-run) does.
+
+1. **Dispatch a drone.** Choose **Off route at 11**, review the terms and fund the flight. To trigger the exception yourself, choose **Stay inside** instead and select **Introduce deviation** within 12 seconds of funding. The flight lasts 18 seconds. Inspect sample 11, prove the flight and open the receipt. The unearned 25 XLM returns to the sponsor 4 minutes after funding. Compare with a **Stay inside** flight without intervening.
+2. **Run the payment agent.** Choose x402 or MPP under **Report via** before funding. Inspect the 40 XLM principal and 4 XLM fee reserve. Follow line 04 back to transfer 03 and prove the three earned fees. Pay recipient 04 before minute 10, then file the updated proof before minute 15 to earn the final 1 XLM. Both windows start at funding.
+3. **Verify independently.** Download a receipt, open [the verifier](http://localhost:4310/verify) and check it against **Active deployment**. Use **Saved Testnet examples** for JSON from [the gallery](http://localhost:4310/examples). The [CLI guide](examples/verify-receipt/README.md#get-an-archive) explains how to save the matching local manifest for use on another machine.
+
+**Resume a guest run.** Stop with Ctrl-C. Keep the private `.steed` directory, restart `bun run demo` in the same checkout and open the [execution desk](http://localhost:4310/app) in the original tab. Deadlines keep running. Guest sessions expire one hour after creation. Save public receipt links or JSON before signing out. A new guest gets a separate workspace.
+
+**Check a refund.** Closing requires a transaction. The loopback worker attempts eligible refunds while it is running. Reopen the original case from **Desk** after a restart. On Testnet, anyone can also call `close(id)` once ledger time reaches `claimEnd`, even if the original worker is offline. The sponsor address is fixed at funding. Use [direct recovery](http://localhost:4320/recover) or the [SDK](packages/sdk/src/direct-close.ts) with an independent Testnet wallet. A historical receipt remains a record of its own revision.
+
+Override both ports with `STEED_WEB_PORT` and `STEED_API_PORT` if needed. Use separate checkouts for simultaneous builds. Each Next.js build binds its own API origin. The optional local timing display requires `STEED_LOCAL_DIAGNOSTICS=1 bun run demo` and a visit to `http://localhost:4310/?measure=1`.
+
+## Try fresh Testnet settlement
+
+Run the backend locally against Stellar Testnet only if you intend to create **public Testnet transactions**. Use a dedicated development machine and disposable project identities. The provisioner requests a Friendbot grant, creates the synthetic actors and deploys the verifiers and settlement contract. It stores signing material outside the repository under `~/.config/steed/testnet` by default. The following steps assume the dependencies above.
+
+```sh
+bun run contracts:build
+bun run testnet:provision inspect
+bun run testnet:provision provision --confirm-testnet-writes
+bun run testnet:provision check
+STEED_SPONSORSHIP=public bun run testnet:demo --confirm-testnet-writes
+```
+
+Open [localhost:4320](http://localhost:4320) and use sponsored guest access. For an interrupted setup, reuse the same private directory and verify its state. Set `STEED_TESTNET_DIR` to select another private directory outside Git. Keep the journal, server environment and databases private. Only distribute approved public receipts, the public deployment manifest and digest, and the optional public funding manifest.
+
+- **Local backend** — The Next.js server binds to loopback and proxies `/api/v1` to Hono on port 4321. The worker and account service use encrypted project data outside Git. `STEED_SPONSORSHIP=public` activates durable spending limits even on loopback. It does not publish or expose a service. [Limits and recovery](infra/README.md#sponsorship-limits) describe admission, worker restarts and the separate passkey quota.
+- **Accounts** — Smart Account Kit supports passkeys and a separately enrolled backup. Either owner can control the account. Test recovery and revoke a lost key while you still have a working owner. A passkey belongs to its relying party. External-wallet actions need a compatible wallet on Testnet.
+- **Planner** — The agent can choose allowed tools. A separate executor validates the mandate, destination, amount, budget and expiry before signing. The interface identifies deterministic fallback. For an optional local model use `STEED_OLLAMA_MODEL` with an installed model, or run `bun run planner:build` on supported Apple hardware and set `STEED_APPLE_PLANNER=1` for the Testnet launch. Choose one.
+- **Machine payments** — x402 and MPP Charge share Stellar SDK 17.5.0. A paid reconciliation report costs up to 0.01 Testnet XLM, separate from principal, earned fees and network charges. The local rehearsal previews it for free. Bun can report a blocked upstream MPP prepare script. Keep it blocked. The [workspace build](packages/paid-service/scripts/build-mpp.ts) checks the pinned source and compiles the required exports.
+- **Network costs** — The Testnet contract relay uses the recent [Soroban inclusion fee at the 95th percentile](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getFeeStats). It offers 0.001 to 0.02 XLM for inclusion when the budget allows, using the lower bid if the quote is unavailable or stale. The [resource fee and inclusion bid](https://developers.stellar.org/docs/learn/fundamentals/fees-resource-limits-metering) together stay within the existing 0.1 XLM default limit per transaction. The relay refuses to sign if the simulated resource fee leaves less than the network minimum.
+- **Unconfirmed claims and refunds** — Resume the original journal. A missing result, a timeout or the local clock cannot establish non-inclusion. For an expired claim or close, Steed checks the signed invocation, ledger time and history, unused payer sequence and the agreement before retiring the attempt. A fresh operation can then settle the refund. Funding, grants, beneficiary transfers and report purchases remain subject to their own reconciliation rules.
+- **Alternate payment evidence** — The [observer example](examples/observer-run/README.md) uses ordinary Stellar payments with an independently signed observation. The agreement fixes its evidence source when funded. This example is available through the SDK and has a different trust assumption from contract-recorded transfers. Its optional mixed run adds an unrelated provider transfer so you can check that it earns no fee.
+
+### Check a payment rail on Testnet
+
+With the Testnet demo running, choose **one** command in a second terminal with the same checkout, private directory, ports and optional gateway pin. Each new rail and run-name pair funds a separate 44 Testnet XLM agreement, plus a 0.01 XLM report and network fees.
+
+| Report     | Command                                                          |
+| ---------- | ---------------------------------------------------------------- |
+| x402       | `bun run test:testnet x402 review-x402 --confirm-testnet-writes` |
+| MPP Charge | `bun run test:testnet mpp review-mpp --confirm-testnet-writes`   |
+
+Both commands check the 3 XLM claim and 1 XLM correction. Add `--pause-after-claim` to inspect the first receipt. Resume without that flag before the ten-minute work deadline. After an interruption, reuse the same rail, name and directory so the CLI can look up the original command. The private checkpoint requires the original one-hour guest session. Save the exported `receipt-<id>.json` files and public deployment manifest for later verification.
+
+To test competing claims and repairs, `bun --no-env-file scripts/quality/compete.ts race-01 --confirm-testnet-writes` funds a separate x402 agreement at the same cost. Reuse the original name to resume. The check verifies four transfers and two fee payments even when several requests compete for each revision.
+
+### What happens if a worker stops mid-payment?
+
+In a separate [restart exercise](scripts/quality/restart/README.md), the worker stopped as soon as Stellar Testnet accepted a claim, before it saved the result. Its replacement looked up the original hash with new submissions disabled. It confirmed [one 100 XLM payout in ledger 6410423](https://stellar.expert/explorer/testnet/tx/97481ba3ad83b2b46754a67d7fc7cac82b7eb7d2c6aadc02abf79f70d2facf7b) and a closed agreement at revision 1. The offline version also tests a delayed confirmation.
+
+### What can change after funding?
+
+A sponsor can use the [funding gateway](packages/provision/README.md) to change the admission rule for future agreements. The rule has no custody. Settlement and proof verification stay fixed for funded agreements. Direct sponsorship remains available.
+
+In one Testnet run, the [first claim](https://stellar.expert/explorer/testnet/tx/8e5830d6cb59f23e901d6706029f1b486b8028a86aa415fb895b2a06f5ad4843) paid 3 XLM. Two separate Testnet keys [proposed](https://stellar.expert/explorer/testnet/tx/2ace0baa2f5cd7bc53b1cec59b3a1f0c98507132028e55eacc7e97eb777501af) and [activated](https://stellar.expert/explorer/testnet/tx/54704a7ea56d8be452a7ea4e681fdd0ee0008fcd6d266554079b6e5b76855a24) a stricter minimum filing period for new payments. The original agreement [paid its final 1 XLM](https://stellar.expert/explorer/testnet/tx/3ba22d14e0b20b2d13f21fdfc8640c2215f99802c0724e32e7cc92f7d0b12d79) after the fourth transfer, under its original terms.
+
+The [policy change reader](examples/policy-change/README.md) checks all three proofs without a wallet. Add `--network` to independently verify the nine public transactions behind this example.
+
+```sh
+bun --no-env-file --no-install examples/policy-change/index.ts --network
+```
+
+## How the decision works
+
+The [settlement contract](contracts/settlement) holds the reserve and pays only the increase in proven entitlement. It rejects a stale revision. After the claim window closes, the unearned balance can return to the sponsor. A correction can cover missing work. It cannot rewrite signed flight history.
+
+The browser uses a [worker](packages/prover-worker) and [Groth16 circuits](circuits/README.md) to prove a policy result. The [Soroban verifier](contracts/verifier) checks the claim with its public inputs. The [receipt SDK](packages/sdk/README.md) lets a reviewer check the evidence without operating the app. The [receipt example](examples/verify-receipt/README.md) explains offline and network checks.
+
+**Trust boundaries**
+
+A proof checks the supplied evidence. A simulated dock signature only attests to the simulation. The observer introduces a trusted signer. Private views contain operational data such as the sampled route, roster and invoice mapping. The service processes that data. Receipt JSON omits those records. Public examples illustrate the route and invoice error with synthetic data. The proof checks 16 samples or counts matched tickets. It does not certify a continuous flight path or verify invoice rows. Stellar exposes addresses, amounts, timing, commitments and signatures. A `pay_once` call discloses the paid ticket index, recipient and salt. The observer example puts a ticket digest in a public memo. Paid tickets can be linked to recipients. The proof setup had a single local contributor and is for testing only. This code has no production security audit.
+
+### Who can move the principal?
+
+The sponsor funds a contract payment job with 40 XLM for beneficiaries and at most 4 XLM in provider fees. The contract checks the worker's authority on [`pay_once(id, index, to, salt)`](contracts/settlement/src/lib.rs). The ticket binds the agreement, slot, recipient and opening. It can move exactly 10 XLM once, before the work deadline and while the job is active. Payment and record creation are atomic. The contract rejects a reused slot or substituted recipient. Two separate approved tickets could still refer to the same person.
+
+The worker can spend an authorized ticket **before** a proof exists. The proof determines the operator's fee. An invoice line, a tool purchase or the AI planner’s recommendation cannot create a transfer or increase that fee. The observer example instead escrows the fee alone. Its provider sends principal using ordinary Stellar payments and a separate signer attests to the ledger records.
+
+### When is a proof worthwhile?
+
+The target buyers are dispatch companies paying independent operators and program sponsors paying disbursement providers. A dispatch company may want to keep movement data off-chain. A sponsor may want to avoid publishing the full roster and assignment rules. Those are design hypotheses, with no pilot or customer claim.
+
+| Approach                              | What the reviewer trusts                                       | Public data and cost                                                                                                                               |
+| ------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Signed input with a direct rule check | Signer reports accurate data and the contract applies the rule | Publish the inputs and pay to check each record. A simpler option for public inputs.                                                               |
+| Signed verdict                        | Signer reports accurate data and computes the right result     | Transmit a small signed result. No independent check of the hidden calculation.                                                                    |
+| Steed’s Groth16 proof                 | Evidence source, committed rule, verifier and proof setup      | Compute a proof locally, verify it on-chain and keep raw samples and the full roster out of receipts. Proving time and setup are additional costs. |
+
+## Reproduce the checks of these demos
+
+The [synthetic account exercise](examples/account-check/README.md) tests a backup passkey, replacement of the first owner and recovery of the same funded case. The default fixtures run offline. The optional Testnet exercise uses separate software credentials and a private retry journal.
+
+| Command                                                             | Scope                                                                                                                         |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| [`bun run test:browser --check`](scripts/quality/browser/README.md) | Check browser-test setup without launching a browser. The full journeys require the compiled local app and browser binaries.  |
+| `bun run test:host` then `bun run test:journeys`                    | Build the local host before testing concurrent sessions, recovery, privacy and accounting                                     |
+| `bun --no-env-file scripts/quality/demo.ts`                         | Production build and both guest paths in a fresh checkout after `test:host`                                                   |
+| `bun run test:postgres`                                             | Disposable PostgreSQL integration checks with local PostgreSQL 18 tools                                                       |
+| `bun packages/prover-worker/scripts/browser.ts --bench --vectors`   | Run `bun run proofs:build` first. Open the [browser benchmark](circuits/README.md#run-the-frozen-release) at the printed URL. |
+
+The [flight deadline checks](scripts/quality/window/README.md#file-a-delayed-handoff-or-leave-it-missing) allow 50 seconds for work and another 90 for filing. When the dock record never arrived, the [entire 100 XLM returned](https://stellar.expert/explorer/testnet/tx/b085071bc47e8faafe0ffd95d87ddf84b83c6f98818824c986ab5855431dc0df). In a second flight, the handoff occurred at 18 seconds. The sponsor [revoked future authority](https://stellar.expert/explorer/testnet/tx/c58739a4d8eb752441473e863fe7791164a8f482938fa5f2e63968888ff66f37) at 25 seconds. The [original handoff was filed](https://stellar.expert/explorer/testnet/tx/42484f79b1e09fe63523d594bf644a9ac9d27eda84571c3404b757d7cd3f49fd) at 60 seconds, earning the operator [75 XLM](https://stellar.expert/explorer/testnet/tx/fde721fe0bc2cec93b5a04d3b9bf4e6d5e6d303c221151a7e1b3702547907c9e). The route bonus of [25 XLM returned](https://stellar.expert/explorer/testnet/tx/ba2eaebb0e3236ce4472b48f676645c0245bc03ab962335073479c28fdaca293) after the filing window closed. Both checks use synthetic evidence and valueless Testnet funds.
+
+The [short Testnet payment checks](scripts/quality/window/README.md) exercise two deadline outcomes. The [missing fourth transfer](https://stellar.expert/explorer/testnet/tx/19cd135c04b8473287e01d4946a8010c99653afc848e9cefcb15d69381bd555d) returned 10 XLM principal plus 1 XLM fee to the sponsor. When the [fourth transfer landed but its proof was never filed](https://stellar.expert/explorer/testnet/tx/1e3b0081ec7cc52114f9184b616ec7c8aaeb8f0d222dd6b4316302da4735053d), only 1 XLM returned. The test CLI uses 120 seconds for work and 60 for filing.
+
+The [Bay scene notes](packages/bay-scene/README.md) describe the terrain and simulated sites. Run `bun examples/telemetry-run/index.ts` for a [synthetic MAVLink log](examples/telemetry-run/README.md) that exercises both outcomes and rejects a missing reading. The simulation provides no flight clearance or navigation advice.

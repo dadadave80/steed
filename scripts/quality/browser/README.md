@@ -1,6 +1,6 @@
 # Offline browser journeys
 
-Run from the repository root with the [local toolchain](../../../README.md#run-both-applications-locally) and Bun 1.5.0. The runner uses the locked Playwright library directly. The full journeys need browser binaries and a local build. Wallet-only checks need just the installed dependencies and the selected browser.
+Run from the repository root with the [local toolchain](../../../EARLIER-DEMOS.md#run-both-applications-locally) and Bun 1.5.0. The runner uses the locked Playwright library directly. The full journeys need browser binaries and a local build. Wallet-only checks need just the installed dependencies and the selected browser.
 
 ## Prepare once
 

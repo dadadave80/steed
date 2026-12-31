@@ -24,7 +24,7 @@ bun --no-env-file --no-install examples/policy-change/index.ts --network
 
 ## Inspect before signing
 
-Use the [full checkout and Testnet prerequisites](../../README.md#try-fresh-testnet-settlement). From the repository root, build the pinned Rust release and inspect its public entry points and exact hashes.
+Use the [full checkout and Testnet prerequisites](../../EARLIER-DEMOS.md#try-fresh-testnet-settlement). From the repository root, build the pinned Rust release and inspect its public entry points and exact hashes.
 
 ```sh
 bun run contracts:build
