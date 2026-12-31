@@ -1843,8 +1843,14 @@ async function ownCompany(v: Visitor) {
     await v.until("No window", () => dialog.getByText("Take back 55 XLM?").isVisible());
     const other = await page.context().newPage();
     await other.goto("/board");
-    await other.locator(".chip[data-ready] button.seat").click();
-    await other.getByRole("button", { name: "Sign out" }).click();
+    const chip = other.locator(".chip[data-ready] button.seat");
+    const out = other.getByRole("button", { name: "Sign out" });
+    // A press is lost while the header goes from the name it kept to the company it loaded. A person presses again.
+    await v.until("The company's menu did not open", async () => {
+      if (!(await out.isVisible())) await chip.click({ timeout: 1000 });
+      return out.isVisible();
+    });
+    await out.click();
     // With a private order kept here, the company's window says what stays before it signs out.
     await other
       .getByRole("dialog")
