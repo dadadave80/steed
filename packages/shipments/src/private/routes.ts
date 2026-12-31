@@ -238,11 +238,12 @@ export function privateRoutes(
         { ended: true },
       ),
     );
-    // A waybill can land while nobody looks. Then the order stays, and its new end is already stored.
+    // A waybill can land while nobody looks. Then the order stays, and its new end is already stored. Only silence
+    // keeps an order: a waybill that was there once and is gone from the ledger says nothing about the others.
     const { ledger } = await follow(rows);
     // One at a time, so that two clean-ups at once never wait for each other.
     for (const row of rows)
-      if (!ledger.stale || row.trips.every((t) => t.state))
+      if (ledger.reason === null || row.trips.every((t) => t.state))
         await db.write((q) =>
           q(sql`DELETE FROM steed_private_order
             WHERE scope = ${scope} AND ref = ${row.ref} AND expires_at <= ${time}`),
@@ -271,7 +272,9 @@ export function privateRoutes(
       );
     });
     const { ledger } = await follow(rows, true);
-    return rows.filter((row) => !ledger.stale || !row.trips.some(isWatched)).map((row) => row.ref);
+    return rows
+      .filter((row) => ledger.reason === null || !row.trips.some(isWatched))
+      .map((row) => row.ref);
   }
   async function makeRoom(q: Query, from: string[]) {
     if (!(await isFull(q))) return;

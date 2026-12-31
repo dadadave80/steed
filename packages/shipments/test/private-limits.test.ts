@@ -385,6 +385,21 @@ test("an order whose waybill nobody saw land is looked up before it is deleted",
   expect((await facts(side, o)).trips[0]?.state).toBe("open");
 });
 
+test("an order that ended goes, also when one waybill left the ledger and another was never on it", async () => {
+  await using w = await world();
+  const side = served(w);
+  const o = await whole(side);
+  const id = await lock(side, o, { position: 1, attempt: 0 });
+  const two = { position: 2, attempt: 0 };
+  await side.wire("shipper").waybill(o.ref, waybillOf(side, two, termsFor(side, o, two)));
+  await side.wait(3);
+  const { expiresAt } = await facts(side, o);
+  w.chain.forget(id);
+  await side.wait(expiresAt - side.now());
+  await w.ships.sweep();
+  expect(await count(w, "order")).toBe(0);
+});
+
 test("at 1,500 orders a new one takes the place of the oldest idle draft, and of nothing on the ledger", async () => {
   await using w = await world();
   const side = served(w);
