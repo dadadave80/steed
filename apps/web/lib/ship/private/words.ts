@@ -122,6 +122,10 @@ export const beforeLock = {
   ],
 } as const;
 export const beforePickup = {
+  checking: (name: string): Two => [
+    `The address of ${name} is being checked.`,
+    "Do not take the box yet.",
+  ],
   ok: (company: string, name: string | null) =>
     name
       ? `The company ${company}, which calls itself ${name}, signed for this address. Steed does not check names.`
@@ -137,6 +141,8 @@ export const beforePickup = {
   silent: beforeLock.silent,
   money: beforeLock.money,
 } as const;
+/** Under an answer that Stellar did not give. */
+export const CHECK_AGAIN = "Check again";
 /** Where a made address signs for the box and for the count, and a device opens it. */
 export const ONE_APPROVAL = "One approval on your device, for two signatures.";
 /** Under the note of a count or a report. */

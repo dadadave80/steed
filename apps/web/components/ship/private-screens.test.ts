@@ -27,7 +27,7 @@ import {
 import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
 import { ArrivalsView, arrivalRows } from "./arrivals";
 import { BoardView } from "./board";
-import { useVouched, vouchedAs } from "./company";
+import { checker, useVouched, vouchedAs } from "./company";
 import { CopyLink, type PlanProps, PlanView, planLinks, signTogether } from "./plan";
 import { ARRIVED, closed, LOCKED, PLANNED, PRIVATE_TEXT } from "./private-samples";
 import { Replace } from "./replace";
@@ -508,7 +508,45 @@ test("the check is asked about each place by itself, and its answer is kept unde
   expect([...said]).toEqual([
     [vouchedAs("stop:1", company), "ok"],
     [vouchedAs("stop:2", company), "bad"],
+    // A check that broke is no answer.
+    [vouchedAs("stop:3", company), "silent"],
   ]);
+});
+
+test("a made address is asked about once, and only silence again: after a while, or when the person says so", async () => {
+  const company = { address: "made", name: "Pier Nine Ltd", usual: "usual" };
+  // Every read of the page brings new objects.
+  const at = (name = company.name) => [{ slot: "stop:1", company: { ...company, name } }];
+  const as = vouchedAs("stop:1", company);
+  let answer: checks.Vouched = { kind: "silent", company };
+  const asked = spyOn(checks, "vouch").mockImplementation(async () => answer);
+  const told: unknown[] = [];
+  try {
+    const check = checker((...said) => told.push(said));
+    check.look("ref", at(), 0);
+    check.look("ref", at(), 1000);
+    await Bun.sleep(0);
+    check.look("ref", at(), 2000);
+    expect(asked).toHaveBeenCalledTimes(1);
+    check.look("ref", at(), 60_000);
+    await Bun.sleep(0);
+    expect(asked).toHaveBeenCalledTimes(2);
+    // The person does not wait, and the page says that it is asking.
+    answer = { kind: "ok" };
+    check.again("ref", at(), 61_000);
+    expect(told.at(-1)).toEqual([as, undefined]);
+    await Bun.sleep(0);
+    expect(asked).toHaveBeenCalledTimes(3);
+    expect(told.at(-1)).toEqual([as, "ok"]);
+    check.again("ref", at(), 62_000);
+    check.look("ref", at(), 9_000_000);
+    expect(asked).toHaveBeenCalledTimes(3);
+    // A company that changed is another question.
+    check.look("ref", at("Another"), 9_000_000);
+    expect(asked).toHaveBeenCalledTimes(4);
+  } finally {
+    asked.mockRestore();
+  }
 });
 
 test("the company that still has the box is known by its usual address, so it is not offered as the spare", () => {

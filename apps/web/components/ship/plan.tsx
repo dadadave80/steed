@@ -1357,7 +1357,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
       ),
     [data],
   );
-  const vouched = useVouched(id, places);
+  const [vouched] = useVouched(id, places);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [wrong, setWrong] = useState(false);

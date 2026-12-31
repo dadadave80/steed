@@ -1,16 +1,21 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { moneyOf } from "@steed/sdk/shipment";
 import type { Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain } from "@steed/sdk/waybill-types";
+import * as navigation from "next/navigation";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fakeWorld, playWorld, silence } from "../../lib/ship/fake";
+import * as types from "../../lib/ship/play";
 import { type LivePlay, makePlay, type PlayWorld, type Run } from "../../lib/ship/play";
-import { beforePickup, KEEP_BOX, LOGGER, readyWords } from "../../lib/ship/private/words";
+import { beforePickup, CHECK_AGAIN, KEEP_BOX, LOGGER, readyWords } from "../../lib/ship/private/words";
 import { START } from "../../lib/ship/sample";
+import * as company from "./company";
 import { vouchedAs } from "./company";
 import { spoken } from "./desk";
-import { type Apart, TripView, tripWords } from "./trip";
+import * as frame from "./frame";
+import * as signIn from "./sign-in";
+import { type Apart, TripScreen, TripView, tripWords } from "./trip";
 
 /** The money line as it stands on the page: each label with its amount, then the sum. */
 const tally = (play: LivePlay, position: number) =>
@@ -1207,6 +1212,79 @@ test("a carrier reads who signed for a made address, and only once that was chec
   expect(words(carrier, checked, { giver, status: "moving" })).toEqual([]);
 });
 
+test("a carrier is offered no pickup until each made address was checked, and reads why", async () => {
+  const { play, factory, carrier } = await locked();
+  const trip = play.get().shipment.trips[0]!;
+  const usual = `C${"A".repeat(55)}`;
+  const giver = { ...trip.giver!, usual };
+  const receiver = { ...trip.receiver!, usual };
+  type Said = "ok" | "bad" | "again" | "silent" | null;
+  const slip = (from: Said, to: Said = "ok", over: Partial<LivePlay> = {}, me = carrier) =>
+    tripWords(seen(play, { me, ...over }, { giver, receiver }), 1, false, {
+      vouched: new Map([
+        ...(from ? [[vouchedAs("stop:0", giver), from] as const] : []),
+        ...(to ? [[vouchedAs("stop:1", receiver), to] as const] : []),
+      ]),
+    }).slip;
+  const pickup = { press: "pickup" as const, position: 1 };
+  const none = { action: "", does: null, link: null, quiet: null };
+  expect(slip("ok").does).toEqual(pickup);
+  const [checking, wait] = beforePickup.checking(giver.name!);
+  expect(slip(null)).toMatchObject({ ...none, who: checking, small: wait });
+  for (const said of ["bad", "again"] as const) {
+    const [who, small] = beforePickup[said](receiver.name!);
+    expect(slip("ok", said)).toMatchObject({ ...none, who, small });
+    // A no is said at once, also while the other place is not answered, or Stellar is silent about it.
+    expect(slip(null, said)).toMatchObject({ who, does: null });
+    expect(slip("silent", said)).toMatchObject({ who, does: null });
+  }
+  const [silent, retry] = beforePickup.silent(giver.name!);
+  expect(slip("silent")).toMatchObject({
+    who: silent,
+    small: retry,
+    action: CHECK_AGAIN,
+    does: { check: true },
+  });
+  // On two devices the carrier signs no half, and finishes none.
+  const next = { ...play.get().next!, away: [giver] };
+  expect(slip("ok", "ok", { next }).does).toEqual({ half: 1 });
+  expect(slip("bad", "ok", { next }).does).toBeNull();
+  // The giver's own press asks for itself, and its page is as before.
+  expect(slip(null, null, {}, factory).does).toEqual(pickup);
+});
+
+test("the trip screen asks about each made address of its carrier's pickup, and says what came back", async () => {
+  const { play, factory, carrier } = await locked();
+  const trip = play.get().shipment.trips[0]!;
+  const giver = { ...trip.giver!, usual: `C${"A".repeat(55)}` };
+  const screen = (me: typeof factory) => {
+    const asked: unknown[] = [];
+    const spies = [
+      spyOn(types, "usePlay").mockImplementation(() => seen(play, { me }, { giver })),
+      spyOn(company, "useVouched").mockImplementation((ref, places) => {
+        asked.push(ref, ...places);
+        return [new Map([[vouchedAs("stop:0", giver), "bad" as const]]), () => {}] as const;
+      }),
+      spyOn(navigation, "useRouter").mockImplementation((() => ({ replace() {} })) as never),
+      spyOn(frame, "useSay").mockImplementation(() => () => {}),
+      spyOn(frame, "useShipHeader").mockImplementation(() => {}),
+      spyOn(signIn, "useSignIn").mockImplementation((() => async () => {}) as never),
+      spyOn(signIn, "useOwn").mockImplementation(() => null),
+    ];
+    try {
+      const html = renderToStaticMarkup(createElement(TripScreen, { id: "x", position: 1 }));
+      return { asked, html };
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  };
+  const [who] = beforePickup.bad(giver.name!);
+  const own = screen(carrier);
+  expect(own.asked).toEqual([play.get().shipment.id, { slot: "stop:0", company: giver }]);
+  expect(own.html).toContain(who);
+  expect(screen(factory).asked).toEqual([play.get().shipment.id]);
+});
+
 test("in a private order a carrier without its logger's key is sent to its own link", async () => {
   const { play, carrier } = await locked();
   const logger = (privacy: boolean, key: "other" | "none") =>
@@ -1232,7 +1310,11 @@ test("a private order has no logger link to copy", async () => {
 test("the amount is said where the passkey that is asked belongs to a made address", async () => {
   const { play, carrier } = await locked();
   const trip = play.get().shipment.trips[0]!;
-  const device = (change: Partial<Trip>) => tripWords(seen(play, { me: carrier }, change), 1).device;
+  const giver = { ...trip.giver!, usual: `C${"A".repeat(55)}` };
+  // Its address was checked, so the pickup is offered.
+  const apart = { vouched: new Map([[vouchedAs("stop:0", giver), "ok" as const]]) };
+  const device = (change: Partial<Trip>) =>
+    tripWords(seen(play, { me: carrier }, change), 1, false, apart).device;
   expect(device({})).toBe("");
-  expect(device({ giver: { ...trip.giver!, usual: `C${"A".repeat(55)}` } })).toContain("10");
+  expect(device({ giver })).toContain("10");
 });

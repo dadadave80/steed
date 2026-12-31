@@ -502,16 +502,61 @@ export const vouchedAs = (slot: string, { address, usual, name, statement }: Com
 /** What the check says about each made address. places: new after each read, and vouch remembers a yes for a minute. */
 export function useVouched(ref: string, places: readonly Place[]) {
   const [said, setSaid] = useState<ReadonlyMap<string, Vouched["kind"]>>(() => new Map());
-  useEffect(() => {
+  const check = useRef<ReturnType<typeof checker> | null>(null);
+  check.current ??= checker((as, kind) =>
+    setSaid((last) => {
+      if (last.get(as) === kind) return last;
+      const next = new Map(last);
+      if (kind) next.set(as, kind);
+      else next.delete(as);
+      return next;
+    }),
+  );
+  useEffect(() => check.current?.look(ref, places), [ref, places]);
+  return [said, () => check.current?.again(ref, places)] as const;
+}
+
+/** A silent Stellar is asked again after this long (ms). */
+const QUIET_MS = 15_000;
+/**
+ * Asks about each made address once, however often the page reads the same company again. Silence alone is asked again:
+ * after a while, or at once when the person says so. told with no answer means that it is being asked once more.
+ */
+export function checker(told: (as: string, kind?: Vouched["kind"]) => void) {
+  const due = new Map<string, number>();
+  const keyOf = (ref: string, { slot, company }: Place) => {
+    const as = vouchedAs(slot, company);
+    return [as, `${ref} ${as}`] as const;
+  };
+  function look(ref: string, places: readonly Place[], now = Date.now()) {
     for (const place of places) {
-      const as = vouchedAs(place.slot, place.company);
+      const [as, key] = keyOf(ref, place);
+      if (now < (due.get(key) ?? 0)) continue;
+      due.set(key, Number.POSITIVE_INFINITY);
+      const heard = (kind: Vouched["kind"]) => {
+        if (kind === "silent") due.set(key, now + QUIET_MS);
+        told(as, kind);
+      };
       void vouch(ref, [place]).then(
-        ({ kind }) => setSaid((last) => (last.get(as) === kind ? last : new Map(last).set(as, kind))),
-        () => {},
+        ({ kind }) => heard(kind),
+        // A check that broke is no answer.
+        () => heard("silent"),
       );
     }
-  }, [ref, places]);
-  return said;
+  }
+  return {
+    look,
+    again(ref: string, places: readonly Place[], now = Date.now()) {
+      for (const place of places) {
+        const [as, key] = keyOf(ref, place);
+        // Only what Stellar did not answer has a time to be asked again.
+        if (!Number.isFinite(due.get(key) ?? Number.NaN)) continue;
+        due.delete(key);
+        told(as);
+      }
+      look(ref, places, now);
+    },
+  };
 }
 
 /**
