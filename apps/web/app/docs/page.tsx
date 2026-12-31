@@ -265,9 +265,9 @@ export default function Guide() {
             {ON.result ? (
               <p>
                 <strong>Two links to share:</strong> the full link opens everything, and the reader’s own
-                browser checks the trips on Stellar. The result link shows the goods, where they went,
-                and whether every trip was proven sealed and cold. Its reader has to trust the shipper
-                and Steed.
+                browser checks the trips on Stellar. The result link shows the shipper’s name, the goods,
+                where they went, and whether every trip was proven sealed and cold. Its reader has to
+                trust the shipper and Steed.
               </p>
             ) : (
               <p>

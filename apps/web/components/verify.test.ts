@@ -9,6 +9,7 @@ import {
 } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
+import { ON } from "../lib/private-orders";
 import { example, sampleDigest, sampleLink, samplePin } from "../lib/samples";
 import { revisionStatus } from "./receipt-checks";
 import { ImportedReceipt, importRelease, shipmentHref, VerifyReceipt } from "./verify";
@@ -244,8 +245,14 @@ test("a shipment link or a waybill link leads to its own page", () => {
   expect(shipmentHref(`${site}/waybill/${id}`, site)).toBe(`/waybill/${id}`);
   // The proof is after the "#".
   expect(shipmentHref(`${site}/waybill/${id}#w1.abc.def`, site)).toBe(`/waybill/${id}#w1.abc.def`);
+  // The result page has no id in its address. All of its link is after the "#".
+  expect(shipmentHref(`${site}/result#r1.abc`, site)).toBe(ON.result ? "/result#r1.abc" : null);
+  expect(shipmentHref(`${site}/result`, site)).toBe(ON.result ? "/result" : null);
   for (const other of [
     `https://other.test/shipment/${id}#s1.abc`,
+    "https://other.test/result#r1.abc",
+    `${site}/result/${id}`,
+    `${site}/results#r1.abc`,
     `${site}/shipments/${id}`,
     `${site}/shipment/zz`,
     `${site}/r/${id}`,

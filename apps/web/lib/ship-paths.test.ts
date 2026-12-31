@@ -18,6 +18,7 @@ const ship = [
   "/shipment/x",
   "/waybill",
   "/waybill/x",
+  "/result",
 ];
 const earlier = ["/app", "/verify", "/docs", "/missions", "/missions/x", "/receipts", "/r/x", "/lab"];
 

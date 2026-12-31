@@ -1,25 +1,27 @@
 // The invitation that this tab has open. A reload keeps it, and so does the sign-in that it asks for. Whoever sits at this
 // tab next could accept it. So it goes when the person leaves, and once it is accepted or over.
 export const INVITATION_KEY = "steed.invitation";
+/** The link of a result page that this tab has open. It needs no company, so it stays when one signs out. */
+export const RESULT_KEY = "steed.result";
 type Tab = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 /** link: what stood after the address, "#token". who: the company it was open for. */
 type Open = { link: string; who: string | null };
 
-export function openedIn(tab: () => Tab | undefined) {
+export function openedIn(tab: () => Tab | undefined, key = INVITATION_KEY) {
   // A browser that keeps nothing still has it until the page goes.
   let now: Open | null | undefined;
   const hearers = new Set<() => void>();
   const write = (next: Open | null) => {
     now = next;
     try {
-      if (next) tab()?.setItem(INVITATION_KEY, next.link + (next.who ? `@${next.who}` : ""));
-      else tab()?.removeItem(INVITATION_KEY);
+      if (next) tab()?.setItem(key, next.link + (next.who ? `@${next.who}` : ""));
+      else tab()?.removeItem(key);
     } catch {}
   };
   const read = (): Open | null => {
     if (now !== undefined) return now;
     try {
-      const [link, who] = (tab()?.getItem(INVITATION_KEY) ?? "").split("@");
+      const [link, who] = (tab()?.getItem(key) ?? "").split("@");
       now = link ? { link, who: who || null } : null;
     } catch {
       now = null;
@@ -55,3 +57,4 @@ export function openedIn(tab: () => Tab | undefined) {
 }
 export type Opened = Pick<ReturnType<typeof openedIn>, "link" | "keep">;
 export const invitation = openedIn(() => globalThis.sessionStorage);
+export const resultLink = openedIn(() => globalThis.sessionStorage, RESULT_KEY);

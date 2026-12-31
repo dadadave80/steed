@@ -32,7 +32,7 @@ import {
   whenBack,
   whoActs,
 } from "../../lib/ship/acting";
-import { invitation } from "../../lib/ship/invitation";
+import { invitation, resultLink } from "../../lib/ship/invitation";
 import { RELEASE } from "../../lib/ship/release";
 import { DELETED_HERE, deletedElsewhere, type Store, stored, watchStore } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
@@ -273,6 +273,7 @@ export function ShipFrame(props: { children?: ReactNode; apart?: string; lost?: 
   useEffect(() => {
     const elsewhere = (event: StorageEvent) => {
       if (leftElsewhere(event)) invitation.leave();
+      if (deletedElsewhere()) resultLink.leave();
       if (signedElsewhere(event)) pageSignedIn();
     };
     window.addEventListener("storage", elsewhere);

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type Ref, useEffect, useId, useRef, useState } from "react";
 import { archiveOnly } from "../lib/mode";
+import { ON } from "../lib/private-orders";
 import { receiptLink, type SavedLink } from "../lib/receipts";
 import { FeeExample, type FeeExamples } from "./fee-example";
 import { FreshImport } from "./fresh-import";
@@ -15,7 +16,7 @@ import { Statement } from "./receipt";
 import "./paper.css";
 import "./receipt-index.css";
 
-/** Where a shipment link or a waybill link of this site leads. That page checks the link itself. */
+/** Where a shipment link, a waybill link or a result link of this site leads. That page checks the link itself. */
 export function shipmentHref(raw: string, origin: string) {
   let link: URL;
   try {
@@ -25,6 +26,7 @@ export function shipmentHref(raw: string, origin: string) {
   }
   if (link.origin !== origin) return null;
   // What each page checks is after the "#".
+  if (ON.result && /^\/result\/?$/.test(link.pathname)) return `/result${link.hash}`;
   return /^\/(shipment|waybill)\/[0-9a-f]{64}\/?$/.test(link.pathname)
     ? link.pathname + link.hash
     : null;

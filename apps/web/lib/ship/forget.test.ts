@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Chain, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import { fakeSeats } from "./fake";
-import { INVITATION_KEY, invitation } from "./invitation";
+import { INVITATION_KEY, invitation, RESULT_KEY, resultLink } from "./invitation";
 import { storeKept } from "./play";
 import { BOOK_KEY, browserShelf, type Taken, type Written } from "./private/book";
 import { noting } from "./sent";
@@ -17,7 +17,6 @@ import {
   knowPasskeys,
   linksOf,
   outlived,
-  RESULT_KEY,
   StoreFault,
   stored,
   watchStore,
@@ -47,6 +46,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   invitation.drop();
+  resultLink.drop();
   names.forEach((name, n) => {
     const was = before[n];
     if (was) Object.defineProperty(globalThis, name, was);
@@ -96,7 +96,7 @@ function filled() {
     book.taken[ref] = [taken];
   });
   invitation.keep(`#i2.${"cd".repeat(32)}`, null);
-  tab.setItem(RESULT_KEY, `r1.${"ef".repeat(32)}`);
+  resultLink.keep(`#r1.${"ef".repeat(32)}`, null);
 }
 /** What is left anywhere, but for the mark of the deletion itself. */
 const left = () =>
@@ -134,10 +134,14 @@ const WRITES: [string, boolean, () => unknown][] = [
 
 test("the store, the book of private orders and what the tab has open all go", async () => {
   filled();
+  let told = 0;
+  const stop = resultLink.watch(() => told++);
   expect(left().sort()).toEqual([INVITATION_KEY, RESULT_KEY, BOOK_KEY, STORE_KEY].sort());
   expect(await forget()).toBe(true);
+  stop();
   expect(left()).toEqual([]);
-  expect(invitation.link()).toBeNull();
+  // The page of a result that is open in this tab hears of it and shows nothing more.
+  expect([invitation.link(), resultLink.link(), told]).toEqual([null, null, 1]);
   // The mark that stays says nothing but that there was a deletion.
   expect([...local.held].join()).toMatch(/^steed\.ship\.deleted,[0-9a-f-]{36}$/);
   expect(tab.held.size).toBe(0);

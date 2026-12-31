@@ -8,6 +8,7 @@ const roots = [
   "shipments",
   "shipment",
   "waybill",
+  "result",
 ];
 /** Pages of the earlier demos that the shipments use too. Their own layout gives them the shipments' header. */
 export const sharedPath = (path: string, archive: boolean) =>

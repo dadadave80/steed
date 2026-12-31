@@ -1,5 +1,6 @@
 // Private orders as the pages have them: the adapter of every company, over the real server and over the pretend one.
 import { expect, test } from "bun:test";
+import { readPart } from "@steed/sdk/private";
 import { orderHash } from "@steed/sdk/shipment";
 import type { Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
@@ -465,6 +466,45 @@ both("the shipper in another browser reads the money back out, and nothing else"
     expect(await fault(work)).toBe(REFUSED.none);
   const { shipments } = await phone.api.list();
   expect(shipments).toMatchObject([{ id, privacy: "closed", number: "" }]);
+});
+
+both("a result link gives the outcome and what the shipper wrote, and nothing else", async (side) => {
+  const early = await filled(side);
+  // Until the first lock the goods can still change under a link that is out already.
+  expect(await fault(early.shipper.api.shareResult?.(early.id) as Promise<string>)).toBe(REFUSED.bad);
+  const reader = withPrivateReader({ shared: gone, preview: gone }, side.reader);
+  const { goods } = JSON.parse(DRAFT.orderFile);
+  const last = DRAFT.stops.at(-1);
+  const says = (outcome: string) => ({
+    ...{ v: 1, goods, shipper: nameOf("shipper"), outcome },
+    to: { name: last?.name, place: last?.place },
+  });
+  // How trip 3 ends, and whether its stop signed for the box. The two trips before it are cold.
+  for (const [state, signed, outcome] of [
+    ["cold", true, "proven"],
+    ["warm", true, "not-proven"],
+    ["refunded", true, "not-proven"],
+    ["refunded", false, "not-arrived"],
+  ] as const) {
+    const { shipper, id } = await locked(side);
+    const part = (await shipper.api.shareResult?.(id)) as string;
+    expect(part).toMatch(/^r1\.[\w-]{43}$/);
+    const secret = readPart("r1", part) as string;
+    expect(await reader.result(secret)).toEqual(says("open") as never);
+    const { trips } = await shipper.api.get(id);
+    for (const { position, waybillId } of trips) {
+      const picked = side.now();
+      side.chain.set(waybillId as string, {
+        ...{ state: position === 3 ? state : "cold", picked, closed: picked + 2 },
+        ...((position < 3 || signed) && { delivered: picked + 1 }),
+      });
+    }
+    await side.wait(5);
+    expect(await reader.result(secret)).toEqual(says(outcome) as never);
+    // The same link again, and another one opens nothing.
+    expect(await shipper.api.shareResult?.(id)).toBe(part);
+    expect(await fault(reader.result("ab".repeat(32)))).toBe(REFUSED.none);
+  }
 });
 
 both("the list: whole pages, then the older orders, and a row for what is closed", async (side) => {

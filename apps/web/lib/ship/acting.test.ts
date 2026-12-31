@@ -211,6 +211,7 @@ test("a seat in an address is kept only for a company this browser holds, and ne
   // A shared link shows nobody signed in, and it changes nobody on the other pages either.
   expect(seatInAddress("/shipment/ab", "?seat=2", store)).toBeNull();
   expect(seatInAddress("/waybill", "?seat=2", store)).toBeNull();
+  expect(seatInAddress("/result", "?seat=2", store)).toBeNull();
 });
 
 test("the company a screen names is remembered once, and not again on every render", () => {

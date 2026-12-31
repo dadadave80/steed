@@ -64,6 +64,23 @@ test("every secret comes from the order's one secret, as in the vectors", () => 
   expect(browserAnswer(v.device.browserCompanySecret, label)).toBe(v.device.browserAnswer);
 });
 
+test("a result link leads to no other key of the order, also when it is worked on with every way there is", async () => {
+  const Q = resultSecret(R);
+  const ways = [
+    ...[orderKey, resultSecret, pageKey, replyKey, tokenOf, tokenDigest],
+    ...[(key: string) => reportKey(key, 1, 0), (key: string) => seatSecret(key, slot, v.seat.round)],
+  ];
+  // Everything that one or two steps from the link give.
+  const first = ways.map((way) => way(Q));
+  const known = new Set([Q, ...first, ...first.flatMap((key) => ways.map((way) => way(key)))]);
+  expect(known.size).toBe(1 + ways.length + ways.length ** 2);
+  const others = [R, F, S, ...[F, S].flatMap((key) => ways.map((way) => way(key)))];
+  expect(others.filter((key) => known.has(key))).toEqual([]);
+  expect([...known].map(refOf)).not.toContain(ref);
+  const full = await sealBox(pageKey(F), "full", { goods: "all of it" });
+  for (const key of known) expect(await openBox(key, "full", full)).toBeNull();
+});
+
 test("a box opens only with its key, at its place and whole", async () => {
   const { about, value, iv, box } = v.box;
   const key = pageKey(S);
