@@ -67,7 +67,7 @@ const wide = (t: ChainTerms): WaybillTerms => ({
   deliver_by: BigInt(t.deliver_by),
 });
 /** The pretend server, on the pretend chain of the fake build. A case moves waybills on as it does on the other one. */
-export function pretend(): Side {
+export function pretend(): Side & { as(company: string): PrivateWire } {
   let time = START;
   const chain = fakeChain(() => time);
   const wire = fakeWire(chain);
@@ -90,6 +90,8 @@ export function pretend(): Side {
   };
   return {
     wire: (who) => wire.as(address(who)),
+    /** A company that is not one of the sample's. */
+    as: (company) => wire.as(company),
     reader: wire.reader,
     chain: {
       idOf: (terms) => chain.waybillId(wide(terms)),
