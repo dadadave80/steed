@@ -28,10 +28,14 @@ export function madeAt({ stops }: Pick<Shipment, "stops">, trips: readonly Trip[
     ] as const) {
       if (!company) continue;
       const stop = stops.find((s) => s.position === at)?.company;
-      // Whichever of the two says that the address was made for the order, it has to be looked at.
-      const said = company.usual === undefined && stop?.address === company.address ? stop : company;
-      if (said.usual !== undefined)
-        places.set(`${at} ${said.address}`, { slot: `stop:${at}`, company: said });
+      const both = stop?.address === company.address ? [company, stop] : [company];
+      const made = both.find(({ usual }) => usual !== undefined);
+      if (!made) continue;
+      // A page can show the name from either of the two, so each is held to what the company signed.
+      for (const one of both) {
+        const said = one.usual === undefined ? { ...made, name: one.name ?? made.name } : one;
+        places.set(`${at} ${JSON.stringify(said)}`, { slot: `stop:${at}`, company: said });
+      }
     }
   }
   return [...places.values()];

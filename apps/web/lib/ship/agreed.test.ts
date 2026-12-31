@@ -15,6 +15,7 @@ import {
   numbered,
   planAgreed,
   type Seen,
+  sameNames,
   sealedOf,
   seedFor,
   seedToHand,
@@ -363,6 +364,95 @@ test("a server's answer must be the plan the shipper saw", () => {
   for (const status of ["open", "moving", "delivered", "cold", "warm", "refunded"] as const) {
     const other = withTrip(saw, 1, (t) => ({ ...t, status }));
     expect([planAgreed(other, saw, now), planAgreed(saw, other, now)]).toEqual([null, null]);
+  }
+});
+
+test("of a private order the answer must name every company just as the screen did", () => {
+  const now = START + 40;
+  const hex = "ab".repeat(64);
+  const signedBy = (company: Company, n: number): Company => {
+    const usual = `G${String(n).repeat(55)}`;
+    const { address, name } = company;
+    const said = { round: 1, company: usual, name, address, byCompany: hex, byAddress: hex };
+    return { address, name, usual, statement: said };
+  };
+  const at = SHIPMENT.stops.map(({ company }) => company?.address);
+  const dress = (company: Company | null) =>
+    company && at.includes(company.address)
+      ? signedBy(company, at.indexOf(company.address) + 1)
+      : company;
+  const made = (id: string): Shipment => ({
+    ...SHIPMENT,
+    id,
+    stops: SHIPMENT.stops.map((s) => ({ ...s, company: dress(s.company) })),
+    trips: SHIPMENT.trips.map((t) => ({
+      ...t,
+      giver: dress(t.giver),
+      receiver: dress(t.receiver),
+    })),
+  });
+  const saw = made(`p${"5e".repeat(16)}`);
+  expect(planAgreed(saw, structuredClone(saw), now)).toBeNull();
+  const changes: ((company: Company) => Company)[] = [
+    (c) => ({ ...c, name: "Somebody else" }),
+    (c) => ({ ...c, name: null }),
+    (c) => ({ ...c, usual: `G${"Y".repeat(55)}` }),
+    ({ usual: _, ...c }) => c,
+    ({ statement: _, ...c }) => c,
+    ...(["round", "company", "name", "address", "byCompany", "byAddress"] as const).map(
+      (part) =>
+        (c: Company): Company =>
+          c.statement
+            ? { ...c, statement: { ...c.statement, [part]: part === "round" ? 2 : "other" } }
+            : c,
+    ),
+  ];
+  const older = made("0f8b1c1e-7a52-4c0e-9d7e-2f6f0f2b7a11");
+  for (const change of changes) {
+    const stop = (of: Shipment): Shipment => ({
+      ...of,
+      stops: of.stops.map((s) =>
+        s.position === 1 && s.company ? { ...s, company: change(s.company) } : s,
+      ),
+    });
+    const party = (of: Shipment, role: "giver" | "receiver") =>
+      withTrip(of, 2, (t) => ({ ...t, [role]: t[role] && change(t[role]) }));
+    // Something that was taken away and something that was added are the same difference.
+    for (const [changed, words] of [
+      [stop(saw), "stop 1"],
+      [party(saw, "giver"), "trip 2 giver"],
+      [party(saw, "receiver"), "trip 2 receiver"],
+    ] as const) {
+      expect(planAgreed(saw, changed, now)).toBe(words);
+      expect(planAgreed(changed, saw, now)).toBe(words);
+    }
+    // An older order has only the address: a company there may change its name while the page is open.
+    for (const changed of [stop(older), party(older, "giver"), party(older, "receiver")])
+      expect(planAgreed(older, changed, now)).toBeNull();
+  }
+
+  // Two stops that keep their addresses and change their companies.
+  const [one, two] = [saw.stops[1]?.company, saw.stops[2]?.company];
+  const swapped = saw.stops.map((s) => {
+    const theirs = s.position === 1 ? two : s.position === 2 ? one : null;
+    return theirs && s.company ? { ...s, company: { ...theirs, address: s.company.address } } : s;
+  });
+  expect(planAgreed(saw, { ...saw, stops: swapped }, now)).toBe("stop 1");
+
+  // Before a pickup the same holds for the trip's companies and its two stops, and for no other stop.
+  const moved = { ...saw, stops: swapped };
+  expect([1, 2, 3].map((n) => sameNames(saw, moved, n))).toEqual([false, false, false]);
+  const last = saw.stops.map((s) => (s.position === 3 ? { ...s, company: other } : s));
+  expect([1, 2, 3].map((n) => sameNames(saw, { ...saw, stops: last }, n))).toEqual([true, true, false]);
+  expect(sameNames(older, { ...older, stops: last }, 3)).toBe(true);
+
+  // A carrier is named by its own address, so its name must stay and no other address may turn up beside it.
+  for (const more of [{ name: "Somebody else" }, { usual: `G${"Y".repeat(55)}` }]) {
+    const other = (of: Shipment) =>
+      withTrip(of, 1, (t) => ({ ...t, carrier: t.carrier && { ...t.carrier, ...more } }));
+    expect(planAgreed(saw, other(saw), now)).toBe("trip 1 carrier");
+    expect(planAgreed(other(saw), saw, now)).toBe("trip 1 carrier");
+    expect(planAgreed(older, other(older), now)).toBeNull();
   }
 });
 

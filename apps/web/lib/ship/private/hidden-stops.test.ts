@@ -1,14 +1,14 @@
 // An order whose stops sign with addresses made for it, from the lock to the last proof. What a company uses elsewhere
 // stands in none of its calls, and nobody signs for an address that does not check.
 import { beforeEach, expect, test } from "bun:test";
-import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Chain } from "@steed/sdk/waybill-types";
-import { notesOf, sealedOf } from "../agreed";
+import { NOT_THE_PLAN, notesOf, sealedOf } from "../agreed";
 import { asking } from "../asking";
 import { type Desk, lockTrips } from "../lock";
 import { stepOf } from "../next";
 import { giveBack, lockedWords, takeBack } from "../office";
-import { makePlay } from "../play";
+import { type LivePlay, makePlay } from "../play";
 import { deviceCompany } from "./pretend-device";
 import { hiddenOrder } from "./pretend-order";
 import type { Looks } from "./ready";
@@ -293,9 +293,81 @@ test("a made address at a carrier's place is refused, whatever was signed for it
     return shipment;
   };
   const get = async (id: string) => lie(await desk.api.get(id));
-  const lock = await lockTrips({ ...desk, api: { ...desk.api, get } }, order.ref, shown);
+  const lying = { ...desk, api: { ...desk.api, get } };
+  // It turns up after the press, or it was on the screen already.
+  const late = await lockTrips(lying, order.ref, shown);
+  expect(late?.answer).toEqual({ kind: "unmatched", with: "plan" });
+  const lock = await lockTrips(lying, order.ref, await get(order.ref));
   expect(lock?.answer).toEqual({ kind: "unready", words: beforeLock.bad("Brine Line Marine") });
   expect([signed, order.used]).toEqual([[], []]);
+});
+
+/** What a server can change about the company at stop 1 without changing the address that signs. */
+const otherNames: [string, (order: Order, company: Company) => Company][] = [
+  ["another name", (_, c) => ({ ...c, name: "Harbour Cold Store" })],
+  ["another company", (order, c) => ({ ...c, usual: order.seat("depot").signer.address })],
+  ["no company behind it", (_, { usual: _u, statement: _s, ...c }) => c],
+  ["no statement", (_, { statement: _s, ...c }) => c],
+  [
+    "the company of stop 2",
+    (order, c) => ({ ...[...order.companies.values()][2]!, address: c.address }),
+  ],
+];
+/** The shipment as a server shows it that says something else about the company at stop 1. */
+function renamed<T extends Shipment>(order: Order, shipment: T, by: (typeof otherNames)[number][1]): T {
+  const hub = order.signs.get(order.seat("hub").signer.address);
+  return JSON.parse(JSON.stringify(shipment), (key, part) =>
+    ["company", "giver", "receiver"].includes(key) && part?.address === hub ? by(order, part) : part,
+  );
+}
+
+test("a lock signs nothing when the answer names another company than the plan on the screen", async () => {
+  // The answer changes at the press, after the approval, or the screen was the one that was wrong.
+  for (const [, by] of otherNames)
+    for (const from of [1, 2, 0]) {
+      const order = await hiddenOrder();
+      const { desk, signed } = deskOf(order);
+      const shown = await desk.api.get(order.ref);
+      let reads = 0;
+      const get = async (id: string) => {
+        const answer = await desk.api.get(id);
+        return from && ++reads >= from ? renamed(order, answer, by) : answer;
+      };
+      const lock = await lockTrips(
+        { ...desk, api: { ...desk.api, get } },
+        order.ref,
+        from ? shown : renamed(order, shown, by),
+        async () => true,
+        quick,
+      );
+      expect(lock?.answer).toEqual({ kind: "unmatched", with: "plan" });
+      expect([signed, order.used]).toEqual([[], []]);
+    }
+});
+
+test("a trip and its stop that say two things about one address are both held to what was signed", async () => {
+  const order = await hiddenOrder();
+  const [made] = order.companies.values();
+  const { usual: _u, statement: _s, ...bare } = made!;
+  const shown = await deskOf(order).desk.api.get(order.ref);
+  const trip: Trip = { ...shown.trips[0]!, carrier: null, receiver: null };
+  const places = (giver: Company, company: Company) =>
+    readyToLock(
+      [{ ...trip, giver }],
+      { id: order.ref, stops: [{ position: 0, name: "", place: "", company }] },
+      undefined,
+      order.looks,
+    );
+  expect(await places(made!, made!)).toEqual({ kind: "ok" });
+  expect(await places(bare, made!)).toEqual({ kind: "ok" });
+  expect(await places({ ...bare, name: null }, made!)).toEqual({ kind: "ok" });
+  for (const wrong of [
+    { ...made!, name: "Harbour Cold Store" },
+    { ...bare, name: "Harbour Cold Store" },
+    { ...made!, usual: order.seat("depot").signer.address },
+  ])
+    for (const answer of [places(wrong, made!), places(made!, wrong)])
+      expect((await answer).kind).toBe("unready");
 });
 
 /** The play of this order on a browser that holds these companies. */
@@ -375,6 +447,52 @@ test("before a pickup the carrier signs for no address that does not check, in a
     // Nothing was signed, so its logger is not on.
     const id = alone.now().shipment.trips[0]?.waybillId as string;
     expect(order.world.kept.run(id)?.on ?? false).toBe(false);
+  }
+});
+
+test("a carrier takes no box when the answer names another company than its screen, in all three ways", async () => {
+  for (const [, by] of otherNames) {
+    const order = await hiddenOrder();
+    await (await play(order)).press("lock", 1);
+    let lies = false;
+    const page = async (...keys: string[]) => {
+      const world = order.playing(keys);
+      const { api } = world;
+      const engine = makePlay(
+        {
+          ...world,
+          api: (seat) => ({
+            ...api(seat),
+            get: async (id) => {
+              const answer = await api(seat).get(id);
+              return lies ? renamed(order, answer, by) : answer;
+            },
+          }),
+        },
+        order.ref,
+      );
+      await engine.ready;
+      return engine;
+    };
+    const giver = await play(order, ["factory"]);
+    const half = await giver.now().half.sign(1);
+    if (half.kind !== "ok") throw Error("The giver could not sign.");
+    order.used.length = 0;
+    for (const [keys, press] of [
+      [["carrier1", "factory"], (at) => at.press("pickup", 1)],
+      [["carrier1"], (at) => at.half.sign(1)],
+      [["carrier1"], (at) => at.half.finish(1, half.value.hash)],
+    ] as [string[], (at: LivePlay) => Promise<{ kind: string }>][]) {
+      lies = false;
+      const engine = await page(...keys);
+      const screen = engine.get();
+      lies = true;
+      // The page reads the server again now and then. Here its answer lands under the press.
+      const [, answer] = await Promise.all([screen.refresh(), press(screen)]);
+      expect(answer.kind).toBe("failed");
+      expect([engine.get().done, engine.get().wrong]).toEqual([NOT_THE_PLAN, true]);
+      expect(order.used).toEqual([]);
+    }
   }
 });
 

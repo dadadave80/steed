@@ -46,6 +46,7 @@ import {
   notesOf,
   ownId,
   type Place,
+  sameNames,
   sealedOf,
   seedFor,
   seedToHand,
@@ -1298,7 +1299,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       const signs = { [as]: me.signer.address };
       if (agreed(planned, base.shipper.address, w, world.waybillId, { ...ownOf(planned, w), signs }))
         return says(failed("other"), NOT_THE_LEDGER);
-      if (!shownAt(saw, position, w)) return says(failed("other"), NOT_THE_PLAN);
+      if (!shownAt(saw, position, w) || !sameNames(saw, base, position))
+        return says(failed("other"), NOT_THE_PLAN);
       if (as === "carrier" && keyOf(planned, w) === "other")
         return says(failed("other"), `${keyWords(planned, "other")} Nothing was signed.`);
       const elsewhere = boxElsewhere(position);
@@ -1374,7 +1376,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       agreed(planned, base.shipper.address, w, world.waybillId, { ...ownOf(planned, w), signs })
     )
       return { answer: failed("other"), said: NOT_THE_LEDGER };
-    if (!shownAt(saw, position, w)) return { answer: failed("other"), said: NOT_THE_PLAN };
+    if (!shownAt(saw, position, w) || (p === "pickup" && !sameNames(saw, base, position)))
+      return { answer: failed("other"), said: NOT_THE_PLAN };
     const name = short(seats, t.carrier);
     const fee = (...parts: bigint[]) => xlm(parts.reduce((a, b) => a + b, 0n));
     const { pickup_fee: pickup, delivery_fee: delivery, bonus } = w.terms;
