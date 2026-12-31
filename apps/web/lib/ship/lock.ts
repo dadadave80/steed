@@ -306,7 +306,7 @@ export async function lock(
     if (step.kind === "locked" || !step.waybill || !wanted(step.trip)) continue;
     // What is registered and signed is what the person was shown, to the last field.
     if (ask && step.waybill !== approved?.waybill) return stopped({ kind: "unmatched", with: "plan" });
-    if (step.trip.waybillId === step.waybill) continue;
+    // Also one that is registered already: from now on the server keeps the trip for this browser until it is sent.
     answer = await api.link(route, step.trip.position, step.trip.attempt, step.waybill);
     const after = judge();
     if (after.kind !== "go") return no(after);
@@ -345,8 +345,24 @@ export async function lock(
 
   const locked: number[] = [];
   let look = false;
-  for (const { trip, terms, called } of opens) {
+  for (const [n, { trip, terms, called }] of opens.entries()) {
     const { position } = trip;
+    // The trips before it took their time.
+    if (n) await api.link(route, position, trip.attempt, waybillId(terms));
+    // Another browser with a copy of this order may have locked the trip since the last search. Its deadlines are
+    // others, so the contract would take both.
+    const newest = await known(desk, sponsor);
+    if ("answer" in newest) return { answer: newest.answer, locked, already };
+    const there = newest.seen.ledger.filter(
+      (w) => w?.terms.sponsor === sponsor && w.terms.nonce === terms.nonce,
+    );
+    if (there.some((w) => w?.id !== waybillId(terms)))
+      return { answer: { kind: "unmatched", with: "ledger" }, locked, already };
+    if (there.length) {
+      already.push(position);
+      look = true;
+      continue;
+    }
     const landed = await send(desk, signer, terms, notes, look, called);
     if (landed === "locked") locked.push(position);
     else if (landed === "already") {

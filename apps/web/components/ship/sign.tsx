@@ -3,6 +3,7 @@
 import "./stops.css";
 import { moneyOf, parseReport } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
+import { plainText } from "@steed/sdk/stop-address";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { isDemo, sameTurn } from "../../lib/ship/acting";
@@ -157,7 +158,7 @@ export function SignForm({
             id="note"
             rows={2}
             value={entry.note}
-            onChange={(event) => onChange({ ...entry, note: fit(event.target.value) })}
+            onChange={(event) => onChange({ ...entry, note: fit(plainText(event.target.value, true)) })}
           />
           <p className="hint">
             {privacy ? COUNT_READERS : "Short. Anyone with the shipment link can read it."}

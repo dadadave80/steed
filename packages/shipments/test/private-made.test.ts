@@ -704,7 +704,7 @@ test("while made addresses are off, one is neither made nor believed", async () 
 
 test("on the pretend ledger a made address has its 2 XLM from the start, and gets them once", async () => {
   const chain = fakeChain(() => START);
-  const wire = fakeWire(chain);
+  const wire = fakeWire(chain, { made: true });
   const side = { ...pretend(), wire: (who: Who) => wire.as(address(who)), reader: wire.reader };
   const made = Keypair.random();
   const { id, token, of } = await order(side, { "stop:1": made });

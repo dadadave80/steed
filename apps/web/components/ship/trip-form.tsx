@@ -1,6 +1,7 @@
 "use client";
 
 import type { Mode, Trip } from "@steed/sdk/shipment-wire";
+import { plainText } from "@steed/sdk/stop-address";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { lockedNowWords, MODES, stroops, UNITS, type Unit, unitOf } from "../../lib/ship/board";
 import { xlm } from "../../lib/ship/words";
@@ -86,7 +87,7 @@ export function Field(props: {
       autoFocus={focus}
       aria-invalid={fault ? true : undefined}
       aria-describedby={under || undefined}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={(event) => onChange(plainText(event.target.value))}
     />
   );
   return (

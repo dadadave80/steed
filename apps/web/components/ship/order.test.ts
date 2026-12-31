@@ -20,6 +20,7 @@ import { type Seat, ShipFault } from "../../lib/ship/types";
 import { SorryLine } from "./office-parts";
 import {
   NOT_KEPT_ORDER,
+  notKept,
   OrderView,
   ofGoods,
   orderPresses,
@@ -230,7 +231,10 @@ test("an order is planned only when this browser kept its key and its text", asy
     StoreFault,
   );
   expect(await count()).toBe(before);
-  expect(NOT_KEPT_ORDER).not.toMatch(/nothing was sent|refused/i);
+  // Nothing went out, so no sentence may say that the order is saved.
+  expect(NOT_KEPT_ORDER).toStartWith("This browser could not keep the order.");
+  expect(NOT_KEPT_ORDER).not.toMatch(/is saved|refused/i);
+  expect(notKept(new StoreFault())).toBe(NOT_KEPT_ORDER);
   // The next press sends the same key. Now the browser keeps what was typed.
   keep(true);
   const id = await saveOrder({ api, held }, order, "one");

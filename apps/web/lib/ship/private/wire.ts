@@ -56,9 +56,10 @@ export function privateWire(
           seats: seats.map(({ slot, round, revision, box }) => ({ slot, round, revision, box })),
         }),
       })),
-    waybill: (ref, { position, attempt, waybillId, carrier, giver, receiver }) =>
-      one(ref, "/waybill", { position, attempt, waybillId, carrier, giver, receiver }),
-    forgetWaybill: (ref, { position, attempt }) => one(ref, "/waybill/remove", { position, attempt }),
+    waybill: (ref, { position, attempt, waybillId, carrier, giver, receiver, was }) =>
+      one(ref, "/waybill", { position, attempt, waybillId, carrier, giver, receiver, was }),
+    forgetWaybill: (ref, { position, attempt, was }) =>
+      one(ref, "/waybill/remove", { position, attempt, was }),
     report: async (ref, { position, attempt, waybillId, box }) =>
       (
         await ask<Mine & { report: ReportFacts }>(at(ref, "/reports"), {

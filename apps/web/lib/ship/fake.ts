@@ -46,6 +46,7 @@ import {
 import { withPrivate, withPrivateReader } from "./private/adapter";
 import { type Book, browserShelf, type Shelf } from "./private/book";
 import { emptyBook, fakeWire, memoryShelf, type WireState } from "./private/fake-wire";
+import { ON } from "./private/on";
 import { makeStop, signAgain } from "./private/stop";
 import { readings } from "./prove";
 import { DRAFT, SEATS, STOPS, TRIPS } from "./sample";
@@ -728,6 +729,7 @@ export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}, shelf?: She
   const wire = fakeWire(chain, {
     state: keep.state?.wire,
     changed,
+    made: ON.stops,
     older: {
       names,
       uses: (address) =>

@@ -17,7 +17,7 @@ import type {
 } from "@steed/sdk/private-wire";
 import { carrierSeed } from "@steed/sdk/shipment";
 import type { Mode, Terms } from "@steed/sdk/shipment-wire";
-import { plainName, type Statement } from "@steed/sdk/stop-address";
+import { plainName, plainText, type Statement } from "@steed/sdk/stop-address";
 import { StrKey } from "@stellar/stellar-sdk";
 import type { Written, WrittenSeat, WrittenTrip } from "./book";
 
@@ -69,8 +69,14 @@ function string(value: unknown, most = Number.POSITIVE_INFINITY): string {
   must(typeof value === "string" && value.length <= most);
   return value;
 }
-function words(value: unknown, most: number): string {
+/** Words that somebody typed. A sign in them that nobody sees could turn a name or an amount beside them round. */
+function typed(value: unknown, most = Number.POSITIVE_INFINITY, lines = false): string {
   const text = string(value, most);
+  must(plainText(text, lines) === text);
+  return text;
+}
+function words(value: unknown, most: number): string {
+  const text = typed(value, most);
   must(text.trim() !== "");
   return text;
 }
@@ -140,7 +146,7 @@ function goodsIn(value: unknown): Goods {
     return {
       name: words(f.name, TEXT_BYTES),
       quantity: whole(f.quantity, 1, 4_294_967_295),
-      unit: string(f.unit, TEXT_BYTES),
+      unit: typed(f.unit, TEXT_BYTES),
     };
   });
   // A stop's report carries the sum in 32 bits.
@@ -149,7 +155,7 @@ function goodsIn(value: unknown): Goods {
 }
 function stopIn(value: unknown) {
   const f = fields(value, "name place");
-  return { name: words(f.name, 60), place: string(f.place, 80) };
+  return { name: words(f.name, 60), place: typed(f.place, 80) };
 }
 function placeIn(value: unknown): PagePlace {
   const {
@@ -239,9 +245,9 @@ export function readText(text: string): OrderText | null {
       v: first(f.v),
       number: words(f.number, TEXT_BYTES),
       goods: goodsIn(f.goods),
-      deliverTo: string(f.deliverTo),
-      needBy: string(f.needBy),
-      note: string(f.note),
+      deliverTo: typed(f.deliverTo),
+      needBy: typed(f.needBy),
+      note: typed(f.note, TEXT_BYTES, true),
       stops: list(f.stops, 2, TRIPS + 1, stopIn),
     };
     must(JSON.stringify(order) === text);
@@ -336,7 +342,7 @@ function reportIn(value: unknown): ReportBox {
     v: first(f.v),
     text: string(f.text, 1_000),
     signature: matching(f.signature, KEY_SIGNED, PASSKEY_SIGNED),
-    note: string(f.note),
+    note: typed(f.note, 500, true),
   };
   must(bytes(report.note) <= 500);
   return report;
