@@ -514,9 +514,10 @@ test("a play that starts while Stellar is silent shows no money and no trip as n
     const words = tripWords(cold.get(), 1, true);
     expect([words.title, words.lead, words.silent]).toEqual([
       "Stellar is not answering.",
-      "The money sits in the contract, not on this page. It stays there while we wait.",
+      "This page cannot see the trip now. Nothing on Stellar changes because of that, and the page keeps asking.",
       true,
     ]);
+    expect(words.slip).toMatchObject({ action: "Try again", does: { read: true } });
     const text = page(cold.get(), 1, true);
     expect(text).toContain("Stellar is not answering.");
     expect(text).not.toMatch(/Planned|Not locked|To lock|Locked|Lock 80|80|Reading the ledger|refused/i);

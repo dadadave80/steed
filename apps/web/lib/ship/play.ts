@@ -542,6 +542,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   let making = false;
   let offset = Number.NEGATIVE_INFINITY;
   let quiet = false;
+  /** The half of a pickup that was signed here last, and what the slip says of it. */
+  let half: { position: number; words: string } | null = null;
   let fault: string | null = null;
   let busy: Press | null = null;
   let done: string | null = null;
@@ -926,6 +928,11 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       (next?.away ? world.seats[0] : shipperSeat()) ??
       world.seats[0] ??
       sampleSeat(1);
+    // Once the other company has finished the pickup, "nothing was sent" is not true any more.
+    if (half && trips.find((t) => t.live && t.position === half?.position)?.status !== "open") {
+      if (done === half.words) done = null;
+      half = null;
+    }
     play = {
       shipment,
       me,
@@ -1292,10 +1299,9 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       // The other company may send it while this page is closed.
       if (as === "carrier") note(position, { on: true });
       const { entry, until } = signed.value;
-      return says(
-        ok({ hash: linkOf(entry), until: endOf(until) }),
-        `Done as ${me.name}: half of the pickup is signed. Nothing was sent.`,
-      );
+      const words = `Done as ${me.name}: half of the pickup is signed. Nothing was sent.`;
+      half = { position, words };
+      return says(ok({ hash: linkOf(entry), until: endOf(until) }), words);
     } catch (error) {
       return says(failed("other"), faultLine(error));
     } finally {

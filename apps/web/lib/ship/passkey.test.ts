@@ -422,6 +422,9 @@ for (const first of ["carrier", "giver"] as const)
 
     expect(code(await ends.get().half.finish(1, link))).toBe("ok");
     expect(states(ends.get())[0]).toBe("moving");
+    // The device that signed first does not go on saying that nothing was sent.
+    await signs.refresh();
+    expect([states(signs.get())[0], signs.get().done]).toEqual(["moving", null]);
     expect(world.chain.balance(carrier.address)).toBe(10n * XLM);
     expect(carrier.prompts()).toBe(1);
     // A used link offers nothing, and pressing it again sends nothing.

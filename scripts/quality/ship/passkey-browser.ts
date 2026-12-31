@@ -1198,7 +1198,7 @@ async function back(a: Person, b: Person, origin: string) {
   await approve(a, "80 XLM");
   await moves(shipper, start, -80n);
   await hands(a, plan, 1, b, "Night Boats");
-  await on(a, "Replace this trip").click();
+  await on(a, "Take back 80 XLM").click();
   const words = "Your device does not show the amount. It is here: 80 XLM, back to you.";
   await dialog(a).getByText(words).waitFor();
   assert.deepEqual(await unsaid(a.page, [words]), []);

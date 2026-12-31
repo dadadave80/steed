@@ -51,7 +51,11 @@ function signs(act: NonNullable<Asking["act"]>, trips: readonly Trip[]): string 
 export function askedWords(asking: Asking | null, trips: readonly Trip[]): string {
   if (!asking) return "Reading the ledger. Nobody is asked yet.";
   const { step, act } = asking;
-  if (step === "fee") return "Getting the network fee ready. You will be asked after it.";
+  // Anybody may file a proof or send money back, so nobody's key is asked for it.
+  if (step === "fee")
+    return act?.kind === "prove" || act?.kind === "refund"
+      ? "Getting the network fee ready."
+      : "Getting the network fee ready. You will be asked after it.";
   if (step === "signed") return "Checking what you signed.";
   if (step === "sent") return "Waiting for the next Stellar ledger. About 5 seconds.";
   const what = act ? signs(act, trips) : "sign your report";

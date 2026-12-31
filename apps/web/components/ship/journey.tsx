@@ -5,7 +5,7 @@
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { Check } from "lucide-react";
 import Link from "next/link";
-import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 import { boxAt, boxLeft } from "../../lib/ship/board";
 import type { SlipProps } from "../../lib/ship/types";
 import { statusTone, statusWords, xlm } from "../../lib/ship/words";
@@ -276,9 +276,20 @@ export function Amounts(given: {
   return words ? <p className="device">{words}</p> : null;
 }
 
+/** Whether the last copy worked. A yes stands for some seconds: the clipboard holds something else soon after. */
+export function useCopied() {
+  const [copied, setCopied] = useState<boolean>();
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(undefined), 4000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return [copied, setCopied] as const;
+}
+
 /** An address of its own in a field, and a button that puts it on the clipboard. */
 export function Copy({ value, label, button }: { value: string; label: string; button?: string }) {
-  const [copied, setCopied] = useState<boolean>();
+  const [copied, setCopied] = useCopied();
   return (
     <div className="copy">
       <input readOnly value={value} aria-label={label} onFocus={(event) => event.target.select()} />

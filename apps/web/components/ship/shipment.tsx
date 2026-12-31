@@ -56,6 +56,7 @@ import { eachTurn } from "../../lib/ship/turn";
 import type { Seat, SlipProps } from "../../lib/ship/types";
 import { clock, day, hours, num, STATE_WORDS, statusWords, xlm } from "../../lib/ship/words";
 import { MoneyLine, useWait } from "./desk";
+import { useTarget } from "./focus";
 import { Act, Chart, Copy, TripRow, type Way } from "./journey";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { goodsOf, orderLines } from "./order-text";
@@ -82,7 +83,8 @@ export function shareLink(shipment: Shipment, origin: string): string | null {
   })}`;
 }
 
-export type Line = { at: number; who: string; what: string; you: boolean };
+/** ledger: the time is the contract's own. The others are Steed's. */
+export type Line = { at: number; who: string; what: string; you: boolean; ledger: boolean };
 const did: Record<string, (position: string) => string> = {
   "order.written": () => "wrote the order.",
   "plan.changed": () => "changed the plan.",
@@ -105,9 +107,9 @@ export function activity(shipment: Shipment, mine: readonly string[]): Line[] {
   ])
     if (company) known.set(company.address, company);
   const lines: Line[] = [];
-  const add = (at: number | null, company: Company | null, what: string) => {
-    if (at !== null)
-      lines.push({ at, who: nameOf(company), what, you: !!company && mine.includes(company.address) });
+  const add = (at: number | null, company: Company | null, what: string, ledger = true) => {
+    const you = !!company && mine.includes(company.address);
+    if (at !== null) lines.push({ at, who: nameOf(company), what, you, ledger });
   };
   for (const entry of shipment.log ?? []) {
     const what = did[entry.kind];
@@ -116,6 +118,7 @@ export function activity(shipment: Shipment, mine: readonly string[]): Line[] {
         entry.at,
         known.get(entry.actor) ?? { address: entry.actor, name: null },
         what(String(entry.position ?? "")),
+        false,
       );
   }
   for (const trip of shipment.trips) {
@@ -140,13 +143,20 @@ export function activity(shipment: Shipment, mine: readonly string[]): Line[] {
         : status === "warm"
           ? `${STATE_WORDS.warm}. ${back}`
           : back;
-    lines.push({ at: closedAt, who: `Trip ${position}.`, what: ended, you: false });
+    lines.push({ at: closedAt, who: `Trip ${position}.`, what: ended, you: false, ledger: true });
   }
   // Of two lines in one second the later one in the story comes first.
-  return lines
-    .map((line, n) => ({ line, n }))
-    .sort((a, b) => b.line.at - a.line.at || b.n - a.n)
-    .map((x) => x.line);
+  return (
+    lines
+      .map((line, n) => ({ line, n }))
+      .sort((a, b) => b.line.at - a.line.at || b.n - a.n)
+      .map((x) => x.line)
+      // Steed writes a line for each press. Several in a row that say the same are one, at the time of the last.
+      .filter((line, n, all) => {
+        const newer = all[n - 1];
+        return line.ledger || !newer || newer.who !== line.who || newer.what !== line.what;
+      })
+  );
 }
 
 /** The lines under their days. n counts from the oldest, so a new line moves no other. */
@@ -233,16 +243,15 @@ export function shipmentSlip(
     );
   const over = (t: Trip) => t.status === "cold" || t.status === "warm" || t.status === "refunded";
   if (shipper && arrived(shipment) && live.every(over)) {
-    const who = `Order ${numberOf(shipment)} has arrived.`;
     const older = !shipment.privacy;
     if (isDemo(me))
       return {
         ...slip(
-          who,
+          you,
           older ? "Copy the share link" : SHARE.full.press,
           older
             ? "Anyone with the link sees every trip, every price and the order. It cannot be changed or called back."
-            : SHARE.full.what,
+            : SHARE.full.short,
           "share",
         ),
         ways: [
@@ -256,9 +265,9 @@ export function shipmentSlip(
           "Copy the link for your customer",
         ]
       : at.result
-        ? [SHARE.result.what, SHARE.result.way]
-        : [SHARE.full.what, SHARE.full.way];
-    return { ...slip(who, "Write the next order", small, "next", null, "/orders/new"), copies };
+        ? [SHARE.result.short, SHARE.result.way]
+        : [SHARE.full.short, SHARE.full.way];
+    return { ...slip(you, "Write the next order", small, "next", null, "/orders/new"), copies };
   }
   // A box that never came through a trip cannot leave on the next one.
   const broken = live.find((t) => t.status === "refunded" && t.deliveredAt === null);
@@ -414,7 +423,7 @@ function ShipmentTrip({ trip, shipment, now }: { trip: Trip; shipment: Shipment;
         )}
         {trip.live && trip.status === "open" && shipment.role === "shipper" && (
           <Link className="link" href={`/shipments/${shipment.id}/plan#trip-${trip.position}`}>
-            Replace this trip
+            Take back {xlm(lockedNow(trip))} XLM
           </Link>
         )}
       </p>
@@ -610,8 +619,10 @@ export function ShipmentView(props: ShipmentProps) {
         ))}
       </section>
       <p className="simulated">
-        {me.name === nameOf(shipment.shipper) ? "" : `You are ${me.name}. `}Times are the ledger's, in
-        UTC.
+        {me.name === nameOf(shipment.shipper) ? "" : `You are ${me.name}. `}
+        {lines.some((line) => line.ledger)
+          ? "Pickups, deliveries, results and money have the ledger's own time. The other times are Steed's. All are in UTC."
+          : "Times are Steed's, in UTC."}
       </p>
     </div>
   );
@@ -782,6 +793,7 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
       gone = true;
     };
   }, [id, places]);
+  useTarget(!!data);
   if (office === null) return <SignedOut />;
   if (!office || (!data && fault === undefined)) return <Loading />;
   if (!data) return <SorryPage fault={fault} who={office.me.name} online={online} onRetry={reload} />;

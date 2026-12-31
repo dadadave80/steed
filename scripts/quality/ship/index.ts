@@ -168,7 +168,7 @@ const SAYS = {
   ],
   "taking a trip back": [
     "Nobody has picked up the box yet, so you can still take the money back.",
-    "Withdraw first. If the new waybill were opened first, two carriers would hold a funded offer for one trip.",
+    "Take the money back first, then plan the trip again. The other way round, two carriers would have your money waiting for the same trip.",
     "All of it goes back to you, and to nobody else.",
     "After that anybody can send it back to you.",
   ],
@@ -1840,7 +1840,7 @@ async function ownCompany(v: Visitor) {
   await lockedOnce(v, 2);
   await v.must("trip 1 is taken back before its pickup", async () => {
     await page.goto(plan);
-    await v.press(page.locator("#trip-1").getByRole("button", { name: "Replace this trip" }));
+    await v.press(page.locator("#trip-1").getByRole("button", { name: "Take back 80 XLM" }));
     await v.until("No window", () => dialog.getByText("Take back 80 XLM?").isVisible());
     await seen("taking a trip back", "own-take-back");
     assert(await v.holds(money(135, 0)), "The money moved before the press");
@@ -1853,7 +1853,7 @@ async function ownCompany(v: Visitor) {
   await v.must("a sign-out in another tab leaves nothing of what this company had open", async () => {
     const said = page.getByText("80 XLM is back from trip 1.");
     await v.until("The page does not say what came back", () => said.first().isVisible());
-    await v.press(page.locator("#trip-2").getByRole("button", { name: "Replace this trip" }));
+    await v.press(page.locator("#trip-2").getByRole("button", { name: "Take back 55 XLM" }));
     await v.until("No window", () => dialog.getByText("Take back 55 XLM?").isVisible());
     const other = await page.context().newPage();
     await other.goto("/board");
@@ -2223,6 +2223,10 @@ async function deletesKeys(v: Visitor) {
     await says(v, NOT_DELETED[1]);
     await v.check("the layout of a deletion that did not go through", () => v.layout());
     await v.picture("not-deleted");
+    // The browser refuses the second press too, and the page has to go on saying so.
+    await pressed(v, "button", "Try again");
+    await v.until("It says that all is deleted", async () => (await v.headline()) === NOT_DELETED[0]);
+    assert.deepEqual(await left(), words, "Something is gone that the page says is there");
     await page.evaluate(() => (window as never as { letsGo(): void }).letsGo());
     await pressed(v, "button", "Try again");
     await v.until("Home did not open", async () => v.path() === "/");

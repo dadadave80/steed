@@ -70,6 +70,8 @@ export type Does =
   | { show: number }
   /** Stellar is asked again who signed for a made address. */
   | { check: true }
+  /** Stellar is asked for the trip again. The page does that by itself too. */
+  | { read: true }
   /** Another screen. */
   | { go: string };
 /** What this page knows of a pickup that two devices sign, and of who is signed in. */
@@ -145,6 +147,7 @@ const NEXT = ".ship .act :is(button, a)";
 /** Small print that stands while the slip is busy, because nothing waits for a ledger yet. */
 const ASKED = "Its answer comes back before anything is sent to the ledger.";
 const MAKES = "This browser makes it.";
+const AGAIN: Way = { label: "Try again", does: { read: true } };
 const ways = { boat: "On the water", truck: "On the road", drone: "In the air", other: "On the way" };
 const amount = (...stroops: (string | bigint)[]) =>
   xlm(stroops.reduce<bigint>((n, s) => n + BigInt(s), 0n));
@@ -261,7 +264,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       lead: play.fault
         ? "Money and proofs are on Stellar and are not affected."
         : play.quiet
-          ? "The money sits in the contract, not on this page. It stays there while we wait."
+          ? "This page cannot see the trip now. Nothing on Stellar changes because of that, and the page keeps asking."
           : "This page shows what Stellar holds, not what the page remembers.",
       slip:
         !solo && play.fault && !apart.own && !BROKEN.test(play.fault)
@@ -272,7 +275,9 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
               small: "You stay on this page.",
               does: { go: SIGN_IN },
             }
-          : { ...none, who: "One moment." },
+          : play.quiet && !play.fault
+            ? { ...none, action: AGAIN.label, does: AGAIN.does }
+            : { ...none, who: "One moment." },
     };
   if (!trip)
     return {
@@ -538,9 +543,11 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     // While Stellar is silent the screen says so, and never that anything was refused.
     title: play.quiet ? "Stellar is not answering." : title,
     lead: play.quiet
-      ? "The money sits in the contract, not on this page. It stays there while we wait."
+      ? moneyOf([trip]).locked
+        ? "The money sits in the contract, not on this page. It stays there while we wait."
+        : "This is what the page read before. Nothing changes because it cannot read now."
       : lead,
-    slip,
+    slip: play.quiet && !slip.link ? { ...slip, link: AGAIN } : slip,
     device: busy || apart.busy ? "" : pays(slip.does),
     logger: keyless,
     keep,
@@ -682,7 +689,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     if (refusalOf(shipment.reports, trip))
       return screen(
         `${receiver} refused the box.`,
-        `${carrier} still has it. Steed does not order it back, so agree that with them. ${receiver} can still sign for it until ${clock(terms.deliverBy, now)}. After that ${amount(delivery, bonus)} XLM can go back to the shipper.`,
+        `${is(trip.carrier) ? `You still have it. Steed does not order it back, so agree with ${nameOf(shipment.shipper, "the shipper")} where it goes.` : `${carrier} still has it. Steed does not order it back, so agree that with them.`} ${receiver} can still sign for it until ${clock(terms.deliverBy, now)}. After that ${amount(delivery, bonus)} XLM can go back to the shipper.`,
         {
           ...none,
           who: is(trip.receiver) ? `You are ${me.name}.` : "",
@@ -709,7 +716,8 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     const left = (trip.pickedAt ?? now) + LEAST_SECS - now;
     if (!mine || away.length || signs)
       return screen(
-        `${ways[trip.mode]}.`,
+        // The company that gave the box was told to keep it until this page says so.
+        `${is(trip.giver) ? "Picked up. " : ""}${ways[trip.mode]}.`,
         // Nobody but the stop knows when a real box is there. The ledger only says when it may be signed for.
         `${carrier} has the box.${signs ? ` ${receiver} can sign for it now.` : ""}`,
         signs && !away.length
@@ -1325,6 +1333,7 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
       setOpening(what.opening ? position : null);
       holdFocus(NEXT);
     } else if ("check" in what) checkAgain();
+    else if ("read" in what) void play.refresh();
     else if ("cheat" in what) play.cheatOn(what.cheat);
     else if ("itself" in what) void play.playItself(what.itself);
     else if ("nothing" in what) {

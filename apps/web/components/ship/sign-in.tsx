@@ -78,9 +78,12 @@ export const calledOwn = ({ name, address }: NonNullable<Store["wallet"]>) =>
 export function Balance({
   read,
   onRead,
+  lead,
 }: {
   read(): Promise<bigint | null>;
   onRead?(stroops: bigint | null): void;
+  /** Stands before the amount, once there is one. */
+  lead?: string;
 }) {
   const [stroops, setStroops] = useState<bigint | null>();
   const tell = useRef(onRead);
@@ -98,15 +101,27 @@ export function Balance({
       gone = true;
     };
   }, [read]);
-  return <BalanceWords stroops={stroops} />;
+  return <BalanceWords stroops={stroops} lead={lead} />;
 }
-export const BalanceWords = ({ stroops }: { stroops: bigint | null | undefined }) =>
+export const BalanceWords = ({
+  stroops,
+  lead,
+}: {
+  stroops: bigint | null | undefined;
+  lead?: string;
+}) =>
   stroops === undefined ? (
-    "Reading it from Stellar."
+    lead ? (
+      "Reading the balance from Stellar."
+    ) : (
+      "Reading it from Stellar."
+    )
   ) : stroops === null ? (
     "Stellar did not answer, so the balance is not shown."
   ) : (
-    <b>{xlm(stroops)} XLM</b>
+    <>
+      {lead} <b>{xlm(stroops)} XLM</b>
+    </>
   );
 
 const lastShipment = () =>

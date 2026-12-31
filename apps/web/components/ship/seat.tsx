@@ -248,7 +248,7 @@ export function SeatChip(props: MenuProps) {
         {seats.length > 1 && <SeatMenu {...props} close={close} />}
         {held?.passkey && open && (
           <p className="note">
-            Your company holds <Balance read={balance} />
+            <Balance read={balance} lead="Your company holds" />
           </p>
         )}
         {mine && (

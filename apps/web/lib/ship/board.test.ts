@@ -296,7 +296,7 @@ test("a pickup is late only when the box is at the stop and the window closes", 
     rank: 4,
     what: "Nobody has picked up trip 3 yet",
     why: "The window closes at 08:40. After that 40 XLM can come back and the box stays at Bayline Depot.",
-    andThen: "Replace this trip",
+    andThen: "Take back 40 XLM",
   });
   expect(kinds(locked(null), at("08:38")).some((k) => k.startsWith("4"))).toBe(false);
 });
