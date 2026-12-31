@@ -121,9 +121,7 @@ test("after a refused removal, trying again deletes again, and signs nobody out 
       onDelete: () => pressed.push("delete"),
       onKeep() {},
     });
-    find(view)
-      .find((e) => e.props.children === "Try again")!
-      .props.onClick!();
+    find(view).find((e) => e.props.children === "Try again")!.props.onClick!();
   };
   // With Steed down, a second sign-out would end in "Nothing was deleted", which is untrue after half a deletion.
   tryAgain("kept");
