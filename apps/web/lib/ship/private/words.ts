@@ -185,7 +185,7 @@ export const SHARE = {
     label: "Result link",
     press: "Copy the result link",
     way: "Copy the result link for your customer",
-    what: "Only the goods, where they went, and whether every trip was proven sealed and cold. This link shows no prices or carriers. They are public on Stellar, and someone who works out which trips are yours can read them there. The reader has to trust you and Steed.",
+    what: "Only your company's name, the goods, where they went, and whether every trip was proven sealed and cold. This link shows no prices or carriers. They are public on Stellar, and someone who works out which trips are yours can read them there. The reader has to trust you and Steed.",
     short:
       "It shows the goods, where they went and whether every trip was proven. The prices stay public on Stellar.",
   },
@@ -228,8 +228,14 @@ export const RESULT = {
   loggers:
     "Simulated logger. The seal and the temperatures are simulated in this demo. A proof covers the record, not the box.",
   ordered: (goods: string) => `Ordered: ${goods}.`,
+  to: (stop: string) => `To ${stop}`,
+  from: (shipper: string) => `From ${shipper}`,
   /** Why there is nothing to show. */
-  broken: ["This link is not complete.", "Ask for it again, and copy all of it."] satisfies Two,
+  broken: ["This link cannot be read.", "Ask for it again, and copy all of it."] satisfies Two,
+  old: [
+    "This browser cannot open the link.",
+    "Nothing is wrong with the link. Open it over https in a newer browser.",
+  ] satisfies Two,
   none: [
     "Nothing is here under this link.",
     "Steed deletes an order 30 days after its last deadline. If this one is newer, ask for the link again.",

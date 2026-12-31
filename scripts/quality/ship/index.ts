@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Browser, chromium, type Locator, type Page, webkit } from "@playwright/test";
+import { readPart, resultSecret } from "@steed/sdk/private";
+import type { Outcome } from "@steed/sdk/private-wire";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { GROUND } from "../../../apps/web/components/ship/theme";
@@ -17,6 +19,7 @@ import {
   NOT_DELETED,
   OLD_ORDER,
   ONE_LINK,
+  RESULT,
   SHARE,
   STAYS,
   STOP_PUBLIC,
@@ -28,6 +31,7 @@ import { PLAY, SEATS, STOPS, TRIPS } from "../../../apps/web/lib/ship/sample";
 import { DELETED_HERE } from "../../../apps/web/lib/ship/store";
 import { STATE_WORDS, sealWords, xlm } from "../../../apps/web/lib/ship/words";
 import { TESTNET } from "../../../packages/accounts/src/protocol";
+import { openResult } from "./result";
 import { copied, covered, overclaimed, unsaid } from "./says";
 import { filesWith, readBuild, type Site, withSite } from "./serve";
 
@@ -208,7 +212,23 @@ const SAYS = {
   "the cheat": [
     "“Proof” is all the contract says. The ledger shows only that the call failed. The reasons here are ours.",
   ],
-  "a shipment": [SHARE.full.what, "Counts are each stop's own statement. They move no money."],
+  "a shipment": [
+    SHARE.full.what,
+    ...(ON.result ? [SHARE.result.what] : []),
+    SHARE.both,
+    "Counts are each stop's own statement. They move no money.",
+  ],
+  "the page of a result link": [
+    RESULT.careful,
+    RESULT.counts,
+    RESULT.prices,
+    RESULT.source,
+    RESULT.loggers,
+    "Test money. Simulated trips, seals and loggers. The contract is not audited. Its proving key came from a test setup with one contributor.",
+    "The contract is not audited. The proving key is a test key.",
+  ],
+  "a closed order, to its shipper": [CLOSED.head, CLOSED.shipper],
+  "a closed order, to a company in it": [CLOSED.head, CLOSED.member],
   "the shared page": [
     "The seal and the logger are simulated. The shipper made the logger's key, so on this test the proof shows how the rule works, not what happened to a real box.",
     "Steed does not check what is in the box.",
@@ -535,6 +555,7 @@ async function fakeLedger(v: Visitor) {
     heldFor: locks.map((act: { terms: { carrier: string } }) =>
       xlm(heldFor(act.terms.carrier)),
     ) as string[],
+    ids: chain.rows.$map.map(([id]: [string]) => id) as string[],
     waybills: chain.rows.$map.map(
       ([, { terms }]: [string, { terms: { nonce: string } }]) => terms.nonce,
     ) as string[],
@@ -901,6 +922,76 @@ async function setUp(v: Visitor): Promise<Map<string, string>> {
   );
   return made;
 }
+/**
+ * Copies the result link of the order on the page, and opens it for somebody who has nothing else. Answers the link, or
+ * null where this release has none: then nothing offers it.
+ */
+async function resultOf(
+  site: Site,
+  v: Visitor,
+  outcome: Outcome,
+  waybills: readonly string[],
+): Promise<string | null> {
+  const share = v.page.getByRole("region", { name: "Share", exact: true });
+  const make = share.getByRole("button", { name: SHARE.result.press, exact: true });
+  if (!ON.result) {
+    await v.check("nothing offers a result link", async () =>
+      assert(!/result link/i.test(await v.page.locator("main").innerText())),
+    );
+    return null;
+  }
+  let link = "";
+  await v.must("a press makes the result link, and the next one gives the same", async () => {
+    await copied(make);
+    const field = v.page.getByLabel(SHARE.result.label, { exact: true });
+    await v.until("There is no field with the link", () => field.isVisible());
+    link = await field.inputValue();
+    assert.match(link, /^http:\/\/localhost:\d+\/result#r1\.[\w-]{43}$/);
+    await v.until("Another link was copied", async () => (await copied(make)) === link);
+  });
+  // The full link opens everything. Nobody may get from the one to the other.
+  const root = await v.page.evaluate(() => Object.entries(localStorage).join("\n"));
+  const secret = readPart("r1", link.split("#")[1] ?? "") ?? "";
+  await v.check("the link is the order's own and is not the full one", async () => {
+    const roots = [...new Set(root.match(/\b[0-9a-f]{64}\b/g))];
+    assert(roots.some((one) => resultSecret(one) === secret));
+    assert(!roots.includes(secret));
+  });
+  // What the result does not say. The first seat is the shipper, and the last stop is where the goods went.
+  const never = new Map<string, string>([
+    ...SEATS.slice(1)
+      .filter(({ name }) => name !== STOPS.at(-1)?.name)
+      .map(({ name }) => [name, `the company ${name}`] as const),
+    ...STOPS.slice(0, -1).map(({ place }) => [place, `the place ${place}`] as const),
+    ...waybills.map((id) => [id, "a waybill's id"] as const),
+  ]);
+  const name = `${v.name}, a customer whose result is ${outcome}`;
+  const customer = v.fake ? reader(site, v, name) : profile(site, name, {}, { steed: "on", others: [] });
+  await journey(customer, async (other) => {
+    await other.must("the result link opens, and nothing around it says more", async () => {
+      const answered = await openResult(other.page, link, outcome, never);
+      if (!other.fake) assert(answered >= 3, "Steed was not asked");
+    });
+    await other.check("the layout of the result", () => other.layout());
+    await other.check("the result says what it must, in both themes", async () => {
+      await other.says("the page of a result link");
+      const { name, place } = STOPS.at(-1)!;
+      const facts = [
+        RESULT.head[outcome],
+        "Ordered: 400 doses of vaccine, single-dose vials.",
+        `${RESULT.to(`${name}, ${place}`)}.`,
+        `${RESULT.from(SEATS[0]!.name)}.`,
+      ];
+      assert.deepEqual(await unsaid(other.page, facts), []);
+    });
+    await other.check("the one number on it is how much was ordered", async () => {
+      const words = await other.page.locator("main .doc-result").innerText();
+      assert.deepEqual(words.match(/\d+/g), ["400"]);
+    });
+    await other.picture("result");
+  });
+  return link;
+}
 async function shipment(site: Site, v: Visitor, name: keyof typeof PLAY): Promise<string> {
   const steps = route(name);
   const last = steps.pop()!;
@@ -913,6 +1004,9 @@ async function shipment(site: Site, v: Visitor, name: keyof typeof PLAY): Promis
     await lockedOnce(v, 3);
   }
   const mine = await carried(v, "the shipment page", 3);
+  const bad = PLAY[name].at(-1)!.states.includes("warm");
+  const ids = mine.map((href) => href.slice("/waybill/".length).split("#")[0] as string);
+  await resultOf(site, v, bad ? "not-proven" : "proven", ids);
   await v.must(
     `${last.button} copies the link of the shared page, and a quiet way opens it`,
     async () => {
@@ -1424,14 +1518,17 @@ async function goOnAs(v: Visitor) {
  * Both show the product's header, so the page does not break while it loads: a page that broke fails the run.
  */
 async function noPage(v: Visitor) {
-  for (const path of ["/nope", "/missions/none/at/all", "/board/none"]) {
+  // The last ones are not there in this release, or have no such trip. They stand in the frame of the shipments' pages.
+  const gone = ["/shipments/none/trips/0", ...(ON.result ? [] : ["/result"])];
+  for (const path of ["/nope", "/missions/none/at/all", "/board/none", ...gone]) {
     await v.page.goto(path);
     await v.check(`${path} is no page and has the product's menu`, async () => {
       // The header is ready once the browser has the whole page. A page that broke on the way has said so by then.
       await v.page.locator(".chip[data-ready]").waitFor();
       const menu = await v.page.locator("nav.bar a").allTextContents();
       assert.deepEqual(menu, ["Home", "Check a link", "Docs"]);
-      assert.equal(await v.page.locator(".top [aria-current]").count(), 0);
+      // A shared page belongs to Home, also where it is not there.
+      if (path !== "/result") assert.equal(await v.page.locator(".top [aria-current]").count(), 0);
       assert.equal(await v.page.getByRole("link", { name: "Steed, home" }).count(), 1);
       assert.equal(await v.headline(), "Page not found.");
       await v.layout();
@@ -2139,18 +2236,18 @@ async function closedOrder(v: Visitor) {
       [],
     );
   };
-  for (const [screen, seat, line] of [
-    ["", 1, CLOSED.shipper],
-    ["/plan", 1, CLOSED.shipper],
-    ["/trips/1", 1, CLOSED.shipper],
-    ["/trips/1/sign", 6, CLOSED.member],
-    ["/trips/1/report", 6, CLOSED.member],
+  for (const [screen, seat, row] of [
+    ["", 1, "a closed order, to its shipper"],
+    ["/plan", 1, "a closed order, to its shipper"],
+    ["/trips/1", 1, "a closed order, to its shipper"],
+    ["/trips/1/sign", 6, "a closed order, to a company in it"],
+    ["/trips/1/report", 6, "a closed order, to a company in it"],
   ] as const)
     await v.check(`${screen || "the order"} is closed to seat ${seat}`, async () => {
       await page.goto(`/shipments/${id}${screen}?seat=${seat}`);
       await v.until("It is not closed", async () => (await v.headline()) === CLOSED.head);
-      await says(v, line);
-      assert.deepEqual(await unsaid(page, [CLOSED.head, line]), []);
+      await says(v, SAYS[row][1]);
+      await v.says(row);
       await nothing();
       await v.layout();
       await v.picture(`closed${screen.replaceAll("/", "-") || "-order"}-${seat}`);
@@ -2180,6 +2277,76 @@ async function closedOrder(v: Visitor) {
   });
 }
 
+/** A whole result link of an order that was never there. */
+const NO_ORDER = `/result#r1.${"A".repeat(42)}E`;
+/** An order that goes no further: its result is open, and then nobody signed for the goods. Then links that open nothing. */
+async function unhappyResults(site: Site, v: Visitor) {
+  const { page } = v;
+  await v.must("Try the demo opens a plan that can be locked", () => setUp(v));
+  const id = v.path().split("/")[2] as string;
+  await v.must("three trips are locked", async () => {
+    await v.press(v.button("Lock 235 XLM"));
+    await v.until("Not three locks", async () => (await fakeLedger(v)).opens.length === 3);
+  });
+  const own = `/shipments/${id}?seat=1`;
+  await page.goto(own);
+  const { ids: waybills } = await fakeLedger(v);
+  const link = await resultOf(site, v, "open", waybills);
+  await v.must("nobody picks a box up, and all the money comes back", async () => {
+    await page.goto(`/shipments/${id}/plan?seat=1`);
+    const dialog = page.getByRole("dialog");
+    for (let n = 1; n <= 3; n++) {
+      await v.press(page.locator(`#trip-${n}`).getByRole("button", { name: "Replace this trip" }));
+      await v.press(dialog.getByRole("button", { name: /^Take back \d+ XLM$/ }));
+      await v.until(`Trip ${n} is not back`, async () => {
+        const { sent } = await fakeLedger(v);
+        return sent.filter((kind) => kind !== "open").length === n && !(await dialog.count());
+      });
+    }
+  });
+  await page.goto(own);
+  const later = await resultOf(site, v, "not-arrived", waybills);
+  if (!link) return;
+  await v.check("the order has one result link, whatever comes of it", async () => {
+    assert.equal(later, link);
+  });
+  await journey(reader(site, v, `${v.name}, a reader with bad links`), async (other) => {
+    const { page } = other;
+    const nothing = async (words: readonly [string, string]) => {
+      await other.until(
+        `It does not say "${words[0]}"`,
+        async () => (await other.headline()) === words[0],
+      );
+      assert.deepEqual(await unsaid(page, words), []);
+      assert.equal(await page.evaluate(() => location.href), `${site.origin}/result`);
+      await other.layout();
+    };
+    await page.goto(link);
+    await other.until(
+      "The result did not open",
+      async () => (await other.headline()) === RESULT.head["not-arrived"],
+    );
+    await other.check("half a link opens nothing, also over an order that was open", async () => {
+      // The same tab, so the page does not load again.
+      await page.evaluate((half) => location.assign(half), link.slice(0, -4));
+      await nothing(RESULT.broken);
+      await other.picture("result-half-a-link");
+      await page.reload();
+      await nothing(RESULT.broken);
+    });
+    await other.check("a link of no order says so", async () => {
+      await page.goto(NO_ORDER);
+      await nothing(RESULT.none);
+      await other.picture("result-of-no-order");
+    });
+    await other.check("the page alone, without a link, opens nothing", async () => {
+      await page.evaluate(() => sessionStorage.removeItem("steed.result"));
+      await page.goto("/result");
+      await nothing(RESULT.broken);
+    });
+  });
+}
+
 /** "Delete the keys" leaves no word and no key of an order in the browser, also where another tab still shows it. */
 async function deletesKeys(v: Visitor) {
   const { page } = v;
@@ -2200,6 +2367,23 @@ async function deletesKeys(v: Visitor) {
     await other.goto("/orders/new");
     await other.getByLabel("What", { exact: true }).fill("Insulin of the other tab");
   });
+  // A result link that was opened here is a key as well. A tab that shows it lets it go with the others.
+  const third = await page.context().newPage();
+  const customer = new Visitor(
+    `${v.name}, a tab with a result`,
+    third,
+    v.way,
+    v.patience,
+    v.pass,
+    v.fake,
+  );
+  const opened = () => third.evaluate(() => sessionStorage.getItem("steed.result"));
+  if (ON.result)
+    await v.must("a third tab has a result link open", async () => {
+      await third.goto(NO_ORDER);
+      await customer.until("It is not open", async () => (await customer.headline()) === RESULT.none[0]);
+      assert(await opened());
+    });
   const forgets = async () => {
     await v.press(page.locator(".chip[data-ready] button.seat[popovertarget]"));
     await v.press(page.getByRole("button", { name: "Forget these companies" }));
@@ -2248,6 +2432,12 @@ async function deletesKeys(v: Visitor) {
     assert.deepEqual(await left(), []);
     assert(!(await keeps(v)).includes("Insulin"), "The old tab wrote its order");
   });
+  if (ON.result)
+    await v.must("the tab with the result has let its link go", async () => {
+      await customer.until("It stays", async () => (await customer.headline()) === RESULT.broken[0]);
+      assert.equal(await opened(), null);
+      await third.close();
+    });
   await v.must("a page that is loaded again starts anew", async () => {
     await other.getByRole("button", { name: DELETED_HERE[1] }).click();
     await old.until("The notice stays", async () => !(await other.getByText(DELETED_HERE[0]).count()));
@@ -2341,6 +2531,7 @@ async function fake(site: Site) {
     ).flatMap(([on, way]) => [
       journey(open(`an older order, ${on}`, way), (v) => olderOrder(site, v)),
       journey(open(`a closed order, ${on}`, way), closedOrder),
+      journey(open(`nobody signs for the goods, ${on}`, way), (v) => unhappyResults(site, v)),
       journey(open(`the keys are deleted, ${on}`, way), deletesKeys),
     ]),
     // No page scrolls sideways on the smallest phone either.

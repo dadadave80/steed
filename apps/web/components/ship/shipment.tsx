@@ -440,7 +440,7 @@ export type ShipmentProps = {
   stale?: string;
   sorry?: string;
   link: string | null;
-  /** Where this page can make a result link. link: the one it has made. */
+  /** Where this page can make a result link. link: the one it has made. onPress: at every press, also when it is there. */
   resultShare?: { link?: string; onPress(): void };
   /** This company has to sign for its made address again. */
   again?: { busy: boolean; onPress(): void };
@@ -657,7 +657,12 @@ function PrivateShare({ link, result }: { link: string | null; result?: Shipment
               <h3>{SHARE.result.label}</h3>
               <p>{SHARE.result.what}</p>
               {result.link ? (
-                <Copy value={result.link} label={SHARE.result.label} button={SHARE.result.press} />
+                <Copy
+                  value={result.link}
+                  label={SHARE.result.label}
+                  button={SHARE.result.press}
+                  onPress={result.onPress}
+                />
               ) : (
                 <p>
                   <button type="button" className="press" onClick={result.onPress}>
@@ -853,18 +858,23 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
     setSorry(undefined);
     put(link);
   }
-  /** The result page is written at the first press, and the same link is given from then on. */
-  async function copyResult() {
+  /**
+   * Every press writes the result page anew, because Steed may have lost it. The link stays the same, so one that is here
+   * already is copied at once. copies: the button does not do that itself.
+   */
+  async function copyResult(copies = true) {
     setDone(null);
     setSorry(undefined);
-    let made = resultLink;
+    const written = office?.api.shareResult?.(id);
+    if (copies && resultLink) put(resultLink);
     try {
-      made ??= `${location.origin}/result#${await office?.api.shareResult?.(id)}`;
+      const made = `${location.origin}/result#${await written}`;
+      setResultLink(made);
+      if (copies && !resultLink) put(made);
     } catch (error) {
-      return setSorry(fit(error));
+      setDone(null);
+      setSorry(fit(error));
     }
-    setResultLink(made);
-    put(made);
   }
   async function signAgain() {
     setSigning(true);
@@ -893,7 +903,7 @@ export const ShipmentScreen = eachTurn(function ShipmentScreen({ id }: { id: str
       stale={stale}
       sorry={sorry}
       link={link}
-      resultShare={makes ? { link: resultLink, onPress: () => void copyResult() } : undefined}
+      resultShare={makes ? { link: resultLink, onPress: () => void copyResult(!resultLink) } : undefined}
       again={
         lapsed && office.api.vouchAgain ? { busy: signing, onPress: () => void signAgain() } : undefined
       }

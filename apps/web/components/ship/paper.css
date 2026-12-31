@@ -218,6 +218,42 @@
   margin-bottom: var(--s4);
 }
 
+/* The page of a result link: what came of it on the left, and what that rests on beside it */
+.ship .doc-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
+  gap: var(--s6) clamp(40px, 5.6vw, 88px);
+  align-items: start;
+
+  & .doc-title {
+    margin-bottom: var(--s5);
+    line-height: 1.04;
+    text-wrap: balance;
+
+    &.is-bad {
+      color: var(--bad);
+    }
+  }
+  & .doc-story {
+    max-width: 44ch;
+    margin-top: var(--s2);
+    font-size: var(--t-lead);
+    line-height: 1.42;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+  & .doc-rests {
+    max-width: 64ch;
+    border-top: 1px solid var(--line);
+
+    & p {
+      padding: 14px 0;
+      border-bottom: 1px solid var(--line);
+      text-wrap: pretty;
+    }
+  }
+}
+
 /* Every check on the left. On the right who held the box, and what the ledger does and does not have */
 .ship .doc-body {
   display: grid;
@@ -461,7 +497,7 @@
       width: 100%;
     }
   }
-  .ship .doc-body {
+  .ship :is(.doc-body, .doc-result) {
     grid-template-columns: minmax(0, 1fr);
   }
   .ship .doc-claims {

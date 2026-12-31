@@ -1008,6 +1008,8 @@ export function withPrivate(
     shareResult: (ref: string) =>
       inTurn(ref, async () => {
         const { own } = await read(ref);
+        // Until the first lock its text can still change, and a link would go on showing the old one.
+        if (!own.sealed) throw misfit("There is a link once the first trip is locked.");
         const secret = resultSecret(own.root);
         const box = await lockAs(pageKey(secret), "result", resultPageOf(orderOf(own)), (locked) =>
           openResult(secret, locked),
@@ -1596,7 +1598,7 @@ export function withPrivateReader(
       };
     },
     async result(secret) {
-      if (!canLock()) throw damaged("This link cannot be read. Ask for it again.");
+      if (!canLock()) throw cannotLock();
       const { box, outcome } = await reader.result(tokenOf(secret));
       const page = await openResult(secret, box);
       if (!page || !["proven", "not-proven", "not-arrived", "open"].includes(outcome))

@@ -236,9 +236,9 @@ export type ReportBox = { v: 1; text: string; signature: string; note: string };
 export type KeptBox = { v: 1; seat: string; seed: string; address: string; slot: Slot; round: number };
 /** How a kept box travels and stays: JSON of this. credentialId is null for a company made in the browser. */
 export type Kept = { credentialId: string | null; mark: string; box: string };
+/** What a result link opens. It has no number of the order, no price, no carrier, no address and no time. */
 export type ResultPage = {
   v: 1;
-  number: string;
   goods: Goods;
   to: { name: string; place: string };
   shipper: string | null;

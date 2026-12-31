@@ -286,13 +286,17 @@ test("the guide says what is private and what is public, in the words of the spe
   expect(html).toContain('<section id="private">');
   expect(html).toContain('href="#private"');
   const text = words(html).replaceAll("’", "'");
+  const oneLink =
+    "The link to share: the full link opens everything, and the reader's own browser checks the trips on Stellar.";
+  const twoLinks =
+    "Two links to share: the full link opens everything, and the reader's own browser checks the trips on Stellar. The result link shows the shipper's name, the goods, where they went, and whether every trip was proven sealed and cold. Its reader has to trust the shipper and Steed.";
   for (const said of [
     "What is private",
     "When you write an order, your browser locks the goods, the names, the places and your note before it sends them. Steed's server keeps the locked text and cannot read it.",
     "Public on Stellar, for everybody: the address that each company signs with, every price, every deadline, the exact times, how each trip ended, and that the trips of one order belong together.",
     "What Steed's server knows: which companies are in an order and at which place, how many trips it has, when things happen, how long the locked texts are, and that a stop filed a report. From that it can guess that a box was refused.",
     "What the people in an order see: the shipper sees everything. A carrier sees the goods, its own trip and the two stops of it. A stop sees the goods, the companies next to it and its own trips with their prices. Each of them has an invitation link, and it opens that company's part again on any device.",
-    "The link to share: the full link opens everything, and the reader's own browser checks the trips on Stellar.",
+    ON.result ? twoLinks : oneLink,
     "If you lose your keys: Steed cannot open an order for you. The full link can.",
     "Steed's own pages lock your text. If somebody changed those pages, they could read what you read.",
     "Copy the full link gives you a link that opens everything, and Open the shared page shows what anyone with that link can read and check.",
@@ -317,8 +321,7 @@ test("the guide says what is private and what is public, in the words of the spe
     Object.assign(ON, was);
   }
   for (const gone of [
-    "Two links to share",
-    "The result link",
+    ...(ON.result ? [oneLink] : ["Two links to share", "The result link"]),
     "shipment link",
     "Copy the share link",
     "outsider can guess",

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { openedIn } from "./invitation";
+import { INVITATION_KEY, openedIn, RESULT_KEY } from "./invitation";
 
 const link = `#${"ab".repeat(32)}.${"cd".repeat(32)}`;
 /** One tab. Each call of page is a page that has just loaded in it. */
@@ -61,6 +61,28 @@ test("leaving takes it from the tab and from the open page, and an invitation th
   open.keep(link, null);
   open.drop();
   expect([open.link(), open.left(), kept.size]).toEqual([null, 1, 0]);
+});
+
+test("the link of a result and an invitation are kept apart, and one goes without the other", () => {
+  const { kept } = tab();
+  const storage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  };
+  const invited = openedIn(() => storage);
+  const result = openedIn(() => storage, RESULT_KEY);
+  invited.keep(link, "CA");
+  result.keep("#r1.abc", null);
+  expect([...kept]).toEqual([
+    [INVITATION_KEY, `${link}@CA`],
+    [RESULT_KEY, "#r1.abc"],
+  ]);
+  // Another company signs in. The result needs none, so it stays.
+  invited.claim("CB");
+  expect([invited.link(), result.link(), [...kept.keys()]]).toEqual([null, "#r1.abc", [RESULT_KEY]]);
+  result.leave();
+  expect([result.link(), kept.size]).toEqual([null, 0]);
 });
 
 test("a browser that keeps nothing has it until the page goes, and loses it when the person leaves", () => {

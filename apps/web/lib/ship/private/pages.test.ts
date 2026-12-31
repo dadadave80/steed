@@ -448,9 +448,9 @@ test("every page opens as it was written, for its own reader", async () => {
     await openReport(reportKey(key, 1, 0), place, await sealBox(reportKey(key, 1, 0), about, report)),
   ).toEqual(report);
   const result: ResultPage = resultPageOf(o);
+  // The order's number stands on papers and in the full link. A result has none.
   expect(result).toEqual({
     v: 1,
-    number: "204",
     goods: JSON.parse(ORDER_FILE).goods,
     to: { name: "Harbor Street Clinic", place: "North point" },
     shipper: "Alder Vale Medical",
@@ -785,7 +785,7 @@ test("a report and a result page have their exact fields and sizes", async () =>
   expect(await result({ ...page, shipper: null })).toEqual({ ...page, shipper: null });
   for (const change of [
     { v: 2 },
-    { number: "" },
+    { number: "204" },
     { goods: [] },
     { to: { name: "", place: "" } },
     { to: { ...page.to, company: at("clinic") } },

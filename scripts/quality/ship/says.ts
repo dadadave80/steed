@@ -34,7 +34,7 @@ export async function unsaid(page: Page, sentences: readonly string[]): Promise<
       };
       const flat = (words: string | null) => (words ?? "").replace(/\s+/g, " ");
       return sentences.flatMap((sentence) => {
-        const at = [...document.querySelectorAll<HTMLElement>(".ship *")]
+        const at = [...document.querySelectorAll<HTMLElement>("body *")]
           .filter((one) => flat(one.textContent).includes(sentence))
           .filter((one) => one.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
           .at(-1);

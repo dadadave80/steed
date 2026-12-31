@@ -248,7 +248,7 @@ test("a page that names no company shows the one that acts, and a page for anyon
     expect(actingHere(path, { companies: [], wallet: null, acting: 9 })).toBeNull();
   }
   // Everybody reads the same on these pages. The person who is signed in still sees that, and no demo company is named.
-  for (const path of ["/shipment/ab", "/waybill/ab", "/waybill"]) {
+  for (const path of ["/shipment/ab", "/waybill/ab", "/waybill", "/result"]) {
     for (const acting of [9, 1, null] as const)
       expect(actingHere(path, { companies, wallet, acting })?.name).toBe(full ? "GBBB…WXYZ" : undefined);
     expect(actingHere(path, { companies, wallet: null, acting: 2 })).toBeNull();

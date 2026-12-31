@@ -291,9 +291,10 @@ test("nothing of a private order leaves the browser as it is, and nothing of it 
     order.stops.map((s) => s.name),
   );
   const part = (await shipper.api.shareResult?.(id)) as string;
-  expect(await client.publicApi.result(readPart("r1", part) as string)).toMatchObject({
-    outcome: "open",
-    number: "ZQ-7713-204",
+  const result = await client.publicApi.result(readPart("r1", part) as string);
+  expect(result).toEqual({
+    ...{ v: 1, outcome: "open", goods: whole.goods, shipper: "Zacke shipper Handelshaus" },
+    to: { name: order.stops[3]?.name as string, place: order.stops[3]?.place as string },
   });
   for (const { key: who } of SEATS) await client.signOut(seatOf(who as Who).n);
 

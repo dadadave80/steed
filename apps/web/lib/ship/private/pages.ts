@@ -348,10 +348,9 @@ function reportIn(value: unknown): ReportBox {
   return report;
 }
 function resultPage(value: unknown): ResultPage {
-  const f = fields(value, "v number goods to shipper");
+  const f = fields(value, "v goods to shipper");
   return {
     v: first(f.v),
-    number: words(f.number, TEXT_BYTES),
     goods: goodsIn(f.goods),
     to: stopIn(f.to),
     shipper: nameOrNull(f.shipper),
@@ -503,8 +502,8 @@ export function fullPageOf(order: PrivateOrder): Omit<FullPage, "revision"> {
 }
 /** What a result link opens. */
 export function resultPageOf({ text, shipper }: Pick<PrivateOrder, "text" | "shipper">): ResultPage {
-  const { number, goods, stops } = textOf(text);
+  const { goods, stops } = textOf(text);
   const to = stops.at(-1);
   must(to !== undefined);
-  return { v: 1, number, goods, to, shipper: shipper.name };
+  return { v: 1, goods, to, shipper: shipper.name };
 }

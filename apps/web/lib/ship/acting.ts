@@ -189,7 +189,8 @@ export function sameTurn() {
 /** The seat the address asks for, or 0. */
 export const askedSeat = (search: string) => Number(new URLSearchParams(search).get("seat")) || 0;
 /** The pages that say of themselves that no company is signed in on them. A seat in their address changes nothing. */
-export const forAnyone = (path: string) => ["shipment", "waybill"].includes(path.split("/")[1] ?? "");
+export const forAnyone = (path: string) =>
+  ["shipment", "waybill", "result"].includes(path.split("/")[1] ?? "");
 /**
  * The seat in an address that becomes the acting company on the screens that read no seat themselves. Only a company
  * this browser holds counts, so an address cannot wipe the remembered one, and never on a page for anyone.

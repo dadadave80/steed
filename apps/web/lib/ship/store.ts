@@ -2,7 +2,7 @@
 // A company's secret is its 32-byte ed25519 seed as 64 lower-case hex digits.
 import type { Trip } from "@steed/sdk/shipment-wire";
 import type { LinkedProof } from "../../components/ship/receipt-link";
-import { INVITATION_KEY, invitation } from "./invitation";
+import { INVITATION_KEY, invitation, RESULT_KEY, resultLink } from "./invitation";
 import { forgetBook } from "./private/book";
 import { type Seat, STORE_KEY, type Stored } from "./types";
 
@@ -119,8 +119,6 @@ function read(): string | null {
   }
 }
 
-/** A tab keeps the open link of a result page under this key, as invitation.ts keeps an invitation. */
-export const RESULT_KEY = "steed.result";
 /** The only thing that a deletion leaves: a random mark that is another one after each deletion. */
 const DELETED_KEY = "steed.ship.deleted";
 function lastDeletion(): string | null {
@@ -291,6 +289,7 @@ export function canStore(): boolean {
 export function forget(): boolean {
   emptied = storage();
   invitation.leave();
+  resultLink.leave();
   const wipe = () =>
     [
       takeOut(() => globalThis.localStorage, STORE_KEY),

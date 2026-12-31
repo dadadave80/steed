@@ -810,6 +810,7 @@ const pages = [
   ["shipments/[id]/trips/[n]/sign/page.tsx", true],
   ["shipments/[id]/trips/[n]/report/page.tsx", true],
   ["shipment/[shipmentId]/page.tsx", true],
+  ["result/page.tsx", true],
 ] as const;
 const ship = `${import.meta.dir}/../../app/(ship)`;
 

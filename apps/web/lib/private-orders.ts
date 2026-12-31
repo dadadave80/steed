@@ -5,7 +5,7 @@
 // nothing else: every order that was made keeps working.
 export const ON = {
   /** A stop can sign with an address made for the order. off: no new one is made. */
-  stops: true,
+  stops: false,
   /** The link that shows only the result. */
   result: false,
 } as const;
