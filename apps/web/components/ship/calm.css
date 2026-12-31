@@ -722,6 +722,11 @@
   & .logger-link .copy {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* Links inside a sentence. The room for a finger does not push its lines apart. */
+  & .inline-links > .link {
+    display: inline;
+    padding-block: 12px;
+  }
   & .words.alone > .copy {
     margin-top: var(--s3);
     justify-items: start;

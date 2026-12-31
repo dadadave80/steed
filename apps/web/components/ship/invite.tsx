@@ -558,7 +558,7 @@ export function InviteView({
 type Taken = Exclude<ReturnType<typeof takeToken>, string>;
 
 const WhereItIs = () => (
-  <p>
+  <p className="inline-links">
     If you accepted it, find it under{" "}
     <Link className="link" href="/work">
       your work
