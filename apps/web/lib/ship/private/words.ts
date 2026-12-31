@@ -223,6 +223,12 @@ export const CLOSED = {
   open: "Open the order",
 } as const;
 
+/** "Delete the keys", where the browser would not let something go. */
+export const NOT_DELETED: Two = [
+  "Not everything was deleted.",
+  "This browser refused. To remove your keys and private orders for certain, clear this site's data in the browser's settings.",
+];
+
 // A company's own page and its sign-out.
 export const STAYS = "Orders you opened stay readable in this browser after you sign out.";
 export const KEEP_LINK_FIRST =

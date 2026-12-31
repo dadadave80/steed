@@ -18,6 +18,7 @@ import { span } from "../../lib/ship/board";
 import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
 import { owes, type Step, stepOf } from "../../lib/ship/next";
 import { seatIn } from "../../lib/ship/private/stop";
+import { NOT_DELETED } from "../../lib/ship/private/words";
 import type { Kind, Session } from "../../lib/ship/session";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import { forget } from "../../lib/ship/store";
@@ -126,20 +127,19 @@ const EVERY_SEAT: Seat["n"][] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 /**
  * Closes the page's client, signs all nine seats out, and deletes the keys once all of them are. The page's own list
  * of companies can be old, so it only gives the names, and one last item stands for any seat it does not know. Answers
- * the ones that may still be signed in, and then nothing is deleted.
+ * the ones that may still be signed in, and then nothing is deleted. "kept": every one is signed out, and the browser
+ * would not let something go, so nothing may be called deleted.
  */
-export async function leave({
-  seats,
-  close,
-  signOut,
-}: Pick<Session, "seats" | "close" | "signOut">): Promise<string[]> {
+export async function leave(
+  { seats, close, signOut }: Pick<Session, "seats" | "close" | "signOut">,
+  wipe: () => unknown = forget,
+): Promise<string[] | "kept"> {
   close();
   const open = new Set<Seat["n"]>();
   await Promise.all(EVERY_SEAT.map((n) => signOut(n).catch(() => open.add(n))));
   const left = seats.flatMap((seat) => (open.delete(seat.n) ? [seat.name] : []));
   if (open.size) left.push("any other company signed in here");
-  if (!left.length) forget();
-  return left;
+  return !left.length && wipe() === false ? "kept" : left;
 }
 
 /** The client of this page is closed, so a link has to load its page anew and not only show it. */
@@ -158,7 +158,7 @@ export function ForgetView({
   onDelete,
   onKeep,
 }: {
-  left: string[] | undefined;
+  left: string[] | "kept" | undefined;
   onRetry(): void;
   onDelete(): void;
   onKeep(): void;
@@ -166,7 +166,12 @@ export function ForgetView({
   return (
     <div className="notice" aria-busy={!left}>
       <div role="status">
-        {left ? (
+        {left === "kept" ? (
+          <>
+            <h1>{NOT_DELETED[0]}</h1>
+            <p>{NOT_DELETED[1]}</p>
+          </>
+        ) : left ? (
           <>
             <h1>Not every company is signed out.</h1>
             <p>
@@ -184,12 +189,16 @@ export function ForgetView({
           <button type="button" className="press main" onClick={onRetry}>
             Try again
           </button>
-          <button type="button" className="press" onClick={onDelete}>
-            Delete the keys anyway
-          </button>
-          <button type="button" className="press" onClick={onKeep}>
-            Keep them
-          </button>
+          {left !== "kept" && (
+            <>
+              <button type="button" className="press" onClick={onDelete}>
+                Delete the keys anyway
+              </button>
+              <button type="button" className="press" onClick={onKeep}>
+                Keep them
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -197,12 +206,12 @@ export function ForgetView({
 }
 
 function Forgetting({ session }: { session: Session }) {
-  const [left, setLeft] = useState<string[]>();
+  const [left, setLeft] = useState<string[] | "kept">();
   const home = () => location.assign("/");
   const run = useCallback(async () => {
     setLeft(undefined);
     const still = await leave(session);
-    if (still.length) setLeft(still);
+    if (still === "kept" || still.length) setLeft(still);
     else location.assign("/");
   }, [session]);
   useEffect(() => {
@@ -223,8 +232,9 @@ function Forgetting({ session }: { session: Session }) {
       left={left}
       onRetry={run}
       onDelete={() => {
-        forget();
-        home();
+        const wipe: () => unknown = forget;
+        if (wipe() === false) setLeft("kept");
+        else home();
       }}
       // A fresh page signs the companies in again by itself.
       onKeep={() => location.reload()}

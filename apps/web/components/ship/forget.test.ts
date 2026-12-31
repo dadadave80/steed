@@ -9,6 +9,7 @@ import { openStore } from "../../../../packages/db/src/index";
 import { shipClient } from "../../lib/ship/client";
 import { fakeSeats } from "../../lib/ship/fake";
 import { invitation } from "../../lib/ship/invitation";
+import { NOT_DELETED } from "../../lib/ship/private/words";
 import { stored } from "../../lib/ship/store";
 import { type Seat, STORE_KEY } from "../../lib/ship/types";
 import { afresh, ForgetView, leave } from "./company";
@@ -85,6 +86,18 @@ test("one sign-out that fails keeps the keys and names its company, and trying a
   expect(await leave({ seats, close, signOut })).toEqual([]);
   expect(kept.has(STORE_KEY)).toBe(false);
   expect(invitation.link()).toBeNull();
+});
+
+test("where the browser refuses a removal, the page says so and never that it deleted", async () => {
+  const signOut = async () => {};
+  expect(await leave({ seats, close, signOut }, () => false)).toBe("kept");
+  const html = render(
+    createElement(ForgetView, { left: "kept", onRetry() {}, onDelete() {}, onKeep() {} }),
+  ).replaceAll("&#x27;", "'");
+  for (const words of [...NOT_DELETED, "Try again"]) expect(html).toContain(words);
+  // Nothing on the page may say that nothing is gone, or offer to keep what may be half gone.
+  for (const words of ["Nothing was deleted", "Keep them", "Delete the keys anyway"])
+    expect(html).not.toContain(words);
 });
 
 test("a link on the Forget page loads its page anew", () => {
