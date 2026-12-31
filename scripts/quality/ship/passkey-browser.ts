@@ -1344,6 +1344,8 @@ async function company(someone: Maker, origin: string) {
   await on(boats, "or open the box").click();
   await boats.page.locator("main").getByText("Open the box?").waitFor();
   await shot(boats, "72-open-the-box");
+  // The page takes a second press within 0.7 seconds for a double tap, and does not open the box for it.
+  await boats.page.waitForTimeout(800);
   await on(boats, "or open it and lose 20 XLM").click();
   await boats.page.locator("main").getByText("Seal opened").first().waitFor();
   await on(boats, "Close the box").click();
