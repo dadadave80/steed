@@ -714,6 +714,9 @@ test("the fake build's page plays the companies that Home made, also where it wa
       setItem: (key: string, value: string) => void tab.set(key, value),
     },
   });
+  const { NEXT_PUBLIC_STEED_SHIP_FAKE: fake } = process.env;
+  // As in that build: the money of an address made for the order is looked up on the page's own ledger.
+  process.env.NEXT_PUBLIC_STEED_SHIP_FAKE = "1";
   try {
     const world = await pageWorld();
     const { chain } = world;
@@ -732,7 +735,7 @@ test("the fake build's page plays the companies that Home made, also where it wa
       setUp(false, async () => ({
         ...ground,
         chain,
-        api: (seat) => world.api.as(seat.signer.address),
+        api: (seat) => world.api.as(seat.signer.address, seat),
         faucet: async (address) => chain.fund(address, 10_000n * XLM),
         exist: async (addresses) => new Set(addresses.filter((a) => chain.balance(a) > 0n)),
       })),
@@ -743,6 +746,9 @@ test("the fake build's page plays the companies that Home made, also where it wa
     const play = await pagePlay(id);
     await play.ready;
     expect(play.get().me.signer.address).toBe(own[0] as string);
+    // Its stops sign with an address made for the order, where this build has them.
+    const signs = play.get().shipment.stops.map(({ company }) => company?.address as string);
+    expect(signs.map((address) => own.includes(address))).toEqual(signs.map(() => !ON.stops));
     expect((await play.get().press("lock", 1)).kind).toBe("ok");
     expect(chain.held()).toBe(235n * XLM);
     // The fake ledger ends with the tab, and so do the notes of what was locked on it.
@@ -752,6 +758,8 @@ test("the fake build's page plays the companies that Home made, also where it wa
     expect(stored().runs).toEqual({});
   } finally {
     Reflect.deleteProperty(globalThis, "sessionStorage");
+    if (fake === undefined) delete process.env.NEXT_PUBLIC_STEED_SHIP_FAKE;
+    else process.env.NEXT_PUBLIC_STEED_SHIP_FAKE = fake;
   }
 });
 
@@ -805,12 +813,13 @@ function hidden() {
   };
   return { ...here, ground, ref, rows, asked, paid };
 }
-const withStops = async (work: () => Promise<void>) => {
-  Object.assign(ON, { stops: true });
+const withStops = async (work: () => Promise<void>, stops = true) => {
+  const was = { ...ON };
+  Object.assign(ON, { stops });
   try {
     await work();
   } finally {
-    Object.assign(ON, { stops: false });
+    Object.assign(ON, was);
   }
 };
 
@@ -851,12 +860,13 @@ test("the companies of the demo accept their stops with addresses made for the o
     expect(paid).toHaveLength(2);
   }));
 
-test("without made addresses the demo's stops accept with their usual ones", async () => {
-  const { ground, asked, paid } = hidden();
-  await all(setUp(false, async () => ground));
-  expect(new Set(asked.map(([, as]) => as))).toEqual(new Set(["usual"]));
-  expect(paid).toHaveLength(1);
-});
+test("without made addresses the demo's stops accept with their usual ones", () =>
+  withStops(async () => {
+    const { ground, asked, paid } = hidden();
+    await all(setUp(false, async () => ground));
+    expect(new Set(asked.map(([, as]) => as))).toEqual(new Set(["usual"]));
+    expect(paid).toHaveLength(1);
+  }, false));
 
 test("a server that puts another address at a stop, and calls it ours, stops the set-up before the seal", () =>
   withStops(async () => {

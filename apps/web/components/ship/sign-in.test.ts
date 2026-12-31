@@ -734,13 +734,15 @@ test("where stops sign with made addresses, a backup says what it cannot sign", 
   const said = () =>
     text(createElement(BackupView, { online: true, onPress: nothing, onBack: nothing }));
   const on = ON as { stops: boolean };
-  expect(said()).toContain("The new passkey can do everything that this one can.");
-  on.stops = true;
+  const { stops } = on;
   try {
+    on.stops = false;
+    expect(said()).toContain("The new passkey can do everything that this one can.");
+    on.stops = true;
     expect(said()).toContain(BACKUP_OPENS);
     expect(said()).not.toContain("can do everything");
   } finally {
-    on.stops = false;
+    on.stops = stops;
   }
 });
 
@@ -764,7 +766,7 @@ test("a backup says before the first prompt how many there are, on which device,
   );
   expect(words).toContain("five times");
   expect(words).toContain("another phone, another computer or a security key");
-  expect(words).toContain("can do everything that this one can");
+  expect(words).toContain(ON.stops ? BACKUP_OPENS : "can do everything that this one can");
   expect(words).not.toMatch(banned);
   expect(controls(page(true))).toEqual(["Add a passkey on another device", "Not now"]);
   expect(render(page(false))).toContain('aria-disabled="true"');
