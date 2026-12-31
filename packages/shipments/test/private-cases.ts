@@ -545,6 +545,64 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
     },
   ],
   [
+    "the first and the last stop keep their address from the first waybill on, also when no waybill names them",
+    async (side) => {
+      for (const [slot, who, far] of [
+        ["stop:0", "factory", 3],
+        ["stop:3", "clinic", 1],
+      ] as const) {
+        const o = await whole(side);
+        const at = { position: far, attempt: 0 };
+        const [one, two] = [Keypair.random(), Keypair.random()];
+        const change = async (signs: Keypair | null) => fault(accept(side, o, slot, who, { signs }));
+        // Before anything is registered: made, another made one, the usual one and back.
+        for (const signs of [one, two, null, one])
+          expect([slot, await change(signs)]).toEqual([slot, "done"]);
+        const terms = termsFor(side, o, at);
+        await side.wire("shipper").waybill(o.ref, waybillOf(side, at, terms));
+        expect([terms.carrier, terms.giver, terms.receiver]).not.toContain(o.at(slot));
+        const before = still(await facts(side, o));
+        const held = seatIn(await facts(side, o), slot);
+        for (const signs of [two, null])
+          expect([slot, await change(signs)]).toEqual([slot, REFUSED.already]);
+        expect(still(await facts(side, o))).toEqual(before);
+        // The same address again: signed for anew, and with its key locked anew.
+        const answer = {
+          ...(await taking(o, slot, { signs: one })),
+          kept: await keptKey(o, "8899aabbccddeeff"),
+        };
+        const { seat } = await side.wire(who).accept(answer);
+        expect(seat).toMatchObject({ signs: held?.signs, reply: answer.reply, kept: answer.kept });
+        // A stop in the middle that no waybill names is not in the shipment's id.
+        const middle = far === 3 ? "stop:1" : "stop:2";
+        const [name, other] = [far === 3 ? "hub" : "depot", Keypair.random()] as const;
+        for (const signs of [other, null])
+          expect([middle, await fault(accept(side, o, middle, name, { signs }))]).toEqual([
+            middle,
+            "done",
+          ]);
+        // A registration that is taken back before anything was locked lets go of the ends again.
+        await side.wire("shipper").forgetWaybill(o.ref, at);
+        expect([slot, await change(two)]).toEqual([slot, "done"]);
+      }
+    },
+  ],
+  [
+    "a usual address at an end stop stays from the first waybill on too",
+    async (side) => {
+      const o = await whole(side);
+      await lock(side, o, { position: 1, attempt: 0 });
+      const change = (signs: Keypair | null) => fault(accept(side, o, "stop:3", "clinic", { signs }));
+      expect(await change(Keypair.random())).toBe(REFUSED.already);
+      expect(await change(null)).toBe("done");
+      // A stop after the last one would make another stop the end. Nobody can take it.
+      await invite(side, o, ["stop:4", "carrier:4"]);
+      expect(await fault(accept(side, o, "stop:4", "carrier2b"))).toBe(REFUSED.already);
+      expect(await fault(accept(side, o, "carrier:4", "carrier2b"))).toBe("done");
+      expect(await change(Keypair.random())).toBe(REFUSED.already);
+    },
+  ],
+  [
     "a report comes from the giver or the receiver of a waybill on the ledger",
     async (side) => {
       const o = await whole(side, ["stop:1"]);

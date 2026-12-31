@@ -137,6 +137,17 @@ export const addressOf = (seat: { company: string; signs: string | null }) => se
 /** Who has a place now: its highest round that was accepted and not removed. */
 export const holderOf = (row: OrderRow, slot: string): Taken | undefined =>
   takenIn(row).findLast((s) => s.slot === slot);
+/**
+ * Whether a place is an end of the route that is settled. The addresses of the first and the last stop are part of the
+ * shipment's id, so from the first registered waybill on they stay, also while no waybill names them. A stop after the
+ * last one would be a new end, and counts as one.
+ */
+export function isFixedEnd(row: OrderRow, slot: string): boolean {
+  const stop = (s: string) => (s.startsWith("stop:") ? Number(s.slice("stop:".length)) : null);
+  const n = stop(slot);
+  if (n === null || !row.trips.length) return false;
+  return n === 0 || takenIn(row).every((s) => (stop(s.slot) ?? 0) <= n);
+}
 export const partiesOf = (t: Pick<TripFacts, "carrier" | "giver" | "receiver">) => [
   t.carrier,
   t.giver,

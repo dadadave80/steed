@@ -17,6 +17,7 @@ import {
   boxes,
   fullView,
   holderOf,
+  isFixedEnd,
   load,
   mySeat,
   newest,
@@ -420,12 +421,7 @@ export function privateRoutes(
         const named = newest(row).some(
           (t) => t.state !== "refunded" && partiesOf(t).includes(addressOf({ ...seat, company })),
         );
-        // The first and the last stop are part of the shipment's id. Both were there before anything was locked.
-        const stops = takenIn(row).flatMap((s) =>
-          s.slot.startsWith("stop") ? [Number(s.slot.split(":")[1])] : [],
-        );
-        const fixed = row.trips.length > 0 && [`stop:0`, `stop:${Math.max(...stops)}`].includes(slot);
-        if (named || fixed) throw new ServiceError("ALREADY_APPLIED");
+        if (named || isFixedEnd(row, slot)) throw new ServiceError("ALREADY_APPLIED");
       }
       await q(sql`UPDATE steed_private_seat SET removed_at = ${now()}
         WHERE scope = ${scope} AND ref = ${row.ref} AND slot = ${slot} AND round = ${round}`);
@@ -602,12 +598,13 @@ export function privateRoutes(
       if (seat.reply === reply && seat.signs === (signs ?? null) && seat.kept === (kept ?? null))
         return opened(q, token, me);
       if (clashes(row, seat, me, signs)) throw new ServiceError("BAD_REQUEST");
-      if (seat.company !== null) {
-        const old = addressOf({ ...seat, company: seat.company });
-        // A waybill names the address, so the place cannot move to another one any more.
-        if (old !== (signs ?? me) && row.trips.some((t) => partiesOf(t).includes(old)))
-          throw new ServiceError("ALREADY_APPLIED");
-      }
+      const old = seat.company && addressOf({ ...seat, company: seat.company });
+      // A waybill or the shipment's id names the address, so the place cannot move to another one any more.
+      if (
+        old !== (signs ?? me) &&
+        (isFixedEnd(row, seat.slot) || row.trips.some((t) => partiesOf(t).some((a) => a === old)))
+      )
+        throw new ServiceError("ALREADY_APPLIED");
       // Later than every answer before it, so a browser that asks for the newer ones finds it.
       const at = Math.max(now(), ...row.seats.map((s) => (s.acceptedAt ?? 0) + 1));
       await q(sql`UPDATE steed_private_seat SET company = ${me}, signs = ${signs ?? null}, reply_box = ${reply},
