@@ -294,8 +294,31 @@ async function create(p: Person, name?: string) {
   await asks.waitFor();
   if (name) await asks.fill(name);
   await press(p, name ? "Save the name" : "Skip");
-  await dialog(p).waitFor({ state: "hidden" });
+  await read(p);
   return (await p.wallet()) as string;
+}
+/**
+ * After a sign-in the dialog closes by itself, unless there is something to read first: the faucet was late, or Stellar
+ * did not say who else opens the company. The person then asks for the money again and presses Continue.
+ */
+async function read(p: Person) {
+  const go = dialog(p).getByRole("button", { name: "Continue", exact: true });
+  for (let left = 300; (await dialog(p).isVisible()) && !(await go.isVisible()); left--) {
+    assert(left, await dialog(p).innerText());
+    await p.page.waitForTimeout(100);
+  }
+  if (!(await dialog(p).isVisible())) return;
+  const words = (await dialog(p).innerText()).replace(/\s+/g, " ");
+  assert(!words.includes("can open this company too"), words);
+  say(`the dialog has something to read: ${words.slice(0, 200)}`);
+  const more = dialog(p).getByRole("button", { name: /^(Get test XLM|Try the faucet again)$/ });
+  for (let left = 10; await more.isVisible(); left--) {
+    assert(left, await dialog(p).innerText());
+    await more.click();
+    await go.or(more).first().waitFor({ timeout: 60_000 });
+  }
+  await go.click();
+  await dialog(p).waitFor({ state: "hidden" });
 }
 /**
  * Makes a passkey and its company, and presses what the words lead to when Testnet is busy. A transaction that got lost
