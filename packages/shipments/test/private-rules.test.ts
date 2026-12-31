@@ -678,6 +678,34 @@ test("a name of more than one line, or of none, is not kept", async () => {
     });
   expect(shelf.book().names).toEqual({ [address("hub")]: "Hollin Hub" });
 });
+test("the older orders come after the last private one, page by page", async () => {
+  const side = pretend();
+  const asked: unknown[] = [];
+  const at = side.now();
+  let stale = false;
+  const older = {
+    async list(before?: string) {
+      asked.push(before);
+      return {
+        shipments: [{ id: before ? "older 2" : "older 1" }],
+        next: before ? null : "p~1/x",
+        ledger: { ledger: 9, at: at + 60, stale, reason: stale ? "RPC_DOWN" : null },
+      };
+    },
+  } as unknown as ShipApi;
+  const api = withPrivate(seatOf("shipper"), older, side.wire("shipper"), side.reader, memoryShelf());
+  const { id } = await api.create(DRAFT, "one");
+  const first = await api.list();
+  expect(first.shipments.map((s) => s.id)).toEqual([id, "older 1"]);
+  // The page has one clock, and it is the newest one. It is not called fresh while half of the list is old.
+  expect(first.ledger).toMatchObject({ at: at + 60, stale: false });
+  stale = true;
+  expect((await api.list()).ledger).toMatchObject({ stale: true, reason: "RPC_DOWN" });
+  asked.pop();
+  const second = await api.list(first.next as string);
+  expect([second.shipments.map((s) => s.id), second.next]).toEqual([["older 2"], null]);
+  expect(asked).toEqual([undefined, "p~1/x"]);
+});
 test("an older order's invitation goes the older way, with the name that its pages read there", async () => {
   const side = pretend();
   const told: unknown[] = [];
