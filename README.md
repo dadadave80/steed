@@ -274,6 +274,10 @@ Omit the paths to see every check. Select **Run workflow** in GitHub Actions to 
 
 The [checks of the earlier demos](EARLIER-DEMOS.md#reproduce-the-checks-of-these-demos) are on their own page. See the [hosting guide](infra/README.md) for the separate read-only web build, PostgreSQL service configuration and worker delivery.
 
+## Contributing
+
+See [how to contribute](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Report a security problem [in private](SECURITY.md), never in an issue.
+
 ## License
 
 The independent core contracts and SDK use Apache-2.0. The app, proving code and other original work use GPL-3.0-only unless listed separately. See [component licenses](LICENSE), [third-party notices](THIRD_PARTY_NOTICES.md) and [dependency licenses](LICENSES/Dependencies.txt).
