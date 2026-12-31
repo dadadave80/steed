@@ -65,7 +65,7 @@ test("a copy carries the goods, the stops and the prices, and no company, key, n
   const made: Record<string, Held> = {};
   const secrets = (id: string, _: unknown, order = "") =>
     (made[id] ??= { key: "4b".repeat(32), box: "b0".repeat(32), order });
-  const id = await saveOrder({ api, secrets }, draft, "copy");
+  const id = await saveOrder({ api, held: (at) => made[at], secrets }, draft, "copy");
   expect(id).not.toBe(w.id);
   const copied = await api.get(id);
   expect(copied).toMatchObject({ shipmentId: null, tripCount: 3 });
