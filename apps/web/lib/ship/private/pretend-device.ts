@@ -26,6 +26,27 @@ const { SyntheticAuthenticator } = (await import(
 type Options = Parameters<BrowserPasskeys["assert"]>[0];
 /** What the device answers to a question for a secret. A number is how many bytes it gives. */
 export type Gives = "right" | "nothing" | "no-extension" | number;
+/** The secret answer of one passkey to one question. */
+const secret = (id: string, first: BufferSource) => {
+  const input = first instanceof ArrayBuffer ? new Uint8Array(first) : (first as Uint8Array);
+  return createHmac("sha256", `the secret of ${id}`).update(input).digest();
+};
+/** A device's own answer, with a secret one beside it when the page asked for that. */
+export function withSecrets(
+  assert: BrowserPasskeys["assert"],
+  own: { gives: Gives; answers: string[] } = { gives: "right", answers: [] },
+): BrowserPasskeys["assert"] {
+  return async (options) => {
+    const said = await assert(options);
+    const prf = (options.extensions as { prf?: { eval?: { first: BufferSource } } } | undefined)?.prf;
+    if (!prf?.eval || own.gives === "no-extension") return said;
+    const whole = secret(said.id, prf.eval.first);
+    const bytes = own.gives === "right" ? whole : whole.subarray(0, Number(own.gives) || 0);
+    own.answers.push(whole.toString("hex"));
+    const results = own.gives === "nothing" ? {} : { results: { first: Uint8Array.from(bytes).buffer } };
+    return { ...said, clientExtensionResults: { prf: { enabled: true, ...results } } } as typeof said;
+  };
+}
 export async function deviceCompany(name = "North Clinic") {
   const device = new SyntheticAuthenticator();
   /** Makes one more passkey on it, that opens the same company by this rule. */
@@ -45,25 +66,14 @@ export async function deviceCompany(name = "North Clinic") {
     /** Every secret answer that left the device, as hex. */
     answers: [] as string[],
   };
-  const secret = (id: string, first: BufferSource) => {
-    const input = first instanceof ArrayBuffer ? new Uint8Array(first) : (first as Uint8Array);
-    return createHmac("sha256", `the secret of ${id}`).update(input).digest();
-  };
+  const answer = withSecrets((options) => device.assert(options), own);
   const passkeys: BrowserPasskeys = {
     supported: () => device.supported(),
     register: (options) => device.register(options),
     async assert(options) {
       own.asked.push(options);
-      const said = await device.assert(options);
-      const prf = (options.extensions as { prf?: { eval?: { first: BufferSource } } } | undefined)?.prf;
-      if (own.away) said.authenticatorAttachment = "cross-platform";
-      if (!prf?.eval || own.gives === "no-extension") return said;
-      const whole = secret(said.id, prf.eval.first);
-      const bytes = own.gives === "right" ? whole : whole.subarray(0, Number(own.gives) || 0);
-      own.answers.push(whole.toString("hex"));
-      const results =
-        own.gives === "nothing" ? {} : { results: { first: Uint8Array.from(bytes).buffer } };
-      return { ...said, clientExtensionResults: { prf: { enabled: true, ...results } } } as typeof said;
+      const said = await answer(options);
+      return own.away ? { ...said, authenticatorAttachment: "cross-platform" } : said;
     },
   };
   const { address } = deploymentFor(first);
