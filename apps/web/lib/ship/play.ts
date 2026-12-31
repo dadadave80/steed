@@ -323,7 +323,8 @@ const withLedger = (
  * The one thing to press next, and who presses it. now is the close time of the last ledger, never the visitor's clock.
  * The next pickup waits for the delivery before it. It does not wait for a proof that is on its way, or that another
  * company's browser has to file: the box is at the stop, and the contract asks for no such order.
- * Money whose deadline has passed comes before everything else, on whichever trip it is.
+ * Money whose deadline has passed comes before everything else in the shipper's own browser, on whichever trip it is.
+ * In any other one it waits until nothing else can be done there, and stays on its own trip's screen.
  */
 export function nextPress(
   shipment: Shipment,
@@ -354,63 +355,72 @@ export function nextPress(
   };
   /** The companies on a trip's waybill. The contract takes a late refund from anyone, and Steed only from these. */
   const onIt = (trip: Trip) => [shipment.shipper, trip.carrier, trip.giver, trip.receiver];
-  const late = trips.find((trip) => {
-    const { status, terms, deliveredAt, position } = trip;
-    const over =
-      status === "open"
-        ? now >= terms.pickupBy
-        : status === "moving"
-          ? now >= terms.deliverBy
-          : status === "delivered" &&
-            !own.proving?.has(position) &&
-            now >= (deliveredAt ?? 0) + terms.proveSecs;
-    return over && (!own.seats || onIt(trip).some(held));
-  });
-  if (late) return anyOf("refund", late.position, 1, ...onIt(late));
-  // One press locks every trip that waits. None of them is locked past a trip that has to be planned again first.
-  const unlocked = planFirst(trips)
-    ? undefined
-    : trips.find((trip) => trip.status === "planned" || trip.status === "waiting");
-  // A plan whose pickup time has passed cannot be locked. The contract takes no such terms.
-  const lock =
-    unlocked && (isOffset(unlocked.terms.pickupBy) || now < unlocked.terms.pickupBy)
-      ? by("lock", unlocked.position, 1, shipment.shipper)
-      : null;
-  if (lock && own.seats && !trips.every((t) => [t.carrier, t.giver, t.receiver].every(held)))
-    lock.plan = true;
-  // Where nobody can lock it now, the trips before it go on: another company's browser, or a carrier has not accepted.
-  if (lock && !lock.away && !gaps(shipment, now).length) return lock;
-  let proof: Next | null = null;
-  for (const trip of trips) {
-    const { position, status } = trip;
-    if (status === "open") return by("pickup", position, position + 4, trip.giver, trip.carrier);
-    if (status === "moving")
-      return now < (trip.pickedAt ?? 0) + 15
-        ? by("openBox", position, position + 1, trip.carrier)
-        : by("deliver", position, position + 5, trip.receiver);
-    if (status === "delivered") {
-      if (own.proving?.has(position) || own.unsaid?.has(position)) continue;
-      const cheat = own.cheat?.position === position ? own.cheat : null;
-      // Only the carrier's browser has the logger's readings, so nobody else is asked for the proof.
-      if (!cheat) {
-        const next = by("prove", position, position + 1, trip.carrier);
-        if (!next.away) return next;
-        proof ??= next;
-        continue;
+  /** A step of this trip came too late, and what its waybill still holds can go back. */
+  const over = ({ status, terms, deliveredAt, position }: Trip) =>
+    status === "open"
+      ? now >= terms.pickupBy
+      : status === "moving"
+        ? now >= terms.deliverBy
+        : status === "delivered" &&
+          !own.proving?.has(position) &&
+          now >= (deliveredAt ?? 0) + terms.proveSecs;
+  const late = trips.find((trip) => over(trip) && (!own.seats || onIt(trip).some(held)));
+  const refund = late ? anyOf("refund", late.position, 1, ...onIt(late)) : null;
+  if (refund && (!own.seats || held(shipment.shipper))) return refund;
+  const next = onward();
+  // A pickup needs two companies. The one that is here can sign its half and send it to the other.
+  const elsewhere = next?.away && !(next.press === "pickup" && next.away.length === 1);
+  return refund && (!next || elsewhere) ? refund : next;
+
+  /** The next step of the box itself, past the trips whose time is over. */
+  function onward(): Next | null {
+    // One press locks every trip that waits. None of them is locked past a trip that has to be planned again first.
+    const unlocked = planFirst(trips)
+      ? undefined
+      : trips.find((trip) => trip.status === "planned" || trip.status === "waiting");
+    // A plan whose pickup time has passed cannot be locked. The contract takes no such terms.
+    const lock =
+      unlocked && (isOffset(unlocked.terms.pickupBy) || now < unlocked.terms.pickupBy)
+        ? by("lock", unlocked.position, 1, shipment.shipper)
+        : null;
+    if (lock && own.seats && !trips.every((t) => [t.carrier, t.giver, t.receiver].every(held)))
+      lock.plan = true;
+    // Where nobody can lock it now, the trips before it go on: another company's browser, or a carrier has not accepted.
+    if (lock && !lock.away && !gaps(shipment, now).length) return lock;
+    let proof: Next | null = null;
+    for (const trip of trips) {
+      const { position, status } = trip;
+      // A box that was not picked up or signed for in time goes no further.
+      if (over(trip) && status !== "delivered") break;
+      if (status === "open") return by("pickup", position, position + 4, trip.giver, trip.carrier);
+      if (status === "moving")
+        return now < (trip.pickedAt ?? 0) + 15
+          ? by("openBox", position, position + 1, trip.carrier)
+          : by("deliver", position, position + 5, trip.receiver);
+      if (status === "delivered") {
+        if (own.proving?.has(position) || own.unsaid?.has(position) || over(trip)) continue;
+        const cheat = own.cheat?.position === position ? own.cheat : null;
+        // Only the carrier's browser has the logger's readings, so nobody else is asked for the proof.
+        if (!cheat) {
+          const next = by("prove", position, position + 1, trip.carrier);
+          if (!next.away) return next;
+          proof ??= next;
+          continue;
+        }
+        const lied = (press: Press) => cheat.lies.some((lie) => lie.press === press);
+        return anyOf(
+          !lied("changeAnswer") ? "changeAnswer" : !lied("swapReadings") ? "swapReadings" : "prove",
+          position,
+          cheat.opened ? position + 1 : 1,
+          ...(cheat.opened ? [] : [shipment.shipper]),
+          trip.carrier,
+        );
       }
-      const lied = (press: Press) => cheat.lies.some((lie) => lie.press === press);
-      return anyOf(
-        !lied("changeAnswer") ? "changeAnswer" : !lied("swapReadings") ? "swapReadings" : "prove",
-        position,
-        cheat.opened ? position + 1 : 1,
-        ...(cheat.opened ? [] : [shipment.shipper]),
-        trip.carrier,
-      );
+      // The box goes no further than a trip that is not locked, or one that was refunded before the box arrived.
+      if (status === "planned" || status === "waiting" || stranded(trip)) break;
     }
-    // The box goes no further than a trip that is not locked, or one that was refunded before the box arrived.
-    if (status === "planned" || status === "waiting" || stranded(trip)) break;
+    return lock ?? proof;
   }
-  return lock ?? proof;
 }
 
 const none = () => Promise.reject(Error("This build holds no keys."));
