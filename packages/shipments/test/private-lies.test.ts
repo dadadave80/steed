@@ -6,6 +6,7 @@ import type { MySeat, OrderFacts, PrivateWire, SeatFacts, TripFacts } from "@ste
 import type { Shipment } from "@steed/sdk/shipment-wire";
 import { memoryShelf } from "../../../apps/web/lib/ship/private/fake-wire.ts";
 import { DRAFT } from "../../../apps/web/lib/ship/sample.ts";
+import { ShipFault } from "../../../apps/web/lib/ship/types.ts";
 import {
   between,
   browserOf,
@@ -213,7 +214,7 @@ test("a server that has forgotten the locks, or calls a moving trip cold, brings
     (facts: OrderFacts) => ({ ...facts, trips: [] }),
     (facts: OrderFacts) => ({ ...facts, trips: facts.trips.map((t) => ({ ...t, state: null })) }),
     trip(1, () => ({ state: "refunded", closedAt: 1 })),
-    trip(1, () => ({ state: "cancelled" as TripFacts["state"], closedAt: 1 })),
+    trip(1, () => ({ state: "cold", closedAt: 1 })),
   ]) {
     const side = pretend();
     const { shipper, id, ledger } = await locked(side);
@@ -337,4 +338,97 @@ test("an answer for another company is thrown away, and changes nothing in this 
     REFUSED.none,
   );
   expect((await of("hub").api.get(id)).me).toBe(address("hub"));
+});
+
+test("an answer without the shape of one changes nothing, and is said in plain words", async () => {
+  const side = pretend();
+  const { shipper, id, of, tokens } = await locked(side);
+  await side.wait(5);
+  const before = structuredClone(shipper.shelf.book());
+  const wrong = (change: object) => (facts: OrderFacts) => ({ ...facts, ...change }) as OrderFacts;
+  const first = (change: object) => trip(1, () => change as Partial<TripFacts>);
+  const lies: Lie[] = [
+    () => ({ me: address("shipper") }) as OrderFacts,
+    wrong({ ref: "another" }),
+    wrong({ role: "admin" }),
+    wrong({ shipper: "Alder Vale" }),
+    wrong({ updatedAt: "now" }),
+    wrong({ ledger: null }),
+    wrong({ trips: {} }),
+    wrong({ seats: [{ slot: "stop:1" }] }),
+    wrong({ mine: null }),
+    wrong({ reports: [{ box: 1 }] }),
+    first({ state: "won" }),
+    first({ waybillId: "x" }),
+    first({ carrier: null }),
+    first({ terms: { pickupFee: 1 } }),
+    first({ pickedAt: -1 }),
+  ];
+  for (const lie of lies) {
+    const { api } = browserOf(lying(side, "shipper", lie), "shipper", { shelf: shipper.shelf });
+    for (const work of [api.get(id), api.list()])
+      await expect(work).rejects.toMatchObject({
+        code: "BAD_ANSWER",
+        message: "Steed gave an answer that this page cannot read. Load it again.",
+      });
+  }
+  for (const change of [{ reply: 7 }, { acceptedAt: "9" }, { signs: "x" }]) {
+    const lie = seat("stop:1", () => change as unknown as Partial<SeatFacts>);
+    const { api } = browserOf(lying(side, "shipper", lie), "shipper", { shelf: shipper.shelf });
+    expect(await fault(api.get(id))).toBe("502 BAD_ANSWER");
+  }
+  expect(shipper.shelf.book()).toEqual(before);
+  // The same for whoever is invited, and for a link's reader.
+  const nothing = {
+    invite: async () => ({}),
+    full: async () => ({}),
+    result: async () => ({}),
+  } as never;
+  const token = tokens.get("stop:1") as string;
+  const guest = browserOf({ ...side, reader: nothing }, "hub");
+  for (const work of [guest.api.preview(token), guest.api.accept(token)])
+    expect(await fault(work)).toBe("502 BAD_ANSWER");
+  const odd = between(side, "hub", () => ({ open: async () => ({ ref: id, seat: {} }) as never }));
+  expect(await fault(browserOf(odd, "hub").api.accept(token))).toBe("502 BAD_ANSWER");
+  expect((await of("hub").api.get(id)).privacy).toBe("open");
+});
+test("the server's refusals are said in the words of an order", async () => {
+  const side = pretend();
+  const { shipper, id } = await filled(side);
+  const said = async (code: string, status: number) => {
+    const refusing = between(side, "shipper", () => ({
+      get: async () => {
+        throw new ShipFault(status, code, "This record is unavailable.");
+      },
+    }));
+    const { api } = browserOf(refusing, "shipper", { shelf: shipper.shelf });
+    return api.get(id).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+  };
+  expect(await said("NOT_FOUND", 404)).toBe("There is no shipment here for this company.");
+  expect(await said("ALREADY_APPLIED", 409)).toBe("This cannot change any more. Load the page again.");
+  expect(await said("LIMIT_EXCEEDED", 429)).toStartWith("An order has a limit");
+  expect(await said("SOMETHING_NEW", 409)).toBe("This record is unavailable.");
+});
+
+test("a server that has no private orders still shows the older ones, and says so to whoever has a private one", async () => {
+  const side = pretend();
+  const { shipper } = await filled(side);
+  const down = (who: Who) =>
+    between(side, who, () => ({
+      list: async () => {
+        throw new ShipFault(
+          503,
+          "SERVICE_UNAVAILABLE",
+          "The service is unavailable. Try again later.",
+          true,
+        );
+      },
+    }));
+  const stranger = browserOf(down("carrier2b"), "carrier2b");
+  expect(await stranger.api.list()).toMatchObject({ shipments: [], next: null });
+  const has = browserOf(down("shipper"), "shipper", { shelf: shipper.shelf });
+  expect(await fault(has.api.list())).toBe("503 SERVICE_UNAVAILABLE");
 });

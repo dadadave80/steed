@@ -23,6 +23,7 @@ import type {
   MySeat,
   Named,
   OrderFacts,
+  OrderPage,
   PagePlace,
   PrivateReader,
   PrivateWire,
@@ -41,6 +42,7 @@ import type { PublicApi } from "../client";
 import { StoreFault } from "../store";
 import { type Seat, type ShipApi, ShipFault } from "../types";
 import { browserShelf, type Shelf, type Taken, type Written, type WrittenSeat } from "./book";
+import { HAS } from "./facts";
 import { fill } from "./fund";
 import { ON } from "./on";
 import {
@@ -70,19 +72,29 @@ import {
   sixTerms,
 } from "./view";
 
-const none = () => new ShipFault(404, "NOT_FOUND", "There is no shipment here for this company.");
+/** The server's own words are made for every demo of Steed. These are the ones for an order. */
+const WORDS = {
+  BAD_REQUEST: "Steed did not take this, so nothing was changed. Load the page again.",
+  NOT_FOUND: "There is no shipment here for this company.",
+  ALREADY_APPLIED: "This cannot change any more. Load the page again.",
+  STALE_REVISION: "This plan changed somewhere else. Load it again.",
+  SOURCE_MISMATCH: "This trip changed. Nothing was saved.",
+  EXPIRED: "This invitation has ended. Ask for a new one.",
+};
+const LIMIT =
+  "An order has a limit, and so has a company in one day. Nothing was changed. Try again tomorrow.";
+const none = () => new ShipFault(404, "NOT_FOUND", WORDS.NOT_FOUND);
 const misfit = (why = "This order cannot be saved as it is. Check its names, amounts and times.") =>
   new ShipFault(400, "BAD_REQUEST", why);
-const applied = () =>
-  new ShipFault(409, "ALREADY_APPLIED", "This cannot change any more. Load the page again.");
-const stale = () =>
-  new ShipFault(409, "STALE_REVISION", "This plan changed somewhere else. Load it again.");
+const applied = () => new ShipFault(409, "ALREADY_APPLIED", WORDS.ALREADY_APPLIED);
+const stale = () => new ShipFault(409, "STALE_REVISION", WORDS.STALE_REVISION);
 const tooLong = () =>
   new ShipFault(400, "TOO_LONG", "This order is too long. Shorten the note or the goods.");
 const mismatch = () =>
   new ShipFault(409, "SOURCE_MISMATCH", "The shipment's id did not match. Nothing was sealed.");
 const damaged = (words = "This invitation cannot be read. Ask for a new one.") =>
   new ShipFault(409, "DAMAGED", words);
+const tooMany = (words: string) => new ShipFault(429, "TOO_MANY", words);
 const cannotLock = () =>
   new ShipFault(
     409,
@@ -95,6 +107,13 @@ const moved = (who: string) =>
     "ADDRESS_CHANGED",
     `${who} signs with another address now than the one in this order. Nothing was signed. Load the page again. If it stays like this, write a new order for the trips that are left.`,
   );
+const garbled = () =>
+  new ShipFault(
+    502,
+    "BAD_ANSWER",
+    "Steed gave an answer that this page cannot read. Load it again.",
+    true,
+  );
 const canLock = () => !!globalThis.crypto?.subtle;
 const said = (error: unknown, code: string) => error instanceof ShipFault && error.code === code;
 /** The server refused, so nothing was done. An answer for somebody else says nothing about what was done. */
@@ -103,6 +122,27 @@ const refused = (error: unknown) =>
   error.status >= 400 &&
   error.status < 500 &&
   !["OTHER_COMPANY", "OTHER_SHIPMENT"].includes(error.code);
+
+/** The same routes, with words that fit an order. */
+const plainly = <T extends object>(routes: T): T =>
+  new Proxy(routes, {
+    get(from, name) {
+      const ask: unknown = Reflect.get(from, name);
+      if (typeof ask !== "function") return ask;
+      return async (...given: unknown[]) => {
+        try {
+          return await ask.apply(from, given);
+        } catch (error) {
+          if (!(error instanceof ShipFault)) throw error;
+          const { status, code, message, retryable } = error;
+          // A new order can meet the limit that is there for everybody. What an order holds cannot.
+          if (code === "LIMIT_EXCEEDED" && name !== "create") throw tooMany(LIMIT);
+          const words = Object.entries(WORDS).find(([known]) => known === code)?.[1];
+          throw new ShipFault(status, code, words ?? message, retryable);
+        }
+      };
+    },
+  });
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const digest = (text: string) => hashParts("", bytes(text));
@@ -254,29 +294,49 @@ type Opened = { entry: Taken; page: SeatPage; own: Statement | null };
 export function withPrivate(
   seat: Seat,
   old: ShipApi,
-  given: PrivateWire,
-  reader: PrivateReader,
+  routes: PrivateWire,
+  asked: PrivateReader,
   shelf: Shelf = browserShelf,
   { owns, makeStop, signAgain }: Ground = browser,
 ): ShipApi {
   const me = seat.signer.address;
-  /** Facts that were made for another company are thrown away. */
+  const [given, reader] = [plainly(routes), plainly(asked)];
+  /** Facts that were made for another company, or that no page could read, are thrown away. */
   const wire: PrivateWire = {
     ...given,
-    list: async (before) => ours(await given.list(before)),
-    create: async (order) => ours(await given.create(order)),
-    get: async (ref, since) => ours(await given.get(ref, since)),
-    waybill: async (ref, trip) => ours(await given.waybill(ref, trip)),
-    forgetWaybill: async (ref, trip) => ours(await given.forgetWaybill(ref, trip)),
+    async list(before) {
+      const page = ours(await given.list(before));
+      if (Array.isArray(page.orders) && page.orders.every(HAS.order)) return page;
+      throw garbled();
+    },
+    create: async (order) => sound(await given.create(order)),
+    get: async (ref, since) => sound(await given.get(ref, since)),
+    waybill: async (ref, trip) => sound(await given.waybill(ref, trip)),
+    forgetWaybill: async (ref, trip) => sound(await given.forgetWaybill(ref, trip)),
+    accept: async (answer) => placed(await given.accept(answer)),
+    open: async (token) => placed(await given.open(token)),
+    async report(ref, report) {
+      const filed = await given.report(ref, report);
+      if (HAS.report(filed)) return filed;
+      throw garbled();
+    },
   };
   function ours<T extends { me: string }>(facts: T): T {
-    if (facts.me === me) return facts;
+    if (facts?.me === me) return facts;
     throw new ShipFault(
       409,
       "OTHER_COMPANY",
       "This answer was for another company. Nothing is shown.",
       true,
     );
+  }
+  function sound(facts: OrderFacts): OrderFacts {
+    if (HAS.order(ours(facts))) return facts;
+    throw garbled();
+  }
+  function placed<T extends { ref: string; seat: MySeat }>(answer: T): T {
+    if (HAS.place(answer.seat)) return answer;
+    throw garbled();
   }
   const called = (): Named => ({ address: me, name: plainName(shelf.book().names[me]) });
 
@@ -626,7 +686,7 @@ export function withPrivate(
         for (const { place } of batch) {
           const now = plan.seats.find((s) => seatName(s) === seatName(place));
           const expiresAt = answer.find((a) => a.slot === place.slot)?.expiresAt;
-          if (now && expiresAt) now.expiresAt = expiresAt;
+          if (now && expiresAt && HAS.time(expiresAt)) now.expiresAt = expiresAt;
           plan.wrote[seatName(place)] = digest(
             JSON.stringify(seatPageOf(orderOf(own), place, own.root)),
           );
@@ -786,7 +846,7 @@ export function withPrivate(
           return { slot, round, label: label.trim(), expiresAt, reply: null, acceptedAt: null };
         });
         if (places.some((s) => s.round > ROUNDS))
-          throw new ShipFault(429, "LIMIT_EXCEEDED", "This place was offered too many times.");
+          throw tooMany("This place was offered too many times.");
         // They are in the book before anything is sent, so a link that arrived is never one that nobody knows.
         const now = edit(ref, (plan) => {
           for (const s of plan.seats)
@@ -834,7 +894,7 @@ export function withPrivate(
         const again = there?.state === "refunded" && to.attempt === now.attempt + 1;
         if (!again && (there?.state || to.attempt !== now.attempt)) throw applied();
         if (again && own.written.trips.length >= TRIES)
-          throw new ShipFault(429, "LIMIT_EXCEEDED", "This order was planned again too many times.");
+          throw tooMany("This order was planned again too many times.");
         const holder = facts.trips
           .filter((f) => f.position === position && f.attempt < to.attempt && f.pickedAt !== null)
           .sort((a, b) => b.attempt - a.attempt)[0];
@@ -1091,7 +1151,19 @@ export function withPrivate(
           await inTurn(ref, () => send(mine(ref))).catch((error: unknown) => {
             if (!(error instanceof ShipFault)) throw error;
           });
-    const page = await wire.list(before?.slice(2));
+    let page: OrderPage;
+    try {
+      page = await wire.list(before?.slice(2));
+    } catch (error) {
+      // A server without the tables of private orders still has the older ones. Whoever has a private order here is
+      // told that Steed does not answer, and not shown a list without it.
+      const { written, taken } = shelf.book();
+      const has =
+        Object.values(written).some((plan) => plan.company === me) ||
+        Object.values(taken).some((places) => places.some((t) => t.company === me));
+      if (before || has || !(error instanceof ShipFault && error.status >= 500)) throw error;
+      return older();
+    }
     const shipments: Summary[] = [];
     for (const facts of page.orders) if (isRef(facts.ref)) shipments.push(await row(facts));
     if (page.next) return { shipments, next: `p~${page.next}`, ledger: page.ledger };
@@ -1182,6 +1254,8 @@ export function withPrivate(
     const secret = readPart("i2", token);
     if (!secret) throw damaged();
     const facts = await reader.invite(tokenOf(secret));
+    if (!HAS.invite(facts)) throw garbled();
+    if (!HAS.invite(facts)) throw garbled();
     if (facts.accepted) {
       const { ref, seat: place } = await wire.open(tokenOf(secret));
       return inTurn(ref, () => takeUp(ref, secret, place));
@@ -1312,8 +1386,7 @@ export function withPrivate(
       : await visit(ref).then(({ facts, opened }) => ({ facts, shown: join(ref, opened) }));
     const trip = shown?.trips.find((t) => t.waybillId === fields.waybill);
     const key = trip && shown?.reportKey(trip);
-    if (!trip || !key)
-      throw new ShipFault(409, "SOURCE_MISMATCH", "This trip changed. Nothing was saved.");
+    if (!trip || !key) throw new ShipFault(409, "SOURCE_MISMATCH", WORDS.SOURCE_MISMATCH);
     const addresses = [me, ...entries(ref).map((t) => t.address)];
     if (!addresses.includes(fields.stop))
       throw new ShipFault(403, "NOT_AUTHORIZED", "Only the stop that signed a report may send it.");
@@ -1398,6 +1471,7 @@ async function previewOf(
   const secret = readPart("i2", token);
   if (!secret) throw damaged();
   const facts = await reader.invite(tokenOf(secret));
+  if (!HAS.invite(facts)) throw garbled();
   if (facts.accepted)
     throw new ShipFault(
       409,
@@ -1438,8 +1512,9 @@ export const gone = async (): Promise<never> => {
 /** The same for a link's reader. An invitation that starts with "i2." is private. */
 export function withPrivateReader(
   old: Pick<ShipApi, "shared" | "preview">,
-  reader: PrivateReader,
+  asked: PrivateReader,
 ): PublicApi {
+  const reader = plainly(asked);
   return {
     shared: old.shared,
     preview: async (token) =>
@@ -1449,7 +1524,8 @@ export function withPrivateReader(
       if (!canLock()) throw unreadable();
       const facts = await reader.full(tokenOf(link.key));
       const ref = refOf(link.key);
-      const page = facts.ref === ref ? await openFull(link.key, ref, facts.box) : null;
+      const page =
+        facts.ref === ref && HAS.full(facts) ? await openFull(link.key, ref, facts.box) : null;
       const order = page && readText(page.order);
       const route = page && (await routeOf({ ...page, ref }, facts.trips));
       if (!order || !route) throw unreadable();

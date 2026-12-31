@@ -2,7 +2,7 @@
 // adapter that the pages use. Works over the real server and over the pretend one.
 import { hashParts } from "@steed/schema";
 import { readPart, replyKey, sealBox, tokenOf } from "@steed/sdk/private";
-import type { PrivateWire, Reply } from "@steed/sdk/private-wire";
+import type { Kept, PrivateWire, Reply } from "@steed/sdk/private-wire";
 import { type ReportFields, reportText } from "@steed/sdk/shipment";
 import type { Draft, Shipment } from "@steed/sdk/shipment-wire";
 import { type Statement, stopAddressText } from "@steed/sdk/stop-address";
@@ -241,6 +241,21 @@ export async function replyOf(
   const secret = readPart("i2", link) as string;
   return sealBox(replyKey(secret), `reply|${ref}|${slot}|${round}`, reply);
 }
+/** A made address's key as it travels: locked, and in the shape that the server wants. */
+export async function keptOf(who: Who, ref: string): Promise<Kept> {
+  const mark = "00".repeat(8);
+  const box = await sealBox("ab".repeat(32), `kept|${ref}|${address(who)}|${mark}`, { v: 1 });
+  return { credentialId: null, mark, box };
+}
+/** A company whose browser makes this address for an order. */
+export const making = (who: Who, made: Keypair): Partial<Ground> => ({
+  makeStop: async ({ name, ...at }) => ({
+    address: made.publicKey(),
+    statement: await vouched(who, at, made, { name }),
+    kept: await keptOf(who, at.ref),
+  }),
+  signAgain: async (_seat, at, { round, name }) => vouched(who, { ...at, round }, made, { name }),
+});
 /** Takes a place by hand, or answers for it once more. */
 export async function answer(
   side: Side,
@@ -251,12 +266,8 @@ export async function answer(
 ) {
   const whole = { round: 1, ...at };
   const reply = await replyOf(who, link, whole, given);
-  const mark = "00".repeat(8);
-  const kept = {
-    ...{ credentialId: null, mark },
-    box: await sealBox("ab".repeat(32), `kept|${at.ref}|${address(who)}|${mark}`, { v: 1 }),
-  };
+  const kept = JSON.stringify(await keptOf(who, at.ref));
   const token = tokenOf(readPart("i2", link) as string);
   const signs = given.made?.publicKey();
-  return side.wire(who).accept({ token, reply, ...(signs && { signs, kept: JSON.stringify(kept) }) });
+  return side.wire(who).accept({ token, reply, ...(signs && { signs, kept }) });
 }

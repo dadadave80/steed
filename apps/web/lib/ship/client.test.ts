@@ -33,9 +33,14 @@ function server() {
     first: new Map<string, (Response | Error)[]>(),
     answer(asked: Asked): unknown {
       const me = cookies.get(asked.seat ?? "")?.principalId;
-      return asked.path === "/private/orders"
-        ? { ...SHIPMENT, me, role: "shipper", trips: [], ref: JSON.parse(asked.text).ref, mine: [] }
-        : { ...SHIPMENT, me, id: asked.path.split("/")[2] ?? SHIPMENT.id };
+      if (asked.path !== "/private/orders")
+        return { ...SHIPMENT, me, id: asked.path.split("/")[2] ?? SHIPMENT.id };
+      const { ledger, createdAt, updatedAt, expiresAt } = SHIPMENT;
+      const { ref } = JSON.parse(asked.text);
+      return {
+        ...{ me, ref, role: "shipper", shipper: me, revision: 0, trips: [], mine: [] },
+        ...{ ledger, createdAt, updatedAt, expiresAt },
+      };
     },
     most: () => most,
     async fetch(url: string, init: RequestInit = {}) {

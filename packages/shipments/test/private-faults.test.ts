@@ -204,7 +204,7 @@ test("an invitation that nobody heard of is sent again, and a refused one change
     { slot: "stop:1", label: "Other" },
     { slot: "stop:2", label: "New" },
   ];
-  expect(await fault(shipper.api.invite(id, wanted))).toBe(REFUSED.full);
+  expect(await fault(shipper.api.invite(id, wanted))).toBe("429 TOO_MANY");
   // The older link still stands and still opens.
   expect((await shipper.api.get(id)).invites).toMatchObject([
     { slot: "stop:1", label: "Hub", token: link?.token },
@@ -240,7 +240,7 @@ test("invitations that do not fit one request go out in several, and one that wa
   const half = failing(ground, "shipper", "invite", refusal, { from: 1 });
   const other = browserOf(half, "shipper");
   const { id: next } = await other.api.create(long, "one");
-  expect(await fault(other.api.invite(next, wanted))).toBe(REFUSED.full);
+  expect(await fault(other.api.invite(next, wanted))).toBe("429 TOO_MANY");
   const { invites = [] } = await other.api.get(next);
   expect(invites.length).toBeGreaterThan(0);
   expect(invites.length).toBeLessThan(7);
@@ -307,7 +307,7 @@ test("an answer that the server refused is no place here, and silence is found o
   const token = link?.token as string;
   const shelf = memoryShelf();
   const no = browserOf(failing(ground, "hub", "accept", refusal), "hub", { shelf });
-  expect(await fault(no.api.accept(token))).toBe(REFUSED.full);
+  expect(await fault(no.api.accept(token))).toBe("429 TOO_MANY");
   expect(shelf.book().taken[id] ?? []).toEqual([]);
   for (const after of [false, true]) {
     const other = pretend();
