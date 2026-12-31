@@ -726,7 +726,9 @@ async function invites(a: Person, n: number, carrier = "Night Boats") {
   const place = places(a).nth(n);
   if (n % 2) await place.getByLabel("Carrier's name", { exact: true }).fill(carrier);
   await place.getByRole("button", { name: /^Make link/ }).click();
-  return copied(place.getByRole("button", { name: "Copy link" }));
+  const link = await copied(place.getByRole("button", { name: "Copy link" }));
+  assert.match(link, /\/invite#[\w-]+$/, "An invitation carries its token and nothing else");
+  return link;
 }
 /** The shipper says of every stop that it is them. */
 async function takes(a: Person, trips = 1) {
@@ -853,6 +855,30 @@ async function agree(a: Person, b: Person, origin: string, pictures: string, tri
   return { plan, shipper, carrier };
 }
 
+/**
+ * After the lock the shipper copies the link with the key of a trip's logger, on the plan or on the trip's own page, and
+ * the carrier opens it on its own device. No invitation carries this key.
+ */
+async function hands(a: Person, at: string, n: number, carrier: Person, name: string) {
+  await a.page.goto(at);
+  const plan = at.endsWith("/plan");
+  const place = a.page.locator(plan ? `#trip-${n}` : "main");
+  const copy = place.getByRole("button", { name: `Copy the logger link for ${name}` });
+  await copy.waitFor();
+  const words = `The link for ${name} carries the key of this trip's logger. Without that key the carrier cannot earn the bonus. Send the link only to the company with this address.`;
+  assert.deepEqual(await unsaid(a.page, [words]), []);
+  // The whole address, from the lock on the ledger, is the very company that opens the link.
+  assert.equal(await place.locator(".logger-link .whole").textContent(), await carrier.wallet());
+  await copy.scrollIntoViewIfNeeded();
+  await shot(a, `42-the-logger-link-on-the-${plan ? "plan" : "trip"}`);
+  const link = await copied(copy);
+  assert.match(link, new RegExp(`/trips/${n}#l1\\.[0-9a-f]{64}$`));
+  await carrier.page.goto(link);
+  const kept = `This browser has the logger's key of trip ${n} now.`;
+  await carrier.page.getByText(kept).first().waitFor();
+  assert(!carrier.page.url().includes("#"), "The logger's key stayed in the address");
+}
+
 /** The window that asks once for a backup, before the first lock of a company with a passkey. Its answer here is no. */
 async function noBackup(p: Person) {
   if (p.key) return;
@@ -914,7 +940,15 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   await shot(a, `${pictures}-locked`);
 
   const screen = plan.replace(/plan$/, "trips/1");
-  await a.page.goto(screen);
+  // The carrier's own page says that it has no key yet, and whom to ask for it.
+  await b.page.goto(screen);
+  const none = "This browser has no key for this trip's logger. Without it you cannot earn the 20 XLM.";
+  await b.page.getByText(`${none} Ask Alder Vale for the logger link.`).first().waitFor();
+  await on(b, "Sign without the logger's key").waitFor();
+  await shot(b, `${pictures}-no-key-yet`);
+  await hands(a, screen, 1, b, "Night Boats");
+  await on(b, "Sign my half").waitFor();
+  assert.equal(await b.page.getByText(none).count(), 0);
   await on(a, "Sign my half").waitFor();
   await tells(a, "10 XLM");
   const stop = "Nobody can stop this trip after the pickup. If the box is not signed for by";
@@ -1040,7 +1074,7 @@ async function back(a: Person, b: Person, origin: string) {
   // The backup is asked for once, so the trip itself is next.
   await approve(a, "80 XLM");
   await moves(shipper, start, -80n);
-  await a.page.goto(plan);
+  await hands(a, plan, 1, b, "Night Boats");
   await on(a, "Replace this trip").click();
   const words = "Your device does not show the amount. It is here: 80 XLM, back to you.";
   await dialog(a).getByText(words).waitFor();
@@ -1271,6 +1305,8 @@ async function company(someone: Maker, origin: string) {
   };
   /** One company signs its half and sends the link, and the other finishes the pickup on its own device. */
   const pickup = async (n: number, giver: Person, carrier: Person) => {
+    const name = carrier === boats ? "Night Boats" : "Kestrel Freight";
+    await hands(a, plan, n, carrier, name);
     await giver.page.goto(screen(n));
     await on(giver, "Sign my half").click();
     const link = await giver.page.getByLabel("The link with your half of the pickup").inputValue();
@@ -1308,6 +1344,8 @@ async function company(someone: Maker, origin: string) {
   await on(boats, "or open the box").click();
   await boats.page.locator("main").getByText("Open the box?").waitFor();
   await shot(boats, "72-open-the-box");
+  // The page takes a second press within 0.7 seconds for a double tap, and does not open the box for it.
+  await boats.page.waitForTimeout(800);
   await on(boats, "or open it and lose 20 XLM").click();
   await boats.page.locator("main").getByText("Seal opened").first().waitFor();
   await on(boats, "Close the box").click();
@@ -1347,8 +1385,6 @@ async function company(someone: Maker, origin: string) {
   await on(a, "Lock trip 2 again, 80 XLM").waitFor();
   await lock("Lock trip 2 again, 80 XLM", [["80 XLM", "Kestrel Freight"]]);
   await has("Alder Vale", -230n);
-  await kestrel.page.goto(await loggerLinkOf(a, screen(2), "Kestrel Freight"));
-  await kestrel.page.getByText("This browser has the logger's key of trip 2 now.").first().waitFor();
   await pickup(2, a, kestrel);
   await has("Kestrel Freight", 20n);
   await kestrel.page.waitForTimeout(16_000);
@@ -1374,6 +1410,7 @@ async function company(someone: Maker, origin: string) {
   await shot(a, "77-another-carrier");
   await ride(3).getByRole("button", { name: "Save trip 3" }).click();
   const invitation = await copied(ride(3).getByRole("button", { name: "Copy link" }));
+  assert.match(invitation, /\/invite#[\w-]+$/);
   await kestrel.page.goto(invitation);
   await on(kestrel, "Accept as Kestrel Freight").click();
   await kestrel.page.getByRole("link", { name: "Go to your work" }).waitFor();
@@ -1425,13 +1462,6 @@ async function company(someone: Maker, origin: string) {
   await shot(stranger, "79-shared-page");
   for (const [name, p] of [["Alder Vale", a] as const, ...people])
     say(`${name} sent: ${(await p.hashes()).join(" ") || "nothing of its own"}`);
-}
-/** The link with the key of a trip's logger, which the shipper copies for the carrier after a second lock. */
-async function loggerLinkOf(a: Person, screen: string, carrier: string) {
-  await a.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await a.page.goto(screen);
-  await on(a, `Copy the logger link for ${carrier}`).click();
-  return a.page.evaluate(() => navigator.clipboard.readText());
 }
 
 type Look = Parameters<typeof chrome.newContext>[0];

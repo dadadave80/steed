@@ -1,9 +1,8 @@
-// The invitation that this tab has open. A reload keeps it, and so does the sign-in that it asks for. It carries the key
-// of the trip's logger, and whoever sits at this tab next could accept it. So it goes when the person leaves, and once
-// it is accepted or over.
+// The invitation that this tab has open. A reload keeps it, and so does the sign-in that it asks for. Whoever sits at this
+// tab next could accept it. So it goes when the person leaves, and once it is accepted or over.
 const KEY = "steed.invitation";
 type Tab = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-/** link: what stood after the address, "#token" or "#token.seed". who: the company it was open for. */
+/** link: what stood after the address, "#token". who: the company it was open for. */
 type Open = { link: string; who: string | null };
 
 export function openedIn(tab: () => Tab | undefined) {

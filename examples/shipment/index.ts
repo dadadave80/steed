@@ -7,9 +7,9 @@ import type { ProofBundle, ProofRequest } from "@steed/prover";
 import { prove } from "@steed/prover/engine";
 import { testnetServer } from "@steed/provision";
 import {
+  carrierSeed,
   decodeLink,
   encodeLink,
-  loggerSeed,
   orderHash,
   shipmentId,
   tripNonce,
@@ -124,9 +124,13 @@ type Log = {
   sent: Sent[];
 };
 
+const addressOf = (secrets: Secrets, seat: Seat) => keySigner(secrets.seats[seat]).address;
+/** The seed of the simulated logger of trip n, from 0. It is the carrier's own, as in the app. */
+const loggerOf = (secrets: Secrets, n: number) =>
+  carrierSeed(secrets.box, n + 1, 0, addressOf(secrets, TRIPS[n]!.carrier));
 /** Every term of the three waybills follows from the saved secrets and the start time, so a second run opens the same ones. */
 export function planOf(secrets: Secrets, start: number) {
-  const at = (seat: Seat) => keySigner(secrets.seats[seat]).address;
+  const at = (seat: Seat) => addressOf(secrets, seat);
   const parts = {
     key: secrets.key,
     sponsor: at("shipper"),
@@ -136,7 +140,7 @@ export function planOf(secrets: Secrets, start: number) {
   };
   const id = shipmentId(parts);
   const trips = TRIPS.map((trip, n): WaybillTerms => {
-    const seed = Buffer.from(loggerSeed(secrets.box, n + 1, 0), "hex");
+    const seed = Buffer.from(loggerOf(secrets, n), "hex");
     // The next pickup is due after this delivery is, so a late trip does not cancel the next one.
     const from = BigInt(start) + 2n * BigInt(n) * HOUR;
     return {
@@ -185,7 +189,7 @@ function recordsOf(
   return {
     real: sealRecord({
       ...trip,
-      loggerSeed: loggerSeed(secrets.box, n + 1, 0),
+      loggerSeed: loggerOf(secrets, n),
       raw: raw(opened),
       salt: secrets.salts[n]!,
     }),

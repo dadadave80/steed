@@ -1,13 +1,11 @@
 // Who this browser can act as on the carrier's and the stop's screens, and how each company reaches the Steed server
 // and the ledger. The screens load this file when they open, so none of it is in their first download.
 import { type Session as Guest, TESTNET } from "@steed/accounts/protocol";
-import { rawDigest } from "@steed/schema";
-import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
+import { tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Chain, WaybillTerms } from "@steed/sdk/waybill-types";
-import { Keypair } from "@stellar/stellar-sdk";
 import { actingNow, keepActing, keepWallet, seatedNow } from "./acting";
-import { type agreed, type Held, notesOf, ownId, sameGoods } from "./agreed";
+import { type agreed, type Held, loggersOf, notesOf, ownId, sameGoods } from "./agreed";
 import { asSeat, close, faultWords, publicApi, shipApi, signIn, signOut } from "./client";
 import { JoinFault } from "./join";
 import { ORDER_FILE, SEATS } from "./sample";
@@ -20,7 +18,7 @@ import { browserAddresses, seatOf, shortAddress, walletSeat } from "./wallet";
 
 export type Kind = "carrier" | "stop";
 /** What only this browser can know of a trip's waybill. */
-type Own = Pick<NonNullable<Parameters<typeof agreed>[4]>, "nonce" | "logger">;
+type Own = Pick<NonNullable<Parameters<typeof agreed>[4]>, "nonce" | "loggers">;
 
 /** What the carrier's and the stop's screens need from the browser. */
 export type Session = {
@@ -43,7 +41,7 @@ export type Session = {
   own(
     id: string,
     shipment: Pick<Shipment, "shipmentId" | "goods" | "shipper">,
-    trip: Pick<Trip, "position" | "attempt" | "waybillId">,
+    trip: Pick<Trip, "position" | "attempt" | "waybillId" | "carrier">,
   ): Own;
   /**
    * A company to accept an invitation with, signed in. own: the one that holds seat 9 now, with nothing asked of the
@@ -74,7 +72,7 @@ const SPARE = 9;
 const marlow = SEATS[SPARE - 1]?.name;
 
 /**
- * The nonce and the logger key that a trip's waybill must have, in the browser that wrote its order. A carrier's own
+ * The nonce and the logger keys that a trip's waybill may have, in the browser that wrote its order. A carrier's own
  * logger seed is no part of this: a wrong one costs the bonus, and is no ground to refuse a count or a report.
  */
 export function ownOf(
@@ -88,14 +86,14 @@ export function ownOf(
     /** The addresses of the companies this browser made. */
     made: string[];
   },
-  ...[id, shipment, { position, attempt, waybillId }]: Parameters<Session["own"]>
+  ...[id, shipment, trip]: Parameters<Session["own"]>
 ): Own {
   const held = shipments[id];
+  const { position, attempt, waybillId, carrier } = trip;
   const signed = notesOf({ runs: () => runs, saveRun() {} })
     .all()
     .some((note) => note.id === waybillId && note.terms);
   const whole = held && ownId(held, shipment.shipmentId, signed);
-  const seed = held && loggerSeed(held.box, position, attempt);
   // The shipper's own browser holds its key. Without it nothing tells this shipment from another of the same shipper.
   if (!held && made.includes(shipment.shipper.address)) return { nonce: "" };
   return {
@@ -105,9 +103,7 @@ export function ownOf(
         whole && sameGoods(held.order, shipment.goods)
           ? tripNonce(held.key, whole, position, attempt)
           : "",
-    }),
-    ...(seed && {
-      logger: hex(Keypair.fromRawEd25519Seed(rawDigest(seed) as Buffer).rawPublicKey()),
+      loggers: carrier ? loggersOf(held.box, trip, carrier.address) : [],
     }),
   };
 }

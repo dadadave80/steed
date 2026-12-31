@@ -60,6 +60,11 @@
   & .journey .say .logger-on {
     color: var(--soft);
   }
+  & .journey .act .logger-link {
+    margin-top: var(--s2);
+    font-size: var(--t-small);
+    line-height: 1.45;
+  }
   & .journey .logger-link {
     & > summary {
       width: fit-content;

@@ -1571,7 +1571,8 @@ async function wrongCompany(v: Visitor) {
     await v.picture("plan-invited");
     // The link can be copied again later, also after the page was closed.
     const link = await copied(copy);
-    assert.match(link, /\/invite#[\w-]+\.[0-9a-f]{64}$/);
+    // It carries its token and no logger's key.
+    assert.match(link, /\/invite#[\w-]+$/);
     await v.page.reload();
     await v
       .press(v.page.locator("summary", { hasText: "Change a company or the route" }))
@@ -1747,7 +1748,7 @@ async function ownCompany(v: Visitor) {
         for (const [n, token] of tokens.entries())
           await api.as(seats[n + 1]!.signer.address).accept(token);
       },
-      links.map((link) => new URL(link).hash.slice(1).split(".")[0]!),
+      links.map((link) => new URL(link).hash.slice(1)),
     );
     await page.goto(plan);
     await v.until("No Lock button", () => v.button("Lock 135 XLM").isVisible());

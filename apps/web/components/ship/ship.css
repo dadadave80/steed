@@ -679,6 +679,23 @@
       margin-right: 0.45em;
     }
   }
+  /* A link with a logger's key. The address says who may have it, so it reads as well as the words above it. */
+  & .logger-link {
+    & .whole {
+      margin-top: var(--s2);
+      color: var(--ink);
+    }
+    & .renamed {
+      margin-top: var(--s2);
+      font-weight: var(--w-strong);
+    }
+    & .copy {
+      margin-top: var(--s3);
+    }
+    & .press {
+      text-wrap: balance;
+    }
+  }
   /* The foot of every screen: the theme, and what this place is. */
   & .ship-foot {
     display: grid;

@@ -2,13 +2,14 @@
 // much, for which trip or how many times. The plan and the trip screen both lock through lockable, and every other
 // press compares the ledger with the screen through agreed.
 import { rawDigest } from "@steed/schema";
-import { loggerSeed, orderHash, shipmentId, tripNonce } from "@steed/sdk/shipment";
+import { carrierSeed, loggerSeed, orderHash, shipmentId, tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
+import { isDemo } from "./acting";
 import { StoreFault } from "./store";
-import type { Stored } from "./types";
+import type { Seat, Stored } from "./types";
 
 /** What the page says when a server answer is not the plan the shipper pressed on. */
 export const NOT_THE_PLAN =
@@ -62,8 +63,8 @@ type Role = "sponsor" | (typeof PARTIES)[number];
 export type Own = {
   /** The waybill's nonce, when this browser holds the shipment's key. */
   nonce?: string;
-  /** The logger's public key, when this browser holds the logger's seed. */
-  logger?: string;
+  /** The logger keys that the waybill may name, when this browser can work them out. None of them: it agrees to none. */
+  loggers?: readonly string[];
   /** The address of each key that is about to sign, under the company it signs as. */
   signs?: Partial<Record<Role, string>>;
 };
@@ -88,7 +89,7 @@ export function agreed(
   if (String(terms.bonus) !== trip.terms.bonus) return "bonus";
   if (terms.prove_secs !== trip.terms.proveSecs) return "proof time";
   if (own.nonce !== undefined && own.nonce !== terms.nonce) return "nonce";
-  if (own.logger !== undefined && own.logger !== terms.logger) return "logger";
+  if (own.loggers && !own.loggers.includes(terms.logger)) return "logger";
   for (const role of ["sponsor", ...PARTIES] as const) {
     const signer = own.signs?.[role];
     if (signer !== undefined && signer !== terms[role]) return `${role}'s key`;
@@ -140,24 +141,69 @@ const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padSt
 /** A simulated logger's public key, from its seed. */
 export const loggerKey = (seed: string) =>
   hex(Keypair.fromRawEd25519Seed(rawDigest(seed) as Buffer).rawPublicKey());
-/** A trip whose waybill still holds money: its carrier can still need its logger's key. */
-const running = (trip: Trip) =>
-  trip.live && (trip.status === "open" || trip.status === "moving" || trip.status === "delivered");
+/** One try of one trip. */
+export type Place = Pick<Trip, "position" | "attempt">;
 /**
- * The logger's seed that the shipper hands to a trip's carrier on another device. Only the browser that wrote the order
- * has it, and only a locked trip gets one, so it can be compared with the ledger's key. Null for a carrier whose key is
- * among seats: that company needs no link.
+ * The seeds that a waybill of this try may name: its carrier's own, then the one from before seeds named a carrier. None
+ * for a carrier whose address cannot be read: a server can say anything.
+ */
+function seedsOf(box: string, { position, attempt }: Place, carrier: string): string[] {
+  try {
+    return [carrierSeed(box, position, attempt, carrier), loggerSeed(box, position, attempt)];
+  } catch {
+    return [];
+  }
+}
+/** The logger keys that go with them. A new lock always signs for the first. */
+export const loggersOf = (box: string, place: Place, carrier: string): string[] =>
+  seedsOf(box, place, carrier).map(loggerKey);
+/** The seed whose key the ledger names, or undefined. logger null: not locked yet, so it is the carrier's own. */
+export function seedFor(
+  box: string,
+  place: Place,
+  carrier: string,
+  logger: string | null,
+): string | undefined {
+  const seeds = seedsOf(box, place, carrier);
+  return logger === null ? seeds[0] : seeds.find((seed) => loggerKey(seed) === logger);
+}
+/** A trip whose waybill still holds money: its carrier can still need its logger's key. */
+export const running = (trip: Trip) =>
+  trip.live && (trip.status === "open" || trip.status === "moving" || trip.status === "delivered");
+/** The key of a trip's logger, and the company that the shipper hands it to. */
+export type ToHand = {
+  seed: string;
+  /** The carrier's address, as the lock on the ledger has it. */
+  address: string;
+  /** The carrier's name when the shipper locked. Undefined where this browser kept none. */
+  name?: string;
+  /** The carrier's own key is in this browser too. It needs the link only if it drives with another device. */
+  here: boolean;
+};
+/**
+ * What the shipper hands to a trip's carrier on another device. The server names the trip, its carrier and its
+ * waybill, and w is that waybill as the ledger has it. Nothing is handed over without it: a company that can still be
+ * taken off the plan gets no key, and neither does one that the ledger does not name. The sponsor has to be one of
+ * seats, because anybody can lock money of its own with a logger's public key. Only the browser that wrote the order
+ * has a seed. called: the carrier's name in this browser's note of the lock. Null for a company of the demo that is
+ * among seats: it is in this browser and nowhere else.
  */
 export function seedToHand(
   trip: Trip,
+  w: Waybill | null | undefined,
   held: Pick<Held, "box" | "order"> | undefined,
-  seats: readonly { signer: { address: string } }[],
-): string | null {
-  const { carrier } = trip;
-  if (!held?.order || !running(trip) || !carrier) return null;
-  if (seats.some((seat) => seat.signer.address === carrier.address)) return null;
-  const seed = loggerSeed(held.box, trip.position, trip.attempt);
-  return trip.logger === null || loggerKey(seed) === trip.logger ? seed : null;
+  seats: readonly (Pick<Seat, "n" | "name"> & { signer: { address: string } })[],
+  called?: string,
+): ToHand | null {
+  if (!held?.order || !running(trip) || !w || w.id !== trip.waybillId) return null;
+  if (w.state !== "Open" && w.state !== "Moving" && w.state !== "Delivered") return null;
+  const { sponsor, carrier, logger } = w.terms;
+  const seatOf = (address: string) => seats.find((seat) => seat.signer.address === address);
+  if (carrier !== trip.carrier?.address || !seatOf(sponsor)) return null;
+  const own = seatOf(carrier);
+  if (own && isDemo(own)) return null;
+  const seed = seedFor(held.box, trip, carrier, logger);
+  return seed ? { seed, address: carrier, name: called, here: !!own } : null;
 }
 /** Whether these terms hash to this id. Terms that cannot be read do not. */
 const sound = (id: string, terms: WaybillTerms) => {
@@ -287,7 +333,13 @@ export type KeptTerms = {
  * place. signed: the lock this browser signed, written before it is sent. landed: the ledger showed that lock at least
  * once. next: the nonce of the try the shipper asked for after this one, by pressing Replace.
  */
-export type Noted = { signed?: KeptTerms; landed?: boolean; next?: string };
+export type Noted = {
+  signed?: KeptTerms;
+  /** The carrier's name on the screen that the shipper locked from. */
+  called?: string;
+  landed?: boolean;
+  next?: string;
+};
 /**
  * What a browser keeps for one shipment. sealed: the shipment id it fixed. stops: how many stops the plan had then.
  * order: the order's text, kept only when the order was typed or made in this browser. Without it nothing is locked.
@@ -305,9 +357,14 @@ export type Book = {
 export type Note = { id: string; terms?: WaybillTerms; landed?: boolean; next?: string };
 export type Notes = {
   all(): Note[];
-  /** Adds to what is noted about a waybill. Throws StoreFault when the browser did not keep it. */
-  keep(note: Note): void;
-  /** Forgets the terms of a lock that certainly did not land. */
+  /** The carrier's name when this browser signed a waybill's lock. The ledger has its address, and no name. */
+  called(id: string): string | undefined;
+  /**
+   * Adds to what is noted about a waybill. Throws StoreFault when the browser did not keep it. The first name that is
+   * noted for a carrier stays.
+   */
+  keep(note: Note & { called?: string }): void;
+  /** Forgets the terms of a lock that certainly did not land, and its carrier's name. */
   drop(id: string): void;
 };
 /**
@@ -360,9 +417,14 @@ export const notesOf = (book: Pick<Book, "runs" | "saveRun">): Notes => ({
       landed: run.landed === true,
       next: typeof run.next === "string" ? run.next : undefined,
     })),
-  keep({ id, terms, landed, next }) {
+  called(id) {
+    const called = book.runs()[id]?.called;
+    return typeof called === "string" ? called : undefined;
+  },
+  keep({ id, terms, called, landed, next }) {
     const run: Run = { ...(book.runs()[id] ?? { readings: [], salt: random(), refusals: [] }) };
     if (terms) run.signed = asKept(terms);
+    if (called) run.called ??= called;
     if (landed) run.landed = true;
     if (next) run.next = next;
     book.saveRun(id, run);
@@ -373,7 +435,7 @@ export const notesOf = (book: Pick<Book, "runs" | "saveRun">): Notes => ({
   drop(id) {
     try {
       const run = book.runs()[id];
-      if (run) book.saveRun(id, { ...run, signed: undefined });
+      if (run) book.saveRun(id, { ...run, signed: undefined, called: undefined });
     } catch {
       // A note that stays only makes the next lock more careful.
     }
@@ -472,29 +534,43 @@ export function nextTry(asked: number, nonceOf: (attempt: number) => string, see
 }
 
 /** Whether the shipper, on the ledger or in this browser's notes, already has a waybill with one of this box's loggers. */
-function loggedBefore(box: string, stops: number, seen: Seen): boolean {
-  const loggers = new Set([
-    ...seen.ledger.flatMap((w) => (w && w.terms.sponsor === seen.sponsor ? w.terms.logger : [])),
-    ...seen.signed.flatMap((s) => (s.terms.sponsor === seen.sponsor ? s.terms.logger : [])),
-  ]);
+export function loggedBefore(
+  box: string,
+  stops: number,
+  seen: Pick<Seen, "sponsor" | "ledger" | "signed">,
+): boolean {
+  const mine = [...seen.ledger, ...seen.signed].flatMap((w) =>
+    w && w.terms.sponsor === seen.sponsor ? w.terms : [],
+  );
+  const loggers = new Set(mine.map((terms) => terms.logger));
   if (!loggers.size) return false;
+  // The waybills name their carriers, so one that was taken off the plan since is looked for too.
+  const carriers = [...new Set(mine.map((terms) => terms.carrier))];
   for (let position = 1; position < stops; position++)
-    for (let attempt = 0; attempt < TRIES; attempt++)
-      if (loggers.has(loggerKey(loggerSeed(box, position, attempt)))) return true;
+    for (let attempt = 0; attempt < TRIES; attempt++) {
+      const seeds = [
+        loggerSeed(box, position, attempt),
+        ...carriers.map((carrier) => carrierSeed(box, position, attempt, carrier)),
+      ];
+      if (seeds.some((seed) => loggers.has(loggerKey(seed)))) return true;
+    }
   return false;
 }
 
-/** The terms a lock signs for a trip of the shipment with this id. Null until the trip's deadlines are times. */
+/**
+ * The terms a lock signs for a trip of the shipment with this id. Null until the trip's deadlines are times and it has
+ * its three companies. The logger is always the carrier's own, whatever an earlier lock used.
+ */
 export function termsOf(trip: Trip, sponsor: string, held: Held, id: string): WaybillTerms | null {
-  const { terms: t } = trip;
-  if (isOffset(t.pickupBy) || isOffset(t.deliverBy)) return null;
+  const { terms: t, carrier, giver, receiver } = trip;
+  if (isOffset(t.pickupBy) || isOffset(t.deliverBy) || !carrier || !giver || !receiver) return null;
   return {
     nonce: tripNonce(held.key, id, trip.position, trip.attempt),
     sponsor,
-    carrier: trip.carrier?.address as string,
-    giver: trip.giver?.address as string,
-    receiver: trip.receiver?.address as string,
-    logger: loggerKey(loggerSeed(held.box, trip.position, trip.attempt)),
+    carrier: carrier.address,
+    giver: giver.address,
+    receiver: receiver.address,
+    logger: loggerKey(carrierSeed(held.box, trip.position, trip.attempt, carrier.address)),
     pickup_fee: BigInt(t.pickupFee),
     delivery_fee: BigInt(t.deliveryFee),
     bonus: BigInt(t.bonus),
