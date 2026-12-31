@@ -473,7 +473,9 @@ export async function tripFor(
     const trip = shipment?.trips.find((t) => t.live && t.position === position);
     // A stop of a private order can sign with an address made for it. What signs is what the trip names.
     const acting = seatIn(seat, id);
-    if (shipment && trip && roles.some((role) => trip[role]?.address === acting.signer.address))
+    // A device that cannot open the order cannot know that address. The server says it, and that page signs nothing.
+    const me = shipment?.privacy === "closed" ? shipment.me : acting.signer.address;
+    if (shipment && trip && roles.some((role) => trip[role]?.address === me))
       return { seat: acting, shipment, trip };
   }
   throw new ShipFault(404, "NOT_FOUND", "There is no shipment here for this company.");
