@@ -1,13 +1,15 @@
 // Companies with a passkey in every role, on Stellar Testnet. It runs the app's own code: the sign-in, the lock, the
 // trip's engine and the reports. A software authenticator stands in for each person's device, and nothing else is made
-// up: the accounts, the money and the proofs are real Testnet ones. Every key is gone when the run ends.
+// up: the accounts, the money and the proofs are real Testnet ones. Every key is gone when the run ends. A part that
+// begins with "older" plays an order from before private orders.
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { proofRequest, type Raw, sealRecord, toFiling } from "@steed/mission/waybill";
 import { type ProvingAssets, prove } from "@steed/prover/engine";
+import { isRef } from "@steed/sdk/private";
 import { carrierSeed, decodeLink, loggerSeed } from "@steed/sdk/shipment";
 import { checkShipment } from "@steed/sdk/shipment-check";
-import type { Trip } from "@steed/sdk/shipment-wire";
+import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { reportSigner } from "@steed/sdk/statement";
 import { heldHalf, keySigner, readHalf, waybillChain, waybillId } from "@steed/sdk/waybill";
 import type { Act, Chain, Filing, Signer, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
@@ -50,7 +52,7 @@ import { loadProver } from "../../waybill-finish";
 import { steed, throwawaySponsor } from "./serve";
 
 const usage =
-  "Usage: bun --no-env-file scripts/quality/ship/passkey.ts --testnet [roles | mixed | back | again | swap]";
+  "Usage: bun --no-env-file scripts/quality/ship/passkey.ts --testnet [roles | mixed | back | again | swap | older-roles | older-again | older-swap]";
 const XLM = 10_000_000n;
 const started = Date.now();
 const hex = (bytes = 32) => Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
@@ -193,6 +195,23 @@ function browser(
       passkeySigner(address, passkeyFor(mine().signer.address) as Passkey, ground),
     address: () => mine().signer.address,
     api: () => client.shipApi(mine()),
+    /** Writes an order as a page of the release before private orders does: the server gets all of it. */
+    async writeOlder(draft: Draft): Promise<Shipment> {
+      const open = await client.resume(mine());
+      assert(open, "Nobody is signed in here");
+      const answer = await ask(`${ORIGIN}/api/v1/shipments`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": hex(),
+          "Steed-Seat": String(mine().n),
+          "X-CSRF-Token": open.csrf,
+        },
+        body: JSON.stringify(draft),
+      });
+      assert(answer.ok, await answer.clone().text());
+      return (await answer.json()) as Shipment;
+    },
     create: () => as(async () => enter(await follow(signIn.createPasskey))),
     comeBack: () => as(async () => enter(await follow(signIn.continueWithPasskey))),
     feeAccount: () => as(async () => keySigner(stored().feeKey as string).address),
@@ -236,7 +255,19 @@ async function filed(
   return toFiling(record, await prove(proofRequest(record), assets));
 }
 
-type Run = { api: string; part: Part; assets: ProvingAssets };
+/** older: the order is one from before private orders. */
+type Run = { api: string; part: Part; assets: ProvingAssets; older?: boolean };
+type Draft = typeof DRAFT;
+/** Writes the order as this run's kind, and keeps in the shipper's browser what it alone has. */
+async function write(shipper: Browser, draft: Draft, older?: boolean) {
+  const api = shipper.api();
+  await api.nameCompany("Passkey shipper");
+  const made = await (older ? shipper.writeOlder(draft) : api.create(draft, hex()));
+  assert.equal(made.privacy, older ? undefined : "open");
+  assert.equal(isRef(made.id), !older);
+  const { box } = keep(made.id, made, draft.orderFile);
+  return { id: made.id, box };
+}
 
 /** What the shipper's own pages have to work with. */
 const officeOf = (shipper: Browser, { chain }: Part): Office => ({
@@ -250,14 +281,22 @@ const officeOf = (shipper: Browser, { chain }: Part): Office => ({
   signed: storeNotes,
   sealed: storeSealed,
 });
-/** The token in an invitation's link. It is all that a link carries. */
+/** What an invitation's link gives the company that opens it: a private order's own secret, or an older one's token. */
 const tokenOf = (link?: string) => {
-  const token = /#([0-9a-f]{64})$/.exec(link ?? "")?.[1];
+  const token = /\/invite#([0-9a-f]{64}|i2\..+)$/.exec(link ?? "")?.[1];
   assert(token, "This is no invitation's link");
   return token;
 };
-/** The key of trip 1's logger goes to its carrier in the link that the shipper's page copies after the lock. */
+/**
+ * The carrier opens trip 1 and has the key of its logger. In a private order the key stands in the carrier's own page.
+ * In an older one it comes in the link that the shipper's page copies after the lock.
+ */
 async function hand(id: string, part: Part, shipper: Browser, who: Browser) {
+  if (isRef(id)) {
+    const play = await who.play(id);
+    assert.equal(play.get().logger.keys[1], "here", "The carrier's page has no key");
+    return play;
+  }
   const handed = await shipper.as(async () => {
     const office = officeOf(shipper, part);
     const { trips } = await office.api.get(id);
@@ -276,7 +315,7 @@ async function hand(id: string, part: Part, shipper: Browser, who: Browser) {
  * Four people on four devices, each with a passkey. One press locks two trips. The first goes from the order to the
  * stop's report, and the money of the second goes back.
  */
-async function roles({ api, part, assets }: Run) {
+async function roles({ api, part, assets, older }: Run) {
   const { say, chain, sent } = part;
   const people = Array.from({ length: 4 }, () => browser(api, part, assets));
   const [shipper, giver, carrier, receiver] = people as [Browser, Browser, Browser, Browser];
@@ -287,10 +326,8 @@ async function roles({ api, part, assets }: Run) {
     say(`${["shipper", "giver", "carrier", "receiver"][n]} is ${p.address()}`);
   const { id, token } = await shipper.as(async () => {
     const api = shipper.api();
-    await api.nameCompany("Passkey shipper");
     const draft = { ...DRAFT, stops: DRAFT.stops.slice(0, 3), trips: DRAFT.trips.slice(0, 2) };
-    const made = await api.create(draft, hex());
-    keep(made.id, made, draft.orderFile);
+    const made = await write(shipper, draft, older);
     const slots = ["stop:0", "carrier:1", "stop:1", "carrier:2", "stop:2"];
     const invites = await api.invite(
       made.id,
@@ -584,7 +621,7 @@ async function back({ api, part, assets }: Run) {
  * another carrier takes it over, closes its page after the pickup and proves the trip when it opens the page again. A
  * reader of the shared link finds no gap. The deadlines are real, so this part takes about eight minutes.
  */
-async function again({ api, part, assets }: Run) {
+async function again({ api, part, assets, older }: Run) {
   const { say, chain, sent } = part;
   const people = Array.from({ length: 5 }, () => browser(api, part, assets));
   const [shipper, giver, first, next, stop] = people as [Browser, Browser, Browser, Browser, Browser];
@@ -594,14 +631,12 @@ async function again({ api, part, assets }: Run) {
   const office = () => officeOf(shipper, part);
   const id = await shipper.as(async () => {
     const at = office();
-    await at.api.nameCompany("Passkey shipper");
     const draft = {
       ...DRAFT,
       stops: DRAFT.stops.slice(0, 2),
       trips: [{ ...times, mode: terms.mode }],
     };
-    const made = await at.api.create(draft, hex());
-    keep(made.id, made, draft.orderFile);
+    const made = await write(shipper, draft, older);
     for (const [slot, who] of [
       ["stop:0", giver],
       ["stop:1", stop],
@@ -657,15 +692,18 @@ async function again({ api, part, assets }: Run) {
   await missed();
   say("nobody signed for the box, and 70 XLM came back");
 
-  // The carrier keeps the box, so the shipper hands it over. The key of the first try opens nothing now.
+  // The carrier keeps the box, so the shipper hands it over. The key of the first try opens nothing now: an older
+  // order's carrier waits for the new link, and a private one's page brings the new key itself.
   await plan("holder");
   await locks();
   await first.as(() => page.refresh());
-  assert.deepEqual(page.get().logger.keys, { 1: "other" });
-  const count = sent.length;
-  assert.equal((await first.as(() => page.get().half.sign(1))).kind, "failed");
-  assert.equal(sent.length, count);
-  say(page.get().done ?? "");
+  assert.deepEqual(page.get().logger.keys, { 1: older ? "other" : "here" });
+  if (older) {
+    const count = sent.length;
+    assert.equal((await first.as(() => page.get().half.sign(1))).kind, "failed");
+    assert.equal(sent.length, count);
+    say(page.get().done ?? "");
+  }
   await pickup(shipper, first, await hand(id, part, shipper, first));
   await missed();
 
@@ -734,7 +772,7 @@ async function refusedOnLedger(part: Part, act: Act, payer: Signer, limits: stri
  * releases before this one, and the one that would have been its own. The contract refuses both, and the carrier that
  * drove earns the whole bonus.
  */
-async function swap({ api, part, assets }: Run) {
+async function swap({ api, part, assets, older }: Run) {
   const { say, chain } = part;
   const people = Array.from({ length: 3 }, () => browser(api, part, assets));
   const [shipper, gone, driver] = people as [Browser, Browser, Browser];
@@ -743,11 +781,9 @@ async function swap({ api, part, assets }: Run) {
   const office = () => officeOf(shipper, part);
   const { id, box } = await shipper.as(async () => {
     const at = office();
-    await at.api.nameCompany("Passkey shipper");
     const trip = { ...terms, mode, pickupBy: 600, deliverBy: 1200, proveSecs: 600 };
     const draft = { ...DRAFT, stops: DRAFT.stops.slice(0, 2), trips: [trip] };
-    const made = await at.api.create(draft, hex());
-    const { box } = keep(made.id, made, draft.orderFile);
+    const made = await write(shipper, draft, older);
     const invite = async (slot: string, who: Browser) => {
       const links = await inviteTo(at, ORIGIN, made.id, slot, slot);
       await who.as(() => who.api().accept(tokenOf(links[slot])));
@@ -759,7 +795,7 @@ async function swap({ api, part, assets }: Run) {
     await invite("carrier:1", driver);
     const done = await lock(at, made.id, await at.api.get(made.id));
     assert.deepEqual([done.answer.kind, done.locked], ["ok", [1]], JSON.stringify(done));
-    return { id: made.id, box };
+    return made;
   });
   const { trips } = await shipper.as(() => shipper.api().get(id));
   const at = trips[0]?.waybillId as string;
@@ -822,7 +858,20 @@ async function swap({ api, part, assets }: Run) {
   );
 }
 
-const parts = { roles, mixed, back, again, swap };
+const older =
+  (play: (run: Run) => Promise<void>) =>
+  (run: Run): Promise<void> =>
+    play({ ...run, older: true });
+const parts = {
+  roles,
+  mixed,
+  back,
+  again,
+  swap,
+  "older-roles": older(roles),
+  "older-again": older(again),
+  "older-swap": older(swap),
+};
 const [flag, ...asked] = process.argv.slice(2);
 const names = (asked.length ? asked : Object.keys(parts)) as (keyof typeof parts)[];
 if (flag !== "--testnet" || names.some((name) => !(name in parts))) {
@@ -832,7 +881,7 @@ if (flag !== "--testnet" || names.some((name) => !(name in parts))) {
 const assets = await loadProver();
 const ends = await Promise.allSettled(
   names.map(async (name) => {
-    const run = part(name.padEnd(5));
+    const run = part(name.padEnd(11));
     const pay = await throwawaySponsor();
     const { api, close } = await steed(ORIGIN, 0, async (request) => {
       const made = await pay(request);
