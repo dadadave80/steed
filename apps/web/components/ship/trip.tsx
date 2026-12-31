@@ -1,7 +1,7 @@
 "use client";
 
 import { type Money, moneyOf } from "@steed/sdk/shipment";
-import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
+import type { Company, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
@@ -213,12 +213,14 @@ const pagePlayable = ({ giver, carrier, receiver }: Trip) =>
 
 const signHref = (id: string, position: number) => `/shipments/${id}/trips/${position}/sign`;
 
-/** The stops of a trip whose address was made for this order, each with its place in the plan. */
-const madeStops = ({ stops }: Pick<Shipment, "stops">, { position, giver, receiver }: Trip) =>
-  [giver, receiver].flatMap((company, end) => {
-    const at = stops.find((s) => s.company?.address === company?.address)?.position;
-    return company?.usual ? [{ slot: `stop:${at ?? position - 1 + end}`, company }] : [];
-  });
+/**
+ * The stops of a trip whose address was made for this order, each with its place in the plan. One company can hold two
+ * places with one address, and signed for each of them, so the place comes from the trip and not from the address.
+ */
+const madeStops = ({ position, giver, receiver }: Trip) =>
+  [giver, receiver].flatMap((company, end) =>
+    company?.usual ? [{ slot: `stop:${position - 1 + end}`, company }] : [],
+  );
 
 /** Everything the trip screen says for one trip of a play, as the company whose turn it is. */
 export function tripWords(play: LivePlay, position: number, solo = false, apart: Apart = {}): TripWords {
@@ -320,7 +322,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     ((busy === "pickup" && !apart.busy) || (is(trip.giver) && !!(apart.busy || apart.made)));
   const vouched =
     is(trip.carrier) && ["planned", "waiting", "open"].includes(status)
-      ? madeStops(shipment, trip).flatMap(({ slot, company }) =>
+      ? madeStops(trip).flatMap(({ slot, company }) =>
           apart.vouched?.get(vouchedAs(slot, company)) === "ok"
             ? [beforePickup.ok(shortAddress(company.usual as string), company.name)]
             : [],
@@ -487,7 +489,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
   /** What stands in the way of a carrier's pickup: a made address that was not checked, or did not check. */
   const doubt = (): Slip | null => {
     if (!is(trip.carrier)) return null;
-    const asked = madeStops(shipment, trip).map(({ slot, company }) => ({
+    const asked = madeStops(trip).map(({ slot, company }) => ({
       company,
       said: apart.vouched?.get(vouchedAs(slot, company)),
     }));
@@ -1187,7 +1189,7 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
     const trip = play.shipment.trips.find((t) => t.live && t.position === position);
     const carries =
       play.ready && play.shipment.privacy && trip?.carrier?.address === play.me.signer.address;
-    return trip && carries ? madeStops(play.shipment, trip) : [];
+    return trip && carries ? madeStops(trip) : [];
   }, [play, position]);
   const [vouched, checkAgain] = useVouched(play.shipment.id, places);
   const apart: Apart = {
