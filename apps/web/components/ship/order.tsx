@@ -580,22 +580,15 @@ export const NOT_KEPT_ORDER =
  * Saves a new order, and makes sure that this browser holds its text: that is what it seals and locks for, whatever the
  * server shows later. Throws StoreFault when the browser did not keep it. Returns the shipment's id.
  */
-export async function saveOrder(
-  office: Pick<Office, "api" | "held" | "secrets">,
-  draft: Draft,
-  key: string,
-  pretend = process.env.NEXT_PUBLIC_STEED_SHIP_FAKE === "1",
-) {
-  const { id, key: made, orderFile } = await office.api.create(draft, key);
+export async function saveOrder({ api, held }: Pick<Office, "api" | "held">, draft: Draft, key: string) {
+  const { id, orderFile } = await api.create(draft, key);
+  // The adapter has no other way to write an order. Should one ever come back that the server can read, it goes again.
   if (!isRef(id)) {
-    // Every new order is private. Only the pretend world still writes an older one, kept with the text as typed.
-    if (!pretend) throw new ShipFault(409, "NOT_PRIVATE", NOT_PRIVATE);
-    if (office.secrets(id, { key: made }, draft.orderFile).order !== draft.orderFile)
-      throw new StoreFault();
-    return id;
+    await api.remove(id).catch(() => {});
+    throw new ShipFault(409, "NOT_PRIVATE", NOT_PRIVATE);
   }
   // The adapter kept the text before it sent anything. What it answers is what this browser holds.
-  if (!orderFile || office.held(id)?.order !== orderFile) throw new StoreFault();
+  if (!orderFile || held(id)?.order !== orderFile) throw new StoreFault();
   return id;
 }
 
@@ -603,12 +596,12 @@ export async function saveOrder(
  * The presses of one order page. The same order pressed twice goes out under one idempotency key, so it stays one
  * shipment, also when the first answer never came or this browser did not keep the order.
  */
-export function orderPresses(newKey: () => string = () => crypto.randomUUID(), pretend?: boolean) {
+export function orderPresses(newKey: () => string = () => crypto.randomUUID()) {
   let last = { body: "", key: "" };
-  return (office: Pick<Office, "api" | "held" | "secrets">, draft: Draft) => {
+  return (office: Pick<Office, "api" | "held">, draft: Draft) => {
     const body = JSON.stringify(draft);
     if (last.body !== body) last = { body, key: newKey() };
-    return saveOrder(office, draft, last.key, pretend);
+    return saveOrder(office, draft, last.key);
   };
 }
 

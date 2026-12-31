@@ -1,6 +1,7 @@
 // Every new sentence about private orders stands here once. A screen places them and writes none of its own. Each one
 // is a promise or a warning and has to stay exactly true, so change the code first and the sentence with it.
 import type { Outcome } from "@steed/sdk/private-wire";
+import { ON } from "./on";
 import type { Choice, StopFault } from "./stop";
 
 type Two = readonly [string, string];
@@ -13,7 +14,7 @@ export const FINGERPRINT =
 export const NOTE_READERS = "You and anyone with the full link can read it.";
 /** A guard that no honest build reaches: a new order came back without a private order's id. */
 export const NOT_PRIVATE =
-  "Steed did not save this as a private order. Its server may be able to read what you typed. Nothing is locked.";
+  "Steed did not save this as a private order, so its server has what you typed. This page asked it to delete that. Nothing is locked.";
 export const KEPT_HERE =
   "This order's text is kept in this browser. Clear the browser and it is gone. Safari can do that by itself when you stay away for 7 days. After the first lock, keep the full link: it opens the order on any device.";
 
@@ -233,10 +234,11 @@ export const RESULT = {
 // An order that this browser cannot open.
 export const CLOSED = {
   head: "Private order. This device cannot open it.",
-  shipper: "Open its full link here to read it. This device can still take the money of its trips back.",
+  shipper:
+    "Open its full link here to read it. This device can still take a trip's money back after its deadline.",
   member: "Open your invitation link here to read it.",
-  /** The one button of its row in a carrier's or a stop's list. */
-  open: "Open the order",
+  /** The one button of its row in a carrier's or a stop's list, and of its other pages here. */
+  open: "See its trips",
 } as const;
 
 /** "Delete the keys", where the browser would not let something go. */
@@ -256,8 +258,7 @@ export const ALL_PASSKEYS_LOST =
   "If you lose every passkey of this company, Steed cannot open your orders for you. Someone with the full link still can. Keep that link in a safe place.";
 export const BACKUP_OPENS =
   "The new passkey opens this company too. It cannot sign for an order that your first passkey accepted as a stop. Make it only on a device of your own.";
-export const PASSKEY_REMOVED =
-  "Orders that this passkey accepted as a stop can be signed only with it. Finish them first. A device that you remove can still read the orders it opened.";
+export const PASSKEY_REMOVED = `${ON.stops ? "Orders that this passkey accepted as a stop can be signed only with it. Finish them first. " : ""}A device that you remove can still read the orders it opened.`;
 export const OLD_NAME = "Steed's server still knows your name from an earlier order.";
 export const OLD_ORDER = "This order was written before private orders. Steed's server can read it.";
 

@@ -7,6 +7,7 @@ import { type Held, readOrder } from "../../lib/ship/agreed";
 import { isClock, planFault } from "../../lib/ship/board";
 import { fakePlay, fakeWorld } from "../../lib/ship/fake";
 import { deleteDraft } from "../../lib/ship/office";
+import { memoryShelf } from "../../lib/ship/private/fake-wire";
 import { SHIPMENT, START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
 import { copyOf, OrderView, readTyped, saveOrder } from "./order";
@@ -35,16 +36,17 @@ const plan = (shipment: Shipment, more: Partial<PlanProps> = {}) =>
     }),
   );
 async function shipper(number = "310") {
-  const w = await fakeWorld(() => START);
+  const shelf = memoryShelf();
+  const w = await fakeWorld(() => START, {}, undefined, { shelf });
   const api = w.api.as((w.seats[0] as Seat).signer.address);
   const copy = copyOf(SHIPMENT, undefined, today);
   const read = readTyped({ ...copy.typed, number }, today, false, copy.route);
   if ("faults" in read) throw Error(JSON.stringify(read.faults));
-  return { w, api, copy, draft: read.draft };
+  return { w, api, copy, shelf, draft: read.draft };
 }
 
 test("a copy carries the goods, the stops and the prices, and no company, key, number or old deadline", async () => {
-  const { w, api, copy, draft } = await shipper();
+  const { w, api, copy, shelf, draft } = await shipper();
   expect(copy.typed).toEqual({
     number: "",
     goods: [{ name: "Vaccine, single-dose vials", quantity: "400", unit: "doses" }],
@@ -62,17 +64,15 @@ test("a copy carries the goods, the stops and the prices, and no company, key, n
   );
   expect(readOrder(draft.orderFile)?.number).toBe("310");
   const old = w.kept.shipment(w.id) as Held;
-  const made: Record<string, Held> = {};
-  const secrets = (id: string, _: unknown, order = "") =>
-    (made[id] ??= { key: "4b".repeat(32), box: "b0".repeat(32), order });
-  const id = await saveOrder({ api, held: (at) => made[at], secrets }, draft, "copy", true);
+  const id = await saveOrder({ api, held: shelf.held }, draft, "copy");
   expect(id).not.toBe(w.id);
   const copied = await api.get(id);
   expect(copied).toMatchObject({ shipmentId: null, tripCount: 3 });
   expect(copied.stops.map((s) => s.company)).toEqual([null, null, null, null]);
   expect(copied.trips.map((t) => t.carrier)).toEqual([null, null, null]);
   // What this browser keeps for the copy is its own, and nothing that was sent holds the old order's key.
-  expect(Object.keys(made)).toEqual([id]);
+  const own = shelf.held(id) as Held;
+  expect([own.key === old.key, own.box === old.box]).toEqual([false, false]);
   expect(JSON.stringify(draft)).not.toContain(old.key);
   expect(JSON.stringify(draft)).not.toContain(old.box);
 });

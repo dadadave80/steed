@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ONLY_HERE, readOrder } from "../../lib/ship/agreed";
 import { fakePlay, fakeWorld, storedWorld } from "../../lib/ship/fake";
 import { sorryWords } from "../../lib/ship/office";
+import { memoryShelf } from "../../lib/ship/private/fake-wire";
 import {
   FINGERPRINT,
   KEPT_HERE,
@@ -32,7 +33,6 @@ import {
 import { goodsWords, orderLines, writeOrder } from "./order-text";
 import { draftOf } from "./plan";
 
-const held = () => undefined;
 const typed: TypedOrder = {
   number: "204",
   goods: [{ name: "Vaccine, single-dose vials", quantity: "400", unit: "doses" }],
@@ -205,49 +205,70 @@ test("a stop without a name or a place is no order", () => {
   });
 });
 
-test("an order is planned only when this browser kept its key and its text", async () => {
-  const w = await fakeWorld();
+/** A world whose browser keeps orders, until it does not. */
+async function keeping() {
+  let keeps = true;
+  const shelf = memoryShelf({}, { keeps: () => keeps });
+  const w = await fakeWorld(() => START, {}, undefined, { shelf });
   const api = w.api.as((w.seats[0] as Seat).signer.address);
+  return {
+    api,
+    held: shelf.held,
+    keep: (yes: boolean) => {
+      keeps = yes;
+    },
+    count: async () => (await api.list()).shipments.length,
+  };
+}
+
+test("an order is planned only when this browser kept its key and its text", async () => {
+  const { api, held, keep, count } = await keeping();
   const order = draft({ number: "206" });
-  const count = async () => (await api.list()).shipments.length;
   const before = await count();
-  // The server saves the order, and the browser's store takes nothing.
-  const refuses = () => {
-    throw new StoreFault();
-  };
-  expect(
-    await saveOrder({ api, held, secrets: refuses }, order, "one", true).catch((fault) => fault),
-  ).toBeInstanceOf(StoreFault);
+  keep(false);
+  expect(await saveOrder({ api, held }, order, "one").catch((fault) => fault)).toBeInstanceOf(
+    StoreFault,
+  );
+  expect(await count()).toBe(before);
   expect(NOT_KEPT_ORDER).not.toMatch(/nothing was sent|refused/i);
-  // A store that holds another text under this shipment is no better.
-  const other = () => ({ key: "4b".repeat(32), box: "b0".repeat(32), order: "another order" });
-  expect(
-    await saveOrder({ api, held, secrets: other }, order, "one", true).catch((fault) => fault),
-  ).toBeInstanceOf(StoreFault);
-  // The next press sends the same key, so it is the same shipment. Now the browser keeps what was typed.
-  const kept: { id: string; text: string }[] = [];
-  const keeps = (id: string, _: unknown, text = "") => {
-    kept.push({ id, text });
-    return { key: "4b".repeat(32), box: "b0".repeat(32), order: text };
-  };
-  const id = await saveOrder({ api, held, secrets: keeps }, order, "one", true);
-  expect(kept).toEqual([{ id, text: order.orderFile }]);
+  // The next press sends the same key. Now the browser keeps what was typed.
+  keep(true);
+  const id = await saveOrder({ api, held }, order, "one");
+  expect(id).toMatch(/^p[0-9a-f]{32}$/);
+  expect(readOrder(held(id)?.order)).toMatchObject({ number: "206" });
   expect(await count()).toBe(before + 1);
 });
 
-test("outside the pretend world a new order that is not private is an error, and nothing of it is kept", async () => {
+test("a new order that is not private is an error, and the page asks the server to delete it", async () => {
   const w = await fakeWorld();
-  const api = w.api.as((w.seats[0] as Seat).signer.address);
-  const never = () => {
-    throw new Error("an order that is not private is not kept as if it were");
+  const honest = w.api.as((w.seats[0] as Seat).signer.address);
+  const count = async () => (await honest.list()).shipments.length;
+  const before = await count();
+  const made: string[] = [];
+  const api = {
+    ...honest,
+    create: async (...given: Parameters<typeof honest.create>) => {
+      const order = await honest.create(...given);
+      made.push(order.id);
+      return order;
+    },
   };
-  const fault = await saveOrder(
-    { api, held: never, secrets: never },
-    draft({ number: "210" }),
-    "one",
-  ).catch((fault) => fault);
+  // The page of an older adapter would even hold the text. It is an error all the same.
+  const holds = () => ({ key: "4b".repeat(32), box: "b0".repeat(32), order: ORDER_FILE });
+  const fault = await saveOrder({ api, held: holds }, draft({ number: "210" }), "one").catch((f) => f);
   expect(fault).toBeInstanceOf(ShipFault);
   expect(sorryWords(fault, "Alder Vale Medical").head).toBe(NOT_PRIVATE);
+  expect(NOT_PRIVATE).toContain("its server has what you typed");
+  expect(made.length).toBe(1);
+  expect(await count()).toBe(before);
+  // Also where the server does not delete it, the page says the same and goes nowhere.
+  const stubborn = { ...api, remove: () => Promise.reject(new ShipFault(500, "INTERNAL", "")) };
+  expect(
+    sorryWords(
+      await saveOrder({ api: stubborn, held: holds }, draft({ number: "211" }), "two").catch((f) => f),
+      "Alder Vale Medical",
+    ).head,
+  ).toBe(NOT_PRIVATE);
 });
 
 test("a private order counts as planned only when this browser holds the very text the adapter sent", async () => {
@@ -259,18 +280,15 @@ test("a private order counts as planned only when this browser holds the very te
   const api = { ...honest, create: async () => ({ id: ref, orderFile: composed }) as Shipment };
   const holds = (text?: string) => () =>
     text === undefined ? undefined : { key: "4b".repeat(32), box: "b0".repeat(32), order: text };
-  const never = () => {
-    throw new Error("a private order's secrets are the adapter's to keep");
-  };
-  expect(await saveOrder({ api, held: holds(composed), secrets: never }, order, "one")).toBe(ref);
+  expect(await saveOrder({ api, held: holds(composed) }, order, "one")).toBe(ref);
   for (const text of [undefined, "", order.orderFile])
     expect(
-      await saveOrder({ api, held: holds(text), secrets: never }, order, "one").catch((fault) => fault),
+      await saveOrder({ api, held: holds(text) }, order, "one").catch((fault) => fault),
     ).toBeInstanceOf(StoreFault);
   // An answer with no text proves nothing, also where the browser holds none.
   const bare = { ...honest, create: async () => ({ id: ref }) as Shipment };
   expect(
-    await saveOrder({ api: bare, held: holds(), secrets: never }, order, "one").catch((fault) => fault),
+    await saveOrder({ api: bare, held: holds() }, order, "one").catch((fault) => fault),
   ).toBeInstanceOf(StoreFault);
 });
 
@@ -299,8 +317,7 @@ test("the order form says who can read what before anything is typed", () => {
 });
 
 test("a second press after the browser kept nothing sends the same key, and it stays one shipment", async () => {
-  const w = await fakeWorld();
-  const honest = w.api.as((w.seats[0] as Seat).signer.address);
+  const { api: honest, held, keep, count } = await keeping();
   const keys: string[] = [];
   const api = {
     ...honest,
@@ -309,31 +326,22 @@ test("a second press after the browser kept nothing sends the same key, and it s
       return honest.create(...given);
     },
   };
-  const count = async () => (await honest.list()).shipments.length;
   const before = await count();
-  // One order page. Its first press reaches the server, and the browser's store takes nothing.
-  const press = orderPresses(undefined, true);
+  // One order page. Its first press comes while the browser's store takes nothing.
+  const press = orderPresses();
   const order = draft({ number: "207" });
-  const refuses = () => {
-    throw new StoreFault();
-  };
-  expect(await press({ api, held, secrets: refuses }, order).catch((fault) => fault)).toBeInstanceOf(
-    StoreFault,
-  );
-  // The page stays, and the same order is pressed again. Now the browser keeps it.
-  const keeps = (_: string, __: unknown, text = "") => ({
-    key: "4b".repeat(32),
-    box: "b0".repeat(32),
-    order: text,
-  });
-  const id = await press({ api, held, secrets: keeps }, order);
-  expect(keys.length).toBe(2);
+  keep(false);
+  expect(await press({ api, held }, order).catch((fault) => fault)).toBeInstanceOf(StoreFault);
+  // The page stays, and the same order is pressed again. Now the browser keeps it. A third press changes nothing.
+  keep(true);
+  const id = await press({ api, held }, order);
+  expect(await press({ api, held }, order)).toBe(id);
   expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
-  expect(keys[1]).toBe(keys[0] as string);
-  expect([await count(), (await honest.get(id)).orderFile]).toEqual([before + 1, order.orderFile]);
+  expect(keys).toEqual(Array(3).fill(keys[0]));
+  expect([await count(), (await honest.get(id)).orderFile]).toEqual([before + 1, held(id)?.order]);
   // Another order typed on the same page goes out under another key, and is another shipment.
-  await press({ api, held, secrets: keeps }, draft({ number: "208" }));
-  expect(keys[2]).not.toBe(keys[0] as string);
+  await press({ api, held }, draft({ number: "208" }));
+  expect(keys[3]).not.toBe(keys[0] as string);
   expect(await count()).toBe(before + 2);
 });
 

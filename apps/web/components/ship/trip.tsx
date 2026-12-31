@@ -41,6 +41,7 @@ import { holdFocus } from "./focus";
 import { useSay, useShipHeader } from "./frame";
 import { Act, Chart, Copy, isRole, Pay, Role, TripRow } from "./journey";
 import { KeyWords, keptName, LoggerLink } from "./logger-link";
+import { ClosedHere } from "./office-parts";
 import { useOwn, useSignIn } from "./sign-in";
 import { LEAST_SECS, nameOf, shortOf } from "./ticket";
 
@@ -1332,6 +1333,8 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
     } else if ("show" in what) router.push(`/shipments/${play.shipment.id}/trips/${what.show}`);
     else router.push(what.go);
   }
+  if (!solo && play.ready && play.shipment.privacy === "closed")
+    return <ClosedHere shipment={play.shipment} />;
   // Another trip, or a pickup that is over, has nothing to do with what was said of a half.
   const pending = play.shipment.trips.some(
     (t) => t.live && t.position === position && t.status === "open",

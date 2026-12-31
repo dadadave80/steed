@@ -28,6 +28,7 @@ import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
 import { ArrivalsView, arrivalRows } from "./arrivals";
 import { BoardView } from "./board";
 import { checker, useVouched, vouchedAs } from "./company";
+import { ClosedHere } from "./office-parts";
 import { CopyLink, type PlanProps, PlanView, planLinks, signTogether } from "./plan";
 import { ARRIVED, closed, LOCKED, PLANNED, PRIVATE_TEXT } from "./private-samples";
 import { Replace } from "./replace";
@@ -151,6 +152,19 @@ test("an order that cannot be opened shows its money and nothing of its words", 
   expect(words(late)).toContain("Take back 80 XLM");
   expect(late.match(/<button/g)).toHaveLength(1);
   expect(words(view(closed(LOCKED, "member"), START))).toContain(CLOSED.member);
+});
+
+test("the plan, a trip, a handover and a report of a closed order say what it is and lead to its trips", () => {
+  const view = (shipment: Shipment, seat?: number) =>
+    renderToStaticMarkup(createElement(ClosedHere, { shipment, seat }));
+  const mine = view(closed(LOCKED));
+  expect(words(mine)).toContain(`${CLOSED.head} ${CLOSED.shipper} ${CLOSED.open}`);
+  expect(mine).toContain(`href="/shipments/${LOCKED.id}"`);
+  const theirs = view(closed(LOCKED, "member"), 6);
+  expect(words(theirs)).toContain(CLOSED.member);
+  expect(theirs).toContain(`href="/shipments/${LOCKED.id}?seat=6"`);
+  for (const secret of [...SEATS.map((s) => s.name), "Vaccine", "204", "undefined"])
+    expect(mine + theirs).not.toContain(secret);
 });
 
 test("a stop signs for its address again only while a trip of it waits, with a passkey, and only for itself", () => {

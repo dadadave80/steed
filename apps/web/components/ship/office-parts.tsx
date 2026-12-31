@@ -1,10 +1,12 @@
 "use client";
 
 import type { Shipment } from "@steed/sdk/shipment-wire";
+import Link from "next/link";
 // The pieces the shipper's four screens share.
 import { type ReactNode, useEffect, useState } from "react";
 import { screenOf } from "../../lib/ship/acting";
 import { noOffice, type Office, type Sorry, sorryWords } from "../../lib/ship/office";
+import { CLOSED } from "../../lib/ship/private/words";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
 import { ShipFault } from "../../lib/ship/types";
 import { useShipHeader } from "./frame";
@@ -117,3 +119,21 @@ export function Stale({ children }: { children: ReactNode }) {
     </p>
   );
 }
+
+/**
+ * What the plan, a trip, a handover and a report show of an order that this browser cannot open. The order's own page
+ * has its trips and their money.
+ */
+export const ClosedHere = ({ shipment, seat }: { shipment: Shipment; seat?: number }) => (
+  <div className="calm">
+    <div className="words alone">
+      <h1>{CLOSED.head}</h1>
+      <p className="lead">{shipment.role === "shipper" ? CLOSED.shipper : CLOSED.member}</p>
+      <div className="act">
+        <Link className="press main" href={`/shipments/${shipment.id}${seat ? `?seat=${seat}` : ""}`}>
+          {CLOSED.open}
+        </Link>
+      </div>
+    </div>
+  </div>
+);

@@ -40,6 +40,7 @@ import {
 } from "./company";
 import { MoneyLine, useWait } from "./desk";
 import { Act, Chart, Role } from "./journey";
+import { ClosedHere } from "./office-parts";
 import { SignForm } from "./sign";
 
 const NO_MONEY = "This report moves no money.";
@@ -288,6 +289,7 @@ export const ReportScreen = forgettable(function ReportScreen({
       <Loading />
     );
   const { seat, shipment, trip } = data;
+  if (shipment.privacy === "closed") return <ClosedHere shipment={shipment} seat={seat.n} />;
   const { total, unit } = counted(shipment);
   const form = entry ?? firstEntry(!!query?.refused && !more);
   const address = seat.signer.address;

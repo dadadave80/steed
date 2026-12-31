@@ -84,7 +84,7 @@ import { useWait } from "./desk";
 import { useFits } from "./live-map";
 import { keptName, LoggerLink } from "./logger-link";
 import { wayOf } from "./map-facts";
-import { Loading, SignedOut, SorryLine, SorryPage, Stale, useHeader } from "./office-parts";
+import { ClosedHere, Loading, SignedOut, SorryLine, SorryPage, Stale, useHeader } from "./office-parts";
 import { orderLines } from "./order-text";
 import { CopyOrder, Replace } from "./replace";
 import { BESIDE, byWords, Disc, piece, ShipmentArt } from "./route-art";
@@ -1402,6 +1402,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
   if (!office || (!data && fault === undefined)) return <Loading />;
   const who = office.me.name;
   if (!data) return <SorryPage fault={fault} who={who} online={online} onRetry={reload} />;
+  if (data.privacy === "closed") return <ClosedHere shipment={data} />;
   if (data.role !== "shipper")
     return (
       <SorryPage

@@ -48,6 +48,7 @@ import {
 import { MoneyLine, useWait } from "./desk";
 import { useSay } from "./frame";
 import { Act, Amounts, Chart, Role } from "./journey";
+import { ClosedHere } from "./office-parts";
 import { lower } from "./order-text";
 
 const choices = [
@@ -265,6 +266,7 @@ export const SignFor = forgettable(function SignFor({ id, position }: { id: stri
       <Loading />
     );
   const { seat, shipment, trip } = data;
+  if (shipment.privacy === "closed") return <ClosedHere shipment={shipment} seat={seat.n} />;
   const { total, unit } = counted(shipment);
   const filed = countFiled(shipment.reports, trip, seat.signer.address);
   const signed = filed ? parseReport(filed.text) : null;
