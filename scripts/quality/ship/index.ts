@@ -10,6 +10,7 @@ import {
   FINGERPRINT,
   KEPT_HERE,
   ONE_LINK,
+  SHARE,
   STAYS,
   STOP_PUBLIC,
   WHO_READS,
@@ -198,8 +199,7 @@ const SAYS = {
     "“Proof” is all the contract says. The ledger shows only that the call failed. The reasons here are ours.",
   ],
   "a shipment": [
-    "Anyone with this link sees every trip, every price and the order. The key in it cannot be changed later.",
-    "Send it only to people who may see all of it.",
+    SHARE.full.what,
     "Counts are each stop's own statement. They move no money.",
   ],
   "the shared page": [
@@ -708,7 +708,7 @@ async function finish(v: Visitor, name: keyof typeof PLAY): Promise<string> {
       ends,
       states.map((state) => `${state === "warm" ? STATE_WORDS.warm : STATE_WORDS.cold}.`),
     );
-    link = await v.page.getByLabel("Shipment link").inputValue();
+    link = await v.page.getByLabel("Full link").inputValue();
     assert.match(link, /\/shipment\/[0-9a-f]{64}#.{40,}/);
   });
   await v.check("the layout of the shipment page", () => v.layout());
@@ -1582,7 +1582,7 @@ async function wrongCompany(v: Visitor) {
     // The link can be copied again later, also after the page was closed.
     const link = await copied(copy);
     // It carries its token and no logger's key.
-    assert.match(link, /\/invite#[\w-]+$/);
+    assert.match(link, /\/invite#[\w.-]+$/);
     await v.page.reload();
     await v
       .press(v.page.locator("summary", { hasText: "Change a company or the route" }))
@@ -1951,7 +1951,7 @@ async function missedDelivery(v: Visitor) {
     await v.page.goto(`/shipments/${id}?seat=1`);
     await v.check("the layout of a shipment with two tries of a trip", () => v.layout());
     await v.picture("shipment-again");
-    await v.page.goto(await v.page.getByLabel("Shipment link").inputValue());
+    await v.page.goto(await v.page.getByLabel("Full link").inputValue());
     await claims(
       v,
       (rows) =>

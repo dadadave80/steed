@@ -716,11 +716,10 @@ test("the fake build's page plays the companies that Home made, also where it wa
     const { chain } = world;
     const sample = world.seats.map((seat) => seat.signer.address);
     // The sample's own shipment has its secrets where both screens look for them.
-    expect(stored().shipments[world.id]).toEqual({
-      key: world.key,
-      box: world.box,
-      order: DRAFT.orderFile,
-    });
+    const held = stored().shipments[world.id];
+    expect(held).toMatchObject({ key: world.key, box: world.box, order: world.order, stops: 4 });
+    // A private order's text says the stops too.
+    expect(JSON.parse(held?.order ?? "")).toMatchObject(JSON.parse(DRAFT.orderFile));
     // The single trip is open before Home has made a company.
     const early = await pagePlay("", true);
     await early.ready;

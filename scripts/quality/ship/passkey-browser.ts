@@ -727,7 +727,7 @@ async function invites(a: Person, n: number, carrier = "Night Boats") {
   if (n % 2) await place.getByLabel("Carrier's name", { exact: true }).fill(carrier);
   await place.getByRole("button", { name: /^Make link/ }).click();
   const link = await copied(place.getByRole("button", { name: "Copy link" }));
-  assert.match(link, /\/invite#[\w-]+$/, "An invitation carries its token and nothing else");
+  assert.match(link, /\/invite#[\w.-]+$/, "An invitation carries its token and nothing else");
   return link;
 }
 /** The shipper says of every stop that it is them. */
@@ -799,22 +799,29 @@ async function invited(a: Person, b: Person, origin: string) {
   await page.reload();
   await none.waitFor();
   await page.goto(link);
-  await page.getByRole("heading", { name: "This invitation was already used" }).waitFor();
-  assert.equal(await b.invitation(), null);
+  await page.getByRole("heading", { name: "This invitation was accepted." }).waitFor();
   await a.page.goto(plan);
   await a.page
     .getByRole("button", { name: /^Lock 80 XLM/ })
     .first()
     .waitFor();
-  say("one clear press accepted, and an invitation that is used is not kept");
+  say("one clear press accepted, and an invitation that is used says so");
 }
 
 /**
  * An order agreed through the pages, up to the lock. a ships and is every stop. b carries every trip, on another
  * device. Both make their company on the way.
  */
-async function agree(a: Person, b: Person, origin: string, pictures: string, trips = 1) {
+async function agree(
+  a: Person,
+  b: Person,
+  origin: string,
+  pictures: string,
+  trips = 1,
+  change?: () => Promise<void>,
+) {
   const { plan, shipper } = await orders(a, origin, trips);
+  await change?.();
   const all = Array.from({ length: 2 * trips + 1 }, (_, n) => n);
   const links: string[] = [];
   for (const n of all) links.push(await invites(a, n));
@@ -856,27 +863,20 @@ async function agree(a: Person, b: Person, origin: string, pictures: string, tri
 }
 
 /**
- * After the lock the shipper copies the link with the key of a trip's logger, on the plan or on the trip's own page, and
- * the carrier opens it on its own device. No invitation carries this key.
+ * The key of a trip's logger is in the carrier's own locked page from the lock on. Nobody hands a link over, the plan and
+ * the trip offer none, and the carrier's screen misses no key.
  */
 async function hands(a: Person, at: string, n: number, carrier: Person, name: string) {
+  await carrier.page.goto(at.replace(/(plan|trips\/\d+)$/, `trips/${n}`));
+  await on(carrier, "Sign my half").waitFor();
+  assert.equal(
+    await carrier.page.getByText("This browser has no key for this trip's logger.").count(),
+    0,
+  );
   await a.page.goto(at);
-  const plan = at.endsWith("/plan");
-  const place = a.page.locator(plan ? `#trip-${n}` : "main");
-  const copy = place.getByRole("button", { name: `Copy the logger link for ${name}` });
-  await copy.waitFor();
-  const words = `The link for ${name} carries the key of this trip's logger. Without that key the carrier cannot earn the bonus. Send the link only to the company with this address.`;
-  assert.deepEqual(await unsaid(a.page, [words]), []);
-  // The whole address, from the lock on the ledger, is the very company that opens the link.
-  assert.equal(await place.locator(".logger-link .whole").textContent(), await carrier.wallet());
-  await copy.scrollIntoViewIfNeeded();
-  await shot(a, `42-the-logger-link-on-the-${plan ? "plan" : "trip"}`);
-  const link = await copied(copy);
-  assert.match(link, new RegExp(`/trips/${n}#l1\\.[0-9a-f]{64}$`));
-  await carrier.page.goto(link);
-  const kept = `This browser has the logger's key of trip ${n} now.`;
-  await carrier.page.getByText(kept).first().waitFor();
-  assert(!carrier.page.url().includes("#"), "The logger's key stayed in the address");
+  await a.page.locator(at.endsWith("/plan") ? `#trip-${n}` : "main").waitFor();
+  await a.page.getByText(name).first().waitFor();
+  assert.equal(await a.page.getByRole("button", { name: /^Copy the logger link/ }).count(), 0);
 }
 
 /** The window that asks once for a backup, before the first lock of a company with a passkey. Its answer here is no. */
@@ -940,15 +940,8 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   await shot(a, `${pictures}-locked`);
 
   const screen = plan.replace(/plan$/, "trips/1");
-  // The carrier's own page says that it has no key yet, and whom to ask for it.
-  await b.page.goto(screen);
-  const none = "This browser has no key for this trip's logger. Without it you cannot earn the 20 XLM.";
-  await b.page.getByText(`${none} Ask Alder Vale for the logger link.`).first().waitFor();
-  await on(b, "Sign without the logger's key").waitFor();
-  await shot(b, `${pictures}-no-key-yet`);
   await hands(a, screen, 1, b, "Night Boats");
   await on(b, "Sign my half").waitFor();
-  assert.equal(await b.page.getByText(none).count(), 0);
   await on(a, "Sign my half").waitFor();
   await tells(a, "10 XLM");
   const stop = "Nobody can stop this trip after the pickup. If the box is not signed for by";
@@ -1031,7 +1024,7 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string) {
   const share = await a.page.getByLabel(/link/i).inputValue();
   // The person's order is over. The next step is the next order, and the link is for the customer.
   await a.page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
-  await on(a, "Copy the link for your customer").click();
+  await on(a, "Copy the full link").click();
   await a.page.getByText("The link is copied.").first().waitFor();
   assert.equal(await a.page.evaluate(() => navigator.clipboard.readText()), share);
   assert(!/different box/.test(await a.page.locator("main").innerText()));
@@ -1146,7 +1139,17 @@ async function three(a: Person, b: Person, origin: string) {
 
 /** The first lock asks for a backup, and here the answer is yes. Then the first device is gone, and the backup is enough. */
 async function backup(a: Person, b: Person, c: Person, origin: string) {
-  const { plan, shipper } = await agree(a, b, origin, "60-backup");
+  // A pickup that is late after four minutes, so that the money can be taken back while this runs.
+  const { plan, shipper } = await agree(a, b, origin, "60-backup", 1, async () => {
+    await on(a, "Change the stops, the prices or the deadlines").click();
+    const ride = a.page.locator("#trip-1");
+    const change = ride.getByRole("button", { name: "Change the price or the deadlines" });
+    await change.click();
+    await ride.getByLabel("Pick up within", { exact: true }).fill("4");
+    await ride.getByLabel("Pick up within, minutes, hours or days").selectOption("minutes");
+    await ride.getByRole("button", { name: "Save trip 1" }).click();
+    await change.waitFor();
+  });
   const start = await money(shipper);
   await on(a, /^Lock 80 XLM/).click();
   await dialog(a).getByText("Add a backup first?").waitFor();
@@ -1174,18 +1177,23 @@ async function backup(a: Person, b: Person, c: Person, origin: string) {
   await c.page.goto(plan);
   await opener(c).click();
   await press(c, /^Continue with a passkey/);
+  // Steed keeps no name of a company, so a new device asks for it.
+  await dialog(c).getByLabel("Company name").waitFor({ timeout: 60_000 });
+  await press(c, "Skip");
   await dialog(c).getByText("Another passkey can open this company too.").waitFor({ timeout: 60_000 });
   await shot(c, "63-the-other-passkey");
   await press(c, "Yes, I added it");
   await dialog(c).waitFor({ state: "hidden" });
   assert.equal(await c.wallet(), shipper);
-  await c.page.getByText("This order was written in another browser.").first().waitFor();
+  // Its words cannot be opened here. Its money can still be asked for, once the pickup is late.
+  await c.page.goto(plan.replace(/\/plan$/, ""));
+  await c.page.getByText("Trip 1.").first().waitFor();
   const before = c.prompts();
-  await on(c, "Take this trip's money back").click();
-  await shot(c, "64-the-backup-takes-it-back");
-  await press(c, "Take back 80 XLM");
+  await shot(c, "64-a-closed-order");
+  await on(c, "Take back 80 XLM").click({ timeout: 300_000 });
   await moves(shipper, start, 0n);
-  assert.equal(c.prompts() - before, 1);
+  // The contract gives late money back to the shipper, whoever asks. So the device is asked for nothing.
+  assert.equal(c.prompts() - before, 0);
   say(`the backup alone signed in and took 80 XLM back: ${(await c.hashes()).join(" ")}`);
 }
 
@@ -1410,7 +1418,7 @@ async function company(someone: Maker, origin: string) {
   await shot(a, "77-another-carrier");
   await ride(3).getByRole("button", { name: "Save trip 3" }).click();
   const invitation = await copied(ride(3).getByRole("button", { name: "Copy link" }));
-  assert.match(invitation, /\/invite#[\w-]+$/);
+  assert.match(invitation, /\/invite#[\w.-]+$/);
   await kestrel.page.goto(invitation);
   await on(kestrel, "Accept as Kestrel Freight").click();
   await kestrel.page.getByRole("link", { name: "Go to your work" }).waitFor();
@@ -1440,7 +1448,7 @@ async function company(someone: Maker, origin: string) {
   for (const name of ["Pier Nine", "Bayline Depot", "Harbour Clinic"]) await has(name, 0n);
   await a.page.goto(base);
   await shot(a, "79-the-order-is-over");
-  const share = await a.page.getByLabel("Shipment link").inputValue();
+  const share = await a.page.getByLabel("Full link").inputValue();
   const stranger = await someone(undefined, { viewport: phone });
   await stranger.page.goto(share);
   for (const words of [
@@ -1451,12 +1459,12 @@ async function company(someone: Maker, origin: string) {
     "A passkey signed this. It owns the company's account today.",
   ])
     await stranger.page.getByText(words).first().waitFor();
-  // A stop keeps its name, although the shipper and Night Boats handed the box over at the second tries.
+  // A stop has the name that the order gives it, although others handed the box over at the second tries.
   assert.deepEqual(await stranger.page.locator(".doc-stop b").allInnerTexts(), [
     "Alder Vale",
-    "Pier Nine",
-    "Bayline Depot",
-    "Harbour Clinic",
+    "Depot 2",
+    "Depot 3",
+    "Harbour clinic",
   ]);
   assert.equal(await stranger.wallet(), undefined);
   await shot(stranger, "79-shared-page");

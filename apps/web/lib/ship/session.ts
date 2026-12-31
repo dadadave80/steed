@@ -8,7 +8,7 @@ import { actingNow, keepActing, keepWallet, seatedNow } from "./acting";
 import { type agreed, type Held, loggersOf, notesOf, ownId, sameGoods } from "./agreed";
 import { asSeat, close, faultWords, publicApi, shipApi, signIn, signOut } from "./client";
 import { JoinFault } from "./join";
-import { ORDER_FILE, SEATS } from "./sample";
+import { SEATS } from "./sample";
 import { noting } from "./sent";
 import { mySeats, onTestnet } from "./setup";
 import { change, passkeyFor, StoreFault, stored } from "./store";
@@ -285,7 +285,7 @@ export async function fakeSession(
     waybillId: world.chain.waybillId,
     own: (...asked) => {
       const { shipments } = stored();
-      const sample = { ...shipments[world.id], key: world.key, box: world.box, order: ORDER_FILE };
+      const sample = { ...shipments[world.id], key: world.key, box: world.box, order: world.order };
       const made = [...browserAddresses().values()];
       const runs = pageKept.runs();
       return ownOf({ shipments: { ...shipments, [world.id]: sample }, runs, made }, ...asked);

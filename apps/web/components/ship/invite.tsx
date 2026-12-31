@@ -807,9 +807,9 @@ function Invitation({ link, session }: { link: Taken; session: Session | undefin
         const said = await accept(how, address);
         if (said === undefined) return;
         setAccepted(!said);
-        if (!said || joined.over) invitation.drop();
-        // The button goes with the invitation.
-        if (!said) return;
+        if (said && !joined.over) return;
+        // The button goes with the invitation, and it had the focus.
+        invitation.drop();
         holdFocus(HEADLINE);
       }}
       // Signing in accepts nothing. The person sees the company's name and address here, and then presses accept.
