@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { loggerSeed } from "@steed/sdk/shipment";
+import { carrierSeed } from "@steed/sdk/shipment";
 import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain, WaybillTerms } from "@steed/sdk/waybill-types";
 import { LATE_PLAN, NOT_ALL_READ, NOT_THE_PLAN } from "./agreed";
@@ -1752,7 +1752,7 @@ test("a_reload_keeps_the_cheat_open_on_the_trip_that_was_chosen", async () => {
 /** Two browsers on one ledger, each with its own store: the shipper, who signs for the box too, and trip 1's carrier. */
 async function apart() {
   const { world, chain, tab, pass } = await browser();
-  // Only the shipper's store has the shipment's keys. The carrier's has the logger's seed from its invitation.
+  // Only the shipper's store has the shipment's keys. The carrier's has the logger's seed from its logger link.
   const store = (shipment: Kept["shipment"]): Kept => {
     const [runs, box] = [{} as Record<string, Run>, world.kept.shipment(world.id)?.box as string];
     return {
@@ -1763,7 +1763,7 @@ async function apart() {
       saveRun(id, run) {
         runs[id] = run;
       },
-      seed: (_, position, attempt) => loggerSeed(box, position, attempt),
+      seed: (_, { position, attempt, carrier }) => carrierSeed(box, position, attempt, carrier),
     };
   };
   const seats = world.seats.map((s) =>

@@ -8,7 +8,7 @@ import { forgetBook } from "./private/book";
 import { type Seat, STORE_KEY, type Stored } from "./types";
 
 export type Store = Stored & {
-  /** A carrier's simulated logger seed from its invitation link, by "<shipment id>/<trip number>". */
+  /** A carrier's simulated logger seed from its logger link, by "<shipment id>/<trip number>". */
   loggers: { [place: string]: string };
   /** What each receipt's link carries, by waybill id. sent.ts writes it and says what is in it. */
   receipts: { [waybillId: string]: { proof?: LinkedProof; hashes: string[] } };

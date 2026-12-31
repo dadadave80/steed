@@ -508,15 +508,8 @@ test("typed terms become stroops and seconds, and each wrong field says why", ()
   });
 });
 
-test("only a carrier's invitation link carries its trip's logger seed", async () => {
-  const { read, box } = await world();
-  const shipment = await read();
-  const link = inviteLink("https://steed.test", "ab", "carrier:2", shipment, box);
-  expect(link).toMatch(/^https:\/\/steed\.test\/invite#ab\.[0-9a-f]{64}$/);
-  expect(link).not.toContain(box);
-  expect(inviteLink("https://steed.test", "ab", "stop:2", shipment, box)).toBe(
-    "https://steed.test/invite#ab",
-  );
+test("an invitation link carries its token and nothing else", () => {
+  expect(inviteLink("https://steed.test", "ab")).toBe("https://steed.test/invite#ab");
 });
 
 test("the board shows the sums of what is on the ledger, and a returned refund leaves the list", async () => {

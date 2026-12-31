@@ -201,6 +201,47 @@ test("a lock signs nothing when the server names another shipment or another way
   }
 });
 
+/** A server that gives every carrier another name. The addresses are right. */
+const renamed = (s: Shipment) => {
+  for (const { carrier } of s.trips) if (carrier) carrier.name = "Marlow Haulage";
+};
+test("a lock notes each carrier's name as the shipper read it, and nothing that comes later changes it", async () => {
+  const { w, api, office, lying } = await ground();
+  const shown = await api.get(w.id);
+  const [first] = shown.trips.map((trip) => trip.carrier?.name as string);
+  const called = async () =>
+    (await api.get(shown.id)).trips.map((trip) => office.signed.called(trip.waybillId as string));
+  const chain = { ...office.chain, send: async () => ({ kind: "silent", why: "down" }) as const };
+  // The first press gets no answer, so its note stays, and the second sends the same terms again.
+  expect((await lockTrips({ ...office, chain, api: lying("get", renamed) }, shown))?.answer.kind).toBe(
+    "silent",
+  );
+  expect(await called()).toEqual([first, undefined, undefined]);
+  const again = await api.get(shown.id);
+  renamed(again);
+  expect((await lockTrips(office, again))?.locked).toEqual([1, 2, 3]);
+  expect(await called()).toEqual([first, "Marlow Haulage", "Marlow Haulage"]);
+});
+
+test("a lock that is approved trip by trip notes the name that the approval showed", async () => {
+  const { w, api, office, lying } = await ground();
+  const shown = await api.get(w.id);
+  const asked: (string | null | undefined)[] = [];
+  await lockAt(
+    { ...office, api: lying("get", renamed) },
+    shown.id,
+    shown,
+    async ({ trip }) => {
+      asked.push(trip.carrier?.name);
+      return asked.length === 1;
+    },
+    async () => {},
+  );
+  expect(asked[0]).toBeString();
+  const [trip] = (await api.get(shown.id)).trips;
+  expect(office.signed.called(trip?.waybillId as string)).toBe(asked[0] as string);
+});
+
 test("one press seals a new order, registers its waybills and opens all three", async () => {
   const { w, api, office, another } = await ground();
   const id = await another();

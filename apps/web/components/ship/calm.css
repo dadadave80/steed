@@ -713,6 +713,10 @@
       grid-column: 1 / -1;
     }
   }
+  /* The button names a company, so the field that comes when a browser copies nothing gets a line of its own. */
+  & .logger-link .copy {
+    grid-template-columns: minmax(0, 1fr);
+  }
   & .again {
     display: grid;
     gap: var(--s4);

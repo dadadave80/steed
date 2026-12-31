@@ -30,6 +30,7 @@ import {
   isOffset,
   type KeptTerms,
   LATE_PLAN,
+  loggersOf,
   NO_ORDER_HERE,
   NO_SEAT_HERE,
   NO_SUCH_GIVER,
@@ -43,8 +44,11 @@ import {
   nextTry,
   notesOf,
   ownId,
+  type Place,
   sealedOf,
+  seedFor,
   seedToHand,
+  type ToHand,
   waits,
   wholeId,
 } from "./agreed";
@@ -81,6 +85,7 @@ export type Run = Omit<Stored["runs"][string], "refusals"> & {
   refusals: Refusal[];
   /** The lock this browser signed for this waybill, as the guard keeps it for every screen (Noted in agreed.ts). */
   signed?: KeptTerms;
+  called?: string;
   landed?: boolean;
   next?: string;
   /** The page played this trip, because the visitor asked. */
@@ -105,8 +110,11 @@ export type { Slot };
 export type Kept = {
   shipment(id: string): Secrets | undefined;
   saveShipment(id: string, secrets: Secrets): void;
-  /** The simulated logger's seed for one try of a trip, if this browser holds it. */
-  seed(id: string, position: number, attempt: number): string | undefined;
+  /**
+   * The simulated logger's seed for one try of a trip, if this browser holds it. carrier and logger are what the
+   * ledger's waybill names. The browser that wrote the order works the seed out, and any other has it from a link.
+   */
+  seed(id: string, place: Place & { carrier: string; logger: string | null }): string | undefined;
   /** Keeps the seed that came with a trip's link, in place of an older one for that trip. */
   saveSeed(id: string, position: number, seed: string): void;
   run(waybillId: string): Run | undefined;
@@ -226,8 +234,8 @@ export type LivePlay = Play & {
   logger: {
     /** What this browser holds for each locked trip whose carrier it can sign as. */
     keys: { [position: number]: LoggerKey };
-    /** The seed for a carrier on another device. Null where this browser has none to give, or nobody needs it. */
-    hand(position: number): string | null;
+    /** The seed for a carrier on another device, and whose it is. Null where this browser has none to give. */
+    hand(position: number): ToHand | null;
     /**
      * Keeps a seed that came with a link, if it makes the very key that is on the ledger. other: it is another
      * trip's, and nothing was kept. null: not known yet, because the trip is not locked or has to be read again.
@@ -536,18 +544,21 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       .sort((a, b) => a.position - b.position);
   const ledgerMs = () => world.clock() + (Number.isFinite(offset) ? offset : 0);
   const secrets = () => kept.shipment(solo ? SOLO : id);
-  const seedOf = (trip: Trip) =>
+  /** The seed that this browser has for a trip's logger. w is the trip's waybill as the ledger has it. */
+  const seedOf = ({ position, attempt }: Trip, { terms: { carrier, logger } }: Waybill) =>
     solo
       ? (() => {
           const box = secrets()?.box;
           return box ? loggerSeed(box, 1, 0) : undefined;
         })()
-      : kept.seed(id, trip.position, trip.attempt);
+      : kept.seed(id, { position, attempt, carrier, logger });
 
   /** Whether this browser holds the key that is in a waybill's terms. */
   function keyOf(trip: Trip, w: Waybill): LoggerKey {
-    const seed = seedOf(trip);
-    return !seed ? "none" : logger.key(seed) === w.terms.logger ? "here" : "other";
+    const seed = seedOf(trip, w);
+    // The browser that wrote the order can work out every key that its own locks name. Any other key is not its own.
+    if (!seed) return !solo && secrets()?.order ? "other" : "none";
+    return logger.key(seed) === w.terms.logger ? "here" : "other";
   }
   /** What a carrier is told about a key that is not here. */
   const keyWords = (trip: Trip, key: Exclude<LoggerKey, "here">) => {
@@ -591,11 +602,14 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
     });
     return tripNonce(key, whole, 1, 0);
   }
-  /** What only this browser can know of a trip's waybill: its nonce from the shipment's key, and its logger. */
-  function ownOf(t: Trip) {
+  /**
+   * What only this browser can know of a trip's waybill: its nonce from the shipment's key, and the loggers it may name.
+   * w is that waybill as the ledger has it. agreed() compares its carrier with the trip's by itself.
+   */
+  function ownOf(t: Trip, w: Waybill) {
     const held = secrets();
     // A carrier's own seed is compared by itself (keyOf), because a wrong one says nothing against the waybill.
-    const seed = held && seedOf(t);
+    const seed = held && seedOf(t, w);
     // Only the shipper is shown the end stops. Where the shipper has signed out, the id counts that was fixed here at
     // the lock, and only for a waybill whose lock was signed here. The server's word for this company decides nothing.
     const terms = desk.signed.all().find((note) => note.id === t.waybillId)?.terms;
@@ -617,7 +631,12 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
           : whole
             ? tripNonce(held.key, whole, t.position, t.attempt)
             : "",
-      logger: seed ? logger.key(seed) : undefined,
+      loggers:
+        held?.order && !solo
+          ? loggersOf(held.box, t, w.terms.carrier)
+          : seed
+            ? [logger.key(seed)]
+            : undefined,
     };
   }
   /** What the lock keeps in this browser: the notes of what it signed, and the sealed shipment id. */
@@ -910,7 +929,15 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         keys,
         hand: (position) => {
           const t = trips.find((x) => x.live && x.position === position);
-          return t && !solo ? seedToHand(t, secrets(), world.seats) : null;
+          if (!t?.waybillId || solo) return null;
+          const { waybillId } = t;
+          return seedToHand(
+            t,
+            waybills.get(waybillId),
+            secrets(),
+            world.seats,
+            desk.signed.called(waybillId),
+          );
         },
         keep: keepLogger,
       },
@@ -1032,7 +1059,8 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
       const own = (t: Trip) => {
         const row = rows.find((x) => x.position === t.position && x.attempt === t.attempt);
         const w = row?.waybillId ? waybills.get(row.waybillId) : undefined;
-        if (!row || !w || agreed(row, base.shipper.address, w, world.waybillId, ownOf(row))) return null;
+        if (!row || !w || agreed(row, base.shipper.address, w, world.waybillId, ownOf(row, w)))
+          return null;
         // The companies and the money that the screen showed at the press, too.
         return agreed({ ...t, waybillId: w.id }, saw.shipper.address, w, world.waybillId) ? null : w.id;
       };
@@ -1102,7 +1130,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
   }
 
   function traceOf(t: Trip, w: Waybill): Trace | null {
-    const [run, seed] = [kept.run(w.id), seedOf(t)];
+    const [run, seed] = [kept.run(w.id), seedOf(t, w)];
     if (!run?.readings.length || !seed || !w.delivered_at || keyOf(t, w) !== "here") return null;
     return {
       id: w.id,
@@ -1209,7 +1237,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
         return says(failed("other"), answerWords(failed("other")));
       const as = me.signer.address === w.terms.carrier ? "carrier" : "giver";
       const signs = { [as]: me.signer.address };
-      if (agreed(planned, base.shipper.address, w, world.waybillId, { ...ownOf(planned), signs }))
+      if (agreed(planned, base.shipper.address, w, world.waybillId, { ...ownOf(planned, w), signs }))
         return says(failed("other"), NOT_THE_LEDGER);
       if (!shownAt(saw, position, w)) return says(failed("other"), NOT_THE_PLAN);
       if (as === "carrier" && keyOf(planned, w) === "other")
@@ -1280,7 +1308,7 @@ export function makePlay(world: PlayWorld, id: string, solo = false) {
           : {};
     if (
       !planned ||
-      agreed(planned, base.shipper.address, w, world.waybillId, { ...ownOf(planned), signs })
+      agreed(planned, base.shipper.address, w, world.waybillId, { ...ownOf(planned, w), signs })
     )
       return { answer: failed("other"), said: NOT_THE_LEDGER };
     if (!shownAt(saw, position, w)) return { answer: failed("other"), said: NOT_THE_PLAN };
@@ -1712,10 +1740,12 @@ export const storeKept: Kept = {
     void change((store) => {
       store.shipments[id] = secrets;
     }),
-  seed(id, position, attempt) {
+  seed(id, place) {
     const { shipments, loggers } = stored();
     const held = shipments[id];
-    return held?.order ? loggerSeed(held.box, position, attempt) : loggers[`${id}/${position}`];
+    return held?.order
+      ? seedFor(held.box, place, place.carrier, place.logger)
+      : loggers[`${id}/${place.position}`];
   },
   saveSeed: (id, position, seed) =>
     void change((store) => {
