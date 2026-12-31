@@ -773,4 +773,66 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       expect(up.revision).toBe(down.revision + 1);
     },
   ],
+  [
+    "a waybill on the ledger that names somebody else than was registered is let go",
+    async (side) => {
+      const o = await whole(side);
+      const at = { position: 1, attempt: 0 };
+      const terms = termsFor(side, o, at);
+      const waybill = waybillOf(side, at, terms);
+      for (const change of [
+        { sponsor: address("hub") },
+        { carrier: address("carrier2") },
+        { giver: address("depot") },
+        { receiver: address("depot") },
+      ]) {
+        const waybillId = side.chain.open({ ...terms, ...change });
+        await side.wire("shipper").waybill(o.ref, { ...waybill, waybillId });
+        await side.wait(3);
+        expect([change, (await facts(side, o)).trips]).toEqual([change, []]);
+      }
+    },
+  ],
+  [
+    "an order holds 60 invitations, 4 reports of one address about a waybill, and 300,000 characters",
+    async (side) => {
+      const o = await started(side);
+      const slots = [
+        ...[0, 1, 2, 3, 4, 5, 6].map((n) => `stop:${n}`),
+        ...["carrier:1", "carrier:2", "carrier:3"],
+      ];
+      for (let round = 1; round <= 5; round++) await invite(side, o, slots, round);
+      await invite(side, o, slots.slice(0, 9), 6);
+      expect(await fault(invite(side, o, ["carrier:4", "carrier:5"]))).toBe(REFUSED.full);
+      expect((await facts(side, o)).seats).toHaveLength(59);
+      await invite(side, o, ["carrier:4"]);
+      expect(await fault(invite(side, o, ["carrier:5"]))).toBe(REFUSED.full);
+
+      const other = await whole(side);
+      const at = { position: 1, attempt: 0 };
+      const id = await lock(side, other, at);
+      const file = async (who: "hub" | "factory") =>
+        fault(side.wire(who).report(other.ref, await report(other, at, id)));
+      for (let n = 0; n < 4; n++) expect(await file("hub")).toBe("done");
+      expect(await file("hub")).toBe(REFUSED.full);
+      expect(await file("factory")).toBe("done");
+
+      const big = await started(side);
+      const s = side.wire("shipper");
+      const full = { revision: 1, box: await locked(`full|${big.ref}`, 44) };
+      await s.pages(big.ref, { full });
+      const places = slots.slice(0, 9);
+      await invite(side, big, places);
+      const page = async (slot: string) => ({
+        ...{ slot, round: 1, revision: 2 },
+        box: await locked(`seat|${big.ref}|${slot}|1`, 20),
+      });
+      // 60,114 characters and 27,346 for each page: eight of them and the ninth small one fit, and nine do not.
+      for (const slot of places.slice(0, 8)) await s.pages(big.ref, { seats: [await page(slot)] });
+      const before = still(await facts(side, big));
+      const last = await page(places[8] as string);
+      expect(await fault(s.pages(big.ref, { seats: [last] }))).toBe(REFUSED.full);
+      expect(still(await facts(side, big))).toEqual(before);
+    },
+  ],
 ];
