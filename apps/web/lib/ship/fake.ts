@@ -1381,8 +1381,16 @@ let page: Promise<World> | undefined;
  */
 export function pageWorld() {
   runsFrom(tabRuns);
-  const shelf = canStore() ? browserShelf : undefined;
-  page ??= storedWorld(sessionStorage, undefined, { sample: "private", shelf }).then(withCompanies);
+  page ??= storedWorld(sessionStorage, undefined, {
+    sample: "private",
+    shelf: canStore() ? browserShelf : undefined,
+  })
+    .then(withCompanies)
+    .catch((error: unknown) => {
+      // The next screen tries again.
+      page = undefined;
+      throw error;
+    });
   return page;
 }
 /**
