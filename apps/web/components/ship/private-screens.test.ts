@@ -13,6 +13,7 @@ import {
   unreadReports,
 } from "../../lib/ship/private/words";
 import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
+import { BoardView } from "./board";
 import { ARRIVED, closed, LOCKED, PLANNED, PRIVATE_TEXT } from "./private-samples";
 import {
   ClosedOrder,
@@ -160,4 +161,43 @@ test("a stop signs for its address again only while a trip of it waits, with a p
   expect(html).toContain(AGAIN.why);
   expect(html).toContain(AGAIN.press);
   expect(words(page(mine))).not.toContain(AGAIN.press);
+});
+
+const boardPage = (shipments: Shipment[], at = START) =>
+  renderToStaticMarkup(
+    createElement(BoardView, {
+      books: {
+        shipments,
+        ledger: { stale: false, reason: null, ledger: 1, at },
+        carries: 0,
+        next: null,
+      },
+      me: { name: "Alder Vale Medical" },
+      busy: [],
+      said: {},
+      onReturn() {},
+    }),
+  );
+
+test("a list gives a closed order one row: what it is, its date and its state, and no word of its own", () => {
+  const html = boardPage([closed(LOCKED)]);
+  const text = words(html);
+  expect(text).toContain(`${CLOSED.head} 15 January Trip 1 of 3.`);
+  for (const secret of ["Vaccine", "vaccine", "Harbor", "Order 204", "to undefined", "Order ."])
+    expect(text).not.toContain(secret);
+  // Nothing draws a map of an order that has no places.
+  expect(html).not.toContain('class="art"');
+  // Money whose deadline passed is still offered back, and nothing that needs the order's words.
+  const late = words(boardPage([closed(LOCKED)], START + 700));
+  expect(late).toContain("Nobody picked up trip 1.");
+  expect(late).toContain("Return 80 XLM");
+  expect(late).not.toContain("Replace the carrier");
+  expect(late).not.toContain("Order .");
+});
+
+test("beside a closed order, an open one keeps its row and is the one drawn", () => {
+  const html = boardPage([closed(LOCKED), { ...LOCKED, id: `p${"5d".repeat(16)}` }]);
+  expect(words(html)).toContain("Order 204");
+  expect(words(html)).toContain(CLOSED.head);
+  expect(html).toContain('class="art"');
 });
