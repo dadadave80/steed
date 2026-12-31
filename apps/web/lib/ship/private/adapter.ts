@@ -1117,8 +1117,10 @@ export function withPrivate(
     const { ref } = facts;
     const shown = join(ref, opened);
     // The shipper in another browser than the one that wrote the order sees the places it holds, as a stop does.
-    const view = shown && (await openView(shown, facts, "member", { owns }));
-    return asOf(view ?? closedView(facts));
+    // A company of the browser that wrote the order can have the id that its lock kept.
+    const sealed = shelf.held(ref)?.sealed;
+    const view = shown && (await openView(shown, facts, "member", { owns, sealed }));
+    return asOf(view ?? closedView(facts, sealed));
   }
   async function visit(ref: string) {
     return inTurn(ref, async () => {

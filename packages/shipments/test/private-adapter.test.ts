@@ -564,6 +564,28 @@ both("a report is refused here before it is sent, with the codes of the older ki
   expect(await as("hub", good)).toBe("done");
 });
 
+both(
+  "a company in the browser that wrote the order has its shipment id, as one of the demo",
+  async (side) => {
+    const { shipper, id, tokens } = await filled(side);
+    const here = browserOf(side, "hub", { shelf: shipper.shelf });
+    await here.api.accept(tokens.get("stop:1") as string);
+    expect((await here.api.get(id)).shipmentId).toBeNull();
+    const lock = await press(deskOf(shipper, deskChain(side)), await shipper.api.get(id));
+    expect(lock.answer.kind).toBe("ok");
+    await side.wait(5);
+    const { shipmentId } = await shipper.api.get(id);
+    expect(shipmentId).toMatch(/^[0-9a-f]{64}$/);
+    expect(await here.api.get(id)).toMatchObject({ role: "member", privacy: "open", shipmentId });
+    const seen = await browserOf(side, "carrier1", { shelf: shipper.shelf }).api.get(id);
+    expect(seen).toMatchObject({ privacy: "closed", shipmentId });
+    // Everywhere else it is not known, and the server has never heard of it.
+    const there = browserOf(side, "hub");
+    await there.api.accept(tokens.get("stop:1") as string);
+    expect(await there.api.get(id)).toMatchObject({ privacy: "open", shipmentId: null });
+  },
+);
+
 both("a link that ran out opens nothing, and a new one does", async (side) => {
   const { shipper, id } = await written(side);
   const [old] = await shipper.api.invite(id, [{ slot: "stop:1", label: "Port hub" }]);
