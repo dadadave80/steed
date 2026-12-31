@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type ProofBundle, type ProofRequest, proofInputs } from "@steed/prover";
-import { decodeLink, orderHash, type ShipmentLink } from "@steed/sdk/shipment";
+import { carrierSeed, decodeLink, orderHash, type ShipmentLink } from "@steed/sdk/shipment";
 import {
   type Act,
   type Answer,
@@ -10,6 +10,7 @@ import {
   type Signer,
 } from "@steed/sdk/waybill-types";
 import { Account, Keypair, Operation, type rpc, TransactionBuilder } from "@stellar/stellar-sdk";
+import { loggerKey } from "../../apps/web/lib/ship/agreed";
 import { fakeChain } from "../../apps/web/lib/ship/fake";
 import { ORDER_FILE, TRIPS as SAMPLE } from "../../apps/web/lib/ship/sample";
 import oldVector from "../../circuits/release/mission.vector.json";
@@ -225,6 +226,10 @@ test("plan · the same secrets and start give the same waybills, and each trip f
     if (next) expect([next.giver, next.pickup_by > terms.deliver_by]).toEqual([terms.receiver, true]);
   }
   expect(new Set(plan.trips.map((t) => t.logger)).size).toBe(3);
+  // Each logger belongs to its trip's carrier, so another carrier of that trip would have another key.
+  expect(plan.trips.map((t) => t.logger)).toEqual(
+    plan.trips.map(({ carrier }, n) => loggerKey(carrierSeed(secrets.box, n + 1, 0, carrier))),
+  );
 });
 
 test("run · a whole shipment, two refused lies, and a link that holds by itself", async () => {

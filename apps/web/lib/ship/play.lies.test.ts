@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
+import { carrierSeed, tripNonce } from "@steed/sdk/shipment";
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import type { Act, Answer, Chain, Signer } from "@steed/sdk/waybill-types";
 import {
@@ -373,7 +373,7 @@ test("a press signs for the waybill and the money that its screen showed, not fo
             : Reflect.get(from, name),
       });
     };
-    const seed = loggerSeed(world.box, 1, 0);
+    const seed = carrierSeed(world.box, 1, 0, (seats[1] as Seat).signer.address);
     const play = tab(false, {
       seats: own.map((n) => seats[n - 1] as Seat),
       api: slow,

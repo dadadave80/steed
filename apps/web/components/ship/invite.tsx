@@ -8,7 +8,7 @@ import { tripTotal } from "../../lib/ship/board";
 import { faultWords } from "../../lib/ship/client";
 import { invitation, type Opened } from "../../lib/ship/invitation";
 import { JoinFault } from "../../lib/ship/join";
-import { canStore, change, StoreFault, stored } from "../../lib/ship/store";
+import { StoreFault, stored } from "../../lib/ship/store";
 import { useOfTurn, useTurn } from "../../lib/ship/turn";
 import { type Seat, ShipFault } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
@@ -32,8 +32,9 @@ import { Whole } from "./whole";
 type Place = { pathname: string; search: string; hash: string };
 
 /**
- * Takes the invitation out of the address bar. What stands after a dot is the trip's simulated logger seed. This tab
- * keeps it, so the page can be loaded again. broken: something of the link is missing. none: there is no invitation.
+ * Takes the invitation out of the address bar. This tab keeps it, so the page can be loaded again. broken: something of
+ * the link is missing. none: there is no invitation. A carrier's link that an earlier release made has the seed of a
+ * logger after a dot. No lock names that logger any more, so the seed is dropped.
  */
 export function takeToken(
   place: Place,
@@ -43,18 +44,11 @@ export function takeToken(
   // Read once: the address bar has it no more after the next step.
   const { hash } = place;
   const at = hash || kept.link() || "";
-  const [, token, seed = null] = /^#([a-f0-9]{64})(?:\.([a-f0-9]{64}))?$/.exec(at) ?? [];
+  const [, token] = /^#([a-f0-9]{64})(?:\.[a-f0-9]{64})?$/.exec(at) ?? [];
   if (hash) history.replaceState(history.state, "", place.pathname + place.search);
   if (!token) return hash ? "broken" : "none";
-  if (hash) kept.keep(at, stored().wallet?.address ?? null);
-  return { token, seed };
-}
-
-/** Keeps a trip's simulated logger seed in this browser, for the record made on that trip. */
-export function keepSeed(shipmentId: string, position: number, seed: string) {
-  change((store) => {
-    store.loggers[`${shipmentId}/${position}`] = seed;
-  });
+  if (hash) kept.keep(`#${token}`, stored().wallet?.address ?? null);
+  return { token };
 }
 
 /** The server said that nobody can accept it any more: it ran out, was used or taken back, or never was. */
@@ -63,7 +57,7 @@ export const isOver = (fault: unknown) =>
 
 export function inviteFault(fault: unknown, shipper: string): [string, string] {
   if (fault instanceof StoreFault)
-    return ["This browser cannot keep this trip’s key.", "Nothing was accepted. Try another browser."];
+    return ["This browser cannot keep keys.", "Nothing was accepted. Try another browser."];
   const status = fault instanceof ShipFault ? fault.status : 0;
   if (fault instanceof ShipFault && fault.code === "EXPIRED")
     return ["This invitation ran out.", `Invitations last 72 hours. Ask ${shipper} for a new one.`];
@@ -86,13 +80,12 @@ export function inviteFault(fault: unknown, shipper: string): [string, string] {
 type How = "own" | "key";
 
 /**
- * What one visit to the invitation has done: the company each way of accepting brought, the company an accept was sent
- * as, and the shipment once the server said yes. out: the server said that nobody is signed in any more. over: it said
- * that nobody can accept this invitation any more.
+ * What one visit to the invitation has done: the company each way of accepting brought, and the company an accept was
+ * sent as. out: the server said that nobody is signed in any more. over: it said that nobody can accept this
+ * invitation any more.
  */
 export type Joined = Partial<Record<How, Seat>> & {
   sent?: Seat;
-  id?: string;
   out?: boolean;
   over?: boolean;
 };
@@ -110,7 +103,6 @@ export async function acceptInvite({
   joined,
   session,
   link,
-  position,
   shipper,
 }: {
   how: How;
@@ -118,66 +110,55 @@ export async function acceptInvite({
   as?: string;
   joined: Joined;
   session: Pick<Session, "join" | "api">;
-  link: { token: string; seed: string | null };
-  position: number;
+  link: { token: string };
   shipper: string;
 }): Promise<[string, string] | null> {
   delete joined.out;
-  if (!joined.id) {
-    // Before the invitation is used up: a browser that keeps nothing cannot make this trip's record.
-    if (link.seed && !joined.sent && !canStore()) return inviteFault(new StoreFault(), shipper);
-    let company: Seat;
-    try {
-      if (sentAs(joined) === "key") company = joined.sent as Seat;
-      else if (how === "own") {
-        // Whoever is signed in at this press. Another tab may have signed in as another company, and nobody pressed
-        // accept for that one.
-        const now = await session.join("own");
-        if (now.signer.address !== as)
-          return [
-            "Another company is signed in now.",
-            "Nothing was accepted. Check the name and the address, then press accept.",
-          ];
-        if (joined.own?.signer.address !== now.signer.address) {
-          joined.own = now;
-          delete joined.sent;
-        }
-        company = joined.own as Seat;
-      } else company = joined.sent ?? joined.key ?? (await session.join("key"));
-    } catch (error) {
-      if (error instanceof StoreFault) return inviteFault(error, shipper);
-      if (error instanceof JoinFault) return error.words;
-      return ["No company was connected.", "Nothing was accepted. Try again."];
-    }
-    joined[how] ??= company;
-    const sentBefore = !!joined.sent;
-    joined.sent = company;
-    try {
-      joined.id = (await session.api(company).accept(link.token)).id;
-    } catch (error) {
-      const status = error instanceof ShipFault ? error.status : 0;
-      if (isOver(error)) joined.over = true;
-      // This company cannot take the invitation, so the next press may bring another.
-      if (status === 400 || status === 403) {
-        delete joined.sent;
-        for (const way of ["own", "key"] as const) if (joined[way] === company) delete joined[way];
-      }
-      // The server said no to the only accept there was.
-      else if (!sentBefore && status >= 400 && status < 500) delete joined.sent;
-      if (status === 401 && company === joined.own) {
-        joined.out = true;
-        return ["Your sign-in ran out.", "Sign in again, then accept."];
-      }
-      return inviteFault(error, shipper);
-    }
-  }
+  let company: Seat;
   try {
-    // The seed never goes to the server. It stays in this browser for the trip's record.
-    if (link.seed) keepSeed(joined.id, position, link.seed);
-  } catch {
-    return ["You are in, but this browser could not keep this trip’s key.", "Try again."];
+    if (sentAs(joined) === "key") company = joined.sent as Seat;
+    else if (how === "own") {
+      // Whoever is signed in at this press. Another tab may have signed in as another company, and nobody pressed
+      // accept for that one.
+      const now = await session.join("own");
+      if (now.signer.address !== as)
+        return [
+          "Another company is signed in now.",
+          "Nothing was accepted. Check the name and the address, then press accept.",
+        ];
+      if (joined.own?.signer.address !== now.signer.address) {
+        joined.own = now;
+        delete joined.sent;
+      }
+      company = joined.own as Seat;
+    } else company = joined.sent ?? joined.key ?? (await session.join("key"));
+  } catch (error) {
+    if (error instanceof StoreFault) return inviteFault(error, shipper);
+    if (error instanceof JoinFault) return error.words;
+    return ["No company was connected.", "Nothing was accepted. Try again."];
   }
-  return null;
+  joined[how] ??= company;
+  const sentBefore = !!joined.sent;
+  joined.sent = company;
+  try {
+    await session.api(company).accept(link.token);
+    return null;
+  } catch (error) {
+    const status = error instanceof ShipFault ? error.status : 0;
+    if (isOver(error)) joined.over = true;
+    // This company cannot take the invitation, so the next press may bring another.
+    if (status === 400 || status === 403) {
+      delete joined.sent;
+      for (const way of ["own", "key"] as const) if (joined[way] === company) delete joined[way];
+    }
+    // The server said no to the only accept there was.
+    else if (!sentBefore && status >= 400 && status < 500) delete joined.sent;
+    if (status === 401 && company === joined.own) {
+      joined.out = true;
+      return ["Your sign-in ran out.", "Sign in again, then accept."];
+    }
+    return inviteFault(error, shipper);
+  }
 }
 
 const nameOf = ({ name, address }: InvitePreview["shipper"]) =>
@@ -299,7 +280,8 @@ export function InviteView({
         {pair && <p className="fine pair">{pair}</p>}
         {terms && (
           <p className="fine">
-            Simulated logger. {shipper} made this logger’s key, so it could forge this trip’s record too.
+            Simulated logger. {shipper} makes this logger’s key and gives it to you after the lock, so it
+            could forge this trip’s record too.
           </p>
         )}
         <section className="asker" aria-label="Who asks you">
@@ -516,7 +498,6 @@ function Invitation({ link, session }: { link: Taken; session: Session | undefin
       joined,
       session,
       link,
-      position: preview.position,
       shipper: nameOf(preview.shipper),
     });
     setFailed(said);

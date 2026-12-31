@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { loggerSeed, tripNonce } from "@steed/sdk/shipment";
+import { carrierSeed, loggerSeed, tripNonce } from "@steed/sdk/shipment";
 import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
@@ -8,17 +8,23 @@ import {
   type Held,
   isOffset,
   lockable,
+  loggedBefore,
   loggerKey,
+  loggersOf,
   notesOf,
   numbered,
   planAgreed,
   type Seen,
   sealedOf,
+  seedFor,
+  seedToHand,
   signedBefore,
+  termsOf,
   wholeId,
 } from "./agreed";
 import { ORDER_FILE, SHIPMENT, START } from "./sample";
 import { StoreFault } from "./store";
+import type { Seat } from "./types";
 
 const other = { address: `G${"Z".repeat(55)}`, name: "Someone else" };
 const withTrip = (shipment: Shipment, position: number, change: (trip: Trip) => Trip): Shipment => ({
@@ -61,7 +67,8 @@ test("the ledger's waybill must be the trip on the screen", () => {
     agreed(on, SHIPMENT.shipper.address, waybill, idOf, own);
 
   expect(check(w())).toBeNull();
-  expect(check(w(), { nonce: terms.nonce, logger: terms.logger })).toBeNull();
+  expect(check(w(), { nonce: terms.nonce, loggers: [terms.logger] })).toBeNull();
+  expect(check(w(), { loggers: ["33".repeat(32), terms.logger] })).toBeNull();
   expect(
     check(w(), { signs: { carrier: terms.carrier, giver: terms.giver, receiver: terms.receiver } }),
   ).toBeNull();
@@ -78,12 +85,167 @@ test("the ledger's waybill must be the trip on the screen", () => {
   expect(check(w({ prove_secs: 1 }))).toBe("proof time");
   // What only this browser can know.
   expect(check(w(), { nonce: "33".repeat(32) })).toBe("nonce");
-  expect(check(w(), { logger: "33".repeat(32) })).toBe("logger");
+  expect(check(w(), { loggers: ["33".repeat(32)] })).toBe("logger");
+  expect(check(w(), { loggers: [] })).toBe("logger");
   // The key that signs must be the company the press is for.
   expect(check(w(), { signs: { giver: terms.carrier } })).toBe("giver's key");
   expect(check(w(), { signs: { receiver: other.address } })).toBe("receiver's key");
   // A trip with a company missing agrees with nothing.
   expect(check(w(), {}, { ...trip, carrier: null })).toBe("carrier");
+});
+
+// The same values as the rule's own vectors: the box, trip 1, the first try, and one carrier of each kind.
+const LOGGER = {
+  box: "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  carrierG: "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U",
+  seedG: "93a1ed1064e58c0de5051ba2549a310ca86b432e48f2f00ccc48efe536a4677e",
+  publicG: "3fffafa5b38eb2a5b5530c006253fea5b7344bfa9d9b0b60f627cb4b0838cb02",
+  carrierC: "CCAIDAUDQSCYNB4IRGFIXDENR2HZBEMSSOKJLFUXTCMZVG44TWPJ7FWB",
+  seedC: "e8fd73d6118f1a267ca45dc558e0d875f937ad42e1f229323b3ff7362f4e34d7",
+  publicC: "6811af163836d49e89ee6374b8926a8161bff2f216f18aa37c9454e3274b8b29",
+  rule1: "ac2c57530211d49e5ee0384fb30a23bb9d160c3656aa32d69d8b0324b5f29072",
+};
+
+test("a logger's seed names its carrier, and a waybill may name that key or the one from before", () => {
+  const { box, carrierG, carrierC, seedG, seedC, publicG, publicC, rule1 } = LOGGER;
+  const first = { position: 1, attempt: 0 };
+  expect([carrierSeed(box, 1, 0, carrierG), carrierSeed(box, 1, 0, carrierC)]).toEqual([seedG, seedC]);
+  expect(loggerSeed(box, 1, 0)).toBe(rule1);
+  expect(loggersOf(box, first, carrierG)).toEqual([publicG, loggerKey(rule1)]);
+  expect(loggersOf(box, first, carrierC)).toEqual([publicC, loggerKey(rule1)]);
+
+  // The seed is the one whose key the ledger names, by either rule. Before the lock it is the carrier's own.
+  expect(seedFor(box, first, carrierG, publicG)).toBe(seedG);
+  expect(seedFor(box, first, carrierG, loggerKey(rule1))).toBe(rule1);
+  expect(seedFor(box, first, carrierG, null)).toBe(seedG);
+  // Another carrier's key, another try's and another trip's are none of this place's.
+  expect(seedFor(box, first, carrierG, publicC)).toBeUndefined();
+  expect(seedFor(box, { position: 1, attempt: 1 }, carrierG, publicG)).toBeUndefined();
+  expect(seedFor(box, { position: 2, attempt: 0 }, carrierG, publicG)).toBeUndefined();
+  // A server can name a carrier by words that are no address. No key goes with them, and no page breaks on them.
+  for (const words of ["", "Brine Line Marine", `${carrierG.slice(0, -1)}V`]) {
+    expect(loggersOf(box, first, words)).toEqual([]);
+    for (const logger of [null, publicG, loggerKey(rule1)])
+      expect(seedFor(box, first, words, logger)).toBeUndefined();
+  }
+});
+
+test("a new lock signs for the carrier's own logger, and a trip without a company has no terms", () => {
+  const { box, carrierG, carrierC, publicG, publicC } = LOGGER;
+  const held: Held = { key: "4b".repeat(32), box, order: ORDER_FILE };
+  const plan = SHIPMENT.trips[0] as Trip;
+  const trip: Trip = {
+    ...plan,
+    terms: { ...plan.terms, pickupBy: START + 600, deliverBy: START + 1200 },
+  };
+  const terms = (change: Partial<Trip>) =>
+    termsOf({ ...trip, ...change }, SHIPMENT.shipper.address, held, "5a".repeat(32));
+  expect(terms({ carrier: { address: carrierG, name: null } })?.logger).toBe(publicG);
+  expect(terms({ carrier: { address: carrierC, name: null } })?.logger).toBe(publicC);
+  // A key that the server names decides nothing.
+  expect(terms({ carrier: { address: carrierG, name: null }, logger: publicC })?.logger).toBe(publicG);
+  for (const missing of ["carrier", "giver", "receiver"] as const)
+    expect(terms({ [missing]: null })).toBeNull();
+  expect(terms({ terms: plan.terms })).toBeNull();
+});
+
+/** A trip as a server names it, and its waybill as the ledger has it: locked for carrierG by the sample's shipper. */
+const SHIPPER = SHIPMENT.shipper.address;
+const ID = "1d".repeat(32);
+const served = (change: Partial<Trip> = {}): Trip => ({
+  ...(SHIPMENT.trips[0] as Trip),
+  ...{ position: 1, attempt: 0, live: true, status: "open", logger: LOGGER.publicG, waybillId: ID },
+  ...{ carrier: { address: LOGGER.carrierG, name: "Brine Line Marine" }, ...change },
+});
+const onLedger = (terms: Partial<WaybillTerms> = {}, change: Partial<Waybill> = {}): Waybill => ({
+  ...{ id: ID, state: "Open", picked_at: 0, delivered_at: 0, closed_at: 0, root: null },
+  terms: {
+    ...({} as WaybillTerms),
+    ...{ sponsor: SHIPPER, carrier: LOGGER.carrierG, logger: LOGGER.publicG, ...terms },
+  },
+  ...change,
+});
+const seated = (address: string, n = 9, name = "A company of its own") => ({
+  n: n as Seat["n"],
+  name,
+  signer: { address },
+});
+const shipperSeat = seated(SHIPPER, 1, "Alder Vale Medical");
+
+test("a carrier is handed the seed of its own locked trip and of no other", () => {
+  const { box, carrierC, seedG, publicC, rule1 } = LOGGER;
+  const held = { box, order: ORDER_FILE };
+  const hand = (
+    trip: Partial<Trip> = {},
+    w: Waybill | null | undefined = onLedger(),
+    seats = [shipperSeat],
+    kept: Parameters<typeof seedToHand>[2] = held,
+  ) => seedToHand(served(trip), w, kept, seats)?.seed ?? null;
+  expect(hand()).toBe(seedG);
+  for (const state of ["Moving", "Delivered"] as const)
+    expect(hand({}, onLedger({}, { state }))).toBe(seedG);
+  // A waybill from before seeds named a carrier has the seed of that rule.
+  expect(hand({}, onLedger({ logger: loggerKey(rule1) }))).toBe(rule1);
+  // The logger that a server names decides nothing.
+  for (const logger of [null, publicC]) expect(hand({ logger })).toBe(seedG);
+  // A company can be taken off the plan until the lock, so it gets nothing before that, whatever a server says.
+  for (const status of ["planned", "waiting", "refunded", "cold", "warm"] as const)
+    expect([status, hand({ status })]).toEqual([status, null]);
+  for (const missing of [null, undefined]) {
+    expect(seedToHand(served(), missing, held, [shipperSeat])).toBeNull();
+    expect(seedToHand(served({ logger: null }), missing, held, [shipperSeat])).toBeNull();
+  }
+  for (const state of ["Cold", "Warm", "Refunded"] as const)
+    expect([state, hand({}, onLedger({}, { state }))]).toEqual([state, null]);
+  expect(hand({ carrier: null })).toBeNull();
+  expect(hand({ live: false })).toBeNull();
+  expect(hand({}, onLedger({ logger: publicC }))).toBeNull();
+  // Another waybill than the one that the trip is said to have.
+  expect(hand({ waybillId: "2e".repeat(32) })).toBeNull();
+  // Only the browser that wrote the order has a seed, and only its shipper hands it over.
+  expect(seedToHand(served(), onLedger(), undefined, [shipperSeat])).toBeNull();
+  expect(hand({}, onLedger(), [shipperSeat], { box, order: "" })).toBeNull();
+  expect(hand({}, onLedger(), [])).toBeNull();
+  expect(hand({}, onLedger(), [seated(carrierC)])).toBeNull();
+});
+
+test("the ledger names the carrier that a logger's key is handed to, and the shipper that locked for it", () => {
+  const { box, carrierC, carrierG, rule1 } = LOGGER;
+  const held = { box, order: ORDER_FILE };
+  const old = onLedger({ logger: loggerKey(rule1) });
+  const hand = (trip: Trip, w = old) => seedToHand(trip, w, held, [shipperSeat]);
+  expect(hand(served())).toMatchObject({ seed: rule1, address: carrierG });
+  // The seed of before fits any carrier's name. A server that names another company gets nobody a key.
+  expect(hand(served({ carrier: { address: carrierC, name: "Marlow Haulage" } }))).toBeNull();
+  // Anybody can read a logger's key on the ledger and pay for a waybill of its own that names it. It is no waybill of
+  // this shipper, whoever carries it.
+  const theirs = onLedger({ sponsor: carrierC, logger: loggerKey(rule1) });
+  expect(hand(served(), theirs)).toBeNull();
+});
+
+test("a logger's key is for the company that the shipper locked for, by the name it had then", () => {
+  const { box, carrierG, seedG } = LOGGER;
+  const held = { box, order: ORDER_FILE };
+  const hand = (called?: string, seats = [shipperSeat]) =>
+    seedToHand(
+      served({ carrier: { address: carrierG, name: "Marlow Haulage" } }),
+      onLedger(),
+      held,
+      seats,
+      called,
+    );
+  // The name comes from this browser's own note, and never from the server. Without a note there is none.
+  expect(hand("Brine Line Marine")).toEqual({
+    ...{ seed: seedG, address: carrierG, name: "Brine Line Marine", here: false },
+  });
+  expect(hand()).toEqual({ seed: seedG, address: carrierG, name: undefined, here: false });
+  // A person's own company that is open in this browser may drive with another device. One of the demo cannot.
+  expect(hand("x", [shipperSeat, seated(carrierG)])).toMatchObject({ seed: seedG, here: true });
+  for (const [n, name] of [
+    [2, "Brine Line Marine"],
+    [9, "Marlow Haulage"],
+  ] as const)
+    expect(hand("x", [shipperSeat, seated(carrierG, n, name)])).toBeNull();
 });
 
 test("a server's answer must be the plan the shipper saw", () => {
@@ -315,6 +477,29 @@ test("a note of a press on Replace counts only when the browser kept it", () => 
   expect(keeps.all()).toEqual([{ id, terms: undefined, landed: false, next }]);
 });
 
+test("the first name noted for a waybill's carrier stays until its lock is forgotten", () => {
+  const runs: ReturnType<Parameters<typeof notesOf>[0]["runs"]> = {};
+  const { keep, called, drop } = notesOf({
+    runs: () => runs,
+    saveRun(at, run) {
+      runs[at] = run;
+    },
+  });
+  const id = "ab".repeat(32);
+  expect(called(id)).toBeUndefined();
+  keep({ id, landed: true });
+  expect(called(id)).toBeUndefined();
+  keep({ id, called: "Brine Line Marine" });
+  keep({ id, called: "Marlow Haulage" });
+  keep({ id, landed: true });
+  expect(called(id)).toBe("Brine Line Marine");
+  drop(id);
+  expect(called(id)).toBeUndefined();
+  // A store that was written by hand can hold anything.
+  runs[id] = { ...runs[id], called: 7 } as never;
+  expect(called(id)).toBeUndefined();
+});
+
 // A new try's giver holds the box. Only the ledger says who that is: the stop before the trip, the shipper, or the
 // carrier of the last earlier try, while its waybill shows a pickup, no delivery and a refund.
 test("a later try's giver is the stop before it, the shipper, or a carrier the ledger shows holding the box", () => {
@@ -480,11 +665,11 @@ test("one logger of this box on any trip and any try says that it locked before,
   const { sponsor, held, id, plan, asks } = desk();
   const first = plan.trips[0] as Trip;
   /** A waybill of another shipment id with this logger. Only the logger ties it to this box. */
-  const signedWith = (seed: string, by = sponsor) => {
+  const signedWith = (seed: string, by = sponsor, carrier = first.carrier?.address as string) => {
     const terms: WaybillTerms = {
       nonce: "77".repeat(32),
       sponsor: by,
-      carrier: first.carrier?.address as string,
+      carrier,
       giver: first.giver?.address as string,
       receiver: first.receiver?.address as string,
       logger: loggerKey(seed),
@@ -503,21 +688,90 @@ test("one logger of this box on any trip and any try says that it locked before,
     ["ledger", { ledger: [{ ...one, ...landed }] }],
     ["notes", { signed: [one] }],
   ];
+  // By the rule from before seeds named a carrier and by today's, also for a carrier that is not in the plan any more.
+  const { carrierG, carrierC } = LOGGER;
   for (const position of [1, 2, 3])
     for (const attempt of [0, 1, 15])
-      for (const [place, seen] of places(signedWith(loggerSeed(held.box, position, attempt))))
-        expect([place, position, attempt, asks(plan, { by: held, seen })]).toEqual([
-          place,
-          position,
-          attempt,
-          { kind: "stop", with: "sealed" },
-        ]);
+      for (const [rule, one] of [
+        [1, signedWith(loggerSeed(held.box, position, attempt))],
+        ...[carrierG, carrierC, first.carrier?.address as string].map(
+          (by) => [2, signedWith(carrierSeed(held.box, position, attempt, by), sponsor, by)] as const,
+        ),
+      ] as const)
+        for (const [place, seen] of places(one))
+          expect([rule, place, position, attempt, asks(plan, { by: held, seen })]).toEqual([
+            rule,
+            place,
+            position,
+            attempt,
+            { kind: "stop", with: "sealed" },
+          ]);
   // Another box, or another shipper's waybill, says nothing about this one.
   const strange = [
     signedWith(loggerSeed("b1".repeat(32), 1, 0)),
     signedWith(loggerSeed(held.box, 1, 0), first.carrier?.address),
+    signedWith(carrierSeed("b1".repeat(32), 1, 0, carrierG), sponsor, carrierG),
+    signedWith(carrierSeed(held.box, 1, 0, carrierG), first.carrier?.address, carrierG),
+    // A key of a trip that the plan does not have.
+    signedWith(carrierSeed(held.box, 4, 0, carrierG), sponsor, carrierG),
   ];
   for (const one of strange)
     for (const [, seen] of places(one))
       expect(asks(plan, { by: held, seen })).toMatchObject({ kind: "go", id });
+});
+
+test("one logger among many waybills is found by either rule, and none is found where there is none", () => {
+  const { sponsor, held } = desk();
+  const { carrierG, carrierC } = LOGGER;
+  const seen = (loggers: [string, string][], by = sponsor): Parameters<typeof loggedBefore>[2] => ({
+    sponsor,
+    ledger: [
+      null,
+      ...loggers.map(([logger, carrier]) => ({ terms: { sponsor: by, logger, carrier } }) as Waybill),
+    ],
+    signed: [],
+  });
+  const strange = (n: number): [string, string] => [
+    loggerKey(`${n}`.repeat(64).slice(0, 64)),
+    n % 2 ? carrierG : carrierC,
+  ];
+  const others = [1, 2, 3, 4, 5].map(strange);
+  const last = loggerKey(carrierSeed(held.box, 3, 15, carrierC));
+  expect(loggedBefore(held.box, 4, seen([]))).toBe(false);
+  expect(loggedBefore(held.box, 4, seen(others))).toBe(false);
+  expect(loggedBefore(held.box, 4, seen([...others, [last, carrierC]]))).toBe(true);
+  expect(loggedBefore(held.box, 4, seen([...others, [last, carrierC]], carrierG))).toBe(false);
+  expect(
+    loggedBefore(held.box, 4, seen([...others, [loggerKey(loggerSeed(held.box, 1, 0)), carrierG]])),
+  ).toBe(true);
+});
+
+// The release before this one signed its locks for a logger that did not name the carrier. One whose answer was lost
+// may still land, so the trip is not signed for a second time with the carrier's own logger before that is over.
+test("a lock that was signed for the logger of the rule before, and may still land, holds the trip until its pickup time", () => {
+  const { sponsor, held, id, now, plan, asks } = desk();
+  const trip = plan.trips[0] as Trip;
+  const own = termsOf(trip, sponsor, held, id) as WaybillTerms;
+  const old = { ...own, logger: loggerKey(loggerSeed(held.box, 1, 0)) };
+  const signed = [{ id: waybillId(old), terms: old }];
+  expect(asks(plan, { seen: { signed } })).toEqual({ kind: "pending", position: 1, until: now + 600 });
+  // It landed: the trip is locked, and nothing is signed for it.
+  const landed = { state: "Open", picked_at: 0, delivered_at: 0, closed_at: 0, root: null } as const;
+  const ledger: Waybill[] = [{ id: waybillId(old), terms: old, ...landed }];
+  const verdict = asks(plan, { seen: { signed, ledger } });
+  expect(verdict.kind === "go" && verdict.steps.map((step) => [step.kind, step.waybill])).toEqual([
+    ["locked", waybillId(old)],
+    ["open", expect.any(String)],
+    ["open", expect.any(String)],
+  ]);
+  // It can no longer land. The trip has new times then, and its own carrier's logger.
+  const later = withTrip(plan, 1, (t) => ({
+    ...t,
+    terms: { ...t.terms, pickupBy: now + 1300, deliverBy: now + 1900 },
+  }));
+  const after = asks(later, { saw: later, seen: { signed, now: now + 601 } });
+  expect(after.kind === "go" && after.steps[0]).toMatchObject({
+    kind: "open",
+    terms: { logger: loggerKey(carrierSeed(held.box, 1, 0, trip.carrier?.address as string)) },
+  });
 });

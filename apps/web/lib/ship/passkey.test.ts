@@ -245,7 +245,7 @@ async function shipment(own: Partial<Record<Seat["n"], Signer>>) {
   let now = START;
   const seats = fakeSeats().map((s) => ({ ...s, signer: own[s.n] ?? s.signer }));
   const world = await fakeWorld(() => now, {}, seats);
-  /** One device: the seats whose keys it holds, and its own store. A carrier's has its logger from the invitation. */
+  /** One device: the seats whose keys it holds, and its own store. A carrier's has its logger from the logger link. */
   const device = (held: Seat[], whole = true, over: Partial<PlayWorld> = {}) => {
     const runs: ReturnType<Kept["runs"]> = {};
     const apart: Kept = {
