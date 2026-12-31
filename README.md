@@ -1,7 +1,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/banner-dark.webp">
-    <img src=".github/readme/banner-light.webp" width="1280" alt="Steed. The box was opened. Whose trip was it? A map of one order with three trips. The boat and the drone are proven sealed and cold. The truck, Kestrel Freight, is proven opened or out of range.">
+    <img src=".github/readme/banner-light.webp" width="1280" alt="Steed. Prove every trip. Pay every carrier. A map of one order with three trips. The boat and the drone are proven sealed and cold. The truck, Kestrel Freight, is proven opened or out of range.">
   </picture>
 </h1>
 

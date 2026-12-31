@@ -1588,7 +1588,7 @@ async function signInOver(v: Visitor) {
   await v.check("an old link to the sign-in is Home with the dialog open", async () => {
     await v.page.goto("/start");
     await dialog.waitFor();
-    assert.equal(await v.headline(), "The box was opened. Whose trip was it?");
+    assert.equal(await v.headline(), "Prove every trip. Pay every carrier.");
   });
 }
 

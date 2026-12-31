@@ -28,7 +28,7 @@ const text = (page: ReactElement) =>
   renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: router }, page))
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ");
-const headline = "The box was opened. Whose trip was it?";
+const headline = "Prove every trip. Pay every carrier.";
 const under =
   "Steed pays each carrier for its own trip. When a box arrives opened or warm, it shows which trip that was.";
 /** What nobody may lose to a calmer page: what is an example, what is simulated, and what a proof does not cover. */
