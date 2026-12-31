@@ -47,7 +47,7 @@ test("the report screen shows the ten lines that will be signed and says it move
     "Time 2027-01-15T08:00:00Z",
     "This report moves no money.",
     "Nobody else can change a word of it. You cannot take it back, but you can add another.",
-    "The time on it is your own clock. Nothing on the ledger fixes it.",
+    "The time on it is your own clock. No ledger confirms it.",
   ])
     expect(html).toContain(words);
 });

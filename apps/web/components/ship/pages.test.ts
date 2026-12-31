@@ -196,7 +196,7 @@ test("a stop that has signed goes back to its own arrivals", async () => {
     trip: { status: "delivered", deliveredAt: now - 10 },
     reports: [signedCount(now)],
   });
-  expect(slip.action).toBe("Go to your arrivals");
+  expect(slip.action).toBe("Go to Receiving");
   slip.onPress();
   await settle();
   expect(went).toEqual(["/arrivals?seat=6"]);

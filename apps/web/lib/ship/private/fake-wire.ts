@@ -115,6 +115,8 @@ const DAY = 86_400;
 const IDLE = 7 * DAY;
 const INVITE = 72 * 3_600;
 const KEEP = 30 * DAY;
+/** How long a registered waybill that is not on the ledger stays with the browser that registered it. */
+const HOLD = 600;
 const PAGE = 20;
 const MOST = {
   characters: 300_000,
@@ -132,6 +134,7 @@ const none = () => no(404, "NOT_FOUND", "There is no such order.");
 const applied = () => no(409, "ALREADY_APPLIED", "This was done already.");
 const stale = () => no(409, "STALE_REVISION", "This changed somewhere else. Load it again.");
 const full = () => no(429, "LIMIT_EXCEEDED", "This order has too many of these.");
+const pending = () => no(409, "OPERATION_PENDING", "This waybill may still land.");
 const quiet = () => no(503, "PENDING_CHAIN", "Stellar did not answer, so nothing was changed.", true);
 const must = (fits: boolean) => {
   if (!fits) throw bad();
@@ -214,8 +217,8 @@ function clashes(o: Order, seat: Seat, me: string, signs: string | undefined) {
     const other = holderOf(o, slot);
     return !!other && ids.some((a) => a === other.company || a === other.signs);
   };
-  const others = o.seats.filter((s) => s !== seat);
-  if (others.some((s) => s.company !== me && s.signs !== null && ids.includes(s.signs))) return true;
+  const strangers = o.seats.filter((s) => s !== seat && s.company !== me && s.signs !== null);
+  if (strangers.some((s) => s.signs === signs || (s.removedAt === null && s.signs === me))) return true;
   const mine = takenIn(o).filter((s) => s.company === me && s !== seat);
   if (kind === "carrier")
     return (
@@ -272,7 +275,14 @@ export function fakeWire(
     state = { orders: [] },
     changed = () => {},
     older = { names: new Map(), uses: () => false },
-  }: { state?: WireState; changed?: () => void; older?: Older } = {},
+    made = false,
+  }: {
+    state?: WireState;
+    changed?: () => void;
+    older?: Older;
+    /** Whether a stop may answer with an address made for the order. */
+    made?: boolean;
+  } = {},
 ): FakeWire {
   let last: Pick<Ledger, "ledger" | "at"> = { ledger: null, at: null };
 
@@ -372,6 +382,8 @@ export function fakeWire(
     }
     return { stale: lost, reason: null, ...last };
   }
+  const mayLand = (held: TripFacts, was: string | undefined) =>
+    held.waybillId !== was && chain.now() - held.registeredAt < HOLD;
   /** For a change that depends on what the ledger says about these tries right now. */
   async function settle(o: Order, only: (t: TripFacts) => boolean) {
     if ((await follow([o], only)).stale) throw quiet();
@@ -543,7 +555,10 @@ export function fakeWire(
       must(isSlot(slot) && isRound(round));
       const before = own(ref, me);
       const latest = newest(before).map((t) => t.waybillId);
-      await settle(before, (t) => latest.includes(t.waybillId));
+      const placed = before.seats.some(
+        (s) => s.slot === slot && s.round === round && s.removedAt === null,
+      );
+      if (placed) await settle(before, (t) => latest.includes(t.waybillId));
       change(own(ref, me), (o) => {
         const seat = o.seats.find((s) => s.slot === slot && s.round === round);
         if (!seat || seat.removedAt !== null) return "same";
@@ -592,8 +607,9 @@ export function fakeWire(
         return written ? undefined : "same";
       });
     },
-    async waybill(ref, w) {
+    async waybill(ref, { was, ...w }) {
       must(isTried(w) && isHex(w.waybillId) && partiesOf(w).every(isAddress));
+      must(was === undefined || isHex(was));
       const before = own(ref, me);
       const looked = tried(before, w)?.waybillId;
       const priorTry = { position: w.position, attempt: w.attempt - 1 };
@@ -604,20 +620,22 @@ export function fakeWire(
       }
       change(own(ref, me), (o) => {
         const now = tried(o, w);
-        if (now && same(now, w)) return "same";
+        if (now && same(now, w)) {
+          // It is about to be sent again, so its time begins anew.
+          const kept = tried(own(ref, me), w);
+          if (kept && !kept.state) kept.registeredAt = chain.now();
+          changed();
+          return "same";
+        }
         if (now?.state) throw applied();
         if (now && now.waybillId !== looked) throw stale();
+        if (now && mayLand(now, was)) throw pending();
         if (w.attempt > 0 && tried(o, priorTry)?.state !== "refunded") throw bad();
         if (!now && o.trips.length >= MOST.tries) throw full();
         const known = new Set([o.shipper, ...takenIn(o).map(addressOf)]);
         must(partiesOf(w).every((a) => known.has(a)));
         o.trips = o.trips.filter((t) => t !== now);
-        if (
-          [o, ...state.orders.filter((x) => x.ref !== ref)].some((x) =>
-            x.trips.some((t) => t.waybillId === w.waybillId),
-          )
-        )
-          throw applied();
+        if (o.trips.some((t) => t.waybillId === w.waybillId)) throw applied();
         const { position, attempt, waybillId, carrier, giver, receiver } = w;
         o.trips.push({
           ...{ position, attempt, waybillId, carrier, giver, receiver, registeredAt: chain.now() },
@@ -627,8 +645,8 @@ export function fakeWire(
       });
       return show(me, ref);
     },
-    async forgetWaybill(ref, at) {
-      must(isTried(at));
+    async forgetWaybill(ref, { was, ...at }) {
+      must(isTried(at) && (was === undefined || isHex(was)));
       const before = own(ref, me);
       const looked = tried(before, at)?.waybillId;
       if (looked) await settle(before, (t) => t.waybillId === looked);
@@ -637,6 +655,7 @@ export function fakeWire(
         if (!now) return "same";
         if (now.state) throw applied();
         if (now.waybillId !== looked) throw stale();
+        if (mayLand(now, was)) throw pending();
         o.trips = o.trips.filter((t) => t !== now);
       });
       return show(me, ref);
@@ -677,7 +696,8 @@ export function fakeWire(
           isBox("reply", reply) &&
           (signs === undefined) === (kept === undefined) &&
           (signs === undefined || StrKey.isValidEd25519PublicKey(signs)) &&
-          (kept === undefined || (kept.length <= 2_000 && isKept(kept))),
+          (kept === undefined || (kept.length <= 2_000 && isKept(kept))) &&
+          (signs === undefined || made),
       );
       const found = invitation(token);
       if (found.seat.company !== null && found.seat.company !== me) throw none();

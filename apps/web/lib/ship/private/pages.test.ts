@@ -811,6 +811,20 @@ test("the order's text is read only as Steed writes it", () => {
     JSON.stringify({ ...words, goods: [{ ...words.goods[0], extra: 1 }] }),
   ])
     expect([wrong, readText(wrong)]).toEqual([wrong, null]);
+  // No name, place, number, unit or note may hold a sign that turns the text beside it round.
+  const [turned, line] = ["Kiln \u202EHill", words.goods[0]];
+  for (const change of [
+    { number: turned },
+    { deliverTo: turned },
+    { needBy: turned },
+    { note: turned },
+    { goods: [{ ...line, name: turned }] },
+    { goods: [{ ...line, unit: turned }] },
+    { stops: [{ ...words.stops[0], name: turned }, ...words.stops.slice(1)] },
+    { stops: [{ ...words.stops[0], place: turned }, ...words.stops.slice(1)] },
+  ])
+    expect([change, readText(JSON.stringify({ ...words, ...change }))]).toEqual([change, null]);
+  expect(readText(JSON.stringify({ ...words, note: "Ring first.\nThen wait." }))).not.toBeNull();
   // 8,192 bytes, counted as bytes.
   const room = 8192 - new TextEncoder().encode(JSON.stringify({ ...words, note: "" })).length;
   expect(readText(JSON.stringify({ ...words, note: "x".repeat(room) }))).not.toBeNull();

@@ -235,6 +235,8 @@ class Visitor {
   firstPress = 0;
   firstRefusal = 0;
   private pictures = 0;
+  /** The browser has just read the page, so nothing on it had the focus yet. */
+  private anew = true;
   constructor(
     readonly name: string,
     readonly page: Page,
@@ -243,7 +245,11 @@ class Visitor {
     readonly patience: number,
     readonly pass: (seconds: number) => Promise<void>,
     readonly fake: boolean,
-  ) {}
+  ) {
+    page.on("load", () => {
+      this.anew = true;
+    });
+  }
 
   /** Answers whether the check held. The journey decides whether it can go on without it. */
   async check(what: string, work: () => Promise<unknown>): Promise<boolean> {
@@ -311,6 +317,13 @@ class Visitor {
       const at = (one: Element, mark: string) => one === document.activeElement && one.matches(mark);
       // Safari marks a focus that the page itself gave only after the next key.
       const mark = engine === webkit ? ":focus-visible" : "*";
+      // What the last press did may take its button away, and never the place in the page.
+      if (!this.anew)
+        await this.until(
+          "The focus fell to the top of the page",
+          () => this.page.evaluate(() => document.activeElement !== document.body),
+          2000,
+        );
       for (let tabs = 0; ; tabs++) {
         if (await target.evaluate(at, mark)) break;
         assert(tabs < 90, "The Tab key does not reach the button");
@@ -322,6 +335,7 @@ class Visitor {
       await this.page.keyboard.press("Enter");
     } else if (this.way.touch) await target.tap({ timeout: this.patience });
     else await target.click({ timeout: this.patience });
+    this.anew = false;
     this.presses++;
     this.firstPress ||= Date.now();
   }
@@ -1745,7 +1759,7 @@ async function ownCompany(v: Visitor) {
     await v.until("No invitation", async () =>
       (await v.headline()).startsWith("North Pier Foods invites you to carry trip 1 of 2"),
     );
-    for (const words of ["10 XLM", "50 XLM", "20 XLM", "Nobody has taken Bayline Depot yet."])
+    for (const words of ["10 XLM", "50 XLM", "20 XLM", "Nobody has accepted as Bayline Depot yet."])
       await says(v, words);
     await seen("an invitation to carry", "own-invitation");
     await page.goto("about:blank");

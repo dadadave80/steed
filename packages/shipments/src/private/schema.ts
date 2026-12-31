@@ -75,7 +75,7 @@ export const migrations = [
         seen_ledger BIGINT,
         seen_at BIGINT,
         PRIMARY KEY(scope, ref, position, attempt),
-        UNIQUE(scope, waybill_id),
+        UNIQUE(scope, ref, waybill_id),
         CHECK ((state IS NULL) = (terms IS NULL) AND (state IS NULL) = (logger IS NULL)),
         FOREIGN KEY(scope, ref) REFERENCES steed_private_order(scope, ref) ON DELETE CASCADE
       )`,

@@ -215,10 +215,11 @@ both("a waybill that never reached the ledger is let go of before its trip chang
   const to = { attempt: 0, terms: { ...terms, bonus: "7" }, newCarrier: true, giver: "stop" } as const;
   eye.asked.length = 0;
   const next = await shipper.api.saveTrip(id, 1, to);
-  // The old prices were locked nowhere, so they go nowhere: the server is told which try it is, and no more.
+  // The old prices were locked nowhere, so they go nowhere: the server is told which try it is, and which waybill this
+  // browser put there.
   expect(eye.asked.find(([name]) => name === "forgetWaybill")?.[1]).toEqual([
     id,
-    { position: 1, attempt: 0 },
+    { position: 1, attempt: 0, was: one },
   ]);
   expect((await side.wire("shipper").get(id)).trips).toEqual([]);
   expect(liveTrip(next, 1)).toMatchObject({ waybillId: null, carrier: null, terms: { bonus: "7" } });

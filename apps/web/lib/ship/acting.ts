@@ -306,6 +306,11 @@ export function signInTo(path = typeof location === "undefined" ? "" : location.
   };
   return `Sign in to ${what[root ?? ""] ?? "see this"}.`;
 }
+/** The way to a list, by the name that its menu gives it. A person's own company has three, and a company of the demo one. */
+export const goTo = (own: boolean, list: "/board" | "/work" | "/arrivals"): string =>
+  own
+    ? `Go to ${{ "/board": "Shipping", "/work": "Carrying", "/arrivals": "Receiving" }[list]}`
+    : `Go to your ${list.slice(1)}`;
 /**
  * The way back from a page that has nothing to show: the acting company's own list. With no company in this browser
  * it is the carrier's list, which says how a trip gets there.
@@ -313,5 +318,5 @@ export function signInTo(path = typeof location === "undefined" ? "" : location.
 export function wayBack(): [string, string] {
   const me = whoActs(heldSeats(stored()), 0, stored().acting);
   const to = me ? screenOf(me) : "/work";
-  return [`Go to your ${to.slice(1)}`, to];
+  return [goTo(!!me && !isDemo(me), to as "/work"), to];
 }

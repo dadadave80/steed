@@ -157,8 +157,8 @@ function story(w: Waybill, p: Parts, now: number): string {
     delivered: by.passed
       ? `${signed} No proof was accepted by ${by.proof}, so the other ${held} can go back.`
       : `${signed} The other ${held} waits for a proof until ${by.proof}.`,
-    cold: `${locked} The receiver signed, so ${xlm(w.terms.pickup_fee + w.terms.delivery_fee)} was paid. The logger's record shows the seal closed and 2 to 8 °C in all 16 readings, so the bonus of ${xlm(w.terms.bonus)} was paid too.`,
-    warm: `${signed} The logger's record shows an open seal, or a reading outside 2 to 8 °C, so the other ${back} went back. The contract cannot say which.`,
+    cold: `${locked} The receiver signed, so ${xlm(w.terms.pickup_fee + w.terms.delivery_fee)} was paid. The logger's record shows the seal closed and 2 to 8\u00a0°C in all 16 readings, so the bonus of ${xlm(w.terms.bonus)} was paid too.`,
+    warm: `${signed} The logger's record shows an open seal, or a reading outside 2 to 8\u00a0°C, so the other ${back} went back. The contract cannot say which.`,
     "no proof": `${signed} No proof was accepted by ${by.proof}, so the other ${back} went back.`,
     "no delivery": `${picked} The receiver did not sign by ${by.delivery}, so the other ${back} went back.`,
     "no pickup": `${locked} This waybill closed before pickup. Nobody signed by ${by.pickup}, so all of it went back.`,
@@ -205,7 +205,7 @@ export function receiptClaims({ id, reading, link, proof, limit }: ReceiptView) 
     ["This waybill is on Stellar", "", "Waiting for Stellar."],
     ["The money adds up", "", "Waiting for Stellar."],
     ["The proof fits this waybill", "", "Waiting for Stellar."],
-    ["The limit was 2 to 8 °C", "", "Waiting for Stellar."],
+    ["The limit was 2 to 8\u00a0°C", "", "Waiting for Stellar."],
     [
       "The logger told the truth",
       "Cannot be checked",
@@ -281,8 +281,8 @@ export function receiptClaims({ id, reading, link, proof, limit }: ReceiptView) 
         "Holds",
         `${
           w.state === "Cold"
-            ? "It shows that all 16 readings had the seal closed and were inside 2 to 8 °C."
-            : "It shows that the box was opened, or was outside 2 to 8 °C."
+            ? "It shows that all 16 readings had the seal closed and were inside 2 to 8\u00a0°C."
+            : "It shows that the box was opened, or was outside 2 to 8\u00a0°C."
         } Your browser checked it just now.`,
       );
     else if (proof === "checking") set(2, "", "Checking the proof in your browser.");
@@ -291,13 +291,13 @@ export function receiptClaims({ id, reading, link, proof, limit }: ReceiptView) 
       set(
         3,
         "Holds",
-        "The contract keeps its limit as a code. Your browser worked out the code for 2 to 8 °C and got the same one. The same rule fails any reading with the seal opened.",
+        "The contract keeps its limit as a code. Your browser worked out the code for 2 to 8\u00a0°C and got the same one. The same rule fails any reading with the seal opened.",
       );
     else if (limit === "fails")
       set(
         3,
         "Does not hold",
-        "The contract keeps its limit as a code. It is not the code for 2 to 8 °C.",
+        "The contract keeps its limit as a code. It is not the code for 2 to 8\u00a0°C.",
       );
     else if (limit === "checking") set(3, "", "Working out the code in your browser.");
     else set(3, "Cannot check now", "Your browser could not load this check. Load the page again.");

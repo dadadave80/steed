@@ -1,5 +1,5 @@
 import { afterEach, expect, jest, test } from "bun:test";
-import { HEADLINE, holdFocus } from "./focus";
+import { HEADLINE, holdFocus, nearest } from "./focus";
 
 afterEach(() => void jest.useRealTimers());
 
@@ -97,4 +97,30 @@ test("what had the focus in a dialog that has closed does not keep it", () => {
   doc.activeElement = thing("Skip", { closest: () => ({}) });
   hold();
   expect(at()).toBe("Your orders");
+});
+
+test("the focus goes on in the part of the page that the button stood in, while that is there", () => {
+  const one = (name: string, isConnected: boolean, part = false) =>
+    ({ name, isConnected, matches: () => part }) as unknown as Element;
+  const [button, div] = [one("Change", false), one("div", true)];
+  const [row, list] = [one("trip 2", true, true), one("the plan", true, true)];
+  expect(nearest([button, div, row, list])).toBe(row);
+  // The row went with it.
+  expect(nearest([button, one("trip 2", false, true), list])).toBe(list);
+  // Another page: its headline is next.
+  expect(nearest([button, one("trip 2", false, true)])).toBeNull();
+});
+
+test("a headline that takes the focus is brought into sight, and the company in the header is not", () => {
+  for (const [to, seen] of [
+    [HEADLINE, 1],
+    [".ship .chip .seat", 0],
+  ] as const) {
+    let looked = 0;
+    const found = { tabIndex: 0, focus() {}, scrollIntoView: () => looked++ };
+    const body = {};
+    holdFocus(to, false, { activeElement: body, body, querySelector: () => found } as never);
+    holdFocus("nothing", false, { activeElement: body, body, querySelector: () => null } as never);
+    expect(looked).toBe(seen);
+  }
 });

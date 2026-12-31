@@ -6,7 +6,7 @@ import { moneyOf, parseReport } from "@steed/sdk/shipment";
 import type { Report, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
-import { isDemo } from "../../lib/ship/acting";
+import { goTo, isDemo } from "../../lib/ship/acting";
 import { refusalOf } from "../../lib/ship/board";
 import { REPORT_READERS } from "../../lib/ship/private/words";
 import {
@@ -18,13 +18,13 @@ import {
   onLedger,
   unsavedWords,
 } from "../../lib/ship/report";
+import { eachTurn } from "../../lib/ship/turn";
 import { usePlay } from "../../lib/ship/types";
 import { answerWords, clock, num, xlm } from "../../lib/ship/words";
 import {
   called,
   counted,
   Fault,
-  forgettable,
   Loading,
   NoCompany,
   reportQuery,
@@ -244,14 +244,14 @@ export function ReportView({
         <ul>
           <li>{NO_MONEY}</li>
           <li>Nobody else can change a word of it. You cannot take it back, but you can add another.</li>
-          <li>The time on it is your own clock. Nothing on the ledger fixes it.</li>
+          <li>The time on it is your own clock. No ledger confirms it.</li>
         </ul>
       </section>
     </>
   );
 }
 
-export const ReportScreen = forgettable(function ReportScreen({
+export const ReportScreen = eachTurn(function ReportScreen({
   id,
   position,
 }: {
@@ -342,7 +342,7 @@ export const ReportScreen = forgettable(function ReportScreen({
         <MoneyLine money={moneyOf(trips)} />
         <Act
           who={whoYouAre(seat, trip)}
-          action={demo ? "See it as the shipper" : "Go to your arrivals"}
+          action={demo ? "See it as the shipper" : goTo(true, "/arrivals")}
           small={demo ? "In the demo you hold both sides." : ""}
           done={null}
           busy={false}

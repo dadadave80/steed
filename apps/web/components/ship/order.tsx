@@ -3,6 +3,7 @@
 import { isRef } from "@steed/sdk/private";
 import { LADDER, PROVE_SECS } from "@steed/sdk/shipment";
 import type { Draft, Shipment } from "@steed/sdk/shipment-wire";
+import { plainText } from "@steed/sdk/stop-address";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { isDemo, sameTurn } from "../../lib/ship/acting";
@@ -24,7 +25,7 @@ import {
   NOTE_READERS,
   WHO_READS,
 } from "../../lib/ship/private/words";
-import { StoreFault, stored } from "../../lib/ship/store";
+import { KEYS_DELETED, StoreFault, stored } from "../../lib/ship/store";
 import { useOfTurn, useTurn } from "../../lib/ship/turn";
 import { ShipFault } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
@@ -302,7 +303,7 @@ export function OrderView(props: {
           <>
             <h1 tabIndex={-1}>What are you sending?</h1>
             <p className="lead">
-              It travels sealed, at 2 to 8 °C. Each carrier proves that for its own trip.
+              It travels sealed, at 2 to 8&nbsp;°C. Each carrier proves that for its own trip.
             </p>
             {copied}
             <form className="steps" onSubmit={toRoute} noValidate>
@@ -316,7 +317,7 @@ export function OrderView(props: {
                       onChange={line(g.id, "name")}
                       fault={faults[`name${n}`]}
                       max={60}
-                      focus={n === 0}
+                      focus={n === 0 || g.id >= (start?.typed.goods.length || 1)}
                     />
                     <Field
                       label="How many"
@@ -399,10 +400,12 @@ export function OrderView(props: {
                   <textarea
                     id={note}
                     rows={3}
+                    // biome-ignore lint/a11y/noAutofocus: the press on "Add a note" asks for it
+                    autoFocus={!start?.typed.note}
                     value={typed.note}
                     aria-invalid={faults.note ? true : undefined}
                     aria-describedby={faults.note ? `${note}-fault` : undefined}
-                    onChange={(event) => set("note")(event.target.value)}
+                    onChange={(event) => set("note")(plainText(event.target.value, true))}
                   />
                   {faults.note && (
                     <small id={`${note}-fault`} className="fault">
@@ -574,8 +577,12 @@ export function OrderView(props: {
   );
 }
 
+/** An order is sent only after this browser kept it. What was typed never goes to the server at all. */
 export const NOT_KEPT_ORDER =
-  "The order is saved, but this browser did not keep its own copy. Press again.";
+  "This browser could not keep the order. What you typed was not sent to anybody. Free some space or use another browser, then press again.";
+/** After "Delete the keys" no press helps any more. That fault says so itself. */
+export const notKept = (fault: StoreFault) =>
+  fault.message === KEYS_DELETED ? KEYS_DELETED : NOT_KEPT_ORDER;
 /**
  * Saves a new order, and makes sure that this browser holds its text: that is what it seals and locks for, whatever the
  * server shows later. Throws StoreFault when the browser did not keep it. Returns the shipment's id.
@@ -660,10 +667,10 @@ function Writing({ office, copy }: { office: Office | null | undefined; copy?: s
       if (same()) return router.push(`/shipments/${id}/plan`);
       setSaving(false);
     } catch (fault) {
-      // The server has the order by now. The next press sends the same key, so it stays one shipment.
+      // The next press sends the same key, so it stays one shipment, also when the server has it by now.
       setSorry(
         fault instanceof StoreFault ? (
-          NOT_KEPT_ORDER
+          notKept(fault)
         ) : (
           <SorryLine fault={fault} who={office.me.name} online={navigator.onLine} />
         ),

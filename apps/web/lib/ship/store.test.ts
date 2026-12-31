@@ -65,6 +65,7 @@ test("everything sits under one key and comes back after a reload", () => {
     feeKey: null,
     passkeys: {},
     links: {},
+    aside: [],
   });
 });
 
@@ -123,6 +124,7 @@ test("text that is not a store is read as empty", () => {
       feeKey: null,
       passkeys: {},
       links: {},
+      aside: [],
     });
   }
 });

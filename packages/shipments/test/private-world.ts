@@ -70,7 +70,7 @@ const wide = (t: ChainTerms): WaybillTerms => ({
 export function pretend(): Side {
   let time = START;
   const chain = fakeChain(() => time);
-  const wire = fakeWire(chain);
+  const wire = fakeWire(chain, { made: true });
   const { rows } = chain.dump();
   const stored = new Map<string, ReturnType<FakeLedger["stored"]>>();
   const put = (id: string) => {
@@ -146,6 +146,7 @@ export const REFUSED = {
   other: "409 IDEMPOTENCY_CONFLICT",
   full: "429 LIMIT_EXCEEDED",
   silent: "503 PENDING_CHAIN",
+  going: "409 OPERATION_PENDING",
 } as const;
 
 export const random = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Seat } from "../types";
+import { type Seat, ShipFault } from "../types";
 import { privateWire } from "./wire";
 
 test("a request has the fields of its route, whatever else the caller's object has", async () => {
@@ -27,6 +27,9 @@ test("a request has the fields of its route, whatever else the caller's object h
   await wire.pages(ref, { seats: [seat] });
   await wire.waybill(ref, { ...more, ...trip });
   await wire.forgetWaybill(ref, { ...more, ...trip });
+  const was = "2".repeat(64);
+  await wire.waybill(ref, { ...more, ...trip, was });
+  await wire.forgetWaybill(ref, { ...more, ...trip, was });
   await wire.report(ref, { ...more, ...filed });
   await wire.accept({ ...more, ...answer });
   await wire.accept({ token: "t", reply: "A" });
@@ -39,9 +42,39 @@ test("a request has the fields of its route, whatever else the caller's object h
     [`${at}/pages`, { seats: [seat] }],
     [`${at}/waybill`, trip],
     [`${at}/waybill/remove`, id],
+    [`${at}/waybill`, { ...trip, was }],
+    [`${at}/waybill/remove`, { ...id, was }],
     [`${at}/reports`, filed],
     ["/private/invites/accept", answer],
     ["/private/invites/accept", { token: "t", reply: "A" }],
     [`${at}/result`, result],
   ]);
+});
+
+test("an answer about another order is thrown away, whatever was asked", async () => {
+  const [ref, other] = ["p", "p"].map((p, n) => `${p}${String(n).repeat(32)}`) as [string, string];
+  const wire = privateWire(async <T>() => ({ ref: other }) as T, {} as Seat);
+  const trip = {
+    position: 1,
+    attempt: 0,
+    waybillId: "1".repeat(64),
+    carrier: "C",
+    giver: "G",
+    receiver: "R",
+  };
+  for (const ask of [
+    () => wire.get(ref),
+    () => wire.get(ref, 3),
+    () => wire.create({ ref, read: "r" }),
+    () => wire.waybill(ref, trip),
+  ]) {
+    const fault = await ask().then(
+      () => null,
+      (error) => error,
+    );
+    expect(fault).toBeInstanceOf(ShipFault);
+    expect((fault as ShipFault).code).toBe("OTHER_SHIPMENT");
+  }
+  // The same answer to the one who asked for that order is taken.
+  expect((await wire.get(other)).ref).toBe(other);
 });

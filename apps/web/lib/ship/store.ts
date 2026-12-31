@@ -34,6 +34,8 @@ export type Store = Stored & {
    * keeps no copy. A link opens one place, for 72 hours, and it is forgotten when the place is taken or emptied.
    */
   links: { [id: string]: { [slot: string]: string } };
+  /** What the shipper has read or given up on its board, by a need's own key. It is only about what this browser shows. */
+  aside: string[];
 };
 /** Which passkey signs for a company: its id, its public key and the account's rule for it. No secret is in it. */
 export type Passkey = { credentialId: string; publicKey: string; ruleId: number };
@@ -105,6 +107,7 @@ function parse(text: string | null): Store {
     feeKey: /^[0-9a-f]{64}$/.test(String(kept.feeKey)) ? String(kept.feeKey) : null,
     passkeys: record(kept.passkeys) as Store["passkeys"],
     links: record(kept.links) as Store["links"],
+    aside: Array.isArray(kept.aside) ? kept.aside.filter((key) => typeof key === "string") : [],
   };
 }
 // Reaching for localStorage throws where the browser blocks it, and there is none on the server.
@@ -231,6 +234,16 @@ export function keepLinks(id: string, made: { [slot: string]: string }, gone: re
       else delete store.links[id];
     });
   } catch {}
+}
+/** Takes something off the shipper's board. False in a browser that keeps nothing: it goes on showing it. */
+export function setAside(key: string): boolean {
+  try {
+    if (!stored().aside.includes(key))
+      change((store) => {
+        store.aside = [...store.aside.slice(-199), key];
+      });
+  } catch {}
+  return stored().aside.includes(key);
 }
 let runs = () => stored().runs;
 /** The fake build keeps its notes about waybills in the tab, and says here where. */

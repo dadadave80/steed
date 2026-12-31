@@ -4,6 +4,7 @@ import { hashParts } from "@steed/schema";
 import {
   isRef,
   linkPart,
+  openBox,
   orderKey,
   pageKey,
   readPart,
@@ -79,6 +80,8 @@ const WORDS = {
   ALREADY_APPLIED: "This cannot change any more. Load the page again.",
   STALE_REVISION: "This plan changed somewhere else. Load it again.",
   SOURCE_MISMATCH: "This trip changed. Nothing was saved.",
+  OPERATION_PENDING:
+    "Another browser of your company is locking this trip. Nothing was signed here. Load the page again in ten minutes.",
   EXPIRED: "This invitation has ended. Ask for a new one.",
 };
 const LIMIT =
@@ -138,6 +141,8 @@ function plainly<T extends object>(routes: T): T {
           if (!(error instanceof ShipFault)) throw error;
           const { status, code, message, retryable } = error;
           if (code === "LIMIT_EXCEEDED") throw tooMany(name === "create" ? TODAY : LIMIT);
+          // Nothing can be missing yet for an order that is only being sent. This server does not take one.
+          if (code === "NOT_FOUND" && name === "create") throw new ShipFault(502, "NO_ORDERS", "", true);
           const words = Object.entries(WORDS).find(([known]) => known === code)?.[1];
           throw new ShipFault(status, code, words ?? message, retryable);
         }
@@ -227,13 +232,15 @@ async function lockAs<T>(
   open: (box: string) => Promise<unknown>,
 ): Promise<string> {
   if (!canLock()) throw cannotLock();
+  let box: string;
   try {
-    const box = await sealBox(key, what, value);
+    box = await sealBox(key, what, value);
     if (await open(box)) return box;
   } catch (error) {
     throw error instanceof TooLong ? tooLong() : cannotLock();
   }
-  throw misfit();
+  // It opens, so its words do not fit. Or this browser's cipher gave something back that is no box.
+  throw (await openBox(key, what, box)) === null ? cannotLock() : misfit();
 }
 
 /** The order's text, byte for byte as its hash in every waybill has it. */
@@ -654,6 +661,8 @@ export function withPrivate(
 
   const live = (own: Own, position: number) =>
     own.written.trips.find((t) => t.live && t.position === position);
+  /** The waybill that this browser registered for a try. Whoever has another copy of the order cannot name it. */
+  const ownOf = (t: Written["trips"][number]) => t.waybillId ?? undefined;
   const onServer = (facts: OrderFacts, t: { position: number; attempt: number } | undefined) =>
     t && facts.trips.find((f) => triedAs(f) === triedAs(t));
   /** Whether somebody new can be asked to this place. */
@@ -946,7 +955,7 @@ export function withPrivate(
         await lockFull({ ...own, written: { ...own.written, trips: planned(own.written.trips) } });
         // Its waybill is on no ledger, and the server looks once more before it lets go of it.
         const news = there && !again;
-        if (news) await wire.forgetWaybill(ref, { position, attempt: now.attempt });
+        if (news) await wire.forgetWaybill(ref, { position, attempt: now.attempt, was: ownOf(now) });
         const over = place && !staysOn(own, facts, place);
         if (over) await takeBack(ref, place);
         edit(ref, (plan) => {
@@ -989,7 +998,7 @@ export function withPrivate(
         try {
           // When a trip is locked, every company has its page already, and in it its keys.
           await writePages(ref, facts);
-          return await wire.waybill(ref, tried);
+          return await wire.waybill(ref, { ...tried, was: ownOf(now) });
         } catch (error) {
           if (refused(error)) put(now);
           throw error;
@@ -1521,6 +1530,7 @@ async function previewOf(
       role: carrier ? "carrier" : "stop",
       position,
       tripCount: page.tripCount,
+      goods: page.goods,
       from: stop(position - 1),
       to: stop(carrier ? position : position + 1),
       terms: carrier && trip ? trip.terms : null,

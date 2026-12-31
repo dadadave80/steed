@@ -7,6 +7,7 @@ import { asking } from "../../lib/ship/asking";
 import type { Seat, SlipProps } from "../../lib/ship/types";
 import { xlm } from "../../lib/ship/words";
 import { waitWords } from "./apart";
+import { useNews } from "./focus";
 import { useSay } from "./frame";
 import { useOwn } from "./sign-in";
 
@@ -70,6 +71,7 @@ export function useSpoken({
 }: Pick<SlipProps, "who" | "action" | "done" | "busy">) {
   const say = useSay();
   const last = useRef<Said>({ done, who, action });
+  useNews(!!busy);
   useEffect(() => {
     // The button's words while it waits are not a next step.
     if (busy) return;

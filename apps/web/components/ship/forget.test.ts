@@ -12,7 +12,7 @@ import { invitation } from "../../lib/ship/invitation";
 import { NOT_DELETED } from "../../lib/ship/private/words";
 import { stored } from "../../lib/ship/store";
 import { type Seat, STORE_KEY } from "../../lib/ship/types";
-import { afresh, ForgetView, leave } from "./company";
+import { afresh, ForgetView, forgetWords, leave } from "./forget";
 import { Outlived } from "./frame";
 
 const kept = new Map<string, string>();
@@ -135,6 +135,34 @@ test("after a refused removal, trying again deletes again, and signs nobody out 
   tryAgain("kept");
   tryAgain([seats[0]!.name]);
   expect(pressed).toEqual(["delete", "sign out"]);
+});
+
+test("the deletion says what goes, what stays, and never calls a passkey deleted", () => {
+  const demo = [{ n: 1, name: seats[0]!.name }];
+  const own = { n: 9, name: "Kestrel Freight" };
+  const [played, alone, wallet, both, nobody] = [
+    forgetWords(demo, null),
+    forgetWords([own], { passkey: true }),
+    forgetWords([own], { passkey: false }),
+    forgetWords([...demo, own], { passkey: true }),
+    forgetWords([], null),
+  ];
+  const text = "deletes the text of every order that this browser wrote or opened.";
+  for (const one of [played, alone, wallet, both, nobody]) expect(one.words).toContain(text);
+  expect(played).toMatchObject({ ask: "Forget these companies", press: "Forget them now" });
+  expect(played.words).toStartWith("This deletes their keys. Money still locked can come back");
+  for (const one of [alone, wallet, both, nobody])
+    expect(one).toMatchObject({ ask: "Delete the orders kept here", press: "Delete them now" });
+  expect(alone.words).toStartWith(
+    "This signs your company out here. Your passkey stays on your device and opens the company again. This also",
+  );
+  expect(alone.words).not.toContain("keys");
+  expect(wallet.words).toContain("Your wallet keeps its own key.");
+  expect(both.words).toContain("This deletes the keys of the demo's companies.");
+  expect(nobody.words).toStartWith("This deletes the text");
+  // The key of a company that was made here is in this browser and nowhere else.
+  expect(forgetWords([own], null)).toMatchObject({ ask: "Forget these companies" });
+  expect(forgetWords([own], null).words).toStartWith("This deletes their keys.");
 });
 
 test("a link on the Forget page loads its page anew", () => {

@@ -44,6 +44,7 @@ import { KeyWords, keptName, LoggerLink } from "./logger-link";
 import { ClosedHere } from "./office-parts";
 import { useOwn, useSignIn } from "./sign-in";
 import { LEAST_SECS, nameOf, shortOf } from "./ticket";
+import { Unbroken } from "./whole";
 
 export type TripScreenProps = { id: string; position: number; solo?: false } | { solo: true };
 
@@ -185,8 +186,8 @@ function boxWords(box: LivePlay["boxes"][number] | undefined): NonNullable<TripW
     : !n
       ? ""
       : outside
-        ? `Seal closed. ${outside} of the ${n} ${outside === 1 ? "is" : "are"} outside 2 to 8 °C. `
-        : `Seal closed, and between 2 and 8 °C, in all ${n}. `;
+        ? `Seal closed. ${outside} of the ${n} ${outside === 1 ? "is" : "are"} outside 2 to 8\u00a0°C. `
+        : `Seal closed, and between 2 and 8\u00a0°C, in all ${n}. `;
   return {
     opened,
     reads: degrees(centi),
@@ -586,7 +587,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
     const toLock = xlm(play.money.toLock);
     return screen(
       "Keep it sealed and cold on the way.",
-      "A seal and a temperature logger travel with the box. In all 16 readings of a trip the seal has to be closed and the box between 2 and 8 °C.",
+      "A seal and a temperature logger travel with the box. In all 16 readings of a trip the seal has to be closed and the box between 2 and 8\u00a0°C.",
       mine && away.length
         ? waitsFor("lock the money")
         : mine && next?.plan
@@ -916,7 +917,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
           ? MAKES
           : fails
             ? settles
-            : `It pays you ${amount(bonus)} XLM if the seal stayed closed and all 16 readings were inside 2 to 8 °C.`,
+            : `It pays you ${amount(bonus)} XLM if the seal stayed closed and all 16 readings were inside 2 to 8\u00a0°C.`,
         does: press("prove"),
         link:
           busy || play.cheat === null
@@ -943,7 +944,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
   if (status === "cold")
     return screen(
       `${carrier} earned all ${all}.`,
-      `The contract never saw the seal or a temperature. It saw a proof that all 16 readings had the seal closed and were inside 2 to 8 °C.${played}`,
+      `The contract never saw the seal or a temperature. It saw a proof that all 16 readings had the seal closed and were inside 2 to 8\u00a0°C.${played}`,
       closed,
     );
   if (status === "warm") {
@@ -951,10 +952,10 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
       ? ""
       : box.opened
         ? ` Your record says: Seal opened, from reading ${box.openedFrom}.`
-        : ` Your record says: ${box.failing} of the 16 readings ${box.failing === 1 ? "was" : "were"} outside 2 to 8 °C.`;
+        : ` Your record says: ${box.failing} of the 16 readings ${box.failing === 1 ? "was" : "were"} outside 2 to 8\u00a0°C.`;
     return screen(
       `${carrier} keeps ${paid}. The shipper gets ${amount(bonus)} back.`,
-      `The contract saw a proof that the box was opened, or was outside 2 to 8 °C. It cannot say which.${own}${played}`,
+      `The contract saw a proof that the box was opened, or was outside 2 to 8\u00a0°C. It cannot say which.${own}${played}`,
       closed,
     );
   }
@@ -1046,7 +1047,9 @@ export function TripView({
     <div className="journey" data-lies={!!words.cheat || undefined}>
       <section className="say" aria-label="The trip">
         {isRole(slip.who) && <Role>{slip.who}</Role>}
-        <h1>{words.cheat?.title ?? words.title}</h1>
+        <h1>
+          <Unbroken>{words.cheat?.title ?? words.title}</Unbroken>
+        </h1>
         {lead && <p className="lead">{lead}</p>}
         {words.logger && (
           <p className="logger-key" role="note">

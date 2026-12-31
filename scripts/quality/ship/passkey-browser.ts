@@ -834,7 +834,7 @@ async function invited(a: Person, b: Person, origin: string) {
   say("the shipper took both stops itself");
   const { page } = b;
   const accept = on(b, "Accept as Night Boats");
-  const accepted = page.getByRole("link", { name: "Go to your work" });
+  const accepted = page.getByRole("link", { name: "Go to Carrying" });
   const none = page.getByText("No invitation is open here.");
   const headline = () => page.waitForFunction(() => document.activeElement?.matches("main h1"));
   await page.goto(link);
@@ -911,16 +911,16 @@ async function agree(
   for (const n of all.filter((n) => n % 2 === 0)) {
     await a.page.goto(links[n] as string);
     await on(a, /^Accept as/).click();
-    await a.page.getByRole("link", { name: "Go to your arrivals" }).waitFor();
+    await a.page.getByRole("link", { name: "Go to Receiving" }).waitFor();
   }
-  await a.page.getByRole("link", { name: "Go to your arrivals" }).click();
+  await a.page.getByRole("link", { name: "Go to Receiving" }).click();
   await a.page.waitForURL(/\/arrivals$/);
   await b.page.goto(links[1] as string);
   await on(b, "Sign in to accept").waitFor();
   await shot(b, `${pictures}-invitation-signed-out`);
   await on(b, "Sign in to accept").click();
   const carrier = await create(b, "Night Boats");
-  const accepted = b.page.getByRole("link", { name: "Go to your work" });
+  const accepted = b.page.getByRole("link", { name: "Go to Carrying" });
   const accept = on(b, "Accept as Night Boats");
   await accept.waitFor();
   await b.page.locator("main").getByText(carrier).waitFor();
@@ -1125,7 +1125,7 @@ async function trip(a: Person, b: Person, stranger: Person, origin: string, clea
   await on(a, /^Sign for /).click();
   await moves(carrier, before, 60n);
   // The count is a second signature. A page that closes before it is asked for has none.
-  await on(a, "Go to your arrivals").waitFor();
+  await on(a, "Go to Receiving").waitFor();
   assert.equal(a.prompts() - asked, 2);
   say("the box is signed for with a count, and the carrier has 60 XLM");
   // The box is the carrier's. The shipper's browser holds the logger's key and still makes up no reading of it.
@@ -1394,7 +1394,7 @@ async function company(someone: Maker, origin: string) {
   for (const [name, places, look] of seats) {
     const p = await someone(undefined, look);
     people.set(name, p);
-    const accepted = p.page.getByRole("link", { name: /^Go to your (work|arrivals)$/ });
+    const accepted = p.page.getByRole("link", { name: /^Go to (Carrying|Receiving)$/ });
     for (const [at, n] of places.entries()) {
       await p.page.goto(links.get(n) as string);
       const accept = on(p, `Accept as ${name}`);
@@ -1502,7 +1502,7 @@ async function company(someone: Maker, origin: string) {
   await shot(boats, "74-proven-opened");
   say("trip 1: the box was opened, the carrier proved it, kept 60 XLM and lost the 20 XLM");
 
-  await on(pier, "Go to your arrivals").waitFor();
+  await on(pier, "Go to Receiving").waitFor();
   await pickup(2, pier, kestrel);
   await has("Kestrel Freight", 10n);
   await kestrel.page.waitForTimeout(16_000);
@@ -1534,7 +1534,7 @@ async function company(someone: Maker, origin: string) {
   await counts(depot, "Intact", "12");
   await on(depot, /^Sign for /).click();
   await has("Kestrel Freight", 70n);
-  await on(depot, "Go to your arrivals").waitFor();
+  await on(depot, "Go to Receiving").waitFor();
   say("trip 2: 70 XLM came back, the same carrier tried again, and the depot signed");
 
   await pickup(3, depot, boats);
@@ -1555,7 +1555,7 @@ async function company(someone: Maker, origin: string) {
   assert.match(invitation, /\/invite#[\w.-]+$/);
   await kestrel.page.goto(invitation);
   await on(kestrel, "Accept as Kestrel Freight").click();
-  await kestrel.page.getByRole("link", { name: "Go to your work" }).waitFor();
+  await kestrel.page.getByRole("link", { name: "Go to Carrying" }).waitFor();
   await a.page.goto(plan);
   await on(a, "Lock trip 3 again, 80 XLM").waitFor();
   await lock("Lock trip 3 again, 80 XLM", [["80 XLM", "Kestrel Freight"]]);
@@ -1570,7 +1570,7 @@ async function company(someone: Maker, origin: string) {
   await shot(clinic, "78-the-clinic-signs");
   await enter(clinic, on(clinic, /^Sign for /));
   await has("Kestrel Freight", 130n);
-  await on(clinic, "Go to your arrivals").waitFor();
+  await on(clinic, "Go to Receiving").waitFor();
   await on(kestrel, "File the proof").click({ timeout: 60_000 });
   await has("Kestrel Freight", 150n);
   say("trip 3: nobody signed in time, 70 XLM came back, and a new carrier proved it sealed and cold");

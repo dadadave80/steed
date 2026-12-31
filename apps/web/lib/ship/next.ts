@@ -277,6 +277,8 @@ export function nextPress(
 export type Step = {
   line: string;
   press: { label: string; href: string } | null;
+  /** A second, quieter way on. */
+  more?: { label: string; href: string } | null;
   /** The press is the acting company's own. A list that has a row for it already does not say it twice. */
   mine?: boolean;
 };

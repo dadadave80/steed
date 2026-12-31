@@ -682,6 +682,30 @@ export async function waybillsOf(
   if (found?.kind !== "ok") return null;
   return new Map(found.value.flatMap((w) => (w ? [[w.id, w] as const] : [])));
 }
+/**
+ * Asks until there is an answer: after a silence once more, pause milliseconds later. Null is a silence. Gives the way
+ * to stop. What comes after that is still kept, for what a waybill's lock says never changes.
+ */
+export function untilRead<T>(
+  ask: () => Promise<T | null>,
+  { keep, silent }: { keep(found: T): void; silent(is: boolean): void },
+  pause = 5000,
+): () => void {
+  let gone = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const turn = () =>
+    void ask().then((found) => {
+      if (found) keep(found);
+      if (gone) return;
+      silent(!found);
+      if (!found) timer = setTimeout(turn, pause);
+    });
+  turn();
+  return () => {
+    gone = true;
+    clearTimeout(timer);
+  };
+}
 /** Whether a trip's link is missing only because its waybill was not read yet. The plan says so then. */
 export const handWaits = (
   { held, seats }: Pick<Office, "held" | "seats">,

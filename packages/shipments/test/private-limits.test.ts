@@ -160,8 +160,9 @@ test("a repeated request costs nothing, whatever it asks for", async () => {
   await twice(() => s.pages(o.ref, pages), [0, 0, 1, 0]);
   await twice(() => s.uninvite(o.ref, "carrier:3", 1), [0, 1, 0, 0]);
   const terms = termsFor(side, o, at);
-  await twice(() => s.waybill(o.ref, waybillOf(side, at, terms)), [0, 1, 0, 0]);
-  await twice(() => s.forgetWaybill(o.ref, at), [0, 1, 0, 0]);
+  const waybill = waybillOf(side, at, terms);
+  await twice(() => s.waybill(o.ref, waybill), [0, 1, 0, 0]);
+  await twice(() => s.forgetWaybill(o.ref, { ...at, was: waybill.waybillId }), [0, 1, 0, 0]);
   const id = await lock(side, o, at);
   const words = await report(o, at, id);
   await twice(() => side.wire("hub").report(o.ref, words), [0, 0, 0, 1]);
@@ -269,13 +270,15 @@ test("an order has 12 tries", async () => {
       SELECT scope, ref, ${3 + Math.floor(n / 5)}, ${n % 5}, ${random()}, carrier, giver, receiver, registered_at
       FROM steed_private_trip WHERE scope = ${w.scope} AND ref = ${o.ref} AND position = 1`);
   const two = { position: 2, attempt: 0 };
-  await s.waybill(o.ref, waybillOf(side, two, termsFor(side, o, two)));
+  const last = waybillOf(side, two, termsFor(side, o, two));
+  await s.waybill(o.ref, last);
   expect(await count(w, "trip")).toBe(12);
   const five = { position: 5, attempt: 0 };
   const more = { ...waybillOf(side, two, termsFor(side, o, two)), ...five, waybillId: random() };
   expect(await fault(s.waybill(o.ref, more))).toBe(REFUSED.full);
   // Another waybill for a try that is there is no new try.
-  await s.waybill(o.ref, waybillOf(side, two, termsFor(side, o, two, { bonus: "5" })));
+  const changed = waybillOf(side, two, termsFor(side, o, two, { bonus: "5" }));
+  await s.waybill(o.ref, { ...changed, was: last.waybillId });
   expect(await count(w, "trip")).toBe(12);
 });
 

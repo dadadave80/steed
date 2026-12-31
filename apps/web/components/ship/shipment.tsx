@@ -6,7 +6,7 @@ import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { isDemo } from "../../lib/ship/acting";
+import { goTo, isDemo } from "../../lib/ship/acting";
 import {
   arrived,
   CONDITIONS,
@@ -23,6 +23,7 @@ import {
   refusalOf,
   shipmentWords,
   shortAddress,
+  shortCount,
   tries,
   tripTotal,
   unlocked,
@@ -58,6 +59,7 @@ import { MoneyLine, useWait } from "./desk";
 import { Act, Chart, Copy, TripRow, type Way } from "./journey";
 import { Loading, SignedOut, SorryPage, Stale, useHeader } from "./office-parts";
 import { goodsOf, orderLines } from "./order-text";
+import { Unbroken } from "./whole";
 
 const nameOf = (company: Company | null | undefined, none = "Somebody") =>
   company ? (company.name ?? shortAddress(company.address)) : none;
@@ -285,11 +287,11 @@ export function shipmentSlip(
   if (!open) {
     const over = "Every trip here is over. Nothing is locked any more.";
     const list = shipper
-      ? (["Back to your board", "/board"] as const)
+      ? "/board"
       : live.some((t) => t.carrier?.address === shipment.me)
-        ? (["Go to your work", "/work"] as const)
-        : (["Go to your arrivals", "/arrivals"] as const);
-    return slip(you, list[0], over, "next", null, list[1]);
+        ? "/work"
+        : "/arrivals";
+    return slip(you, goTo(!isDemo(me), list), over, "next", null, list);
   }
   if (unlocked(open))
     return shipper
@@ -460,15 +462,18 @@ export function ShipmentView(props: ShipmentProps) {
       : shipmentWords(shipment, now);
   // What came of the trips stands under the headline, as strong as the warning it can be.
   const [, title = said, result = ""] = /^(.+ arrived\.) (.+)$/.exec(said) ?? [];
+  const short = shortCount(shipment);
   const minutes = late?.by ? Math.max(1, Math.ceil((late.by - now) / 60)) : 0;
   return (
     <div className="journey shipment">
       <section className="say" aria-label="The shipment">
         {stale && <Stale>{stale}</Stale>}
-        <h1>{title}</h1>
-        {result && (
+        <h1>
+          <Unbroken>{title}</Unbroken>
+        </h1>
+        {(result || short) && (
           <p className="lead">
-            <strong>{result}</strong>
+            <strong>{[result, short].filter(Boolean).join(" ")}</strong>
           </p>
         )}
         {late && (

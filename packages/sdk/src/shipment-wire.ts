@@ -139,6 +139,8 @@ export type InvitePreview = {
   role: "carrier" | "stop";
   position: number;
   tripCount: number;
+  /** What is in the box. Only a private order's: the link opens it here, and the server never tells who holds an older link. */
+  goods?: { name: string; quantity: number; unit: string }[];
   from: { name: string; place: string } | null;
   to: { name: string; place: string } | null;
   /** Carriers only. */

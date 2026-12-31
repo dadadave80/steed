@@ -25,7 +25,13 @@ import {
 } from "../src/private";
 import { carrierSeed, decodeLink, encodeLink, loggerSeed, orderHash, shipmentId } from "../src/shipment";
 import { readStatement, statementChallenge } from "../src/statement";
-import { checkStatement, plainName, STOP_ADDRESS_TAG, stopAddressText } from "../src/stop-address";
+import {
+  checkStatement,
+  plainName,
+  plainText,
+  STOP_ADDRESS_TAG,
+  stopAddressText,
+} from "../src/stop-address";
 import v from "./fixtures/private-vectors.json";
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
@@ -139,6 +145,15 @@ test("a statement checks for its own order and place, and for nothing else", asy
     null,
     null,
   ]);
+});
+
+test("what somebody typed holds no sign that turns the words round it or starts a line unseen", () => {
+  expect(plainText("Kiln\u202E Hill\u2066\u200F")).toBe("Kiln Hill");
+  expect(plainText("Kiln\tHill\r\nHub\u2028\u200B")).toBe("Kiln Hill  Hub ");
+  expect(plainText("one\ntwo\tthree\u202E", true)).toBe("one\ntwo three");
+  // Letters, joiners, emoji and text that runs from the right by itself are nobody's trick.
+  for (const text of ["Zoë & Söhne", "می‌خواهم", "👩‍🔬 دواء", "क्‍ष", "2 – 8 °C"])
+    expect(plainText(text)).toBe(text);
 });
 
 test("a private order's full link says that it is one", () => {

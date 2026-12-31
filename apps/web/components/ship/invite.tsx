@@ -5,6 +5,7 @@ import { readPart } from "@steed/sdk/private";
 import type { InvitePreview } from "@steed/sdk/shipment-wire";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { goTo } from "../../lib/ship/acting";
 import { tripTotal } from "../../lib/ship/board";
 import { faultWords } from "../../lib/ship/client";
 import { invitation, type Opened } from "../../lib/ship/invitation";
@@ -36,7 +37,6 @@ import { SIGN_APART } from "./apart";
 import {
   deadlines,
   Fault,
-  forgettable,
   Loading,
   NoCompany,
   type Session,
@@ -45,6 +45,7 @@ import {
 } from "./company";
 import { HEADLINE, holdFocus } from "./focus";
 import { useFits } from "./live-map";
+import { goodsWords } from "./order-text";
 import { CopyLink } from "./plan";
 import { BESIDE, RouteArt } from "./route-art";
 import { calledOwn, useJustClosed, useOwn, useSignIn } from "./sign-in";
@@ -91,11 +92,19 @@ export function inviteFault(fault: unknown, shipper: string): [string, string] {
     const [head, line] = faultWords(fault);
     return [head, (fault as ShipFault).code === "NOT_AUTHORIZED" ? "Press accept again." : line];
   }
-  if (status === 404) return ["This invitation was already used, or was taken back.", ""];
+  if (status === 404)
+    return [
+      "This invitation was already used, or was taken back.",
+      `If your company accepted it, sign in as that company and look under Carrying or Receiving. If not, ask ${shipper} for a new one.`,
+    ];
   if (status === 429) return ["Too many tries.", "Wait a minute, then try again."];
   if (status === 503) return ["Busy. Try again in a minute.", ""];
+  // Steed does not say which rule it was. This is the one that a company can meet.
   if (status === 400)
-    return ["A carrier cannot also be the shipper or a stop on its own trip.", "Use another address."];
+    return [
+      "Steed did not take this company for this place.",
+      `A company cannot carry a trip and also be its shipper or a stop on it. Use another company, or ask ${shipper}.`,
+    ];
   return ["Steed did not answer.", "The invitation may have been accepted. Try again."];
 }
 
@@ -207,8 +216,8 @@ const nameOf = ({ name, address }: InvitePreview["shipper"]) =>
 
 function role({ role, position, tripCount }: InvitePreview) {
   if (role === "carrier") return `to carry trip ${position} of ${tripCount}`;
-  if (position === 0) return "to be where trip 1 starts";
-  if (position === tripCount) return `to be where trip ${tripCount} ends`;
+  if (position === 0) return "to hand over the box for trip 1";
+  if (position === tripCount) return `to receive the box at the end of trip ${tripCount}`;
   return `to be the stop between trip ${position} and trip ${position + 1}`;
 }
 
@@ -259,6 +268,53 @@ function Public({
 /** A passkey company's address is a contract's. */
 const keyOf = ({ address }: { address: string }) => (address.startsWith("C") ? "passkey" : "browser");
 
+/** The quiet way in: a company whose key this browser makes at the press. The press accepts. */
+export function keyWay({
+  preview,
+  stops,
+  still,
+  own = false,
+  sent = false,
+  usual,
+  onAccept,
+}: {
+  preview: InvitePreview;
+  stops: boolean;
+  still: boolean;
+  /** A company is signed in. */
+  own?: boolean;
+  /** Its accept was sent, and has to be tried again. */
+  sent?: boolean;
+  /** This device could not make an address for the order, so its usual one is what can be pressed. */
+  usual?: boolean;
+  onAccept(how: How, address?: Address): void;
+}) {
+  const second = !sent && !!usual;
+  return (
+    <div className="key-way">
+      <button
+        type="button"
+        className={sent || (second && own) ? "press main" : second ? "press" : "link"}
+        aria-disabled={still || undefined}
+        onClick={still ? undefined : () => onAccept("key", second ? "usual" : undefined)}
+      >
+        {sent
+          ? "Try again with the key made here"
+          : second
+            ? WITH_USUAL
+            : "Or accept with a key made in this browser"}
+      </button>
+      {second && <p className="fine">{USUAL_PUBLIC}</p>}
+      {!own && !sent && !second && stops && preview.role === "stop" && (
+        <>
+          <p className="fine">{madeWords("browser")}</p>
+          <p className="fine">{oneKey("browser")}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** The buttons of an invitation. What each one sends is what the words beside it say. */
 export function Ways({
   preview,
@@ -302,7 +358,6 @@ export function Ways({
       <p className="fine">{USUAL_PUBLIC}</p>
     </>
   );
-  const keyUsual = !sent && usualFirst === "key";
   return (
     <>
       {first && usual}
@@ -320,7 +375,9 @@ export function Ways({
             >
               Sign in to accept
             </button>
-            <p className="fine">With a passkey or with Varial. You stay on this page.</p>
+            <p className="fine">
+              With a passkey or with Varial. You stay on this page. Signing in accepts nothing.
+            </p>
           </>
         ) : (
           choice !== "barred" && (
@@ -339,29 +396,18 @@ export function Ways({
           )
         ))}
       {!first && usual}
-      {sent !== "own" && (
-        <>
-          <button
-            type="button"
-            className={sent || keyUsual ? "press main" : "link"}
-            aria-disabled={off}
-            onClick={press("key", keyUsual ? "usual" : undefined)}
-          >
-            {sent
-              ? "Try again with the key made here"
-              : keyUsual
-                ? WITH_USUAL
-                : "Or accept with a key made in this browser"}
-          </button>
-          {keyUsual && <p className="fine">{USUAL_PUBLIC}</p>}
-          {!own && !sent && !keyUsual && stops && preview.role === "stop" && (
-            <>
-              <p className="fine">{madeWords("browser")}</p>
-              <p className="fine">{oneKey("browser")}</p>
-            </>
-          )}
-        </>
-      )}
+      {own &&
+        sent !== "own" &&
+        keyWay({
+          preview,
+          stops,
+          still,
+          onAccept,
+          own: true,
+          sent: !!sent,
+          usual: usualFirst === "key",
+        })}
+      {!own && sent === "key" && keyWay({ preview, stops, still, onAccept, sent: true })}
       {own && !sent && <p className="fine">Then {calledOwn(own)} is signed out here.</p>}
     </>
   );
@@ -407,6 +453,8 @@ export function InviteView({
   const shipper = nameOf(preview.shipper);
   const { from, to, terms } = preview;
   const pair = together(preview);
+  /** Only a sign-in is asked for. It binds nobody, so it may stay in the window over what is still to be read. */
+  const slim = !own && sent !== "key";
   const still = !ready || !!busy;
   const beside = useFits(BESIDE);
   if (accepted) {
@@ -424,7 +472,7 @@ export function InviteView({
           )}
           <div className="act">
             <Link className="press main" href={carrier ? "/work" : "/arrivals"}>
-              {carrier ? "Go to your work" : "Go to your arrivals"}
+              {goTo(true, carrier ? "/work" : "/arrivals")}
             </Link>
           </div>
         </div>
@@ -444,6 +492,9 @@ export function InviteView({
         ) : (
           <p className="lead">{stopWords(preview)}</p>
         )}
+        {!!preview.goods?.length && (
+          <p className="lead goods">In the box: {goodsWords(preview.goods)}.</p>
+        )}
         {terms && from && to && (
           <section aria-label="What this trip pays">
             <ul className="prices">
@@ -457,7 +508,7 @@ export function InviteView({
               </li>
               <li>
                 <b>{xlm(BigInt(terms.bonus))} XLM</b>{" "}
-                <span>if the box stays sealed, and between 2 and 8 °C.</span>
+                <span>if the box stays sealed, and between 2 and 8&nbsp;°C.</span>
               </li>
             </ul>
             {/* No ledger is read here, so a time always names its day. */}
@@ -471,7 +522,7 @@ export function InviteView({
             )}
             {preview.shipperSigns === null && (
               <p className="note">
-                Nobody has taken {to.name} yet. Whoever does decides whether your delivery is paid.
+                Nobody has accepted as {to.name} yet. Whoever does decides whether your delivery is paid.
               </p>
             )}
           </section>
@@ -490,7 +541,16 @@ export function InviteView({
         </section>
         {/* Said once it is known what this company may choose, and before anything can be pressed. */}
         {(!own || ready) && <Public preview={preview} own={own} choice={choice} stops={stops} />}
-        <div className="act bar flows">
+        {slim &&
+          !sent &&
+          keyWay({
+            preview,
+            stops,
+            still,
+            onAccept,
+            usual: (fault === acceptFault.unable || fault === acceptFault.away) && tried === "key",
+          })}
+        <div className={slim ? "act bar slim" : "act bar flows"}>
           <div className="said" role="status">
             {busy && (
               <p>
@@ -561,11 +621,11 @@ const WhereItIs = () => (
   <p className="inline-links">
     If you accepted it, find it under{" "}
     <Link className="link" href="/work">
-      your work
+      Carrying
     </Link>{" "}
     or{" "}
     <Link className="link" href="/arrivals">
-      your arrivals
+      Receiving
     </Link>
     .
   </p>
@@ -638,7 +698,7 @@ export function NoInvitation({ broken }: { broken: boolean }) {
   );
 }
 
-export const Invite = forgettable(function Invite() {
+export function Invite() {
   const session = useSession();
   useSeatHeader(session, session?.me);
   const taken = useRef<ReturnType<typeof takeToken> | undefined>(undefined);
@@ -667,7 +727,7 @@ export const Invite = forgettable(function Invite() {
   if (typeof link === "string") return <NoInvitation broken={link === "broken"} />;
   if (session === null) return <NoCompany session={session} />;
   return link ? <Invitation key={link.token} link={link} session={session} /> : <Loading />;
-}, true);
+}
 
 /** The invitation stays on the page while the company of a new sign-in opens. What was done with it does not. */
 function Invitation({ link, session }: { link: Taken; session: Session | undefined }) {

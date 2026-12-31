@@ -27,6 +27,7 @@ import { isSolo, type Store, stored, type Unread, watchStore } from "../../lib/s
 import { TEST_MONEY, xlm } from "../../lib/ship/words";
 import { useOnline, useSetUp } from "./companies";
 import { HEADLINE, holdFocus, WHO } from "./focus";
+import { KeptOrders } from "./forget";
 import { type Deed, type Flow, type Opening, ofOwn, type Sorry, type View } from "./sign-in-flow";
 import { ThemeChoice } from "./theme-choice";
 import { nameOf } from "./ticket";
@@ -701,6 +702,7 @@ export function MineView({
         {STAYS}
         {holds && ` ${KEEP_LINK_FIRST}`}
       </p>
+      {!landed && <KeptOrders className="hint" said />}
       <div className="does">
         {landed && (
           <button type="button" className="press main" onClick={onDone}>
@@ -897,6 +899,7 @@ export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
             )}
           </WaysView>
         )}
+        {!working && shown.at === "ways" && !shown.making && <KeptOrders className="hint" />}
         {!working && shown.at === "fault" && (
           <FaultView sorry={shown.sorry} online={online} onPress={flow.press} onBack={flow.back} />
         )}

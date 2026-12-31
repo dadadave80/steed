@@ -85,7 +85,7 @@ test("an empty board says what to do first, how others are invited, and where a 
   // Stellar did not answer. Then the page names no sum, and does not say that there is none.
   expect(holds(null)).not.toMatch(/You have|no test XLM/);
   expect(show([], { books: { shipments: [], ledger, carries: 2, next: null } })).toContain(
-    "You carry 2 trips. Go to your work.",
+    "You carry 2 trips. Go to Carrying.",
   );
   // The press has the name that Home and the form give it, also beside a list.
   expect(show([SHIPMENT])).toContain("Write an order");
@@ -151,8 +151,40 @@ test("a board with nothing for the shipper says who is next and offers one press
   const needs = show([SHIPMENT], { step });
   expect(needs).toContain("Nothing is locked yet. Order 204.");
   expect(needs).not.toContain("Go on as");
-  // With no step at all the old words stand.
-  expect(show([open])).toContain("Nothing needs you now.");
+  // With no step at all the old words stand, and the next order is the one thing to do.
+  const free = renderToStaticMarkup(
+    createElement(BoardView, {
+      books: { shipments: [open], ledger, carries: 0, next: null },
+      me: { name: "Alder Vale Medical" },
+      busy: [],
+      said: {},
+      onReturn: () => {},
+    }),
+  );
+  expect(words(free)).toContain("Nothing needs you now.");
+  expect(free.match(/Write an order/g)).toHaveLength(1);
+  expect(free).toContain('<a class="press main" href="/orders/new">Write an order</a>');
+});
+
+test("what the shipper gave up or read leaves the board, and money never does", () => {
+  const back: Shipment = {
+    ...late,
+    trips: late.trips.map((t) => ({ ...t, status: "refunded", closedAt: START })),
+  };
+  const books = { shipments: [back], ledger: { ...ledger, at: null }, carries: 0, next: null };
+  const before = show([back], { books, onAside: () => {} });
+  expect(before).toContain("Trip 1 has to be planned again.");
+  expect(before).toContain("Give it up");
+  expect(before).not.toContain("days left");
+  const aside = back.trips.map((t) => `${back.id}/again/${t.position}.0`);
+  const after = show([back], { books, aside, onAside: () => {} });
+  expect(after).toContain("Nothing needs you now.");
+  expect(after).toContain("1 shipment");
+  // Money that can come back stays the headline, whatever was set aside.
+  const due = { ...books, shipments: [late], ledger: { ...ledger, at: START + 110 } };
+  const kept = show([late], { books: due, aside, onAside: () => {} });
+  expect(kept).toContain("Return 80 XLM");
+  expect(kept).not.toContain("Give it up");
 });
 
 test("a row that waits says so, and an old ledger hides the time left", () => {

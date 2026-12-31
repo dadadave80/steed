@@ -165,11 +165,11 @@ test("a withdrawn trip gives back 115, and Marlow carries it for 120", async () 
     return shipmentSlip(theirs, { ...seat, n: 9 }, time(), at);
   };
   expect(await list("Brine Line Marine")).toMatchObject({
-    ...{ action: "Go to your work", does: "next", href: "/work", busy: false },
+    ...{ action: "Go to Carrying", does: "next", href: "/work", busy: false },
     small: "Every trip here is over. Nothing is locked any more.",
   });
   expect(await list("Sorrel Biologics")).toMatchObject({
-    ...{ action: "Go to your arrivals", does: "next", href: "/arrivals", busy: false },
+    ...{ action: "Go to Receiving", does: "next", href: "/arrivals", busy: false },
   });
   // A person's own order is no demo to play again. Its next step is the next order, and the customer gets the link.
   const own = shipmentSlip(over, { ...shipper, n: 9, name: "Kestrel Foods" }, time(), at);

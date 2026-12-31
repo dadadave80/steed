@@ -42,7 +42,7 @@ import {
   within,
 } from "./paper";
 import { putPlace } from "./shipment-place";
-import { Whole } from "./whole";
+import { Unbroken, Whole } from "./whole";
 
 type Fault = "missing" | "version" | "damaged" | "contract" | "address";
 /** The link after its own checks. Nothing has been asked of anybody yet. */
@@ -78,6 +78,13 @@ async function shared(shipmentId: string, token: string) {
 export async function copyFor(shipmentId: string, link: ShipmentLink): Promise<SharedShipment> {
   if (link.private) return (await import("../../lib/ship/client")).publicApi.full(link);
   return shared(shipmentId, readToken(link.key));
+}
+
+/** What a fault of copyFor says about the copy. One that says nothing is thrown again. */
+export function whyAbsent(fault: unknown): "none" | "closed" {
+  if (fault instanceof ShipFault && fault.status === 404) return "none";
+  if (fault instanceof ShipFault && fault.code === "DAMAGED") return "closed";
+  throw fault;
 }
 
 /** One trip as Stellar has it. mode is Steed's word and only a word. */
@@ -325,14 +332,22 @@ export async function vouch(
   return new Map(await Promise.all(answers));
 }
 
+/** Why Steed's copy is not here, once it was asked for. */
+const absent = {
+  down: "Steed is not answering.",
+  none: "Steed has no copy for this link.",
+  closed: "Steed's copy does not open with this link.",
+} as const;
+type Absent = keyof typeof absent;
+
 /** checking: Stellar has not answered yet. kept: the last answer, still shown while Stellar is silent. */
 export type PublicView = {
   shipmentId: string;
   link: ShipmentLink | { fault: Fault } | null;
   found: Found | null;
   stale?: boolean;
-  /** Steed's copy as sent, or why there is none. */
-  sent: SharedShipment | "waiting" | "down" | "none";
+  /** Steed's copy as sent, or why there is none. closed: it came, and this link does not open it. */
+  sent: SharedShipment | "waiting" | Absent;
   /** What is known of the reports in sent that a passkey signed. */
   vouched?: Vouched;
   /** By checkedAs: whether the made address at a stop is tied to the company it claims. */
@@ -415,7 +430,7 @@ export function shipmentPaper(view: PublicView) {
   const check = found?.check ?? null;
   const now = found?.now ?? 0;
   let copy: Copy | null = null;
-  let state: "waiting" | "down" | "none" | "here" = typeof sent === "string" ? sent : "here";
+  let state: "waiting" | Absent | "here" = typeof sent === "string" ? sent : "here";
   if (open && typeof sent !== "string")
     try {
       copy = readCopy(sent, open, check?.tries ?? [], view.vouched);
@@ -525,8 +540,11 @@ function headline(paper: Paper): { title: string; line: string | null; warning?:
       warning: true,
     };
   if (check.state === "so-far") return { title: whereabouts(paper), line: null };
+  // With one of the checks failed, the good sentence would say more than this page knows.
   if (!short.length)
-    return { title: `${order} arrived. Every trip is proven sealed and cold.`, line: null };
+    return Object.values(check.rows).includes("does-not-hold")
+      ? { title: `${order} arrived.`, line: null }
+      : { title: `${order} arrived. Every trip is proven sealed and cold.`, line: null };
   if (short.some((t) => t.waybill.state !== "Warm"))
     return { title: `${order} arrived.`, line: CAREFUL, warning: true };
   const which = [...new Set(short.map((t) => t.index))];
@@ -677,7 +695,7 @@ export function shipmentClaims(paper: Paper): Claim[] {
     verdict: state === "waiting" ? "" : ends.later,
     why: state === "waiting" ? "Waiting for Steed's copy." : words,
   });
-  const absent = state === "none" ? "Steed has no copy for this link." : "Steed is not answering.";
+  const missing = state in absent ? absent[state as Absent] : "";
   rows.push(
     unread
       ? {
@@ -686,7 +704,7 @@ export function shipmentClaims(paper: Paper): Claim[] {
           why: wait,
         }
       : !copy
-        ? steed("Is this the order they were opened for?", absent)
+        ? steed("Is this the order they were opened for?", missing)
         : {
             claim: "Is this the order they were opened for?",
             verdict: copy.order ? ends.yes : ends.no,
@@ -697,7 +715,7 @@ export function shipmentClaims(paper: Paper): Claim[] {
   );
   const reports = "Did the stops sign these reports?";
   if (unread) rows.push({ claim: reports, verdict: waiting ? "" : ends.later, why: wait });
-  else if (!copy) rows.push(steed(reports, absent));
+  else if (!copy) rows.push(steed(reports, missing));
   else {
     const { reports: shown, refused, unplaced, disowned, open: undecided } = copy;
     const good = shown.length
@@ -797,15 +815,14 @@ function notesOf(paper: Paper): string[] {
   const { sponsor } = open ?? { sponsor: "" };
   const stops = new Set(trips.flatMap((t) => [t.waybill.terms.giver, t.waybill.terms.receiver]));
   const carriers = new Set(trips.map((t) => t.waybill.terms.carrier));
-  if (stops.has(sponsor)) notes.push("One address is both the shipper and a stop here.");
-  if (carriers.has(sponsor)) notes.push("One address is both the shipper and a carrier here.");
-  if ([...carriers].some((address) => stops.has(address)))
-    notes.push("One address is both a carrier and a stop here.");
+  if (stops.has(sponsor)) notes.push(FULL.shipperStop);
+  if (carriers.has(sponsor)) notes.push("The shipper is also a carrier here.");
+  if ([...carriers].some((address) => stops.has(address))) notes.push(FULL.carrierStop);
   // The same of a company behind a made address, once that address is tied to it.
   const tied = [...(copy?.usual.values() ?? [])].flatMap(({ address, checked }) =>
     paper.view.made?.get(checked) === "ok" ? [address] : [],
   );
-  if (tied.includes(sponsor)) notes.push(FULL.shipperStop);
+  if (tied.includes(sponsor) && !stops.has(sponsor)) notes.push(FULL.shipperStop);
   if (tied.some((address) => carriers.has(address))) notes.push(FULL.carrierStop);
   const reports = copy?.reports ?? [];
   const said = new Set<string>();
@@ -929,9 +946,9 @@ function length(seconds: number) {
     Math.floor(seconds / 60) % 60,
     seconds % 60,
   ];
-  if (d) return `${d} d ${h} h`;
-  if (h) return `${h} h ${m} min`;
-  return m ? `${m} min ${s} s` : `${s} s`;
+  if (d) return h ? `${d} d ${h} h` : `${d} d`;
+  if (h) return m ? `${h} h ${m} min` : `${h} h`;
+  return m ? `${m} min${s ? ` ${s} s` : ""}` : `${s} s`;
 }
 function Held({ paper }: { paper: Paper }) {
   const { trips, who, state, open, copy } = paper;
@@ -1030,9 +1047,7 @@ function Goods({ paper }: { paper: Paper }) {
             ? "The order Steed sent does not fit this link. It is not shown."
             : state === "waiting"
               ? "Waiting for Steed's copy."
-              : state === "none"
-                ? "Steed has no copy for this link."
-                : "Steed is not answering."}
+              : state !== "here" && absent[state]}
         </p>
       )}
       {copy && copy.reports.length > 0 && (
@@ -1065,12 +1080,26 @@ function Goods({ paper }: { paper: Paper }) {
   );
 }
 
+const faultyLink = ({ link }: PublicView) => link !== null && "fault" in link;
+/** What the last stop counted, where goods are missing or the box was not whole. Its report has checked. */
+function shortOf({ copy, check, who }: Paper) {
+  if (!copy || !check || check.state === "so-far" || check.state === "unread") return null;
+  const last = copy.reports.filter((r) => r.fields.role === "receiver").at(-1)?.fields;
+  if (!last || (last.condition === "intact" && last.counted >= last.expected)) return null;
+  const how =
+    last.condition === "intact" || last.condition === "missing" ? "" : `, ${conditions[last.condition]}`;
+  return `${num(last.counted)} of ${num(last.expected)} counted at ${who(last.stop)}${how}.`;
+}
+
 /** The shipment page as it stands. It draws only what it is given. */
 export function ShipmentPaper({ view, again }: { view: PublicView; again?: () => void }) {
   const paper = shipmentPaper(view);
   const { check, trips, open, state } = paper;
   const { title, line, warning } = headline(paper);
-  const faulty = view.link !== null && "fault" in view.link;
+  const claims = faultyLink(view) ? [] : shipmentClaims(paper);
+  const failed = claims.filter((c) => c.verdict === ends.no).length;
+  const counted = shortOf(paper);
+  const faulty = faultyLink(view);
   const unread = check?.state === "unread";
   const blank = blankOf(paper);
   const numbers = [...new Set(trips.map((t) => t.index))];
@@ -1083,13 +1112,35 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
   return (
     <div className="on-paper doc" aria-busy={!faulty && !check}>
       <header className="doc-head">
-        <h1 className="doc-title">{title}</h1>
+        <h1 className="doc-title">
+          <Unbroken>{title}</Unbroken>
+        </h1>
         {!faulty && (
           <div className="doc-act">
             {(unread || blank || view.stale) && again ? <TryAgain onPress={again} /> : <CopyLink />}
           </div>
         )}
         {line && <p className={warning ? "doc-story is-warning" : "doc-story"}>{line}</p>}
+        {counted && <p className="doc-story is-warning">{counted}</p>}
+        {failed > 0 && (
+          <p className="doc-story is-warning">
+            {failed === 1
+              ? "One check on this page does not hold."
+              : `${upper(count(failed))} checks on this page do not hold.`}{" "}
+            {/* No place on the page is linked to: the part of the address after the # is the key. */}
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                const checks = document.getElementById("checks");
+                checks?.scrollIntoView();
+                checks?.focus({ preventScroll: true });
+              }}
+            >
+              See which
+            </button>
+          </p>
+        )}
         {ours && (
           <p className="doc-notice">
             This is Steed's own sample shipment. One script of ours held every company's key. The money
@@ -1101,9 +1152,9 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
             Stellar is slow to answer. This is what we saw at {hours(paper.now)} UTC.
           </p>
         )}
-        {check && !unread && (state === "down" || state === "none") && (
+        {check && !unread && state !== "waiting" && state !== "here" && (
           <p className="doc-notice" role="status">
-            {state === "down" ? "Steed is not answering." : "Steed has no copy for this link."}
+            {absent[state]}
             {!blank && " The trips, the money and the proofs below still check."}
           </p>
         )}
@@ -1153,14 +1204,16 @@ export function ShipmentPaper({ view, again }: { view: PublicView; again?: () =>
           <p className="doc-limits">{NOT_INSIDE}</p>
           <div className="doc-body">
             <section>
-              <h2>Don’t take our word for it.</h2>
+              <h2 id="checks" tabIndex={-1}>
+                Don’t take our word for it.
+              </h2>
               <p className="doc-sub">
                 This page reads the contract on Stellar and checks every trip in your browser.{" "}
                 {open?.private
                   ? FULL.source
                   : "Names, goods and reports come from Steed's server and are marked."}
               </p>
-              <Claims rows={shipmentClaims(paper)} />
+              <Claims rows={claims} />
               {trips.some((t) => t.waybill.state === "Cold" || t.waybill.state === "Warm") && (
                 <p className="doc-note">
                   For each proven trip the contract accepted a proof. This page does not check a proof
@@ -1266,15 +1319,12 @@ export function PublicPage({ shipmentId }: { shipmentId: string }) {
       let vouched: Vouched = new Map();
       const made: Checked = new Map();
       const askSteed = async (kept: SharedShipment | null) => {
-        const sent = await within<SharedShipment | "none">(
-          copyFor(shipmentId, link).catch((fault) => {
-            if (fault instanceof ShipFault && fault.status === 404) return "none";
-            throw fault;
-          }),
+        const sent = await within<SharedShipment | "none" | "closed">(
+          copyFor(shipmentId, link).catch(whyAbsent),
           10,
         );
         put({ sent: sent ?? kept ?? "down" });
-        const copy = sent && sent !== "none" ? sent : kept;
+        const copy = sent && typeof sent !== "string" ? sent : kept;
         if (copy && link.private) void tieStops(copy, refOf(link.key), made, (made) => put({ made }));
         if (copy)
           void vouch(copy, vouched).then(

@@ -93,6 +93,9 @@ test("without a way to lock, a new order and an answer stop before anything is s
   SubtleCrypto.prototype.encrypt = () => Promise.reject(new Error("The device is out of keys"));
   try {
     expect(await fault(shipper.api.create(DRAFT, "one"))).toBe("409 NO_LOCK");
+    // A box that comes back as something else is no mistake in what was typed.
+    SubtleCrypto.prototype.encrypt = async () => new ArrayBuffer(1040);
+    expect(await fault(shipper.api.create(DRAFT, "one"))).toBe("409 NO_LOCK");
   } finally {
     SubtleCrypto.prototype.encrypt = encrypt;
   }

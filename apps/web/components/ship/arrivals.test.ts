@@ -172,3 +172,19 @@ test("with no ledger time the arrivals name none and count no minutes", async ()
   expect(html).not.toContain("00:00");
   expect(html).not.toContain("minutes.");
 });
+
+test("before the lock a stop is told who has to lock, and is offered nothing to press", async () => {
+  const w = await world();
+  for (const n of [hub, depot, factory, clinic]) {
+    const html = await w.page(n);
+    expect(html).toContain("Order 204, 400 doses.");
+    expect(html).toContain("Alder Vale Medical has not locked it yet.");
+    expect(html).not.toMatch(/the carrier|a carrier has|Not locked yet|aria-disabled/);
+  }
+  // A grey button says why.
+  await w.press("lock", 1);
+  await w.press("pickup", 1);
+  expect(await w.page(hub)).toContain("You can sign for it 15 seconds after the pickup.");
+  w.wait(15);
+  expect(await w.page(hub)).not.toContain("15 seconds after");
+});

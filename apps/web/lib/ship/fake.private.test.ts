@@ -5,10 +5,12 @@ import {
   FAKE_KEY,
   fakePlay,
   fakeWorld,
+  playWorld,
   type storedWorld as Stored,
   storedWorld,
   type World,
 } from "./fake";
+import { makePlay } from "./play";
 import { BOOK_KEY, browserShelf } from "./private/book";
 import { memoryShelf } from "./private/fake-wire";
 import { DRAFT, SEATS, START } from "./sample";
@@ -204,4 +206,21 @@ test("an older sample stays an older order, beside new ones that are private", a
   // Without a shelf a world is what it was before there were private orders.
   const plain = await fakeWorld(() => START);
   expect((await as(plain, "shipper").create(DRAFT, "new")).id).toBe("fake-2");
+});
+
+test("the trip page of a private order gives out no logger link, and an older order's does", async () => {
+  // The browser that wrote and locked the order, and has the key of no carrier.
+  const links = async (sample?: "private") => {
+    const world = await fakeWorld(() => START, {}, undefined, { sample });
+    const all = fakePlay(world, world.id);
+    await all.ready;
+    expect((await all.get().press("lock", 1)).kind).toBe("ok");
+    const { seats, ...rest } = playWorld(world);
+    const play = makePlay({ ...rest, seats: seats.slice(0, 1) }, world.id);
+    await play.ready;
+    return [1, 2, 3].map((n) => play.get().logger.hand(n) !== null);
+  };
+  expect(await links()).toEqual([true, true, true]);
+  // Its carrier reads the key in its own page.
+  expect(await links("private")).toEqual([false, false, false]);
 });
