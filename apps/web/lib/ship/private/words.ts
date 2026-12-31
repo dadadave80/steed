@@ -168,7 +168,7 @@ export const KEEP_BOX = "Keep the box until this page says Picked up.";
 export const readyWords = (name: string) => `${name} is ready. Confirm first, then take the box.`;
 export const AGAIN = {
   press: "Sign for the address again",
-  why: "The passkey that accepted no longer opens your company, so nobody can check that this order's address is yours. Sign once with the passkey you use now. It moves no money.",
+  why: "The passkey that accepted no longer opens your company, so nobody can check that this order's address is yours. Sign once for each of your stops with the passkey you use now. It moves no money.",
 } as const;
 
 // Sharing.
