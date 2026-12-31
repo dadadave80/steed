@@ -19,7 +19,10 @@ export type WrittenTrip = {
   from: From;
   /** Its two deadlines are offsets until the lock writes the times. */
   terms: Terms;
-  /** Set just before the lock, with the three addresses in it. Null again when the trip is planned anew. */
+  /**
+   * Set just before the lock, with the three addresses in it. Null again when the trip is planned anew. Only a try that
+   * starts with the last carrier has its giver from the plan on: the ledger said then who still has the box.
+   */
   waybillId: string | null;
   carrier: string | null;
   giver: string | null;
