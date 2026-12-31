@@ -359,6 +359,13 @@ test("the goods a shipper reads are those of the order's own text", () => {
   expect(goodsWords([{ name: "HPV vaccine", quantity: 1200, unit: "doses" }])).toBe(
     "1,200 doses of HPV vaccine",
   );
+  // A note is a sentence of its own before the next one, whether or not its writer ended it.
+  const noted = (note: string) =>
+    orderLines({ goods: SHIPMENT.goods, orderFile: draft({ note }).orderFile })[0];
+  for (const note of ["Keep the lid closed.", "Lid closed?", "Keep it shut!", "(Lid closed.)"])
+    expect(noted(note)).toEndWith(` ${note}`);
+  expect(noted("Keep the lid closed")).toEndWith(" Keep the lid closed.");
+  expect(noted("")).toEndWith("vials.");
   // A text that is no order shows no goods at all, least of all the server's.
   for (const orderFile of [
     "",

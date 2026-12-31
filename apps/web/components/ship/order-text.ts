@@ -25,6 +25,8 @@ export const lower = (words: string) =>
   /^\p{Lu}(?!\p{Lu})/u.test(words) ? words.charAt(0).toLowerCase() + words.slice(1) : words;
 export const goodsWords = (goods: Order["goods"]) =>
   goods.map((g) => `${num(g.quantity)} ${g.unit} of ${lower(g.name)}`).join(", ");
+/** The shipper's note as a sentence, so that it does not run into the next one. */
+export const noteLine = (note: string) => note && (/[.!?…]["')\]”’]*$/.test(note) ? note : `${note}.`);
 /** The order in two lines: what, and where to by when. A carrier or a stop sees the goods alone. */
 export function orderLines(shipment: Pick<Shipment, "goods" | "orderFile">): string[] {
   const order = readOrder(shipment.orderFile);
@@ -34,7 +36,7 @@ export function orderLines(shipment: Pick<Shipment, "goods" | "orderFile">): str
   if (!order) return [goods];
   const by = Date.parse(order.needBy) / 1000;
   return [
-    [goods, order.note].filter(Boolean).join(" "),
+    [goods, noteLine(order.note)].filter(Boolean).join(" "),
     `To ${order.deliverTo}${Number.isFinite(by) ? `, by ${day(by)} ${hours(by)}` : ""}.`,
   ];
 }

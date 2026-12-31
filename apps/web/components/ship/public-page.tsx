@@ -25,7 +25,7 @@ import { receiptHref } from "../../lib/ship/sent";
 import { type ShipApi, ShipFault } from "../../lib/ship/types";
 import { hours, NOT_INSIDE, num, SIMULATED, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { type Coin, Coins, wayOf } from "./coins";
-import { goodsWords } from "./order-text";
+import { goodsWords, noteLine } from "./order-text";
 import {
   type Claim,
   Claims,
@@ -1021,7 +1021,7 @@ function Goods({ paper }: { paper: Paper }) {
       <h2>Goods and counts</h2>
       {copy?.order ? (
         <p className="doc-sub">
-          Order {copy.order.number}: {goodsWords(copy.order.goods)}. {copy.order.note}{" "}
+          Order {copy.order.number}: {goodsWords(copy.order.goods)}. {noteLine(copy.order.note)}{" "}
           <span className="doc-tag">{paper.open?.private ? FULL.tag : "Steed's copy"}</span>
         </p>
       ) : (
