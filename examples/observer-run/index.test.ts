@@ -5,9 +5,12 @@ import { join } from "node:path";
 import { asHex } from "@steed/chain";
 import { verifyObservation } from "@steed/observer";
 import { parseArchive } from "@steed/sdk";
+import { testnetRpc } from "@steed/sdk/rpc";
+import { fixture, forget, pin } from "../../packages/sdk/test/fixture";
 import { scenario } from "./fixture";
 import { cli, failure } from "./index";
 import { journal } from "./journal";
+import { checkedArchive } from "./receipt";
 import { withJournal } from "./storage";
 
 async function child(cwd: string, file: string, ...args: string[]) {
@@ -28,6 +31,16 @@ async function child(cwd: string, file: string, ...args: string[]) {
   expect(code).toBe(0);
   return JSON.parse(stdout);
 }
+
+test("an aged-out settlement asks for more history instead of accusing the evidence", async () => {
+  const f = fixture({ source: "observer", close: true });
+  const { settlement } = testnetRpc(f.reader, pin);
+  expect((await checkedArchive([f.bundle], { pin, settlement })).checks.ledger).toBe("confirmed");
+  f.reader.getTransaction = forget();
+  await expect(checkedArchive([f.bundle], { pin, settlement })).rejects.toMatchObject({
+    code: "HISTORY_UNAVAILABLE",
+  });
+});
 
 test("CLI requires explicit Testnet consent on each write and rejects user-selected targets", async () => {
   expect(await cli([])).toContain("Testnet only");

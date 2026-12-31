@@ -35,6 +35,7 @@ for (const file of [
   "LICENSES/GPL-3.0-only.txt",
   "LICENSES/DM-Sans.txt",
   "LICENSES/IBM-Plex-Mono.txt",
+  "LICENSES/Mona-Sans.txt",
   "LICENSES/Newsreader.txt",
   "LICENSES/Dependencies.txt",
 ]) {

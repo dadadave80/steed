@@ -86,6 +86,43 @@ test("flight refund carries earlier evidence and checks both actual transaction 
   expect((await checkArchive(archive, opts)).ledger).toBe("mismatch");
 });
 
+test("the weakest link sets the ledger result, and any mismatch overrides the rest", async () => {
+  const first = fixture({ source: "contract" }).bundle;
+  const current = fixture({ source: "contract", prior: true }).bundle;
+  const archive = await archiveReceipt(current, async () => first);
+  type Status = "confirmed" | "recorded" | "unavailable" | "mismatch";
+  const check = async (head: Status, prior: Status, latest = 2) => {
+    const { ledger, freshness } = await checkArchive(archive, {
+      pin,
+      settlement: async (r) => {
+        const result = r.revision === 2 ? head : prior;
+        return result === "confirmed" || result === "recorded" ? { result, latest } : { result };
+      },
+    });
+    return [ledger, freshness];
+  };
+  expect(await check("confirmed", "confirmed")).toEqual(["confirmed", "latest"]);
+  for (const [head, prior] of [
+    ["confirmed", "recorded"],
+    ["recorded", "confirmed"],
+    ["recorded", "recorded"],
+  ] as const) {
+    expect(await check(head, prior)).toEqual(["recorded", "latest"]);
+    expect(await check(head, prior, 3)).toEqual(["recorded", "historical"]);
+    expect(await check(head, prior, 1)).toEqual(["mismatch", "unknown"]);
+  }
+  for (const [head, prior] of [
+    ["recorded", "unavailable"],
+    ["unavailable", "recorded"],
+    ["confirmed", "unavailable"],
+  ] as const)
+    expect(await check(head, prior)).toEqual(["unavailable", "unknown"]);
+  for (const other of ["confirmed", "recorded", "unavailable"] as const) {
+    expect(await check(other, "mismatch")).toEqual(["mismatch", "unknown"]);
+    expect(await check("mismatch", other)).toEqual(["mismatch", "unknown"]);
+  }
+});
+
 test("an unauthenticated public reader fetches only the two allowed bundle paths", async () => {
   const first = fixture({ source: "observer" }).bundle;
   const current = fixture({ source: "observer", prior: true }).bundle;

@@ -2,7 +2,7 @@
 import type { Deployment, Receipt } from "@steed/schema";
 import { trusted } from "@steed/sdk/check";
 import { ArrowRight, Check, CircleAlert, Clock3, Minus, RefreshCw, ShieldCheck } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type Review, review } from "../lib/receipts";
 import { mediumDate, Spinner } from "./parts";
 
@@ -77,6 +77,36 @@ function proofStatus(
   return { value: "Unavailable", tone: "orange" };
 }
 
+export function ledgerStatus(
+  ledger: Review["result"]["ledger"] | undefined,
+  several = false,
+): { value: string; tone: Color; summary?: string; guidance?: string } {
+  if (ledger === "confirmed") return { value: "Confirmed", tone: "green", summary: "ledger confirmed" };
+  if (ledger === "recorded")
+    return {
+      value: "Matches contract record",
+      tone: "green",
+      summary: "matches contract record, hash not checked",
+      guidance: `${several ? "At least one transaction" : "This transaction"} has left Testnet’s public history, so its hash was not checked. The amounts, result and ledger match the contract’s own record.`,
+    };
+  if (ledger === "mismatch") return { value: "Mismatch", tone: "red", summary: "ledger mismatch" };
+  if (ledger === "unavailable")
+    return {
+      value: "Unavailable",
+      tone: "orange",
+      summary: "ledger unavailable",
+      guidance: several
+        ? "Stellar RPC could not confirm every revision. The service may be offline or missing history. Settlement is unconfirmed."
+        : "The RPC may be offline or missing history. Settlement is unconfirmed.",
+    };
+  return { value: "Unchecked", tone: "plain" };
+}
+
+/** A public page checks its own receipt. A file waits for its reader, who controls the network. */
+export function startsAlone(receipt: Receipt, pin: Deployment | null, imported: boolean) {
+  return !imported && !!pin && trusted(receipt, pin);
+}
+
 export function Checks({
   receipt: r,
   pin,
@@ -101,7 +131,7 @@ export function Checks({
   const [cancelled, setCancelled] = useState(false);
   useEffect(() => () => cancel.current?.abort(), []);
   const pinned = pin && trusted(r, pin);
-  const run = async () => {
+  const run = async (automatic = false) => {
     if (!pin || busy || !pinned) return;
     const controller = new AbortController();
     cancel.current = controller;
@@ -110,7 +140,8 @@ export function Checks({
     setCancelled(false);
     setBusy(true);
     try {
-      onRefresh?.();
+      // The page has just read the latest revision. Only a reader's request reads it again.
+      if (!automatic) onRefresh?.();
       const res = await review(r, pin, prior, controller.signal, online);
       if (!controller.signal.aborted) set(res);
     } catch {
@@ -122,20 +153,37 @@ export function Checks({
       }
     }
   };
+  const alone = startsAlone(r, pin, imported);
+  // A reader who has already started a check keeps it.
+  const begin = useEffectEvent(() => {
+    if (!cancel.current) void run(true);
+  });
+  useEffect(() => {
+    if (!alone) return;
+    // Waiting for a later task keeps the first paint free. Strict mode clears the first timer.
+    const start = () => begin();
+    if (local || navigator.onLine) {
+      const timer = setTimeout(start);
+      return () => clearTimeout(timer);
+    }
+    window.addEventListener("online", start, { once: true });
+    return () => window.removeEventListener("online", start);
+  }, [alone, local]);
   const result = checked?.result;
   const proof = result?.proof;
   const economics = result?.economics;
   const ledger = result?.ledger;
   const revision = revisionStatus(r, reportedHead, result?.freshness, headUnavailable);
-  let guidance = revision.guidance;
-  if (ledger === "unavailable" && online) {
-    guidance =
-      imported && prior.length
-        ? "Stellar RPC could not confirm every revision. The service may be offline or missing history. Settlement is unconfirmed."
-        : "The RPC may be offline or missing history. Settlement is unconfirmed.";
-  } else if (imported && result?.freshness === "historical") {
-    guidance = "Stellar reports a newer revision. Ask for the latest receipt to see updated balances.";
-  }
+  const settlement: ReturnType<typeof ledgerStatus> = local
+    ? { value: "Local only", tone: "plain", summary: "local rehearsal" }
+    : !online
+      ? { value: "Offline check", tone: "plain", summary: "ledger not checked" }
+      : ledgerStatus(ledger, prior.length > 0);
+  const newer =
+    imported && result?.freshness === "historical"
+      ? "Stellar reports a newer revision. Ask for the latest receipt to see updated balances."
+      : revision.guidance;
+  const guidance = [settlement.guidance, ledger !== "unavailable" && newer].filter(Boolean).join(" ");
   const invalid =
     proof === "invalid" ||
     ledger === "mismatch" ||
@@ -144,7 +192,7 @@ export function Checks({
   return (
     <section className="receipt-checks" id="check" aria-labelledby="check-heading">
       <h2 id="check-heading">Settlement checks</h2>
-      <div aria-live="polite" aria-atomic="true">
+      <div aria-live="polite" aria-atomic="true" aria-busy={busy}>
         <dl className="checklist">
           <Result
             label="Deployment"
@@ -180,31 +228,7 @@ export function Checks({
                       : "orange"
             }
           />
-          <Result
-            label="Stellar ledger"
-            value={
-              local
-                ? "Local only"
-                : !online
-                  ? "Offline check"
-                  : !ledger
-                    ? "Unchecked"
-                    : ledger === "confirmed"
-                      ? "Confirmed"
-                      : ledger === "mismatch"
-                        ? "Mismatch"
-                        : "Unavailable"
-            }
-            tone={
-              ledger === "confirmed"
-                ? "green"
-                : ledger === "mismatch"
-                  ? "red"
-                  : online && ledger === "unavailable"
-                    ? "orange"
-                    : "plain"
-            }
-          />
+          <Result label="Stellar ledger" value={settlement.value} tone={settlement.tone} />
           <Result label="Revision" value={revision.value} tone={revision.tone} />
         </dl>
         {imported && !local && (!online || result?.freshness === "unknown") && (
@@ -265,7 +289,7 @@ export function Checks({
         ref={verifyButton}
         disabled={!pinned}
         aria-disabled={!pinned || busy}
-        onClick={run}
+        onClick={() => void run()}
       >
         {busy ? (
           <>
@@ -315,16 +339,7 @@ export function Checks({
       {checked && proof === "valid" && (
         <p className="status-line">
           <ShieldCheck size={19} />
-          {priorClaim ? "Prior proof valid" : "Proof valid"} ·{" "}
-          {ledger === "confirmed"
-            ? "ledger confirmed"
-            : local
-              ? "local rehearsal"
-              : !online
-                ? "ledger not checked"
-                : ledger === "mismatch"
-                  ? "ledger mismatch"
-                  : "ledger unavailable"}
+          {priorClaim ? "Prior proof valid" : "Proof valid"} · {settlement.summary}
         </p>
       )}
     </section>

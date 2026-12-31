@@ -24,7 +24,7 @@ if (destination) {
 await isolatedBuild(!!values.offline, ({ dir, ref, files, read, extract, run, install }) => {
   const build = join(dir, "source");
   const runtime = join(dir, "runtime");
-  const selected = files.filter(contextMatcher(read(".dockerignore")));
+  const selected = files.filter(contextMatcher(read("infra/build-inputs.txt")));
   console.info(`Building ${selected.length} tracked inputs from ${ref.slice(0, 12)}`);
   extract(selected, build);
   install(build);

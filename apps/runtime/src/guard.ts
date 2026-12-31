@@ -1,4 +1,5 @@
-import type { Sponsor } from "@steed/auth-service";
+import { AccountError } from "@steed/accounts/protocol";
+import type { LastSent, Sponsor } from "@steed/auth-service";
 import { ServiceError, type Store } from "@steed/db";
 import { createGatewayPlanner, createLocalPlanner, type Planner } from "@steed/payment-agent";
 import { signDelivery } from "@steed/worker";
@@ -29,25 +30,37 @@ export function selectPlanner(
   if (config.localModel)
     return createLocalPlanner({ origin: "http://127.0.0.1:11434", model: config.localModel });
 }
+/** What the fee payer sent last, beside its lock: every API replica knows it, also after a restart. */
+export function lastSent(store: Pick<Store, "cas">, payer: string) {
+  const sent = store.cas<LastSent>("account.payer.sent.v1");
+  return { get: () => sent.get(payer), put: (last: LastSent) => sent.put(payer, last) };
+}
 // Credential registration has its own fee payer. Share its sequence lock between API replicas.
-export function serializedSponsor(store: Store, payer: string, sponsor: Sponsor): Sponsor {
+export function serializedSponsor(
+  store: Store,
+  payer: string,
+  sponsor: Sponsor,
+  /** Milliseconds to wait for the turn. */
+  patience = 20_000,
+): Sponsor {
   const leases = store.cas<{ token: string; until: number }>("account.payer.v1");
   return async (request) => {
-    // A job admission pause must not lock an existing owner out of recovery. The auth
-    // router already checked ownership and reserved its separate passkey quota. The
-    // runtime never constructs this sponsor at all when Testnet writes are disabled.
-    const status = await store.health();
-    const ownerChange = request.type === "add" || request.type === "remove";
-    if (!status.available || (status.paused && !ownerChange))
-      throw new ServiceError("SERVICE_UNAVAILABLE");
+    // The old demos' pause stops nobody here. The auth router has already counted this change against the passkeys'
+    // own daily limits, and the runtime builds no sponsor at all while Testnet writes are disabled.
+    if (!(await store.health()).available) throw new ServiceError("SERVICE_UNAVAILABLE");
     const token = crypto.randomUUID();
-    const held = await leases.update<boolean>(payer, (prior) => {
-      const now = store.now();
-      return prior && prior.until > now
-        ? { op: "noop", result: false }
-        : { op: "set", value: { token, until: now + 160 }, result: true };
-    });
-    if (!held) throw new ServiceError("OPERATION_PENDING");
+    const take = () =>
+      leases.update<boolean>(payer, (prior) => {
+        const now = store.now();
+        return prior && prior.until > now
+          ? { op: "noop", result: false }
+          : { op: "set", value: { token, until: now + 160 }, result: true };
+      });
+    const until = performance.now() + patience;
+    while (!(await take())) {
+      if (performance.now() >= until) throw new AccountError("BUSY");
+      await Bun.sleep(500);
+    }
     try {
       return await sponsor(request);
     } finally {

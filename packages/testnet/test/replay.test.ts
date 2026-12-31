@@ -10,7 +10,7 @@ import {
   Transaction,
   xdr,
 } from "@stellar/stellar-sdk";
-import { type FixtureOptions, fixture, pin } from "../../sdk/test/fixture";
+import { type FixtureOptions, fixture, forget, pin } from "../../sdk/test/fixture";
 import { simulateRepeat } from "../src/replay";
 
 const response = { _parsed: true, id: "local-fixture", latestLedger: 56, events: [] };
@@ -91,6 +91,13 @@ test("ambiguous, wrong, outdated and unexpectedly successful responses cannot re
     await expect(f.run()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
     expect(f.seen.simulated).toBe(1);
   }
+});
+
+test("a contract record without its transaction cannot stand in for the submitted proof", async () => {
+  const f = session();
+  f.reader.getTransaction = forget();
+  await expect(f.run()).rejects.toMatchObject({ code: "HISTORY_UNAVAILABLE" });
+  expect(f.seen).toEqual({ accounts: 0, simulated: 0 });
 });
 
 test("the payment receipt and original settlement are checked before any simulation", async () => {

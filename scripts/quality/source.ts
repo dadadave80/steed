@@ -10,6 +10,7 @@ const notices = [
   "LICENSES/Dependencies.txt",
   "LICENSES/DM-Sans.txt",
   "LICENSES/IBM-Plex-Mono.txt",
+  "LICENSES/Mona-Sans.txt",
   "LICENSES/Newsreader.txt",
 ];
 const limit = 100_000_000;

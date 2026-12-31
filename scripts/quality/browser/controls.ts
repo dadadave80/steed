@@ -64,6 +64,21 @@ export async function fits(control: Locator) {
   assert(accessible, `A critical control is clipped or obscured: ${control}`);
 }
 
+// The terms can scroll. The action that accepts them must be on screen before anyone does.
+async function pinned(page: Page, control: Locator) {
+  const { width, height } = page.viewportSize()!;
+  for (const [w, h] of [
+    [1440, 900],
+    [1440, 780],
+    [844, 390],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await expect(control).toBeInViewport({ ratio: 0.99 });
+  }
+  await page.setViewportSize({ width, height });
+}
+
 async function widths(page: Page, ...controls: Locator[]) {
   for (const width of [1920, 1440, 1280, 768, 640, 390, 360]) {
     await page.setViewportSize({ width, height: width < 768 ? 800 : 920 });
@@ -75,7 +90,7 @@ export async function layout(page: Page, desk: Desk) {
   await page.setViewportSize({ width: 390, height: 844 });
   const account = accountMenu(page);
   const menu = button(page, "Open navigation");
-  await openWithDelayedScripts(page, "/", account, menu);
+  await openWithDelayedScripts(page, "/app", account, menu);
   await menu.tap();
   await expect(panel(page, "Navigate")).toBeVisible();
   await dismiss(page);
@@ -101,15 +116,17 @@ export async function layout(page: Page, desk: Desk) {
   const terms = panel(page, "Review flight terms");
   await expect(terms).toContainText("100 XLM");
   await expect(terms).toContainText("No Testnet funds move");
+  await pinned(page, button(terms, "Fund and dispatch"));
   await fits(button(terms, "Fund and dispatch"));
   await dismiss(page);
-  await page.goto("/");
+  await page.goto("/app");
   await expect(page.getByText("Local rehearsal", { exact: true })).toBeVisible();
   await pay.tap();
   await widths(page, button(page, "Review mandate"), button(page, "List"));
   await button(page, "Review mandate").tap();
   const mandate = panel(page, "Review payment mandate");
   await expect(mandate).toContainText("44 XLM");
+  await pinned(page, button(mandate, "Fund and run agent"));
   await fits(button(mandate, "Fund and run agent"));
   await dismiss(page);
   await button(page, "List").tap();

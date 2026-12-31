@@ -14,10 +14,11 @@ import {
   Wallet,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSelectedLayoutSegments } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { passkeyRecovery } from "../lib/access";
 import { archiveOnly, protectedPreview } from "../lib/mode";
+import { PASSKEY_REMOVED } from "../lib/private-orders";
 import { CopyValue, Drawer, Mark, Spinner, useInteractive } from "./parts";
 import { errorMessage, UserNotice, useWorkspace } from "./workspace";
 
@@ -30,11 +31,52 @@ const destinations = [
   ["/lab", "Proof lab"],
   ["/docs", "Docs"],
 ] as const;
+// Docs and the link check belong to the shipments product too. There they show its menu, so nobody leaves it unawares.
+const product = [
+  ["/", "Shipments"],
+  ["/verify", "Check a link"],
+  ["/docs", "Docs"],
+] as const;
+const earlier = [
+  "/app",
+  "/missions",
+  "/payments",
+  "/budgets",
+  "/receipts",
+  "/lab",
+  "/recover",
+  "/examples",
+];
+/** A page of the earlier demos, or an address under one of them. */
+const earlierPage = (path: string) =>
+  path.startsWith("/r/") || earlier.some((root) => path === root || path.startsWith(`${root}/`));
+// Every other address outside the shipment screens is the product's: its docs, its link check, and an address that
+// is no page at all. lost: this is the page for an address that is no page, whatever that address is under.
+const sharedPage = (path: string, archive: boolean, lost = false) =>
+  !archive && (lost || !earlierPage(path));
+/** The menu of a page outside the shipment screens. The archive holds the earlier demos alone. */
+export const menuFor = (
+  path: string,
+  archive: boolean,
+  lost = false,
+): readonly (readonly [string, string])[] => (sharedPage(path, archive, lost) ? product : destinations);
+/** Whether a page says under its header that it is one of the earlier demos. The desk says it on its own page. */
+export const earlierLine = (path: string, archive: boolean, lost = false) =>
+  !archive && !lost && earlierPage(path) && path !== "/app";
+/**
+ * Whether this is the page for an address that is no page. It is built once for all of them, so the server builds it
+ * without the address and the browser has it. Both know that it is this page. What the header shows on it comes from
+ * this alone and never from the address, so both show the same.
+ */
+export const useLost = () => useSelectedLayoutSegments()[0] === "/_not-found";
+
 export function Navigation() {
   const path = usePathname();
+  const lost = useLost();
+  const shared = sharedPage(path, archiveOnly, lost);
   const interactive = useInteractive();
   const [show, setShow] = useState(false);
-  const example = path === "/examples" || path.startsWith("/examples/");
+  const example = !lost && (path === "/examples" || path.startsWith("/examples/"));
   const sample = archiveOnly || example;
   const w = useWorkspace();
   const who = w.account?.address ?? w.session?.principalId;
@@ -48,13 +90,14 @@ export function Navigation() {
           ? "Guest"
           : "Account";
   const accessLabel = w.accessNotice ? "Review access" : w.walletIssue ? "Check wallet" : identity;
-  const links = destinations.map(([to, label]) => {
+  const links = menuFor(path, archiveOnly, lost).map(([to, label]) => {
     const current =
-      path === to ||
-      (path === "/recover" && to === "/budgets") ||
-      (example && to === "/receipts") ||
-      path.startsWith(to + "/") ||
-      (to === "/receipts" && (path.startsWith("/r/") || path === "/verify"));
+      !lost &&
+      (path === to ||
+        (path === "/recover" && to === "/budgets") ||
+        (example && to === "/receipts") ||
+        path.startsWith(to + "/") ||
+        (to === "/receipts" && (path.startsWith("/r/") || path === "/verify")));
     return (
       <Link
         href={to}
@@ -100,7 +143,8 @@ export function Navigation() {
                       ? "Testnet"
                       : "Local rehearsal"}
           </span>
-          {!archiveOnly && (
+          {/* The account here is the earlier demos' own. The product's pages have their own sign-in. */}
+          {!archiveOnly && !shared && (
             <button
               className="account-toggle"
               type="button"
@@ -130,11 +174,21 @@ export function Navigation() {
       <Drawer title="Navigate" open={show} onClose={() => setShow(false)}>
         <nav className="mobile-nav" aria-label="Mobile navigation">
           {links}
-          <Link href="/verify" onClick={() => setShow(false)}>
-            Verify receipt
-          </Link>
+          {!shared && (
+            <Link href="/verify" onClick={() => setShow(false)}>
+              Verify receipt
+            </Link>
+          )}
         </nav>
       </Drawer>
+      {earlierLine(path, archiveOnly, lost) && (
+        <p className="earlier px-(--pad) pt-4 text-(--muted)">
+          These are Steed’s earlier demos. They still run.{" "}
+          <Link className="font-semibold text-(--text) underline" href="/">
+            Shipments
+          </Link>
+        </p>
+      )}
       {!archiveOnly && <Access />}
     </>
   );
@@ -178,16 +232,22 @@ export function AccessProgress({ active, step }: { active: boolean; step: Accoun
 export function OwnerInstructions({ request }: { request: Task }) {
   if (request.type === "revoke")
     return (
-      <p className="muted">Approve removal with your current passkey, then use it to sign in again.</p>
+      <>
+        <p className="muted">Approve removal with your current passkey, then use it to sign in again.</p>
+        <p className="muted">{PASSKEY_REMOVED}</p>
+      </>
     );
   return (
-    <p className="muted">
-      Create and verify the new passkey. Use your current passkey to approve it, then sign in with the
-      new one.
-      {request.type === "replace" && (
-        <> Use the replacement to remove owner {request.id}, then sign in with it again.</>
-      )}
-    </p>
+    <>
+      <p className="muted">
+        Create and verify the new passkey. Use your current passkey to approve it, then sign in with the
+        new one.
+        {request.type === "replace" && (
+          <> Use the replacement to remove owner {request.id}, then sign in with it again.</>
+        )}
+      </p>
+      {request.type === "replace" && <p className="muted">{PASSKEY_REMOVED}</p>}
+    </>
   );
 }
 
@@ -585,6 +645,13 @@ function Access() {
       onClose={close}
       lock={running}
     >
+      <p className="muted mb-5">
+        This sign-in is for the earlier demos only. It does not sign you in to{" "}
+        <Link className="font-semibold underline" href="/" onClick={close}>
+          Shipments
+        </Link>
+        .
+      </p>
       {w.accessNotice && !running && (
         <p className="feedback warn mb-5" role="status">
           {accessNotice(w.accessNotice, mode)}

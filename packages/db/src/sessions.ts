@@ -26,14 +26,18 @@ export function sessionMethods(scope: Scope) {
     return session(token, { sessionId, workspaceId, principalId, expiresAt });
   }
 
+  async function capacity(q: Query, time: number) {
+    const [count] = await q<{ total: string | number }>(
+      sql`SELECT COUNT(*) AS total FROM steed_workspace WHERE epoch = ${epoch} AND created_at > ${time - 60}`,
+    );
+    if (Number(count?.total) >= limits.sessionsPerMinute) throw new ServiceError("LIMIT_EXCEEDED");
+  }
+
   return {
     createSession(): Promise<Session> {
       return scope.write(async (q) => {
         const opened = now();
-        const [count] = await q<{ total: string | number }>(
-          sql`SELECT COUNT(*) AS total FROM steed_workspace WHERE epoch = ${epoch} AND created_at > ${opened - 60}`,
-        );
-        if (Number(count?.total) >= limits.sessionsPerMinute) throw new ServiceError("LIMIT_EXCEEDED");
+        await capacity(q, opened);
         const id = crypto.randomUUID();
         await q(
           sql`INSERT INTO steed_workspace(epoch, id, created_at) VALUES (${epoch}, ${id}, ${opened})`,
@@ -68,6 +72,7 @@ export function sessionMethods(scope: Scope) {
           await q(sql`UPDATE steed_workspace SET principal = ${principalId}
             WHERE epoch = ${epoch} AND id = ${target} AND principal IS NULL`);
         } else if (!target) {
+          await capacity(q, now());
           target = crypto.randomUUID();
           await q(sql`INSERT INTO steed_workspace(epoch, id, principal, created_at)
             VALUES (${epoch}, ${target}, ${principalId}, ${now()})`);

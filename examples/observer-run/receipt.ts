@@ -97,7 +97,9 @@ export async function checkedArchive(receipts: Receipt[], options: Omit<CheckOpt
     throw new ServiceError("INVALID_PROOF");
   if (options.settlement && (checks.ledger !== "confirmed" || checks.freshness !== "latest"))
     throw new ServiceError(
-      checks.ledger === "unavailable" ? "HISTORY_UNAVAILABLE" : "UNTRUSTED_EVIDENCE",
+      checks.ledger === "unavailable" || checks.ledger === "recorded"
+        ? "HISTORY_UNAVAILABLE"
+        : "UNTRUSTED_EVIDENCE",
     );
   return { archive, checks };
 }

@@ -1,6 +1,6 @@
 "use client";
 import { BayScene } from "@steed/bay-scene";
-import type { DeskState } from "@steed/engine/desk";
+import { type DeskState, FLIGHT_WINDOWS } from "@steed/engine/desk";
 import {
   distanceTravelled,
   EXCEPTION_PROGRESS,
@@ -24,7 +24,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { fundingIssue } from "../lib/funding";
 import { missionWindow, pendingLabel } from "../lib/progress";
-import { CaseRecords, Deadline, LoadingCase } from "./cases";
+import { CaseLink, CaseRecords, Deadline, LoadingCase } from "./cases";
 import { availableFrame, FlightReplay, lockFrame, replay } from "./flight-replay";
 import { FundingNotice } from "./funding-notice";
 import { CheckMark, CopyValue, Details, Drawer, feedback, mediumDate, mmss } from "./parts";
@@ -196,6 +196,7 @@ export function ArchivedMission({
         open={panel !== null}
         onClose={() => setPanel(null)}
         wide={typeof panel === "number"}
+        footer={panel === "terms" && receipt}
       >
         {panel === "terms" && (
           <div className="stack flight-terms">
@@ -223,7 +224,6 @@ export function ArchivedMission({
                   ? `Point 11 missed the limit by 25 m. The operator earned ${record.paid} XLM for delivery. The sponsor got the remaining ${record.returned} XLM back after the deadline.`
                   : `A signed handoff and all 16 qualifying samples earned the operator ${record.paid} XLM.`}
             </p>
-            {receipt}
             {deviation && (
               <Link className="inline-link" href="/examples/delivery">
                 See the final {record.returned} XLM refund
@@ -316,7 +316,7 @@ export function MissionFees({
         <span>The sponsor can recover unused funds after the claim deadline.</span>
       )}
       {stage === "held" && !expired && !settling && (
-        <span>After the deadline, reopen this case to check the refund.</span>
+        <span>Keep this page open. The sponsor gets this back when the countdown ends.</span>
       )}
       {reached && state.revoked && <span>Authority revoked after handoff</span>}
       {deviation && (
@@ -384,12 +384,13 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
     </fieldset>
   );
   const canStart = !!w.network && !fundingLimit && !w.offline && !a.busy;
-  const openReceipt = recent ? (
-    <Link className="btn primary" href={`/r/${recent.publicId}`}>
-      Open public receipt
-      <ArrowUpRight />
-    </Link>
-  ) : null;
+  const openReceipt =
+    s && recent ? (
+      <CaseLink state={s} className="btn primary" href={`/r/${recent.publicId}`}>
+        Open public receipt
+        <ArrowUpRight />
+      </CaseLink>
+    ) : null;
   return (
     <div className="flight-page" data-plan-only={planOnly}>
       {planOnly ? (
@@ -568,12 +569,13 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                   </button>
                 )}
                 {!live && (
-                  <Link
+                  <CaseLink
+                    state={s}
                     href={deviation && !planOnly ? "/missions?route=clean" : "/missions"}
                     className="text-btn"
                   >
                     {deviation && !planOnly ? "Try clean route" : "New mission"}
-                  </Link>
+                  </CaseLink>
                 )}
                 {live && (
                   <button
@@ -604,6 +606,38 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
         open={!!panel}
         onClose={() => setPanel(null)}
         wide={panel === "evidence"}
+        footer={
+          panel === "terms" ? (
+            <>
+              <FundingNotice message={fundingLimit} retry={w.retry} />
+              <button className="btn primary" type="button" disabled={!canStart} onClick={sign}>
+                Fund and dispatch
+                <ArrowRight />
+              </button>
+            </>
+          ) : (
+            panel === "revoke" && (
+              <>
+                {availableToRevoke && (
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={!!a.busy || !!settling || w.offline}
+                    onClick={() => {
+                      setPanel(null);
+                      void a.command("revoke");
+                    }}
+                  >
+                    Revoke this mandate
+                  </button>
+                )}
+                <button type="button" className="btn ghost" onClick={() => setPanel(null)}>
+                  {availableToRevoke ? "Keep mandate active" : "Back to mission"}
+                </button>
+              </>
+            )
+          )
+        }
       >
         {panel === "terms" && (
           <div className="stack">
@@ -617,13 +651,17 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 ["Delivery with dock signature", "75 XLM"],
                 ["Route bonus", "25 XLM"],
                 ["Total reserve", "100 XLM"],
-                ["Work ends", "10 min after funding"],
-                ["Claims close", "15 min after funding"],
+                ["Work ends", `${FLIGHT_WINDOWS.work} seconds after funding`],
+                [
+                  "Claims close",
+                  `${(FLIGHT_WINDOWS.work + FLIGHT_WINDOWS.filing) / 60} minutes after funding`,
+                ],
               ]}
             />
             <p>
               The bonus requires all 16 scheduled samples to be within 50 m of the agreed positions. A
-              deviation cannot be erased. The sponsor can recover the unused reserve after the deadline.
+              deviation cannot be erased. After claims close, any unearned XLM can go back to the
+              sponsor. Keep the mission open to see it return.
             </p>
             {routeOption}
             <p className="muted">
@@ -637,11 +675,6 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 : "This runs the local Soroban contracts with simulated transaction authorization. No Testnet funds move."}{" "}
               The simulated flight takes 18 seconds.
             </p>
-            <FundingNotice message={fundingLimit} retry={w.retry} />
-            <button className="btn primary" type="button" disabled={!canStart} onClick={sign}>
-              Fund and dispatch
-              <ArrowRight />
-            </button>
           </div>
         )}
         {panel === "revoke" && s && (
@@ -656,28 +689,13 @@ function MissionDesk({ run, clean }: { run?: DeskRun; clean: boolean }) {
                 ["Fee reserve", `${xlm(s.fees.held)} XLM`],
               ]}
             />
-            {availableToRevoke ? (
-              <button
-                type="button"
-                className="btn primary"
-                disabled={!!a.busy || !!settling || w.offline}
-                onClick={() => {
-                  setPanel(null);
-                  void a.command("revoke");
-                }}
-              >
-                Revoke this mandate
-              </button>
-            ) : (
+            {!availableToRevoke && (
               <p role="status">
                 {s.revoked
                   ? "Authority has already been revoked."
                   : "The flight has ended. Check the handoff status before claiming."}
               </p>
             )}
-            <button type="button" className="btn ghost" onClick={() => setPanel(null)}>
-              {availableToRevoke ? "Keep mandate active" : "Back to mission"}
-            </button>
           </div>
         )}
         {panel === "evidence" && planOnly && (

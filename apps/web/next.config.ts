@@ -27,6 +27,7 @@ const config: NextConfig = {
     NEXT_PUBLIC_STEED_ARCHIVE: archive ? "1" : "0",
     NEXT_PUBLIC_PROOFS_HASH: pin,
     NEXT_PUBLIC_SPLIT_PROOFS: hosted ? "1" : "0",
+    NEXT_PUBLIC_STEED_SHIP_FAKE: !hosted && !archive && process.env.STEED_SHIP_FAKE === "1" ? "1" : "0",
   },
   async rewrites() {
     if (hosted || archive) return [];
@@ -47,8 +48,10 @@ const config: NextConfig = {
           },
           {
             key: "Content-Security-Policy",
+            // The pages talk to this site, to Stellar's Testnet node and to its faucet. blob: is for files they make
+            // themselves. A script that got in anyway has nowhere else to send what it finds.
             value:
-              "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; worker-src 'self' blob:",
+              "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; worker-src 'self' blob:; connect-src 'self' blob: https://soroban-testnet.stellar.org https://friendbot.stellar.org",
           },
         ],
       },

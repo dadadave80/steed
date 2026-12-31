@@ -17,14 +17,14 @@ import { confirmedInvocation } from "@steed/sdk/rpc";
 import {
   Account,
   Address,
-  rpc,
+  type rpc,
   SorobanDataBuilder,
   Transaction,
   TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
 import { proofAdapter } from "../../examples/verify-receipt/proof";
-import { event, type FixtureOptions, fixture, pin } from "../../packages/sdk/test/fixture";
+import { event, type FixtureOptions, fixture, forget, pin } from "../../packages/sdk/test/fixture";
 import { runTrace } from "./trace";
 import { type TraceReader, transactionCost } from "./trace-ledger";
 
@@ -86,7 +86,7 @@ async function withFiles<T>(
 // Simulate only the two documented public verifier arguments, with no submission API.
 function mock(
   rows: Case[],
-  mode: "normal" | "always-true" | "restore" | "error" | "missing" = "normal",
+  mode: "normal" | "always-true" | "restore" | "error" | "missing" | "forgotten" = "normal",
 ) {
   const seen = { hashes: [] as string[], simulations: [] as boolean[] };
   const reader: TraceReader = {
@@ -101,15 +101,9 @@ function mock(
     async getTransaction(hash) {
       seen.hashes.push(hash);
       const found = rows.find((f) => f.confirmed.hash === hash);
-      if (!found || mode === "missing")
-        return {
-          status: rpc.Api.GetTransactionStatus.NOT_FOUND,
-          txHash: hash,
-          latestLedger: 55,
-          latestLedgerCloseTime: 1200,
-          oldestLedger: 52,
-          oldestLedgerCloseTime: 1100,
-        };
+      // A gap in retained history, or history that now starts after the settlement.
+      if (!found || mode === "missing") return forget(1)(hash);
+      if (mode === "forgotten") return forget()(hash);
       return found.transaction;
     },
     async getAccount(address) {
@@ -305,6 +299,27 @@ test("T27 · lost RPC history, wrong network and incorrect settlement never lead
     });
     expect(seen.simulations).toBeEmpty();
   }
+});
+
+test("T27 · dropped transactions leave the contract record, without a hash, cost or confirmed label", async () => {
+  const archive = await archiveReceipt(repaired.bundle, async () => partial.bundle);
+  const { connect, seen } = mock([partial, repaired], "forgotten");
+  const out = await withFiles(archive, (args) => runTrace([...args, "--network"], connect));
+  const row = { settlement: "recorded", hash: null, ledger: 50, cost: null };
+  expect(out).toMatchObject({
+    code: 0,
+    output: {
+      ledger: {
+        settlement: "recorded",
+        freshness: "latest",
+        transactions: [
+          { ...row, freshness: "historical", verifierSimulation: { status: "passed" } },
+          { ...row, freshness: "latest", verifierSimulation: { status: "passed" } },
+        ],
+      },
+    },
+  });
+  expect(seen.simulations).toEqual([true, false, true, false]);
 });
 
 test("T27 · simulation failure or restore requests cannot masquerade as rejection", async () => {

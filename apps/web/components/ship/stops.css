@@ -1,0 +1,204 @@
+/* The carrier's work, the stop's arrivals, and a page that has one thing to say. */
+
+.ship .stops {
+  padding: clamp(12px, 3svh, 30px) var(--pad) 48px;
+  color: var(--ink);
+  font-size: var(--t-body);
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+.ship .stops :is(h1, h2, h3, p, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ship .stops h1 {
+  font-size: var(--t-title);
+  font-weight: 740;
+}
+
+@media (max-width: 759px) {
+  .ship .stops {
+    padding: 10px var(--pad) 36px;
+  }
+}
+
+/* Work and arrivals are lists: what is next, by when, and one button. */
+.ship .lists {
+  max-width: calc(1080px + 2 * var(--pad));
+  padding: clamp(8px, 4svh, 40px) var(--pad) 72px;
+
+  & h1 {
+    font-weight: var(--w-large);
+  }
+  & h2 {
+    margin-top: 48px;
+    font-size: var(--t-head);
+  }
+  & .under {
+    max-width: 62ch;
+    margin-top: var(--s2);
+    color: var(--soft);
+    font-size: var(--t-small);
+  }
+  & .empty p {
+    max-width: 52ch;
+    margin-top: var(--s2);
+    color: var(--soft);
+  }
+  & .stale {
+    margin-top: var(--s3);
+    color: var(--bad);
+    font-size: var(--t-small);
+  }
+  /* Who is next, when it is not this company */
+  & .nextstep {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--press-wide);
+    gap: var(--s4) var(--s6);
+    margin-top: var(--s4);
+    padding: 0;
+    border: 0;
+
+    & p {
+      max-width: 52ch;
+      color: var(--soft);
+      font-size: var(--t-lead);
+      font-weight: var(--w-text);
+      line-height: 1.42;
+    }
+  }
+  & .rows {
+    margin-top: var(--s4);
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
+
+    & li {
+      display: grid;
+      grid-template-columns: minmax(180px, 1fr) minmax(0, 1.8fr) var(--press-wide);
+      gap: var(--s3) var(--s6);
+      align-items: start;
+      padding: 22px 0;
+      border-top: 1px solid var(--line);
+    }
+    &.two li {
+      grid-template-columns: minmax(0, 1fr) var(--press-wide);
+    }
+  }
+  & .what {
+    color: var(--soft);
+    font-size: var(--t-small);
+    line-height: 1.5;
+
+    & h3 {
+      margin-bottom: 2px;
+      color: var(--ink);
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
+      font-stretch: var(--plain);
+      line-height: 1.45;
+      letter-spacing: -0.012em;
+    }
+  }
+  & .line {
+    max-width: 60ch;
+    font-weight: var(--w-strong);
+  }
+  & :is(.state, .terms) {
+    max-width: 66ch;
+    margin-top: 6px;
+    color: var(--soft);
+    font-size: var(--t-small);
+    font-weight: var(--w-text);
+    line-height: 1.5;
+  }
+  & .state.tone-orange {
+    color: var(--bad);
+  }
+  & .act {
+    display: grid;
+    gap: var(--s2);
+  }
+  & .money {
+    padding-bottom: 2px;
+    font-size: var(--t-small);
+    font-weight: var(--w-strong);
+    text-align: right;
+  }
+}
+
+/* A page that has one thing to say: something is missing, or somebody is not signed in. */
+.ship .notice {
+  max-width: calc(560px + 2 * var(--pad));
+  min-height: calc(70svh - var(--bar));
+  padding: clamp(24px, 12svh, 120px) var(--pad) 72px;
+
+  & p {
+    max-width: 46ch;
+    margin-top: var(--s4);
+    color: var(--soft);
+    font-size: var(--t-lead);
+    line-height: 1.42;
+  }
+  & > .press {
+    margin-top: var(--s6);
+  }
+  & .ways {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s3);
+    margin-top: var(--s6);
+  }
+  /* The shape of the page, with bars where words will be */
+  & i {
+    display: block;
+    width: min(100%, 15ch);
+    height: var(--t-title);
+    margin-bottom: var(--s4);
+    border-radius: var(--r-chip);
+    background: var(--hush);
+    font-size: var(--t-title);
+  }
+  & i + i {
+    width: min(100%, 34ch);
+    height: 1.2rem;
+    font-size: var(--t-body);
+  }
+  & i + i + i {
+    width: min(78%, 26ch);
+  }
+}
+.ship .heard {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 899px) {
+  .ship .lists {
+    padding-top: var(--s3);
+
+    & h2 {
+      margin-top: 36px;
+    }
+    & .nextstep,
+    & .rows li,
+    & .rows.two li {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    & .rows li {
+      padding: 18px 0;
+    }
+    & .act {
+      justify-items: start;
+      margin-top: 4px;
+    }
+    & .money {
+      text-align: left;
+    }
+  }
+  .ship .notice {
+    padding-top: var(--s5);
+  }
+}

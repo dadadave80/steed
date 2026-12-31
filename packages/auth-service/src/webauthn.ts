@@ -7,7 +7,13 @@ import {
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
 import { convertCOSEtoPKCS } from "@simplewebauthn/server/helpers";
-import { AccountError, type OwnerRole, relyingParty, requireAccount } from "@steed/accounts/protocol";
+import {
+  AccountError,
+  loginChallenge,
+  type OwnerRole,
+  relyingParty,
+  requireAccount,
+} from "@steed/accounts/protocol";
 import type { Ceremony, ChallengeResponse } from "@steed/accounts/wire";
 import type { Candidate, Challenge } from "./store";
 
@@ -41,10 +47,12 @@ export async function issueChallenge(
       response: { ...base, purpose, authentication },
     };
   }
+  // The device lists its passkeys by this name. The company has none yet, so it says when the passkey was made.
+  const made = new Date(now * 1000).toUTCString().slice(5, 22);
   const registration = await generateRegistrationOptions({
     rpName,
     rpID: rpId,
-    userName: "Steed " + (purpose === "create" ? "owner" : purpose) + " " + base.challengeId.slice(0, 6),
+    userName: `Steed ${purpose === "create" ? "company" : purpose}, ${made} UTC`,
     supportedAlgorithmIDs: [-7],
     timeout,
     attestationType: "none",
@@ -92,7 +100,7 @@ export async function authenticate(
     requireAccount(response.id === candidate.credentialId, "SIGN_IN");
     const result = await verifyAuthenticationResponse({
       response,
-      expectedChallenge: nonce,
+      expectedChallenge: loginChallenge(origin, nonce),
       expectedOrigin: origin,
       expectedRPID: relyingParty(origin).rpId,
       requireUserVerification: true,

@@ -449,7 +449,7 @@ for (const phase of ["reserved", "prepared", "broadcast"] as const) {
       const { actor } = await db.upgradeSession(session.actor, owner);
       const approval = {
         owner,
-        nonce: "2".repeat(64),
+        nonce: "2d".repeat(32),
         expires: db.now() + 120,
         func: "YQ==",
         auth: ["YQ=="] as [string],
@@ -493,7 +493,7 @@ scenario(
     const { actor } = await db.upgradeSession(session.actor, owner);
     const signed = {
       owner,
-      nonce: "2".repeat(64),
+      nonce: "2d".repeat(32),
       expires: db.now() + 120,
       func: "YQ==",
       auth: ["YQ=="] as [string],

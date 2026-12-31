@@ -6,9 +6,10 @@ const consumers: Record<string, string[]> = {
   admission: ["gateway", "settlement"],
   "admission-v2": ["gateway", "settlement"],
   gateway: ["settlement"],
-  verifier: ["dispatch", "gateway", "settlement"],
+  verifier: ["dispatch", "gateway", "settlement", "waybill"],
   settlement: ["dispatch", "gateway"],
   dispatch: [],
+  waybill: [],
   host: [],
 };
 

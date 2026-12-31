@@ -1,0 +1,105 @@
+{
+  "about": "Vectors for private orders, made by the reference code of 14-SPEC.md. Throwaway values. Hex is lower case. byPasskey was signed once with a P-256 key that was thrown away.",
+  "order": {
+    "R": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "F": "a8f93de8eac3dbdd582fde7b5225f4838a1f519910babe58bfc0d9c4ed937576",
+    "ref": "p9daabf7a1bb42ce08026f03db30ccbef",
+    "token": "48ffc156b56b66a308124cf485a316f01562065df983663aaa91ec5dc538b8e6",
+    "tokenDigest": "c9ca44687ba537d1f3f956fb1793797f7b3a889777b142587af8e3923566befa",
+    "pageKey": "6d45391b4d8f0d07912df3a0672550a0ef4ddfe0da5d778797ea644cad065c39",
+    "reportKey_1_0": "acb5c2082cbb4397f8937ad6595834d55651f3728da0b9bb4db51732978043b2"
+  },
+  "seat": {
+    "slot": "stop:3",
+    "round": 1,
+    "S": "842c8adcc55758d8a3da4d11da4f617d8d322f38f8cffe35c2bb4674b287d473",
+    "token": "e66840dff68b1052fdf4ce5ff38452777f59900ca0047517921b48035f637b7a",
+    "tokenDigest": "a875673800a69ce3da7eb36e760ae51d6f109639cb7b75411262ac7d555ae994",
+    "pageKey": "7276c54535aabf36d8dbc929e157037a230443708733f683ab0b124cc2279ade",
+    "replyKey": "23a55cc481633abcd864fb3b2c064b624c7c1dafdb433cc728e07a839602d59d",
+    "fragment": "i2.hCyK3MVXWNij2k0R2k9hfY0yLzj4z_41wrtGdLKH1HM"
+  },
+  "result": {
+    "Q": "175698158ded69caa6c1a60c574755109474c7caa8fe33cce5c27ddb93e4072b",
+    "token": "ba7b9a879cf58ab5ceda36c1f30b308875a404e2e2f063b56f212a6dd36d5e2c",
+    "tokenDigest": "93e813db638ba3c8d5f10812bba379df0257b7712979f0421de3d75f9e481153",
+    "pageKey": "4c4d0a6546dbade8af2ac121c1cfd036f7602c9eb564a36cd126aba7c19c37e5",
+    "fragment": "r1.F1aYFY3tacqmwaYMV0dVEJR0x8qo_jPM5cJ925PkBys"
+  },
+  "device": {
+    "label": "stop|p9daabf7a1bb42ce08026f03db30ccbef",
+    "input": "d429277991ad21be6e2a2edfe3c8c0c008d728d96ab7b4dc9cafd65d96853f15",
+    "answer": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+    "mark": "26623d9932fc31cd",
+    "kept": "277b1954d2c9b8b7186495c4a1dbd414b8cf35c2c453e2c903f5a1cd0fcb8196",
+    "browserCompanySecret": "0606060606060606060606060606060606060606060606060606060606060606",
+    "browserAnswer": "e5a2457568186d13b12bb48ba761f25e52e463d70716b72d55a7aa958eacd33b"
+  },
+  "box": {
+    "key": "seat.pageKey",
+    "about": "seat|p9daabf7a1bb42ce08026f03db30ccbef|stop:3|1",
+    "value": {
+      "v": 1,
+      "word": "Zoë"
+    },
+    "iv": "a0a1a2a3a4a5a6a7a8a9aaab",
+    "box": "AaChoqOkpaanqKmqq4Nfb9idoegzQKoAUYvIYSMI8nlsVf-bJYYEit-P_8n_PzyIayEzmMiOYcLekjuyCn2q-XA6Xs_Pr5K_kqTI-1WLp_l5QNow0gXCDC7wBWm38k2OWwsDJIkM_MNXifK3AKrXxAwY7Ce33S_bNr4RwEnHMPUwSIYg5RyJaIoJ3AklaBlgF4QZpfjfp4dEgdOlhWndq--KzbHbWT3kdPuIu_L8ICbT5USTwlZsUDUtCu4p4zEfAGmqMyPfjHyDmeh3vI20b7EGN6mUPHz9aTB9QU2p5K-T5vFIoXFju2H98EJcocGJEvfrNQpmoUfkFE70_RayCRBzTVwLZcW5H5iPgOCCFGziC0XSljszZljNrZjW2GxlkRGCDFBIkDuiI8bn78RPBjlEWyLBeGQRBrirHRvAZNEjSabY5jMkveUtnay8ZJQs3Na_baNUPF_M1OCF6XXf0m3EV6wwMi5toGqlAL5dNwBsxI5YDnSqwziKm0_zKwvwwFd6AO0f7S-wAqyBPuGB74b0ttjdstWirxwyeDZWxCyueCa1rgWJnsAL6qzGLlnCIKOGTGvlivGl4AOsSAmKZVJ59tgszT9aCjRUXcCxfUzIFfP-YJOc16ND7iC0jjOQV9JdJfec4XWv6cfxggLyAubnJNW6yRnd0f3yRGtNfYbDRt93JgvRpJOSGM19Er0DS-dIwFNGUBhMXsw3XrId70inFMCS35AjeAQcvM4X9FsurdrsFEOgNjcf3Nzm4Vzg14RhduGFMtnGKbhRQ-U8WxmT6N-txOO7EYL_BvqOOXLsdJAaJxJCIE3grQ728Q9lf9vfZDRvsMzETVOJfrmasw65bjNkWVFmQOItSsAqI9_Ol-5TUbg8tmatmxm4BJ-oii2sdUzpvw-nx19tp53NGz4Kq-Qq2EpBPvECZvpHLXVIp_ynF2ranIyWIEo7RU7b13Oop298kKl88J3rDvNrkcZ_mYbr8C3bFVTceJtnJL7mJ_2oY9pwVeH5Be24MvjQ77XRlDxaHCeRqTYDp8g3Ff5f4fkyEmKe0cxYWDgU7YKkf0NJFXacp6I3thbwPWsvYMQyCRAgGPvzsJYIQ83UUwJuK6yJRi1t7iTQ9nrWTS0h0KExnA0Fp6P-4bzLZy46c6Zn84q5D4YnNftKvR63-qoQ99zeA1Jyjybx9ukbEhbpknxmFJWwKXAVO0tZy52UBIlIUQMcyLjBAWpRVlYL_rhAXbGLZ-sETeK--S1wG7VcIcig9n4dehvRZLgybeVzxe2ganIvWFAoUxE8ypRJzEeAlws3YoagP6WQM3JTd4qhubaAqVlxlEEVEOl32IQocVm7SzHBP2xDVtTk8se4gAs2EiY-06JbZN9uQ6Oge3LCFWsywJQ33nQ8Evjz",
+    "sha256": "0d307cef8f6e57303a9a6d77819df053cc6878999dfb8a60584b7ed15cbb6a05"
+  },
+  "lengths": {
+    "1": 1404,
+    "2": 2770,
+    "5": 6866,
+    "8": 10962,
+    "20": 27346,
+    "44": 60114
+  },
+  "logger": {
+    "index": 1,
+    "attempt": 0,
+    "carrierG": "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U",
+    "seedG": "93a1ed1064e58c0de5051ba2549a310ca86b432e48f2f00ccc48efe536a4677e",
+    "publicG": "3fffafa5b38eb2a5b5530c006253fea5b7344bfa9d9b0b60f627cb4b0838cb02",
+    "carrierC": "CCAIDAUDQSCYNB4IRGFIXDENR2HZBEMSSOKJLFUXTCMZVG44TWPJ7FWB",
+    "seedC": "e8fd73d6118f1a267ca45dc558e0d875f937ad42e1f229323b3ff7362f4e34d7",
+    "publicC": "6811af163836d49e89ee6374b8926a8161bff2f216f18aa37c9454e3274b8b29",
+    "rule1Seed": "ac2c57530211d49e5ee0384fb30a23bb9d160c3656aa32d69d8b0324b5f29072"
+  },
+  "stopAddress": {
+    "contract": "CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ",
+    "ref": "p9daabf7a1bb42ce08026f03db30ccbef",
+    "slot": "stop:3",
+    "addressSeed": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+    "textByKey": "Steed stop address 1\nThis message moves no money.\nNetwork Test SDF Network ; September 2015\nContract CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ\nOrder p9daabf7a1bb42ce08026f03db30ccbef\nPlace stop:3\nInvitation 1\nCompany GCFIOX77D2ZYIUKXPLGVV7XEAVCWK2G5PSE6BEEGHICVPPD26SPRPPVB\nName North Clinic\nAddress GALUKU5UK3O57RUQR3FLDQIB7ZVLEHRLVIDBO6K3PVB2MNECTE75LD5B\nThis address signs for this company at this place: handovers, deliveries and reports, on every try.",
+    "byKey": {
+      "round": 1,
+      "company": "GCFIOX77D2ZYIUKXPLGVV7XEAVCWK2G5PSE6BEEGHICVPPD26SPRPPVB",
+      "name": "North Clinic",
+      "address": "GALUKU5UK3O57RUQR3FLDQIB7ZVLEHRLVIDBO6K3PVB2MNECTE75LD5B",
+      "byCompany": "TfuNOoIMyrVafx9NQhxzcui6yzCM1XKdHPfdkBlw1jIDB4UrsK7anzZf3kKlCH4l4xXtzAKcB7pbVwzWXjWNBQ==",
+      "byAddress": "vp8SfjTDTQRhjrLaYer28UvuF5cLd4jLBpHid32ZEj8pKhy8Q9lLU6Pl4V742G7k6KMA9v3jFgv+42OhXG2XAQ=="
+    },
+    "textByPasskey": "Steed stop address 1\nThis message moves no money.\nNetwork Test SDF Network ; September 2015\nContract CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ\nOrder p9daabf7a1bb42ce08026f03db30ccbef\nPlace stop:3\nInvitation 1\nCompany CCIJDEUTSSKZNF4YTGNJXHE5T2P2BINCUOSKLJVHVCU2VK5MVWXK7RDA\nName North Clinic\nAddress GALUKU5UK3O57RUQR3FLDQIB7ZVLEHRLVIDBO6K3PVB2MNECTE75LD5B\nThis address signs for this company at this place: handovers, deliveries and reports, on every try.",
+    "challengeByPasskey": "f6285bab97d400746a822e783fe10857a21598e531a25d269d6567d4bb67d8ab",
+    "byPasskey": {
+      "round": 1,
+      "company": "CCIJDEUTSSKZNF4YTGNJXHE5T2P2BINCUOSKLJVHVCU2VK5MVWXK7RDA",
+      "name": "North Clinic",
+      "address": "GALUKU5UK3O57RUQR3FLDQIB7ZVLEHRLVIDBO6K3PVB2MNECTE75LD5B",
+      "byCompany": "p1.eyJjcmVkZW50aWFsSWQiOiJzTEd5czdTMXRyZTR1YnE3dkwyLXY4REJ3c1BFeGNiSHlNbkt5OHpOenM4IiwicHVibGljS2V5IjoiQkFUajhTRWRSX3g4bHdOMThxSnhzM0N0VDBKVS1qc3JaYkh0NHJqSkJVYVJfcC10Xy1qNmxUQ2dIdTZEclJ1VkRBeDlkNS1JN0ZDS2ZCMGVpUzl4MmpzIiwicnVsZUlkIjowLCJhdXRoZW50aWNhdG9yRGF0YSI6IlNaWU41WWdPakdoME5CY1BaSFpnVzRfa3JybWloakxIbVZ6enVvTWRsMk9GQUFBQUI2RnJhRzFoWXkxelpXTnlaWFJZTU05TlM3T1hMM0pxRUNGVkJXRWJNNXpnOWstNlVHT0hRbzJ2Q0c3cThqUUQxUFlLN3lrZTY1LVFzZlRlV2Q5SC1nIiwiY2xpZW50RGF0YUpTT04iOiJleUowZVhCbElqb2lkMlZpWVhWMGFHNHVaMlYwSWl3aVkyaGhiR3hsYm1kbElqb2lPV2xvWW5FMVpsVkJTRkp4WjJrMU5GQXRSVWxXTmtsV2JVOVZlRzlzTUcxdVYxWnVNVXgwYmpKTGN5SXNJbTl5YVdkcGJpSTZJbWgwZEhBNkx5OXNiMk5oYkdodmMzUTZORE14TUNJc0ltTnliM056VDNKcFoybHVJanBtWVd4elpYMCIsInNpZ25hdHVyZSI6ImdGc0lnLTNULVd6Rmh3cmJyS2NsUDM2MTh3RGc5Tmo0OTZsVnRiaTlrcklETkZUWUNQV2RibGFDUGQ5ZUxrX05sbnpPZF84SVpGV3pIMmkzSHozbjF3In0",
+      "byAddress": "TnqPJh38EdOuouG1P6/FdnMHN6n6Q0+EKAOjUS1XgiUi50sMV+Tavc8LNxCu04gGUDTTEqvkVc6H9oZ7YvRyCA=="
+    }
+  },
+  "link": {
+    "orderText": "{\"v\":1,\"number\":\"204\",\"goods\":[{\"name\":\"Vaccine\",\"quantity\":400,\"unit\":\"doses\"}],\"deliverTo\":\"North Clinic, North point\",\"needBy\":\"2027-01-05T12:00:00Z\",\"note\":\"\",\"stops\":[{\"name\":\"Factory\",\"place\":\"South\"},{\"name\":\"North Clinic\",\"place\":\"North point\"}]}",
+    "orderHash": "02fdf42a144df0c751da322ea80cb30b57765892c1751d1df8560333ead21512",
+    "shipmentId": "c39aafedf4f70dd87d58c8b81cdfee1272b4bcaf95cc080146916249bcf79e42",
+    "waybillIds": [
+      "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf"
+    ],
+    "sponsor": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+    "origin": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
+    "destination": "GALUKU5UK3O57RUQR3FLDQIB7ZVLEHRLVIDBO6K3PVB2MNECTE75LD5B",
+    "fragment": "s3.AwCOT1IZ1w5ZLAQGIRYDnNjIjZ3h9_vzmFeCx8n8VirUMKj5Pejqw9vdWC_ee1Il9IOKH1GZELq-WL_A2cTtk3V2iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1ztSSjGKNHCxurpAziQWZVhKVknOlxj-TY2wUYUrIc30RdFU7RW3d_GkI7KscEB_mqyHiuqBhd5W31DpjSCmT_VAv30KhRN8MdR2jIuqAyzC1d2WJLBdR0d-FYDM-rSFRIBkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq8"
+  }
+}

@@ -11,7 +11,7 @@ Only [the admission rule](../../contracts/admission/src/policy.rs) can change. I
 | v1             | 10–600 s | 10–300 s      | 10–300 s                             |
 | v2             | 10–600 s | 10–300 s      | 60–300 s                             |
 
-The app's standard 600-second work and 300-second filing windows pass both versions. A 30-second payment filing window passes v1 and fails v2. The change does not amend any funded agreement.
+The app's windows pass both versions. Flights have 90 seconds to work and 150 to file. Payments have 600 and 300. A 30-second payment filing window passes v1 and fails v2. The change does not amend any funded agreement.
 
 ## Check an actual upgrade without signing
 
@@ -24,7 +24,7 @@ bun --no-env-file --no-install examples/policy-change/index.ts --network
 
 ## Inspect before signing
 
-Use the [full checkout and Testnet prerequisites](../../README.md#try-fresh-testnet-settlement). From the repository root, build the pinned Rust release and inspect its public entry points and exact hashes.
+Use the [full checkout and Testnet prerequisites](../../EARLIER-DEMOS.md#try-fresh-testnet-settlement). From the repository root, build the pinned Rust release and inspect its public entry points and exact hashes.
 
 ```sh
 bun run contracts:build

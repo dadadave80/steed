@@ -2,7 +2,8 @@ import { join } from "node:path";
 import { prepareAccountSchema } from "@steed/auth-service";
 import { openStore } from "@steed/db";
 import { derive } from "@steed/engine";
-import { defaultDirectory, loadTestnet } from "@steed/provision";
+import { defaultDirectory, loadTestnet, RPC_URL } from "@steed/provision";
+import { openShipments } from "@steed/shipments";
 import { SQL } from "bun";
 import { fundingGateway, sponsorship } from "./config";
 import { testnetRuntime } from "./live";
@@ -51,8 +52,9 @@ async function main() {
   const key = (purpose: string) =>
     Buffer.from(derive(release.authorities.secret, "loopback", purpose, epoch), "hex");
   const databaseKey = key("database");
+  const sqlitePath = join(directory, "operations.sqlite");
   const store = await openStore({
-    sqlitePath: join(directory, "operations.sqlite"),
+    sqlitePath,
     encryptionKey: databaseKey,
     network: "testnet",
     epoch,
@@ -62,10 +64,11 @@ async function main() {
       globalStartsPerHour: 36,
       activePerWorkspace: 4,
       startsPerHour: 10,
-      sessionsPerMinute: 50,
+      sessionsPerMinute: 120,
       commandsPerMinute: 45,
     },
   });
+  const shipments = await openShipments({ sqlitePath, encryptionKey: databaseKey, epoch, rpc: RPC_URL });
   const db = new SQL("sqlite://" + join(directory, "accounts.sqlite"));
   try {
     await prepareAccountSchema(db);
@@ -90,6 +93,7 @@ async function main() {
         ? (method, fee) =>
             console.info("Testnet simulation", method, fee?.toString() ?? "unavailable", "stroops")
         : undefined,
+      shipments,
     );
     if (!worker) throw Error("Loopback requires a combined worker");
     const stop = new AbortController();
@@ -126,6 +130,7 @@ async function main() {
     await server.stop();
   } finally {
     await db.close();
+    await shipments.close();
     await store.close();
   }
 }

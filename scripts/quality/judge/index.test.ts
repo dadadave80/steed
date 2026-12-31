@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { expect, test } from "bun:test";
+import { encodeProof, encodeSignals, verifierABI } from "@steed/chain";
+import { Account, rpc, SorobanDataBuilder, xdr } from "@stellar/stellar-sdk";
 import { savedTransfers } from "../../../apps/web/lib/sample-transfers";
 import { example, samplePin, sampleReceipts } from "../../../apps/web/lib/samples";
 import transfers from "../../../apps/web/lib/samples/transfers.json";
+import { testnetRead } from "../browser/testnet-read";
 import type { TraceReader } from "../trace-ledger";
 import { checkCase, runJudge } from "./index";
 
@@ -132,6 +135,114 @@ test("fail closed for a wrong network and distinguish RPC unavailability from a 
     expect(log.join(" ")).not.toContain("provider details");
     expect(log.join(" ")).not.toContain("PASS");
   }
+});
+
+// Real contract rows from public Testnet, read by an RPC that has dropped all 29 transactions.
+function forgotten(): TraceReader {
+  const server = new rpc.Server("https://offline.invalid");
+  Object.assign(server.httpClient, {
+    post: async (_: string, request: Parameters<typeof testnetRead>[0]) => ({
+      data: { result: testnetRead(request, "forgotten") },
+    }),
+  });
+  const claims = sampleReceipts().flatMap((r) =>
+    r.proof
+      ? verifierABI.funcArgsToScVals("verify", {
+          proof: encodeProof(r.proof.proof),
+          signals: encodeSignals(r.proof.publicSignals),
+        })[1]!
+      : [],
+  );
+  return {
+    getNetwork: () => server.getNetwork(),
+    getLedgerEntries: (...keys) => server.getLedgerEntries(...keys),
+    getTransaction: (hash) => server.getTransaction(hash),
+    getAccount: async (address) => new Account(address, "1"),
+    async simulateTransaction(tx) {
+      const op = "operations" in tx ? tx.operations[0] : undefined;
+      if (op?.type !== "invokeHostFunction" || op.func.type !== "hostFunctionTypeInvokeContract")
+        throw Error();
+      const signals = op.func.invokeContract.args[1]!;
+      return {
+        _parsed: true,
+        id: "synthetic",
+        latestLedger: 6421464,
+        events: [],
+        transactionData: new SorobanDataBuilder(),
+        minResourceFee: "12",
+        result: { auth: [], retval: xdr.ScVal.scvBool(claims.some((c) => c.equals(signals))) },
+      };
+    },
+  };
+}
+async function network(reader: TraceReader) {
+  const log: string[] = [];
+  const code = await runJudge(
+    ["--network"],
+    () => reader,
+    (line) => log.push(line),
+  );
+  return { code, text: log.join("\n") };
+}
+
+test("after Testnet drops the transactions, the judge passes on the contract record and says what it skipped", async () => {
+  const { code, text } = await network(forgotten());
+  expect(text.match(/PASS · contract record matches/g)).toHaveLength(6);
+  expect(text.match(/NOT CHECKED · /g)).toHaveLength(6);
+  expect(text.match(/amounts, outcomes, receipt ledgers and final state/g)).toHaveLength(6);
+  for (const [hashes, ledgers] of [
+    [4, 2],
+    [3, 2],
+    [7, 5],
+    [2, 1],
+    [6, 4],
+  ])
+    expect(text).toContain(
+      `NOT CHECKED · ${hashes} of ${hashes} transaction hashes · ${ledgers} of ${ledgers} funding, handoff and stipend ledgers.`,
+    );
+  expect(text).toContain("Verifier simulations accepted original proofs and rejected altered contexts");
+  expect(text).toContain("PASS · contract record · 6 agreements · 10 revisions · 6 proofs");
+  expect(text).toContain("0 of 29 transactions confirmed");
+  expect(text).toContain(
+    "29 transaction hashes, 19 funding, handoff and stipend ledgers, and the token movements in those transactions, were not checked.",
+  );
+  // A full pass makes each of these claims. None was tested here.
+  expect(text).not.toMatch(/· 29 transactions confirmed|balance changes match|signatures match/);
+  expect(text).not.toMatch(/FAIL|INCONCLUSIVE/);
+  expect(code).toBe(0);
+});
+
+test("dropped history never hides a conflicting row, and a gap in retained history is not a pass", async () => {
+  const moved = forgotten();
+  const { getLedgerEntries } = moved;
+  moved.getLedgerEntries = async (...keys) => {
+    const found = await getLedgerEntries(...keys);
+    const claimed = sampleReceipts()[0]!.confirmed!.ledger;
+    return {
+      ...found,
+      entries: found.entries.map((e) =>
+        e.lastModifiedLedgerSeq === claimed ? { ...e, lastModifiedLedgerSeq: claimed + 1 } : e,
+      ),
+    };
+  };
+  const conflict = await network(moved);
+  expect(conflict.code).toBe(1);
+  expect(conflict.text).toContain("FAIL delivery · SETTLEMENT_MISMATCH");
+  expect(conflict.text).not.toContain("PASS · contract record · 6");
+
+  const gap = forgotten();
+  const { getTransaction } = gap;
+  gap.getTransaction = async (hash) => {
+    const found = await getTransaction(hash);
+    const oldestLedger = 6_300_000;
+    const oldestLedgerCloseTime =
+      Number(found.latestLedgerCloseTime) - (found.latestLedger - oldestLedger) * 5;
+    return { ...found, oldestLedger, oldestLedgerCloseTime };
+  };
+  const missing = await network(gap);
+  expect(missing.code).toBe(2);
+  expect(missing.text.match(/INCONCLUSIVE \S+ · HISTORY_UNAVAILABLE/g)).toHaveLength(6);
+  expect(missing.text).not.toContain("PASS");
 });
 
 test("no option enables submissions, custom servers, wallets or arbitrary files", async () => {

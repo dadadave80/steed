@@ -191,6 +191,7 @@ export function transactionPlan({ partial, repair, mission }: Reviewed) {
 
 // The SDK groups missing history and failed transport as "unavailable".
 // Track the calls for this claim so a failed read never implies the record expired.
+// This review follows actual transactions, so the stored row alone counts as missing history.
 export async function claimRevision(reader: LedgerReader, release: Deployment, receipt: Receipt) {
   let failed = false;
   async function track<T>(request: () => Promise<T>) {
@@ -210,7 +211,7 @@ export async function claimRevision(reader: LedgerReader, release: Deployment, r
     release,
   );
   const result = await sdk.settlement(receipt, release);
-  if (result.result === "unavailable")
+  if (result.result === "unavailable" || result.result === "recorded")
     throw new LedgerError(failed ? "RPC_UNAVAILABLE" : "HISTORY_UNAVAILABLE");
   requireMatch(result.result === "confirmed");
   return result.latest;

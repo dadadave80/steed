@@ -23,8 +23,12 @@ export type Challenge = Ceremony & {
 type Recovery = { principalId: string | null; sessionId: string; now: number };
 const recoveryWindow = 3600;
 const preparationWindow = 120;
+/** Longer than anything takes from its turn to its last ledger. An older one has no answer yet, and is in nobody's way. */
+const flightWindow = 300;
 const relaySession = (sessionId: string) => `relay:${sessionId}`;
 const retiredSetup = (sessionId: string) => `retired:${sessionId}`;
+/** No challenge has an id like this, and with no session of its own the row can never be used as one. */
+const keptId = (workspaceId: string, credentialId: string) => `kept:${workspaceId}:${credentialId}`;
 
 /** Public facts from the exact prepared envelope. No signed payload is retained. */
 export type SubmissionWindow = {
@@ -54,8 +58,37 @@ export type ActionStatus = {
   ruleId?: number;
 };
 
-export type Limits = { globalPerDay: number; perWorkspacePerDay: number; concurrent: number };
-export const DEFAULT_LIMITS: Limits = { globalPerDay: 48, perWorkspacePerDay: 8, concurrent: 3 };
+export type Limits = {
+  /** Every change to a passkey, for everybody together. */
+  globalPerDay: number;
+  /** New accounts within that. What is left over is for the owners of the accounts that exist. */
+  createPerDay: number;
+  perNetworkPerDay: number;
+  perWorkspacePerDay: number;
+  concurrent: number;
+};
+export const DEFAULT_LIMITS: Limits = {
+  globalPerDay: 48,
+  createPerDay: 32,
+  perNetworkPerDay: 12,
+  perWorkspacePerDay: 8,
+  concurrent: 3,
+};
+
+/** What one change counts against. The shared counter is first, so that its row puts requests in a queue. */
+function buckets(
+  type: PendingAction["type"],
+  workspaceId: string,
+  network: string | null,
+  limits: Limits,
+): [bucket: string, cap: number][] {
+  return [
+    ["global", limits.globalPerDay],
+    ...(type === "create" ? [["create", limits.createPerDay] as [string, number]] : []),
+    ...(network ? [[`net|${network}`, limits.perNetworkPerDay] as [string, number]] : []),
+    [`workspace-${workspaceId}`, limits.perWorkspacePerDay],
+  ];
+}
 
 type OwnerRow = { binding: string; counter: number; verified: number };
 
@@ -165,6 +198,26 @@ export class AccountStore {
     return JSON.parse(row.challenge);
   }
 
+  /**
+   * Remembers a new passkey whose account was never sent for, so that its owner can ask again with the same one. Its
+   * registration was checked, and it opens nothing until the device proves again that it holds it.
+   */
+  async keep(workspaceId: string, candidate: Candidate, now: number) {
+    await prepareAccountSchema(this.db);
+    await this.db`INSERT INTO steed_auth_challenges(scope, id, session_id, expires, challenge)
+      VALUES (${this.scope}, ${keptId(workspaceId, candidate.credentialId)}, '', ${now + recoveryWindow},
+        ${JSON.stringify(candidate)})
+      ON CONFLICT (scope, id) DO UPDATE SET expires=excluded.expires, challenge=excluded.challenge`;
+  }
+
+  async kept(workspaceId: string, credentialId: string, now: number): Promise<Candidate> {
+    await prepareAccountSchema(this.db);
+    const [row] = await this.db`SELECT challenge FROM steed_auth_challenges
+      WHERE scope=${this.scope} AND id=${keptId(workspaceId, credentialId)} AND expires>${now}`;
+    requireAccount(row, "EXPIRED");
+    return JSON.parse(row.challenge);
+  }
+
   async find(credentialId: string) {
     await prepareAccountSchema(this.db);
     const [row] = await this.db`SELECT binding, counter, verified FROM steed_auth_owners
@@ -202,7 +255,31 @@ export class AccountStore {
     }
   }
 
-  async reserve(action: PendingAction, limits: Limits, now: number, sessionId?: string) {
+  /** Whether today still has room for one more account. It counts nothing: reserve() does, and has the last word. */
+  async room(
+    workspaceId: string,
+    limits: Limits,
+    now: number,
+    network: string | null,
+  ): Promise<boolean> {
+    await prepareAccountSchema(this.db);
+    const day = Math.floor(now / 86400);
+    for (const [bucket, cap] of buckets("create", workspaceId, network, limits)) {
+      const [row] = await this.db`SELECT spent FROM steed_auth_limits
+        WHERE scope=${this.scope} AND bucket=${bucket} AND day=${day}`;
+      if (Number(row?.spent ?? 0) >= cap) return false;
+    }
+    return true;
+  }
+
+  /** network: the caller's network address as a digest, or null when no address came with the request. */
+  async reserve(
+    action: PendingAction,
+    limits: Limits,
+    now: number,
+    network: string | null,
+    sessionId?: string,
+  ) {
     await prepareAccountSchema(this.db);
     await this.retirePreparations(now);
     const day = Math.floor(now / 86400);
@@ -216,10 +293,7 @@ export class AccountStore {
         requireAccount(marker, "EXPIRED");
       }
       // Acquire the shared daily counter first, serializing concurrent budget checks.
-      for (const [bucket, cap] of [
-        ["global", limits.globalPerDay],
-        ["workspace-" + action.workspaceId, limits.perWorkspacePerDay],
-      ] as const) {
+      for (const [bucket, cap] of buckets(action.type, action.workspaceId, network, limits)) {
         requireAccount(Number.isSafeInteger(cap) && cap > 0, "DISABLED");
         const [spent] = await db`INSERT INTO steed_auth_limits(scope, bucket, day, spent)
           VALUES (${this.scope}, ${bucket}, ${day}, 1)
@@ -228,7 +302,7 @@ export class AccountStore {
         requireAccount(spent, "DISABLED");
       }
       const [total] = await db`SELECT count(*) AS amount FROM steed_auth_actions
-        WHERE scope=${this.scope} AND state='pending'`;
+        WHERE scope=${this.scope} AND state='pending' AND created_at>${now - flightWindow}`;
       requireAccount(Number(total.amount) < limits.concurrent, "BUSY");
       if (action.type !== "remove") {
         const { credentialId, publicKey } = action.candidate;

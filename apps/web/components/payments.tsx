@@ -388,6 +388,48 @@ export function Payments({ id }: { id?: string }) {
                       : "Agreement and evidence"
         }
         onClose={() => setPanel(null)}
+        footer={
+          panel === "terms" ? (
+            <>
+              <FundingNotice message={fundingLimit} retry={w.retry} />
+              <button
+                className="btn primary"
+                disabled={blocked || !launchable}
+                type="button"
+                onClick={finish}
+              >
+                Fund and run agent
+                <ArrowRight />
+              </button>
+            </>
+          ) : panel === "repair" ? (
+            <button
+              type="button"
+              className="btn primary"
+              disabled={blocked || !canRepair}
+              onClick={() => op("repair")}
+            >
+              Complete payment
+              <ArrowRight />
+            </button>
+          ) : (
+            panel === "revoke" && (
+              <>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={blocked}
+                  onClick={() => op("revoke")}
+                >
+                  Revoke this mandate
+                </button>
+                <button type="button" className="btn ghost" onClick={() => setPanel(null)}>
+                  Keep mandate active
+                </button>
+              </>
+            )
+          )
+        }
       >
         <div className="stack">
           {panel === "terms" && (
@@ -407,8 +449,11 @@ export function Payments({ id }: { id?: string }) {
                     local ? "Unpaid preview" : "Up to 0.01 XLM",
                   ],
                   ["Evidence", "Contract recorded"],
-                  ["Work window", "10 minutes"],
-                  ["Claim window", "15 minutes from funding"],
+                  ["Work window", `${TERMS.workSeconds / 60} minutes`],
+                  [
+                    "Claim window",
+                    `${(TERMS.workSeconds + TERMS.filingSeconds) / 60} minutes from funding`,
+                  ],
                 ]}
               />
               <p className="muted">
@@ -421,16 +466,6 @@ export function Payments({ id }: { id?: string }) {
                   ? "The local host simulates authorization. The planner uses deterministic rules unless a model is connected."
                   : "The sponsor supplies Testnet funds. Transfers, their addresses, amounts and timing are visible on Stellar."}
               </p>
-              <FundingNotice message={fundingLimit} retry={w.retry} />
-              <button
-                className="btn primary"
-                disabled={blocked || !launchable}
-                type="button"
-                onClick={finish}
-              >
-                Fund and run agent
-                <ArrowRight />
-              </button>
             </>
           )}
           {panel === "preview" && s && (
@@ -479,15 +514,6 @@ export function Payments({ id }: { id?: string }) {
                     : "This mandate no longer allows a new payment."}
                 </p>
               )}
-              <button
-                type="button"
-                className="btn primary"
-                disabled={blocked || !canRepair}
-                onClick={() => op("repair")}
-              >
-                Complete payment
-                <ArrowRight />
-              </button>
             </>
           )}
           {panel === "history" && s && <CaseRecords s={s} />}
@@ -589,17 +615,6 @@ export function Payments({ id }: { id?: string }) {
                 This stops future payments under the current agreement. Confirmed stipends remain paid
                 and can still earn fees. Unspent funds return after the claim deadline.
               </p>
-              <button
-                type="button"
-                className="btn primary"
-                disabled={blocked}
-                onClick={() => op("revoke")}
-              >
-                Revoke this mandate
-              </button>
-              <button type="button" className="btn ghost" onClick={() => setPanel(null)}>
-                Keep mandate active
-              </button>
             </>
           )}
         </div>

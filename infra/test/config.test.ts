@@ -102,7 +102,8 @@ test("repository build context contains all runtime source files, public art and
   for (const glob of [
     "{apps,packages}/*/package.json",
     "{apps,packages}/*/src/**/*.{ts,tsx,css}",
-    "apps/web/{app,components,lib}/**/*.{ts,tsx,css,svg}",
+    "apps/web/{app,components,lib}/**/*.{ts,tsx,css,svg,woff2}",
+    "apps/web/public/ship/*.webp",
     "apps/web/public/exhibits/*.{glb,webp}",
     "apps/web/lib/samples/*.json",
     "circuits/release/*.{zkey,wasm,json}",

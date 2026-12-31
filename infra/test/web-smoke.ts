@@ -121,7 +121,9 @@ try {
       assert(!response.headers.has("set-cookie"), path);
     }
     assert.equal(response.headers.get("x-content-type-options"), "nosniff");
-    assert.match(response.headers.get("content-security-policy") ?? "", /worker-src 'self'/);
+    const policy = response.headers.get("content-security-policy") ?? "";
+    assert.match(policy, /worker-src 'self'/);
+    assert.match(policy, /connect-src 'self' /);
     if (archive && (path === "/" || path === "/app" || path === "/examples"))
       assert(page.includes('href="/docs#fresh-delivery"'), path);
     if (path === "/docs") {

@@ -1,0 +1,126 @@
+/*
+ * Steed, calm. Every colour, size and space of the shipment screens is named here and nowhere else.
+ * The names hold on pages that have .ship in them, so no page of the earlier demos changes. Around a page with a look of
+ * its own (.over) they hold in the header and the windows only. Such a page is light, so what lies over it is too.
+ * The device decides between light and dark until the person chooses. A choice is data-theme on <html>: see theme.tsx.
+ * Each colour is given twice, for light and then for dark. The build writes both out for a browser with no light-dark().
+ */
+:is(html:has(.ship:not(.over)), .ship.over) {
+  color-scheme: light dark;
+
+  /* Ground and pen */
+  --ground: light-dark(#f3f4f2, #12140f);
+  --paper: light-dark(#ffffff, #1c1f18);
+  --ink: light-dark(#12150a, #f0f2eb);
+  --ink-lift: light-dark(#2b3021, #d3d8ca);
+  --soft: light-dark(#4a4f44, #bfc5b5);
+  --quiet: light-dark(#62675c, #9aa08f);
+  --line: light-dark(#d9dcd5, #31362b);
+  --edge: light-dark(#868b7f, #7a8170);
+  --hush: light-dark(#e8eae5, #252920);
+  --hush-lift: light-dark(#dee1da, #30352a);
+  --pick: light-dark(#d5d9d0, #485139);
+
+  /* Lime is the box, and a trip proven sealed and cold. Orange is a trip proven opened or out of range. Both are fills
+     with --on-lime on them or --rim round them. They are never text, and never stand without a word beside them. */
+  --lime: #cbff32;
+  --orange: light-dark(#ff8026, #ff8a35);
+  --on-lime: #12150a;
+  /* Money that went back to the shipper */
+  --back: light-dark(#b7bcb1, #7d8472);
+  /* What goes round a filled swatch. On a dark ground lime and orange stand by themselves. */
+  --rim: light-dark(#12150a, transparent);
+  /* An answer in words, where a line of text has to be told apart. */
+  --good: light-dark(#3c7510, #cbff32);
+  --bad: light-dark(#a83200, #ff9a4d);
+
+  /* The live map. By day it is ink on paper. At night the land is lit from the same side, only less. */
+  --map-low: light-dark(#d5d9d2, #171b13);
+  --map-high: light-dark(#ffffff, #3b4233);
+  --map-contour: light-dark(rgb(18 21 10 / 0.2), rgb(206 214 192 / 0.17));
+  --map-contour-bold: light-dark(rgb(18 21 10 / 0.3), rgb(206 214 192 / 0.28));
+  --map-water: light-dark(rgb(18 21 10 / 0.42), rgb(206 214 192 / 0.3));
+  --map-shore: light-dark(rgb(18 21 10 / 0.72), rgb(206 214 192 / 0.78));
+  --map-pen: light-dark(#12150a, #dfe4d5);
+  --map-body: light-dark(#ffffff, #21261c);
+  --map-shade: light-dark(rgb(0 0 0 / 0.2), rgb(0 0 0 / 0.42));
+  --map-hollow: light-dark(#ffffff, #12140f);
+  --map-none: light-dark(#b8bbb5, #7d8472);
+  /* The edge of what is lime or orange, and the strap on the box. It is dark on every ground. */
+  --map-case: light-dark(#12150a, #0b0d08);
+
+  /* Type: one family, a little wide, in two voices. Nothing on screen is smaller than --t-tag, 13 px. */
+  --wide: 112%;
+  --plain: 104%;
+  --t-display: clamp(2.75rem, 5.3vw, 4.75rem);
+  --t-title: 2.65rem;
+  --t-figure: 2.5rem;
+  --t-head: 1.375rem;
+  --t-lead: 1.1875rem;
+  --t-body: 1rem;
+  --t-small: 0.875rem;
+  --t-tag: 0.8125rem;
+  --w-large: 480;
+  --w-text: 420;
+  --w-strong: 560;
+
+  /* Space, in steps of 4. --pad is the page's side space, and --bar the height of the header. */
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --pad: 56px;
+  --column: 432px;
+  --apart: 32px;
+  --bar: 88px;
+
+  /* Shape */
+  --r-chip: 12px;
+  --r-press: 14px;
+  --r-menu: 18px;
+  --r-window: 26px;
+  --press: 48px;
+  --press-wide: 256px;
+  --shadow:
+    0 0 0 1px light-dark(transparent, #31362b),
+    0 1px 2px light-dark(rgb(18 21 10 / 0.05), rgb(0 0 0 / 0.3)),
+    0 28px 64px -24px light-dark(rgb(18 21 10 / 0.3), rgb(0 0 0 / 0.8));
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --focus: var(--ink);
+
+  color: var(--ink);
+  background: var(--ground);
+}
+html[data-theme="light"]:has(.ship:not(.over)),
+html .ship.over {
+  color-scheme: light;
+}
+html[data-theme="dark"]:has(.ship:not(.over)) {
+  color-scheme: dark;
+}
+/* Paper is white, whatever the screen was. */
+@media print {
+  :is(html:has(.ship:not(.over)), .ship.over) {
+    color-scheme: light !important;
+  }
+}
+@media (max-width: 759px) {
+  :is(html:has(.ship:not(.over)), .ship.over) {
+    --t-display: min(10.6vw, 2.625rem);
+    --t-title: min(8.2vw, 2rem);
+    --t-figure: 2rem;
+    --t-head: 1.1875rem;
+    --t-lead: 1.0625rem;
+    --pad: 20px;
+    --bar: 64px;
+    --press: 52px;
+    --press-wide: 100%;
+  }
+}
+@media (max-width: 759px) and (max-height: 780px) {
+  :is(html:has(.ship:not(.over)), .ship.over) {
+    --t-display: min(9.1vw, 2.625rem);
+    --t-title: min(8vw, 1.875rem);
+  }
+}

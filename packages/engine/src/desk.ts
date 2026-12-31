@@ -4,6 +4,8 @@ import type { Agreement, Balances, Confirmation, EvidenceRef, Mandate, Receipt }
 
 export const FLIGHT_SECONDS = 18;
 export const EXCEPTION_SECONDS = 12;
+/** Seconds to work, then seconds to file a proof. Any unearned fee returns when both end. */
+export const FLIGHT_WINDOWS = { work: 90, filing: 150 } as const;
 export type Rail = "x402" | "mpp";
 export type Step = {
   action: "dispatch" | "report" | "inspect" | "propose-repair" | "prepare-proof";

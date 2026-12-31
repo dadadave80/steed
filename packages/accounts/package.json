@@ -8,6 +8,8 @@
     ".": "./src/index.ts",
     "./protocol": "./src/protocol.ts",
     "./owner": "./src/owner.ts",
+    "./sign": "./src/sign.ts",
+    "./owned": "./src/owned.ts",
     "./wire": "./src/wire.ts"
   },
   "scripts": {

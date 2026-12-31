@@ -1,0 +1,422 @@
+/* Home: one promise, one drawing and what to do now, in the first screen. What stands behind it lies under it. */
+.home-page {
+  position: relative;
+}
+.home-hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: max(540px, calc(100svh - var(--bar)));
+}
+.home-words,
+.home-act {
+  position: relative;
+  z-index: 2;
+  margin-left: var(--pad);
+}
+.home-words {
+  max-width: min(860px, calc(100% - 2 * var(--pad)));
+  padding-top: clamp(12px, 6svh, 64px);
+  pointer-events: none;
+}
+.home-words > * {
+  width: fit-content;
+  pointer-events: auto;
+}
+.ship .home-hero h1 {
+  font-size: var(--t-display);
+  line-height: 0.98;
+  letter-spacing: -0.038em;
+}
+.home-hero h1 span {
+  display: block;
+  width: fit-content;
+}
+.home-lead {
+  max-width: 27em;
+  margin-top: var(--s5);
+  color: var(--soft);
+  font-size: var(--t-lead);
+  line-height: 1.42;
+}
+.home-what {
+  margin-top: var(--s3);
+  color: var(--quiet);
+  font-size: var(--t-small);
+}
+.home-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px var(--s3);
+  max-width: min(460px, calc(100% - 2 * var(--pad)));
+  margin-top: var(--s6);
+}
+.home-act .press:not(.main) {
+  width: auto;
+  min-width: 172px;
+  white-space: nowrap;
+}
+.ship .home-hero[data-working] .press {
+  width: auto;
+}
+.home-who {
+  flex: 1 0 100%;
+  font-size: var(--t-lead);
+  font-weight: var(--w-strong);
+  line-height: 1.3;
+}
+.home-fine {
+  flex: 1 0 100%;
+  color: var(--quiet);
+  font-size: var(--t-small);
+}
+.home-fine :is(button, a) {
+  position: relative;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-decoration-thickness: 1px;
+}
+.home-fine :is(button, a)::after {
+  content: "";
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 44px;
+  translate: 0 -50%;
+}
+.home-fine :is(button, a):hover {
+  text-decoration-color: currentColor;
+}
+
+/* The map lies under the whole first screen, the header too, and fades where the words are. */
+.ship .home-map[data-full] {
+  inset: calc(-1 * var(--bar)) 0 0;
+}
+.home-foot {
+  display: block;
+  max-width: 560px;
+}
+.home-foot span {
+  display: block;
+}
+/* The map turns by hand. Its buttons come for the keyboard, and once somebody has turned it. */
+.ship .home-map fieldset.live-map-keys {
+  bottom: 104px;
+}
+.ship .home-map:not([data-turned]) .live-map-keys:not(:has(:focus-visible)) {
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+/* What the drawing looks like, for a browser that cannot draw it. It is fetched only there. */
+.home-still {
+  position: absolute;
+  inset: 0;
+  display: none;
+  background: var(--home-still) right center / cover no-repeat;
+}
+/* In a window that is not wide it stands lower, clear of the words. */
+@media (max-aspect-ratio: 3 / 2) and (min-width: 760px) {
+  .home-still {
+    background-position: right bottom;
+    background-size: auto 78%;
+  }
+}
+.home-map[data-state="off"] .home-still {
+  display: block;
+}
+@media (scripting: none) {
+  .home-map .home-still {
+    display: block;
+  }
+}
+html {
+  --home-still: url("/ship/bay-light.webp");
+  --home-still-phone: url("/ship/bay-light-phone.webp");
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) {
+    --home-still: url("/ship/bay-dark.webp");
+    --home-still-phone: url("/ship/bay-dark-phone.webp");
+  }
+}
+html[data-theme="dark"] {
+  --home-still: url("/ship/bay-dark.webp");
+  --home-still-phone: url("/ship/bay-dark-phone.webp");
+}
+.home-key {
+  display: none;
+}
+
+/* While a window is open over Home the page falls silent: the mark, the network and a faint drawing stay. */
+.home-words,
+.home-act,
+.home-map figcaption,
+.home-key,
+.ship:has(.home-page) .top :is(.chip, .bar, .menu) {
+  transition: opacity 260ms;
+}
+.ship:has(.home-page):has(.window[open])
+  :is(.home-words, .home-act, .home-map figcaption, .home-key, .live-map-tags, .live-map-keys),
+.ship:has(.home-page):has(.window[open]) .top :is(.chip, .bar, .menu) {
+  opacity: 0;
+}
+.ship:has(.home-page):has(.window[open]) .home-map :is(canvas, .home-still) {
+  opacity: 0.25;
+}
+/* So it does behind the list of companies that are being set up. */
+.home-hero[data-working] .home-map :is(figcaption, .live-map-tags, .live-map-keys) {
+  opacity: 0;
+}
+.home-hero[data-working] .home-map :is(canvas, .home-still) {
+  opacity: 0.25;
+}
+.ship:has(.home-page) .window::backdrop {
+  background: transparent;
+}
+
+/* One trip, in the release that has no map */
+.home-one {
+  margin: var(--s6) var(--pad) 0;
+  color: var(--soft);
+}
+.home-one ul {
+  margin-top: var(--s3);
+}
+.home-one li {
+  padding: 6px 0;
+}
+.home-one b {
+  display: inline-block;
+  min-width: 5em;
+  color: var(--ink);
+}
+
+/* What stands behind the promise */
+.home-more {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 56px;
+  max-width: 1120px;
+  padding: 72px var(--pad) 56px;
+}
+.home-more h2 {
+  max-width: 32ch;
+}
+.home-more section > p {
+  max-width: 58ch;
+  margin-top: var(--s3);
+  color: var(--soft);
+}
+.home-wide,
+.home-links,
+.home-limits {
+  grid-column: 1 / -1;
+}
+.home-trips {
+  margin-top: var(--s5);
+  border-top: 1px solid var(--line);
+}
+.home-trips li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.2fr);
+  gap: 2px var(--s5);
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--soft);
+}
+.home-trips b {
+  margin-right: 6px;
+  color: var(--ink);
+}
+.home-trips .way {
+  margin-right: 10px;
+  vertical-align: 1px;
+}
+.ship .home-more .home-total {
+  max-width: none;
+  color: var(--quiet);
+  font-size: var(--t-small);
+}
+.home-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--s6);
+}
+.home-links :is(a, button) {
+  display: inline-block;
+  padding: 11px 0;
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-decoration-thickness: 1px;
+}
+.home-links :is(a, button):hover {
+  text-decoration-color: currentColor;
+}
+.home-links small {
+  color: var(--quiet);
+  font-size: var(--t-small);
+}
+.home-limits {
+  max-width: 72ch;
+  color: var(--quiet);
+  font-size: var(--t-small);
+}
+
+/* The companies as they are made */
+.ship .home-hero .home-making {
+  max-width: 14em;
+  font-size: var(--t-title);
+  line-height: 1.05;
+}
+.companies {
+  width: min(520px, 100%);
+  margin-top: var(--s5);
+  border-top: 1px solid var(--line);
+}
+.companies li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--s4);
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--t-small);
+}
+.companies p {
+  display: flex;
+  gap: 0 10px;
+}
+.companies b {
+  font-weight: 500;
+}
+.companies span {
+  color: var(--quiet);
+}
+.companies p + p b {
+  color: var(--quiet);
+  font-weight: var(--w-text);
+}
+.companies [data-step="signed in"] p + p b,
+.companies [data-step="invited"] p + p b,
+.companies [data-step="accepted"] p + p b {
+  color: var(--ink);
+}
+
+@media (max-width: 1000px) and (min-width: 760px) {
+  .home-more {
+    gap: 44px;
+  }
+}
+@media (max-width: 759px) {
+  .home-hero {
+    align-items: stretch;
+    height: max(540px, calc(100svh - var(--bar)));
+    min-height: 0;
+  }
+  .home-hero[data-working],
+  .home-page[data-solo] .home-hero {
+    height: auto;
+    min-height: calc(100svh - var(--bar));
+  }
+  .home-words {
+    max-width: none;
+    margin: 0 var(--pad);
+    padding-top: clamp(4px, 2.4svh, 20px);
+  }
+  .home-lead {
+    margin-top: var(--s4);
+  }
+  .home-what {
+    margin-top: var(--s2);
+  }
+  .ship .home-map[data-full] {
+    position: relative;
+    order: 1;
+    inset: auto;
+    flex: 1 1 0;
+    min-height: 170px;
+  }
+  .ship .home-hero[data-working] :is(.home-map, .home-key) {
+    display: none;
+  }
+  .home-still {
+    background: var(--home-still-phone) center / contain no-repeat;
+  }
+  /* The words of the map stand under it, above what its colours mean. */
+  .ship .home-map[data-full] figcaption {
+    top: 100%;
+    right: var(--pad);
+    bottom: auto;
+    left: var(--pad);
+    text-align: left;
+  }
+  .home-map .answer span {
+    display: none;
+  }
+  .home-foot span + span {
+    display: none;
+  }
+  .ship .home-map fieldset.live-map-keys {
+    bottom: 26px;
+  }
+  .home-key {
+    order: 2;
+    display: grid;
+    gap: 2px;
+    padding: 24px var(--pad) 0;
+    color: var(--soft);
+    font-size: var(--t-tag);
+  }
+  .home-key li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .home-act {
+    order: 3;
+    gap: 10px;
+    max-width: none;
+    margin: 0;
+    padding: 14px var(--pad) calc(14px + env(safe-area-inset-bottom));
+    text-align: center;
+  }
+  .ship .home-act .press {
+    flex: 1 1 150px;
+    width: auto;
+    min-width: 0;
+    padding-inline: 12px;
+  }
+  .home-who {
+    font-size: 1rem;
+  }
+  /* The words move with the map, though nobody sees them: it measures where they stand. */
+  .home-hero:has(> .home-map) {
+    transition: translate 520ms var(--ease);
+  }
+  .ship:has(.window[open]) .home-hero:has(> .home-map) {
+    translate: 0 -160px;
+  }
+  .home-one {
+    order: 1;
+  }
+  .home-more {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 40px;
+    padding-block: 40px;
+  }
+  .home-trips li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .companies li p + p {
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 480px) {
+  .companies p > span:not([title]) {
+    display: none;
+  }
+}

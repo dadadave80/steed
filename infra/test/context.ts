@@ -16,4 +16,4 @@ export function contextMatcher(text: string) {
     return allowed;
   };
 }
-export const included = contextMatcher(await Bun.file(resolve(root, ".dockerignore")).text());
+export const included = contextMatcher(await Bun.file(resolve(root, "infra/build-inputs.txt")).text());

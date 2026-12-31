@@ -10,6 +10,7 @@ const notices = [
   "LICENSES/Dependencies.txt",
   "LICENSES/DM-Sans.txt",
   "LICENSES/IBM-Plex-Mono.txt",
+  "LICENSES/Mona-Sans.txt",
   "LICENSES/Newsreader.txt",
 ];
 
@@ -168,7 +169,7 @@ test("source · require all regular nonempty licenses and never request oversize
     ],
     false,
   );
-  expect(issues.filter((x) => x.endsWith("missing or empty notice"))).toHaveLength(8);
+  expect(issues.filter((x) => x.endsWith("missing or empty notice"))).toHaveLength(9);
   expect(issues).toContain("huge — over 100 MB");
   expect(issues).toContain("submodule — unsupported tree entry");
 });

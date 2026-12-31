@@ -181,7 +181,6 @@
 .direct-review .copy-btn {
   margin: 7px 0;
 }
-.direct-review p[role="status"],
 .direct-pane p[role="status"],
 .direct-connect,
 .direct-actions,
@@ -267,8 +266,7 @@
   }
 }
 @media (max-width: 560px) {
-  .direct-connect .btn,
-  .direct-actions .btn {
+  .direct-connect .btn {
     flex-basis: 100%;
     justify-content: center;
   }

@@ -1,0 +1,1313 @@
+/*
+ * The shipper's own screens: a company's page, a new order, its companies, the lock, and an invitation.
+ * One narrow column of words, and one drawing beside it. Under 900 px the drawing comes after the words.
+ */
+.ship .calm {
+  display: grid;
+  grid-template-columns: var(--column) minmax(0, 1fr);
+  gap: 0 var(--apart);
+  align-items: start;
+  margin-left: var(--pad);
+  padding-bottom: 72px;
+
+  & > .words {
+    position: relative;
+    z-index: 1;
+    grid-column: 1;
+    min-width: 0;
+    padding-top: clamp(8px, 4svh, 40px);
+  }
+  /* A headline may reach into the gap beside the drawing. */
+  & > .words:not(.alone) > h1 {
+    margin-right: calc(-1 * var(--apart));
+  }
+  & > .words.alone {
+    grid-column: 1 / -1;
+    max-width: 560px;
+    padding-right: var(--pad);
+  }
+  & h1 {
+    font-size: var(--t-title);
+    line-height: 1.04;
+    letter-spacing: -0.042em;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+
+    &:focus {
+      outline: none;
+    }
+  }
+  & h2 {
+    font-size: var(--t-body);
+    font-weight: var(--w-strong);
+    line-height: 1.3;
+  }
+  & .role {
+    margin-bottom: 20px;
+    color: var(--soft);
+    font-size: 0.9375rem;
+
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  & .lead {
+    margin-top: var(--s3);
+    color: var(--soft);
+    font-size: var(--t-lead);
+    line-height: 1.4;
+
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  & .fine {
+    color: var(--quiet);
+    font-size: var(--t-small);
+    line-height: 1.45;
+
+    & a:not(.link),
+    & button:not(.link) {
+      color: var(--ink);
+      text-decoration: underline;
+      text-decoration-color: var(--edge);
+      text-underline-offset: 0.22em;
+    }
+  }
+  /* What is out of the ordinary: an old answer, a refusal, a browser that cannot do it. */
+  & :is(.note, .stale) {
+    margin-top: var(--s4);
+    padding-left: 14px;
+    border-left: 2px solid var(--ink);
+    font-size: 0.9375rem;
+    line-height: 1.45;
+  }
+  & .stale {
+    margin: 0 0 20px;
+  }
+  & .said:empty {
+    display: none;
+  }
+  & .link {
+    font-size: 0.9375rem;
+  }
+  & .address {
+    color: var(--quiet);
+    font-size: var(--t-tag);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+
+  /* The next thing to do, what the last press did, and the small print under it. */
+  & .act {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s3) 20px;
+    margin-top: var(--s6);
+
+    & > .said,
+    & > .fine,
+    & > .done {
+      flex: 1 0 100%;
+    }
+    & > .fine {
+      max-width: 40ch;
+    }
+    & .done {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      color: var(--ink);
+      font-size: var(--t-body);
+    }
+    & .done:not(:empty) {
+      display: flex;
+      gap: 10px;
+      font-weight: var(--w-strong);
+      line-height: 1.4;
+
+      & svg {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        margin-top: 1px;
+      }
+    }
+  }
+  & .act > :is(.press.main, .press.wide) {
+    width: fit-content;
+    min-width: min(var(--press-wide), 100%);
+  }
+  & .act > .before {
+    flex: 1 0 100%;
+    color: var(--soft);
+    font-size: var(--t-small);
+    line-height: 1.45;
+  }
+  /* The quieter second way, beside the main button. */
+  & > .alone > .act > .press:not(.main) {
+    width: auto;
+  }
+  & .press.short {
+    width: auto;
+    min-height: 44px;
+    padding: 6px 16px;
+    border-radius: var(--r-chip);
+    font-size: 0.9375rem;
+  }
+
+  /* The drawing stays in sight beside a long form. */
+  & > .art {
+    grid-column: 2;
+    position: sticky;
+    top: 0;
+    height: calc(100svh - var(--bar));
+    min-height: 480px;
+    min-width: 0;
+  }
+  & > .art:has(.live-map) {
+    margin-left: calc(-1 * var(--apart));
+    mask-image: linear-gradient(to right, transparent, #000 88px);
+  }
+  & .live-map[data-full] figcaption {
+    max-width: 52ch;
+    margin-left: auto;
+    padding-right: var(--pad);
+    text-align: right;
+    text-wrap: balance;
+  }
+}
+
+/* The shape of the page before its words are there */
+.ship .calm .bone {
+  height: 20px;
+  margin-top: var(--s3);
+  border-radius: 6px;
+  background: var(--hush);
+
+  &.head {
+    height: 44px;
+    margin-top: 40px;
+  }
+  &.press-bone {
+    width: 256px;
+    max-width: 100%;
+    height: var(--press);
+    margin: var(--s6) 0 48px;
+    border-radius: var(--r-press);
+  }
+  &.row {
+    height: 56px;
+  }
+}
+
+/* A company's page */
+.ship .calm {
+  & .money {
+    margin-top: 48px;
+
+    & > p:first-child {
+      display: flex;
+      justify-content: space-between;
+      gap: var(--s4);
+      font-weight: var(--w-strong);
+    }
+    & .fine {
+      margin-top: var(--s3);
+    }
+  }
+  & .track {
+    display: flex;
+    height: 14px;
+    margin: 14px 0 12px;
+    overflow: hidden;
+    border: 1.5px solid var(--ink);
+    border-radius: 5px;
+    background: var(--paper);
+
+    & i {
+      flex: var(--part) 0 0;
+    }
+    & i + i {
+      border-left: 1.5px solid var(--ink);
+    }
+    & .paid {
+      background: var(--ink);
+    }
+    & .back {
+      background: var(--back);
+    }
+  }
+  & .money dl {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--s4);
+
+    & div {
+      display: flex;
+      flex-direction: column-reverse;
+      justify-content: flex-end;
+    }
+    & dt {
+      color: var(--quiet);
+      font-size: var(--t-small);
+    }
+    & dd {
+      font-size: var(--t-head);
+      line-height: 1.25;
+      letter-spacing: -0.025em;
+    }
+  }
+  & .part {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s4);
+    margin-top: 40px;
+  }
+  & .none-yet {
+    margin-top: var(--s3);
+    padding: var(--s3) 0;
+    border-block: 1px solid var(--line);
+  }
+  & .list {
+    border-bottom: 1px solid var(--line);
+
+    & > li {
+      padding: 14px 0;
+      border-top: 1px solid var(--line);
+    }
+    & .fine b,
+    & .hot {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  /* The line under a list, and a list under what was just done */
+  & .list + .fine,
+  & .act:has(.done:not(:empty)) + .list {
+    margin-top: var(--s3);
+  }
+  & .needs > li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px var(--s4);
+    align-items: center;
+
+    & .what {
+      font-weight: var(--w-strong);
+      line-height: 1.35;
+    }
+    & .said {
+      grid-column: 1 / -1;
+      font-size: 0.9375rem;
+    }
+  }
+  & .rows > li {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px var(--s4);
+
+    & a {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+      text-decoration: none;
+
+      /* The whole row opens the shipment. */
+      &::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+      }
+    }
+    &:hover a {
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.22em;
+    }
+    & .pieces {
+      display: flex;
+      gap: 3px;
+      align-self: center;
+      justify-self: end;
+    }
+    & .fine:last-child {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+/* A new order, and every other form of these screens */
+.ship .calm {
+  & form,
+  & .steps {
+    display: grid;
+    gap: 20px;
+  }
+  & form > .act,
+  & .steps > .act {
+    margin-top: var(--s3);
+  }
+  & .steps {
+    margin-top: var(--s6);
+  }
+  & fieldset:not(.choose, .live-map-keys) {
+    display: grid;
+    gap: var(--s3);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  & legend {
+    padding: 0;
+    font-size: var(--t-small);
+    font-weight: var(--w-strong);
+  }
+  & .duo,
+  & .trio,
+  & .thirds {
+    display: grid;
+    gap: var(--s3);
+    align-items: start;
+  }
+  & .duo {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+
+    /* A date with its time needs the room of a long name. */
+    &.dated {
+      grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+    }
+    & > legend {
+      grid-column: 1 / -1;
+      margin-bottom: var(--s2);
+    }
+  }
+  & .trio {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 0.9fr);
+  }
+  & .thirds {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  & .steps .link.start,
+  & .goods > .link {
+    justify-self: start;
+  }
+  & .duo > .link,
+  & .trio > .link {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin-top: calc(-1 * var(--s2));
+  }
+  /* An amount with its unit, in one frame */
+  & .entry .with {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border: 1px solid var(--edge);
+    border-radius: var(--r-press);
+    background: var(--paper);
+    font-size: var(--t-small);
+    color: var(--quiet);
+
+    &:focus-within {
+      border-color: var(--ink);
+      outline: 1px solid var(--ink);
+    }
+    &:has([aria-invalid="true"]) {
+      border-color: var(--ink);
+    }
+    & > span {
+      padding-right: 14px;
+    }
+    & > span:has(select) {
+      padding: 0;
+      border-left: 1px solid var(--line);
+    }
+    & :is(input, select) {
+      min-width: 0;
+      min-height: 50px;
+      border: 0;
+      background: transparent;
+
+      &:focus {
+        outline: none;
+      }
+    }
+    & input {
+      padding: 8px 4px 8px 14px;
+    }
+    & select {
+      width: auto;
+      padding: 8px 6px;
+      font-size: var(--t-small);
+    }
+  }
+  /* A date keeps its own width in some browsers, and then lies over the next field. */
+  & .entry {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+  & .entry input {
+    min-width: 0;
+  }
+  /* Safari lightens the text's colour for an empty date, and makes lime of the ink. Lime is for results. */
+  & .entry input[type="datetime-local"] {
+    color: CanvasText;
+  }
+  & .entry :is(input, textarea)::placeholder {
+    color: var(--quiet);
+    opacity: 1;
+  }
+  /* The offers open with the first letter or the arrow keys. Their mark would cover the words of a small field. */
+  & .entry input[list]::-webkit-calendar-picker-indicator {
+    display: none !important;
+  }
+  /* Answers that one press gives */
+  & .quick {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: var(--s2);
+
+    & button {
+      min-height: 32px;
+      padding: 4px 11px;
+      border-radius: var(--r-chip);
+      background: var(--hush);
+      color: var(--ink);
+      font-size: var(--t-tag);
+      white-space: nowrap;
+
+      &:hover {
+        background: var(--hush-lift);
+      }
+    }
+  }
+  & p.quick {
+    margin-top: var(--s4);
+  }
+  /* A day and a time: the field, a button in it, and a month that hangs from it */
+  & .when {
+    position: relative;
+    min-width: 0;
+
+    & input {
+      padding-right: 46px;
+    }
+    & input::-webkit-calendar-picker-indicator {
+      display: none;
+    }
+    & .cal {
+      position: absolute;
+      top: 27px;
+      right: 4px;
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 50px;
+      color: var(--soft);
+
+      &:hover {
+        color: var(--ink);
+      }
+    }
+    & svg {
+      width: 20px;
+      height: 20px;
+    }
+  }
+  & .pop.days {
+    inset: auto;
+    width: 332px;
+    max-width: calc(100vw - 16px);
+    max-height: none;
+    padding: var(--s4);
+    background: var(--paper);
+
+    & .turn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: var(--w-strong);
+    }
+    & .turn button {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      border-radius: var(--r-chip);
+    }
+    & [aria-disabled="true"] {
+      opacity: 0.35;
+    }
+    & .month {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      margin-top: 4px;
+      text-align: center;
+    }
+    & .month i {
+      padding: 6px 0;
+      color: var(--quiet);
+      font-size: var(--t-tag);
+      font-style: normal;
+    }
+    & .month button {
+      height: 42px;
+      border-radius: var(--r-chip);
+    }
+    & button:not(:disabled, [aria-disabled="true"], [aria-pressed="true"]):hover {
+      background: var(--hush);
+    }
+    & .month button:disabled {
+      color: var(--quiet);
+      opacity: 0.5;
+    }
+    & .month [aria-pressed="true"] {
+      background: var(--ink);
+      color: var(--ground);
+    }
+    & .hour {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: var(--s3);
+      padding-top: var(--s3);
+      border-top: 1px solid var(--line);
+      font-size: var(--t-small);
+    }
+    & select {
+      width: auto;
+      min-height: 44px;
+      padding: 6px 10px;
+    }
+  }
+  & .entry .fault {
+    font-size: var(--t-tag);
+    font-weight: var(--w-strong);
+    line-height: 1.35;
+  }
+  & .entry [aria-invalid="true"] {
+    border-color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--ink);
+  }
+  & .entry .with [aria-invalid="true"] {
+    box-shadow: none;
+  }
+  & textarea {
+    padding-block: 14px;
+    line-height: 1.4;
+  }
+  & .pick label {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    min-height: 44px;
+    padding: 10px 0;
+    font-size: 0.9375rem;
+    line-height: 1.4;
+
+    & input {
+      flex: none;
+      width: 20px;
+      height: 20px;
+      margin: 1px 0 0;
+      accent-color: var(--ink);
+    }
+  }
+
+  /* The route: each stop, and the trip that leaves it, on one dashed line */
+  & .route {
+    position: relative;
+    margin-top: var(--s6);
+
+    & > li {
+      position: relative;
+      display: grid;
+      gap: var(--s2);
+      padding: 0 0 28px 38px;
+
+      &::before {
+        content: "";
+        position: absolute;
+        top: 12px;
+        bottom: -12px;
+        left: 11px;
+        border-left: 1.5px dashed var(--edge);
+      }
+      &:last-child::before {
+        display: none;
+      }
+      & > .disc {
+        position: absolute;
+        top: 5px;
+        left: 0;
+      }
+    }
+    /* A stop's Remove stands at the right end of its first line. */
+    & .corner {
+      position: absolute;
+      top: -14px;
+      right: 0;
+    }
+    & .name {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0 10px;
+
+      & h2 {
+        overflow-wrap: anywhere;
+      }
+      & p {
+        color: var(--soft);
+        font-size: var(--t-small);
+      }
+      & .link {
+        margin-left: auto;
+      }
+    }
+    & .holds {
+      display: grid;
+      gap: 6px;
+      justify-items: start;
+      min-width: 0;
+      font-size: 0.9375rem;
+
+      & > * {
+        max-width: 100%;
+      }
+    }
+    & .price {
+      color: var(--soft);
+
+      & :is(b, strong) {
+        color: var(--ink);
+        font-weight: var(--w-strong);
+      }
+    }
+    & .dues {
+      color: var(--quiet);
+      font-size: var(--t-small);
+      line-height: 1.45;
+    }
+  }
+  /* The plan's places, in the order of the route. A row has a name, what it does, its state and one button. */
+  & .crew {
+    margin-top: var(--s5);
+    border-bottom: 1px solid var(--line);
+
+    & > li {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0 var(--s3);
+      align-items: center;
+      padding: 10px 0 10px 38px;
+      border-top: 1px solid var(--line);
+
+      & > .disc,
+      & > i {
+        position: absolute;
+        top: 26px;
+        left: 0;
+        translate: 0 -50%;
+      }
+      & > form {
+        grid-column: 1 / -1;
+        margin-top: var(--s3);
+      }
+    }
+    & .name {
+      min-width: 0;
+      align-self: end;
+
+      & h2 {
+        overflow-wrap: anywhere;
+      }
+      & p {
+        color: var(--soft);
+        font-size: var(--t-small);
+        line-height: 1.4;
+      }
+    }
+    /* What a row holds stands in the row's own two columns: the state at the right, everything else under the name. */
+    & .holds {
+      display: contents;
+      font-size: 0.9375rem;
+
+      & > * {
+        grid-column: 1 / -1;
+        min-width: 0;
+        max-width: 100%;
+      }
+      & > .link {
+        justify-self: start;
+      }
+      & > .state {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+      }
+      & > .name + .state,
+      & > .holder {
+        grid-column: 1;
+        align-self: start;
+      }
+      & > .price {
+        margin-top: var(--s3);
+      }
+      & > :is(.asks, .again, .logger-link) {
+        margin-top: var(--s2);
+      }
+    }
+    & .holder {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 var(--s2);
+      align-items: baseline;
+
+      & b {
+        font-weight: var(--w-strong);
+        overflow-wrap: anywhere;
+      }
+    }
+    & .state {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 var(--s3);
+      align-items: center;
+      justify-content: flex-end;
+      font-size: var(--t-small);
+
+      & .no {
+        color: var(--quiet);
+      }
+      & .yes {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        color: var(--soft);
+      }
+      & .yes svg {
+        width: 16px;
+        height: 16px;
+      }
+      & .link {
+        font-size: var(--t-small);
+      }
+    }
+    & .price {
+      color: var(--soft);
+
+      & :is(b, strong) {
+        color: var(--ink);
+        font-weight: var(--w-strong);
+      }
+    }
+    & .dues {
+      color: var(--quiet);
+      font-size: var(--t-small);
+      line-height: 1.45;
+    }
+  }
+  & .asks {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s2);
+    align-items: end;
+
+    & .fine {
+      grid-column: 1 / -1;
+    }
+  }
+  & .copy {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s2);
+
+    & input {
+      min-width: 0;
+      min-height: 44px;
+      padding: 0 12px;
+      border: 1px solid var(--edge);
+      border-radius: var(--r-chip);
+      background: var(--paper);
+      color: var(--soft);
+      font-size: var(--t-tag);
+    }
+    /* Only the button: the link itself is long, and nobody reads it. */
+    &.bare {
+      grid-template-columns: auto;
+    }
+    & small {
+      grid-column: 1 / -1;
+    }
+  }
+  /* The button names a company, so the field that comes when a browser copies nothing gets a line of its own. */
+  & .logger-link .copy {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Links inside a sentence. The room for a finger does not push its lines apart. */
+  & .inline-links > .link {
+    display: inline;
+    padding-block: 12px;
+  }
+  & .words.alone > .copy {
+    margin-top: var(--s3);
+    justify-items: start;
+  }
+  & .again {
+    display: grid;
+    gap: var(--s4);
+    justify-items: start;
+    margin-top: var(--s2);
+
+    & form {
+      width: 100%;
+    }
+    & h3 {
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
+    }
+  }
+
+  /* Check and lock: every carrier, its whole address, its three amounts and its times */
+  & .terms {
+    width: 100%;
+    margin-top: var(--s5);
+    border-collapse: collapse;
+
+    & th {
+      padding: 0;
+      font-weight: var(--w-text);
+      text-align: left;
+      vertical-align: top;
+    }
+    & thead th {
+      padding-bottom: 10px;
+      color: var(--quiet);
+      font-size: var(--t-tag);
+      line-height: 1.3;
+      vertical-align: bottom;
+    }
+    & thead th:last-child {
+      width: 72px;
+    }
+    & :is(td, thead th:not(:first-child)) {
+      width: 58px;
+      padding-left: 10px;
+      text-align: right;
+      vertical-align: top;
+    }
+    & :is(tbody, tfoot) :is(th, td) {
+      padding-block: 12px;
+      border-top: 1px solid var(--line);
+      line-height: 1.35;
+    }
+    & tbody b {
+      font-weight: var(--w-strong);
+      overflow-wrap: anywhere;
+    }
+    & tbody tr:has(+ .to) > :is(th, td) {
+      padding-bottom: 2px;
+    }
+    & tbody .to > td {
+      width: auto;
+      padding: 0 0 12px;
+      border: 0;
+      text-align: left;
+    }
+    & small {
+      display: block;
+      color: var(--quiet);
+      font-size: var(--t-tag);
+    }
+    & tfoot :is(th, td) {
+      border-top: 1.5px solid var(--ink);
+    }
+    & tfoot b {
+      font-weight: var(--w-strong);
+    }
+  }
+  & .signs {
+    display: grid;
+    gap: var(--s2);
+    margin-top: 28px;
+
+    & > p:not(.fine) {
+      color: var(--soft);
+      font-size: 0.9375rem;
+      line-height: 1.5;
+    }
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  & details.lock-times {
+    margin-top: 0;
+
+    & > .fine:not(summary) {
+      margin-top: var(--s2);
+    }
+    & .link {
+      font-size: inherit;
+    }
+  }
+  & .know {
+    margin-top: var(--s2);
+
+    & > .fine {
+      margin-top: var(--s2);
+    }
+  }
+  & .crew ~ :is(.link, .fine),
+  & .lead + .fine {
+    margin-top: var(--s2);
+  }
+  & details {
+    margin-top: var(--s2);
+
+    & > summary {
+      width: fit-content;
+      font-weight: var(--w-text);
+      cursor: pointer;
+      list-style: none;
+    }
+    & > summary::-webkit-details-marker {
+      display: none;
+    }
+  }
+  & .ends {
+    display: grid;
+    gap: 0;
+    justify-items: start;
+    margin-top: 40px;
+    padding-top: var(--s4);
+    border-top: 1px solid var(--line);
+
+    & .sure {
+      display: grid;
+      gap: var(--s3);
+      padding: var(--s2) 0 var(--s4);
+    }
+    & .act {
+      margin-top: 0;
+    }
+  }
+}
+
+/* An invitation */
+.ship .calm {
+  & .prices {
+    margin: 28px 0 var(--s4);
+    border-bottom: 1px solid var(--line);
+
+    & li {
+      display: grid;
+      grid-template-columns: 92px minmax(0, 1fr);
+      gap: var(--s3);
+      padding: 12px 0;
+      border-top: 1px solid var(--line);
+      line-height: 1.4;
+    }
+    & b {
+      font-weight: var(--w-strong);
+    }
+    & span {
+      color: var(--soft);
+      text-wrap: balance;
+    }
+  }
+  & .pair {
+    margin-top: var(--s4);
+  }
+  & .pair + .fine {
+    margin-top: var(--s2);
+  }
+  & .asker {
+    display: grid;
+    gap: 2px;
+    margin-top: 28px;
+    padding-top: var(--s4);
+    border-top: 1px solid var(--line);
+  }
+  & .act > .whole {
+    flex: 1 0 100%;
+  }
+}
+
+/* Each thing a signature covers, one under the other. In a window, and on the page. */
+.ship .lines {
+  margin-top: var(--s4);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+
+  & > div {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: 0 var(--s4);
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+  }
+  & > div:first-child {
+    border-top: 0;
+  }
+  & dt {
+    color: var(--quiet);
+  }
+  & dd :is(b, strong) {
+    font-weight: var(--w-strong);
+  }
+  & dd p {
+    overflow-wrap: anywhere;
+  }
+}
+.ship .window.wide {
+  width: min(500px, calc(100vw - 32px));
+  padding: 0;
+
+  & h2 {
+    font-size: 1.75rem;
+    line-height: 1.1;
+  }
+  & .lines + .fine {
+    margin-top: var(--s4);
+  }
+
+  &[open] {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  & > .read {
+    min-height: 0;
+    padding: 36px 36px 8px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  & .lead {
+    margin-top: var(--s3);
+    color: var(--soft);
+    font-size: 1.0625rem;
+    line-height: 1.4;
+  }
+  & .lead b {
+    color: var(--ink);
+    font-weight: var(--w-strong);
+  }
+  & > .foot {
+    position: relative;
+    display: grid;
+    gap: var(--s3);
+    padding: var(--s4) 36px 28px;
+    background: var(--paper);
+    text-align: center;
+  }
+  & .fine {
+    color: var(--quiet);
+    font-size: var(--t-small);
+    line-height: 1.4;
+  }
+  & .link {
+    justify-self: center;
+  }
+  /* Shown while something to read is still under the edge */
+  & .more {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    padding: 28px 0 4px;
+    background: linear-gradient(to top, var(--paper) 55%, transparent);
+    color: var(--ink);
+    font-size: var(--t-tag);
+    pointer-events: none;
+  }
+}
+
+@media (max-width: 1160px) and (min-width: 900px) {
+  .ship .calm {
+    --column: 400px;
+  }
+}
+/* A plan is longer than the window. Its button stays in it, with what nobody can undo right above. */
+@media (min-width: 760px) and (min-height: 600px) {
+  .ship .plan .act.bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin-top: var(--s4);
+    padding: var(--s2) 0 var(--s4);
+    background: var(--ground);
+    /* It covers the ring of a field that lies under it too, and the last line of the window. */
+    box-shadow: 0 0 0 4px var(--ground);
+
+    /* What it lies over fades, so nobody takes it for the end. */
+    &::before {
+      content: "";
+      position: absolute;
+      inset: auto 0 100%;
+      height: 28px;
+      background: linear-gradient(transparent, var(--ground));
+      pointer-events: none;
+    }
+  }
+}
+@media (max-width: 899px) {
+  .ship .calm {
+    grid-template-columns: minmax(0, 560px);
+    margin-right: var(--pad);
+
+    & > .words:not(.alone) > h1 {
+      margin-right: 0;
+    }
+    & > .words.alone {
+      padding-right: 0;
+    }
+    /* It stands among the words here, before the list. */
+    & .art,
+    & .art:has(.live-map) {
+      grid-column: 1;
+      position: relative;
+      height: 400px;
+      min-height: 0;
+      margin: 40px calc(-1 * var(--pad)) 0;
+      mask-image: none;
+    }
+    /* The words about the drawing and its buttons stand side by side at its foot, clear of the names in it. */
+    & .live-map[data-full] figcaption {
+      right: 232px;
+      bottom: 0;
+      left: var(--pad);
+      margin: 0;
+      padding: 0;
+      text-align: left;
+      text-wrap: wrap;
+    }
+    & .live-map[data-full] fieldset.live-map-keys {
+      bottom: 0;
+    }
+  }
+}
+@media (max-width: 759px) {
+  .ship .calm {
+    padding-bottom: 48px;
+
+    & .live-map[data-full] figcaption {
+      right: 140px;
+    }
+    & .role {
+      margin-bottom: 12px;
+    }
+    & .money {
+      margin-top: 40px;
+    }
+    & .entry :is(input, select, textarea) {
+      padding-inline: 14px;
+    }
+    /* A number and its unit do not fit in a third of a phone: one price or deadline to a line. */
+    & .thirds {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--s2);
+
+      & .entry {
+        grid-template-columns: minmax(0, 1fr) 168px;
+        align-items: center;
+      }
+      & .fault {
+        grid-column: 1 / -1;
+        text-align: right;
+      }
+    }
+    /* A clock of twelve hours needs its AM or PM, too. */
+    & .duo.dated {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    & .route .duo ::placeholder {
+      font-size: 0.9375rem;
+    }
+    /* Its state stands over its button, so the name keeps its room. */
+    & .crew .state {
+      max-width: 136px;
+    }
+    /* The next thing to do stays in reach of the thumb. What a person has to read stands above it in the page. */
+    & .act.bar {
+      position: sticky;
+      z-index: 2;
+      /* Its height is not a whole number of pixels, and the page would show under it. */
+      bottom: -1px;
+      gap: var(--s2) var(--s4);
+      margin: var(--s5) calc(-1 * var(--pad)) 0;
+      padding: 12px var(--pad) calc(10px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line);
+      background: var(--ground);
+
+      justify-content: center;
+
+      & > .press {
+        flex: 1 1 100%;
+        width: auto;
+      }
+      & > .fine {
+        max-width: none;
+        text-align: center;
+      }
+    }
+    /* What stands above it becomes public by the press. A bar that stays in the window would lie over those words. */
+    & .act.bar.flows {
+      position: static;
+    }
+  }
+  .ship .window.wide {
+    width: 100%;
+
+    & > .read {
+      padding: 32px 20px 8px;
+    }
+    & > .foot {
+      padding: 12px 20px calc(16px + env(safe-area-inset-bottom));
+    }
+  }
+  .ship .lines > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+@media (max-width: 379px) {
+  .ship .calm .route .duo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 359px) {
+  .ship .calm :is(.duo, .trio, .asks, .copy) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ship .calm .crew > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ship .calm .crew .holds > .state {
+    grid-area: auto / 1;
+    justify-content: flex-start;
+    max-width: none;
+    margin-top: var(--s2);
+  }
+}
+/* A short window: the bar would leave no room to read what it is about. */
+@media (max-height: 479px) {
+  .ship .calm .act.bar {
+    position: static;
+  }
+}
+@media print {
+  .ship .calm .art {
+    display: none;
+  }
+}

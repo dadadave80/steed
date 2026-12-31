@@ -130,7 +130,9 @@ export async function runJudge(
   const hashes = new Set<string>();
   let agreements = 0,
     revisions = 0,
-    proofs = 0;
+    proofs = 0,
+    unchecked = 0,
+    undated = 0;
   for (const name of Object.keys(cases) as Array<keyof typeof cases>) {
     try {
       const { archive, head } = example(name)!;
@@ -187,13 +189,25 @@ export async function runJudge(
         assert.equal(ledger.transactions.length, rows.length);
         for (const [i, tx] of ledger.transactions.entries()) {
           const row = rows[i]!;
-          assert.equal(tx.hash, row.confirmed!.hash);
+          assert.equal(tx.hash, tx.settlement === "confirmed" ? row.confirmed!.hash : null);
           assert.equal(tx.ledger, row.confirmed!.ledger);
           assert.equal(tx.verifierSimulation?.status, row.proof ? "passed" : "not-required");
         }
-        await verifyTransfers(reader, samplePin, rows, refs);
-        print("  PASS · deployment, invocations, events and XLM balance changes match.");
-        if (refs.seal) print("  Sensor and dock signatures match the simulated flight evidence.");
+        const dropped = await verifyTransfers(reader, samplePin, rows, refs);
+        const missing = dropped.length + ledger.transactions.filter((tx) => !tx.hash).length;
+        if (missing) {
+          const moves = 1 + (refs.seal ? 1 : 0) + refs.principal.length;
+          print(
+            "  PASS · contract record matches these receipts · amounts, outcomes, receipt ledgers and final state.",
+          );
+          print(
+            `  NOT CHECKED · ${missing} of ${moves + rows.length} transaction hashes · ${dropped.length} of ${moves} funding, handoff and stipend ledgers. Testnet's public history no longer holds them.`,
+          );
+          unchecked += missing;
+          undated += dropped.length;
+        } else print("  PASS · deployment, invocations, events and XLM balance changes match.");
+        if (refs.seal && !dropped.includes(refs.seal))
+          print("  Sensor and dock signatures match the simulated flight evidence.");
         if (claims)
           print("  Verifier simulations accepted original proofs and rejected altered contexts.");
       } else {
@@ -217,10 +231,20 @@ export async function runJudge(
       }
     }
   }
-  if (!code)
-    print(
-      `\nPASS · ${agreements} agreements · ${revisions} revisions · ${proofs} proofs · ${hashes.size} ${reader ? "transactions confirmed" : "transaction references (offline)"}`,
-    );
+  if (!code) {
+    const counts = `${agreements} agreements · ${revisions} revisions · ${proofs} proofs`;
+    if (unchecked) {
+      print(
+        `\nPASS · contract record · ${counts} · ${hashes.size - unchecked} of ${hashes.size} transactions confirmed`,
+      );
+      print(
+        `Testnet's public history keeps about seven days. ${unchecked} transaction hashes, ${undated} funding, handoff and stipend ledgers, and the token movements in those transactions, were not checked.`,
+      );
+    } else
+      print(
+        `\nPASS · ${counts} · ${hashes.size} ${reader ? "transactions confirmed" : "transaction references (offline)"}`,
+      );
+  }
   return code;
 }
 

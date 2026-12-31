@@ -14,6 +14,13 @@ export const refunds = [
   ["unfiled-correction", 1, 0],
 ] as const;
 const rows = Object.values(saved.cases);
+const forgotten = {
+  status: "NOT_FOUND",
+  latestLedger: snapshotLedger,
+  latestLedgerCloseTime: saved.head.closeTime,
+  oldestLedger: snapshotLedger - 1,
+  oldestLedgerCloseTime: String(Number(saved.head.closeTime) - 5),
+};
 
 type ReadRequest = {
   jsonrpc: string;
@@ -23,7 +30,11 @@ type ReadRequest = {
 
 // The browser and the pre-build check use the same SDK wire responses. This is
 // an explicit allowlist. A missing entry or a new method can never fall through.
-export function testnetRead({ jsonrpc, method, params }: ReadRequest, mismatch = false) {
+// "forgotten" is the same ledger after the RPC dropped every saved transaction.
+export function testnetRead(
+  { jsonrpc, method, params }: ReadRequest,
+  change?: "mismatch" | "forgotten",
+) {
   assert.equal(jsonrpc, "2.0");
   switch (method) {
     case "getNetwork":
@@ -51,11 +62,12 @@ export function testnetRead({ jsonrpc, method, params }: ReadRequest, mismatch =
       return row.events;
     }
     case "getTransaction": {
+      if (change === "forgotten") return forgotten;
       const row = rows.find(({ tx }) => tx.txHash === params?.hash);
       assert(row, "Unknown refund transaction");
       // The SDK populates txHash from the request. Swap real signed envelopes
       // to exercise the ledger verifier while leaving the index intact.
-      if (mismatch) return { ...row.tx, envelopeXdr: rows.find((r) => r !== row)!.tx.envelopeXdr };
+      if (change) return { ...row.tx, envelopeXdr: rows.find((r) => r !== row)!.tx.envelopeXdr };
       return row.tx;
     }
     default:
@@ -65,11 +77,11 @@ export function testnetRead({ jsonrpc, method, params }: ReadRequest, mismatch =
 
 export async function checkPublicReads() {
   const server = new rpc.Server("https://offline.invalid");
-  let mismatch = false;
+  let change: "mismatch" | undefined;
   const omitted = new Set<string>();
   Object.assign(server.httpClient, {
     post: async (_url: string, payload: ReadRequest) => {
-      const result = testnetRead(payload, mismatch);
+      const result = testnetRead(payload, change);
       if ("entries" in result) result.entries = result.entries.filter((e) => !omitted.has(e.key));
       return { data: { result } };
     },
@@ -98,9 +110,9 @@ export async function checkPublicReads() {
     assert.equal(state.feeRefund, String(fees * 10_000_000));
     assert.equal(state.principalRefund, String(principal * 10_000_000));
     if (name === "delivery") {
-      mismatch = true;
+      change = "mismatch";
       await assert.rejects(() => recovery.confirm(id));
-      mismatch = false;
+      change = undefined;
     }
     assert.deepEqual((await recovery.confirm(id)).confirmed, receipt.confirmed);
   }

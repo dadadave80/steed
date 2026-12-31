@@ -1,15 +1,22 @@
+import { FLIGHT_WINDOWS } from "@steed/engine/desk";
+import { TERMS } from "@steed/schema";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { DownloadPin, GuideContents, Snippet } from "../../components/guide-tools";
 import { CopyValue, Transaction } from "../../components/parts";
 import { archiveOnly } from "../../lib/mode";
+import { ON } from "../../lib/private-orders";
 import { example, sampleDigest, samplePin } from "../../lib/samples";
 import "../../components/paper.css";
 import "./guide.css";
 
 export const metadata = { title: "Developer guide" };
 const chapters = [
-  ["fresh-delivery", "Fresh delivery"],
+  ["shipments", "Ship an order"],
+  ["private", "What is private"],
+  ["samples", "Four finished samples"],
+  ["proof-limits", "What a proof covers"],
+  ["fresh-delivery", "Earlier demos"],
   ["lab", "Try a proof"],
   ["examples", "Testnet examples"],
   ["local", "Run locally"],
@@ -28,6 +35,43 @@ const examples = [
   ["partial-refund", "Three stipends sent", "11 XLM returned", "10 XLM unspent and 1 XLM unearned"],
   ["unfiled-correction", "Fourth stipend sent", "1 XLM returned", "No new fee claim before close"],
 ] as const;
+const samples = [
+  [
+    "Sealed, and in range",
+    "Proven sealed and cold",
+    "80 XLM to the carrier",
+    "/waybill/cef7b313f1387ad9c723079e69cd35541f0bac8e6b63a4446277ba49ef86bcdb#w1.KXvEP5k9OQXi_x9iNWFCDmuR6K0SsveBVcchuiJiSu4ZaHrxcfaEIhI9UvEInAHW9nGvsVmOm7JvyW504AYMgQo3ivHrIbrlqlmv_ab-y0pp_zQ8MDET9RCgprFFej9kHuzaPs4V2VOzFoQxlRsKen_2vfaVsHmmlPWfeAedpJQAXF8EcsBR5FzpWDiIcF_Nxg32bTIjvOYIIgWm2JfoiRz60ZjF9IisBK0Ig-uCvg7nNztpDPFk4FhsU4z3zGlRKcC487pKuMLuo3MpjFYWtBTUzBoGEuXz6v1T6iTuZxgUOaHOQRAF7ECivroV_3BYIDlsaBr5TfcCN2kTgf1MXwdtbd-E7zMVTO9N141H3_bYF9SfpOCmb_p47554tc-GglIeipPtZGjNl2E8_50fvFDSOUvGSF4BX_-Hwe5GgzWKCe5sIkzgGXBZViyF2tixeQcAywozBddW_q3xaxygBw.sLj4zcxDs1UZTJcH3iVwxpA9xMTguSlhD1cgAfa0I6lbUFHqoHpryfjr2jKdt2xjeHlMsVbHCwDvAEv3tIw1r-Bn-Eu_2LjcneVMdeYK-sgB1fIJZmjVJDJ4-kDczN9RF72j2o4n9Gd_gCQU2600KXmqT876eRGR9PBk4E5rMUYpgm14sbgANmHPH2S2dIfhzyEv0qshhnX29bq4WSGFRF06wsk_93iCUKdZTGuOjEgLaKkeRTHzikkcwUUHPqKP",
+    "17bda3da8e27f4677f802414dbad342979aa4fcefa791191f4f064e04e6b3146",
+    "29826d78b1b8003661cf1f64b67487e1cf212fd2ab218675f6f5bab859218544",
+  ],
+  [
+    "Opened halfway, still in range",
+    "Proven opened or out of range",
+    "60 to the carrier, 20 back to the shipper",
+    "/waybill/dcfc0f8a4bde10587917ab67ab9cb85be943a333e4e75d71b0b69162064b4066#w1.EWUa3dqDhBfnl4_QnAkmL_QPk5jw0rYvDcXxG8q0x9kCEyVxZGEfHp9W5pVYrCdxIIUkbnP0m2gc2qGw7tU0gBgWYqT97NIMoQbRt6G4N7OtZFs1SxjhWp8K9rxKt3IFGpr0kF-c7w7LIzlnbCB4XsIZAC0cahS1aI3JPiFsVPUMOo5OkVLnVZcdx4_eZFzQijmRgyqaaYvkBHE5yxNtyictv5SKUUtS73E8rDgHvVQoAieLOS-j1_yNsx_IYEitLiSJsXzYVylBKWVgP2l4Jugd9rZYRWjhLBqbDKjIJMgAkvGy7DxX_QKU4e2GMEl8CNAaMN4OGZgBbTAJvBOS_y73GZ3Vv6NcK7vKcwqEu1WYGyZ30vBsnYlVuufYpiZKYfZjMYbVoE3cJ5bqQNz13QtoRq6LcUMn3p3-_SQwrNAs2ZlZ_-A1deA377JcGF6jyGB1EvUYmmjiUzxUpeqDCQ.lO-MYhPcoPDBSs0DLyM24rXY4RmqL0TU6zyL2U0iI89P3Lo-Z0rz7LOgDDVcngjquTR1-s5SoCvWFPvrG9w12VWh4SD81rSOkgLczzJPSkLPoAMxF_iA2s0PH3qZ8kxLpY3-LRbLS5Af40AOd6JyTkRZJkxQ7DZfnjDN1CLbP930HYf6kLgmLvE-mnyxm3kthERPpuI-A1crrUExh-W2tdz-Jv7K0lvHQJkAp5GBQmGHovC_hx4xovIZosYobF_d",
+    "a58dfe2d16cb4b901fe3400e77a2724e4459264c50ec365f9e30cdd422db3fdd",
+    "f41d87fa90b8262ef13e9a7cb19b792d84444fa6e23e03572bad413187e5b6b5",
+  ],
+  [
+    "Sealed, but 9.40 °C from halfway",
+    "Proven opened or out of range",
+    "60 to the carrier, 20 back to the shipper",
+    "/waybill/84e6108642866f6d4df431531b95be43cceb10c24d5cc019f193d5c686a10cdb#w1.BVXMduBvxu49O2bQBaK1GEW_vnJzHQ4QHMeY86O7U3kRzi0LwQYfmD7_MIuUbraJOpckS5EMd0kAj_CMyM5NDAF077YBsNpbovWS-5AUfZHZ08-qIrAQqfZp4vWLte5wHrV4RQz0ZzwfEZ-ag8wEYpBZYfORiaVPVbVSZHVjgMwrc5HQX3cBkn7G1vIN1nUp3qmer03iSJALBVlWf_3lry84Q2YDAacYEBFjVgVFinqyDQIudfGEPJiO2C1NQNRcH2ITTEALhAxgUSkrvYMLqP_MUGrCTSmSrR5Us8sqTGkHa-gLZeHo35g90hzbzIfSbFFef_e574adc_aepguALxVd3-RLWdM91nPiiXjj7mM_Xb1aby9peuE6A9nkb6oZbR570tVWcoxf9tP3oLsu6PUw1b0krIjzejoXYkIFnj5zdLr3exjrYgj9rT7HE5FxlBn068_jjiFeZjkNuPE3BA.bS9GEaTFRjVbnkqa11QyltqFdBupTka1x2kvQFJ6Y8LaxNb_pnnVqTdcYNBMSTlf-4139tDo4M0e0gtUWYKQuJY0ByxXoXLYmeMbX90kRMhDNPzoum-quhDIwshqh7iSbfCtYGz3TD3FxUw5rkhx8mhHEZezhUWbweBfHEOy5jqpgml0V_7fCFbCzaGbvJrwBWt85x5R-UgZV6mOhfxqpXUrU_V7fGpugUYKRxq0FCvwccuznQi2V9eSpO502Oo-",
+    "6df0ad606cf74c3dc5c54c39ae4871f268471197b385459bc1e05f1c43b2e63a",
+    "a982697457fedf0856c2cda19bbc9af0056b7ce71e51f9481957a98e85fc6aa5",
+  ],
+  [
+    "Sealed and in range, but no proof was sent",
+    "No proof filed",
+    "60 to the carrier, 20 back to the shipper",
+    "/waybill/d6bbcff962a597f06eb1b59d24b75b5f57be841b16e48eaa7e94d8f1e5aaeaec#w1..EihWgqRTszPzwIHVLLTxmkBn24lsxUUYNZAWwp-MTjr6m4cHnwP51038AOmpA4G8ogf0ljP6iJH2bE_sGsJGeW4LcQWXk-ovv3wrCwAOMQPy-d-E1NreJSgnCFq_BUBDXY0jI08YKVDfeJXbF-oFB9HO12fKbEI_-1wfrOy3xkJQwyNP0uWh7KLyPIJZTsa7vbYOPDsCqjNesRrnwauNn5qAvF2gNd1CW7d6RVL_wO7AK-k6K9Ao6hfxfFhpcSRB",
+    "5d8d23234f182950df7895db17ea0507d1ced767ca6c423ffb5c1facecb7c642",
+    "50c3234fd2e5a1eca2f23c82594ec6bbbdb60e3c3b02aa335eb11ae7c1ab8d9f",
+  ],
+] as const;
+/** Our own finished sample shipment. Written out here because the archive build carries nothing of lib/ship. */
+const sampleShipment =
+  "/shipment/84e6a76a3b484de4162d3e24b368063979482d669926238fa559d4b9770d3a5b#s1.AY5PUhnXDlksBAYhFgOc2MiNneH3-_OYV4LHyfxWKtQwb1L7ZGuZ246xTlVXw87QTrnN1U8isfVq3CA3qn5Vo4wSRXz6I0i2FZyljXHy6Cbdfbw7bCQsh52Bt5FWJrvuOqSU9hzKxjTaZfmWpUCvHctOmopufm6_JqE4E1R4bZOGBzF2i5IdhNND1ZAz31S1oTCbvkSZxdIqA48kCCLoZeDAQhBihEuqQ8f8DVdIH9bOr42mVkjK4ZTHLPh5g5wo9wNICibtrESqRUiDgpGVNsdQszEY2CKuhfJ7pugsRBGOy9EmZkVQzAIzTK8lpvXXWe-6nXzyTMPRqCN3fuUc-yXBwMQtQTpUkmItvXiZ9B_xynmVgD9jaA8DqHwyfRlzQa8";
 const verifyDownload = `PIN=/path/to/deployment.json
 RECEIPT=/path/to/receipt.json
 EXPECTED=replace_with_independently_obtained_digest
@@ -40,6 +84,10 @@ bun --no-env-file --no-install -e '
 ' "$PIN" "$EXPECTED" &&
 bun --no-env-file --no-install examples/verify-receipt/index.ts check \\
   --pin "$PIN" --file "$RECEIPT"`;
+const readWaybill = `stellar contract invoke --network testnet --send no \\
+  --id CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ \\
+  --source-account GD4J7B7DY6Y2N5INIDTJBLX5C5GAA2VXVZOKHNWCNJKY6R6MSQUNHDRU \\
+  -- get --id dcfc0f8a4bde10587917ab67ab9cb85be943a333e4e75d71b0b69162064b4066`;
 const verify =
   'SAMPLES=apps/web/lib/samples\nbun run verify check --pin "$SAMPLES/deployment.json" --file "$SAMPLES/payments.json"';
 const check = `import { reader } from "@steed/sdk";
@@ -61,17 +109,22 @@ export default function Guide() {
     <article className="paper guide">
       <div className="crumb">
         <strong>Developer guide</strong>
-        <span className="rev">Protocol v1 · Stellar Testnet</span>
+        <span className="rev">Stellar Testnet</span>
       </div>
       <header>
-        <h1>From agreement to receipt</h1>
+        <h1>From sealed box to receipt</h1>
         <p>
-          A dispatch company pays for delivery. A program sponsor pays for completed transfers. The same
-          contract releases what each operator earns and returns the rest after a deadline.
+          A box can pass through several carriers. If it arrives opened or warm, the last signature does
+          not say on whose trip that happened. Steed pays each carrier for its own trip, and shows which
+          trip has no proof that the box stayed sealed and cold. This page says how, and what nobody can
+          check. The earlier demos, a drone delivery and a payment agent, follow after it.
         </p>
         <div className="guide-paths">
+          <a className="inline-link" href="#shipments">
+            Ship an order <ArrowRight aria-hidden size={16} />
+          </a>
           <a className="inline-link" href="#fresh-delivery">
-            Run a delivery <ArrowRight aria-hidden size={16} />
+            Earlier demos <ArrowRight aria-hidden size={16} />
           </a>
           <Link className="inline-link" href="/lab">
             Try a proof in your browser <ArrowUpRight aria-hidden size={16} />
@@ -84,8 +137,299 @@ export default function Guide() {
       <div className="guide-columns">
         <GuideContents chapters={chapters} />
         <div className="chapters">
+          <section id="shipments">
+            <h2>Ship an order</h2>
+            <p>
+              An order is split into trips. Each trip is a waybill: a small agreement on a Stellar
+              contract with its own locked money. Steed’s server never holds it.
+            </p>
+            <p>
+              {archiveOnly ? "On the live site" : <Link href="/">On the home page</Link>} you play all
+              eight companies of Order 204: 400 vaccine doses, three trips, 235 XLM. Their keys stay in
+              your browser, and the transactions are real, on Stellar Testnet.
+            </p>
+            <ol>
+              <li>
+                Press <strong>Try the demo</strong>, then <strong>Lock 235 XLM</strong>, then{" "}
+                <strong>Go to the next step</strong>.
+              </li>
+              <li>
+                <strong>Sign the pickup.</strong> The factory and the carrier sign, and the carrier gets
+                10.
+              </li>
+              <li>
+                <strong>Open the box</strong> within about 15 seconds of the pickup. The seal breaks and
+                warm air gets in. If you miss that, the box stays shut, the cheat is the shipper’s, and
+                the real proof pays the carrier all 80.
+              </li>
+              <li>
+                <strong>Sign for 400 doses, opened.</strong> The next stop’s screen opens by itself, 15
+                seconds or a little more after the pickup. The answers are ready: the seal is broken. The
+                port hub signs, the carrier gets 50, and the cheat opens by itself. If the box stayed
+                shut, the button reads <strong>Sign for 400 doses, intact</strong>. A company of your own
+                has to say how the box is, and count it.
+              </li>
+              <li>
+                <strong>Change the answer.</strong> You send the real proof with another answer. The
+                contract refuses it with error 307.
+              </li>
+              <li>
+                <strong>Swap the readings.</strong> You send a real proof of 16 invented readings. The
+                contract refuses that too.
+              </li>
+              <li>
+                <strong>Settle with the real proof</strong> within five minutes of the delivery. An
+                opened box sends the last 20 back to the shipper. A box that stayed sealed and cold pays
+                them to the carrier.
+              </li>
+              <li>
+                For trips 2 and 3, press <strong>Go to the next step</strong>,{" "}
+                <strong>Sign the pickup</strong>, <strong>Sign for 400 doses, intact</strong> and{" "}
+                <strong>File the proof</strong>.
+              </li>
+              <li>
+                Press <strong>Open the shipment page</strong>. It is the shipper’s own page.{" "}
+                <strong>Copy the full link</strong> gives you a link that opens everything, and{" "}
+                <strong>Open the shared page</strong> shows what anyone with that link can read and
+                check.
+              </li>
+            </ol>
+            <p>
+              You can also say nothing. After you open the box, the cheat’s screen offers{" "}
+              <strong>Or say nothing.</strong> Nothing is signed or sent, and you can go on with the next
+              trip. Nothing goes back by itself. When the five minutes are over, anyone can send the 20
+              XLM back to the shipper, and the trip then reads <strong>No proof filed</strong>.
+            </p>
+            <p>
+              A real stop looks at the seal, signs for the delivery, and only then opens the box and
+              counts. A box opened before the delivery is signed fails the trip. The stop’s count is a
+              second signature. It moves no money.
+            </p>
+            <h3>The three endings</h3>
+            <dl className="guide-defs">
+              <div>
+                <dt>Proven sealed and cold</dt>
+                <dd>
+                  In all 16 readings the seal was closed and the box was between 2 and 8 °C. The carrier
+                  gets the bonus.
+                </dd>
+              </div>
+              <div>
+                <dt>Proven opened or out of range</dt>
+                <dd>
+                  At least one reading failed. The contract gives one answer, so it cannot say which. The
+                  carrier’s own screen can, because it has the readings. The bonus goes back.
+                </dd>
+              </div>
+              <div>
+                <dt>No proof filed</dt>
+                <dd>
+                  No valid proof came in time. Anyone can then send the bonus back to the shipper. Only
+                  the carrier knows more than that. A carrier with a bad record gains nothing by filing
+                  it, so most bad trips will end here.
+                </dd>
+              </div>
+            </dl>
+            <p className="fine">
+              Map services and data available from U.S. Geological Survey, National Geospatial Program.
+            </p>
+          </section>
+          <section id="private">
+            <h2>What is private</h2>
+            <p>
+              When you write an order, your browser locks the goods, the names, the places and your note
+              before it sends them. Steed’s server keeps the locked text and cannot read it.
+            </p>
+            <p>
+              <strong>Public on Stellar, for everybody:</strong> the address that each company signs
+              with, every price, every deadline, the exact times, how each trip ended, and that the trips
+              of one order belong together.
+            </p>
+            {ON.stops && (
+              <p>
+                A stop can sign with an address made for that one order. Its usual address then does not
+                appear on Stellar for it. The shipper, the companies next to it, readers of the full link
+                and Steed’s server can see whose it is.
+              </p>
+            )}
+            <p>
+              <strong>What Steed’s server knows:</strong> which companies are in an order and at which
+              place, how many trips it has, when things happen, how long the locked texts are, and that a
+              stop filed a report. From that it can guess that a box was refused.
+            </p>
+            <p>
+              <strong>What the people in an order see:</strong> the shipper sees everything. A carrier
+              sees the goods, its own trip and the two stops of it. A stop sees the goods, the companies
+              next to it and its own trips with their prices. Each of them has an invitation link, and it
+              opens that company’s part again on any device.
+            </p>
+            {ON.result ? (
+              <p>
+                <strong>Two links to share:</strong> the full link opens everything, and the reader’s own
+                browser checks the trips on Stellar. The result link shows the shipper’s name, the goods,
+                where they went, and whether every trip was proven sealed and cold. Its reader has to
+                trust the shipper and Steed.
+              </p>
+            ) : (
+              <p>
+                <strong>The link to share:</strong> the full link opens everything, and the reader’s own
+                browser checks the trips on Stellar.
+              </p>
+            )}
+            <p>
+              <strong>If you lose your keys:</strong> Steed cannot open an order for you. The full link
+              can.
+            </p>
+            <p>
+              Steed’s own pages lock your text. If somebody changed those pages, they could read what you
+              read.
+            </p>
+          </section>
+          <section id="samples">
+            <h2>Four finished samples</h2>
+            <p>
+              On 29 December 2026 our script completed four single trips on Stellar Testnet. On each one
+              it sent both lies before it ended the trip, and the contract refused all eight with error
+              307. One script held every key and made up the boxes, readings and companies. No browser
+              and no real seal took part.
+            </p>
+            <dl className="guide-defs">
+              {samples.map(([put, state, money, receipt, changed, swapped]) => (
+                <div key={receipt}>
+                  <dt>{put}</dt>
+                  <dd>
+                    {archiveOnly ? (
+                      state
+                    ) : (
+                      <Link className="inline-link" href={receipt}>
+                        {state}
+                      </Link>
+                    )}
+                    . {money}. Refused: <Transaction hash={changed} label="the changed answer" /> and{" "}
+                    <Transaction hash={swapped} label="the swapped readings" />.
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p>
+              The waybill contract answers without Steed. With Stellar CLI, this command reads the sample
+              with the opened box and sends nothing. State 3 is proven sealed and cold, 4 is proven
+              opened or out of range, and 5 is refunded.
+            </p>
+            <Snippet label="Stellar CLI · read one waybill">{readWaybill}</Snippet>
+            <p>
+              Stellar’s public node keeps transactions for about seven days. After that a receipt can no
+              longer show the refused claims. It still checks the proof, where one was filed, until about
+              28 January 2027.
+            </p>
+            <h3>One finished shipment</h3>
+            <p>
+              {archiveOnly ? (
+                "Our own sample shipment"
+              ) : (
+                <Link className="inline-link" href={sampleShipment}>
+                  Our own sample shipment
+                </Link>
+              )}{" "}
+              has three trips and was finished on Testnet on 29 December 2026. It is not a customer’s:
+              one script of ours held every company’s key, and the goods, seals and loggers are made up.
+              In the record the box was opened on trip 2. That carrier’s two false claims were refused
+              with error 307. The carriers have 205 XLM and the shipper has 30 back.
+            </p>
+            <ul>
+              <li>
+                Two rows on its page say <strong>Cannot check now</strong>: the order, and the stops’
+                reports. Steed’s server has no copy of this sample.
+              </li>
+              <li>
+                From about 5 January 2027 the row <strong>Is anything hidden?</strong> can no longer be
+                checked. Stellar’s public node keeps events for seven days.
+              </li>
+              <li>The link works until about 28 January 2027, unless Testnet is reset sooner.</li>
+            </ul>
+            <p>
+              A receipt’s proof travels in its link. In the browser that played the trip, the link
+              carries the proof and the trip’s transactions, refused ones too. A full link has no room
+              for proofs, so a receipt opened from someone else’s full link can say{" "}
+              <strong>Cannot check now</strong> on that row. Our own sample is the exception: the
+              receipts on its page carry their proofs.
+            </p>
+            <p>
+              The contract also holds waybills from our own test runs. None of them is a real shipment.
+              When we counted on 29 December 2026 at 17:18 UTC, 15 unfinished ones still held test money,
+              1,010 XLM together. Later test runs change these numbers.
+            </p>
+          </section>
+          <section id="proof-limits">
+            <h2>What a proof covers</h2>
+            <p>
+              A seal is worth little if somebody can lie about it. The seal sensor notices the box
+              opening. The logger signs its record of seal and temperature, so nobody without its key can
+              change it. The zero-knowledge proof makes the paid answer follow from that record, under a
+              public rule. The readings stay with the carrier.
+            </p>
+            <p>
+              For a seal alone, a signed “yes” would do. The private temperatures, and the moment the
+              seal broke, give the proof real work.
+            </p>
+            <h3>What nobody can check here</h3>
+            <ul>
+              <li>
+                A proof covers the record, not the box. Keep the logger cold while the box warms, fool
+                the seal’s sensor, or cut into the box without opening the seal, and the proof still
+                passes.
+              </li>
+              <li>
+                Goods can be swapped before the box is sealed, or while it sits at a stop. The box is
+                opened at every stop, to count the goods. No seal and no record covers it there.
+              </li>
+              <li>
+                A broken seal does not say who opened the box, why, or what was taken. A customs check
+                costs the carrier the bonus. Nothing here stops a person opening a box.
+              </li>
+              <li>
+                Whoever holds a logger’s key can sign “sealed” for an opened box. In the demo the shipper
+                and that trip’s carrier both know that key. The carrier gets it after the lock.
+              </li>
+              <li>The trips, the seal and the logger are simulated.</li>
+              <li>
+                A shipment can be locked only from the browser that wrote its order. If you clear that
+                browser, you have to write the order again, or open its full link to read it.
+              </li>
+              <li>
+                Both companies sign a pickup. The demo does that in one browser, with keys that browser
+                made. Two companies on two devices sign one half each: one signs and sends the other a
+                link.
+              </li>
+              <li>
+                A company signs in with a passkey or with a Varial wallet that has a Testnet account. We
+                ran whole trips on Testnet with passkeys, and with a test stand-in for the wallet. We
+                have not run one with the real Varial extension.
+              </li>
+              <li>
+                A company with a passkey is an OpenZeppelin smart account. It starts with that one
+                passkey. You can add a second one on another device. If you lose every passkey, nobody
+                can open the company again, not even Steed.
+              </li>
+              <li>Your passkey works only at usesteed.vercel.app.</li>
+              <li>
+                If a browser loses its own notes of a lock, but not the order, and Steed’s server also
+                forgets the lock, a second lock for the same trip is possible.
+              </li>
+            </ul>
+            <p>
+              Every trip has the 2 to 8 °C rule, and we claim no support for other goods. Addresses,
+              amounts and times are public, so an outsider can see which trips belong together. The money
+              is worthless Testnet XLM, the contract is unaudited, and the proving key came from a test
+              setup with one contributor.
+            </p>
+          </section>
           <section id="fresh-delivery">
-            <h2>Run a fresh delivery</h2>
+            <h2>Earlier demos: run a fresh delivery</h2>
+            <p>
+              The rest of this guide is about Steed’s earlier demos, a drone delivery and a payment
+              agent. They run on their own contract. <Link href="/app">Open the earlier demos</Link>.
+            </p>
             <p>
               Create a new agreement, record a simulated handoff and earn 100 Testnet XLM with a fresh
               proof. The command signs real Testnet transactions on your computer.
@@ -124,8 +468,9 @@ export default function Guide() {
             <Snippet label="Read the public Testnet ledger">{"bun run judge --network"}</Snippet>
             <p>
               The first check verifies six claim proofs, ten fee calculations and altered copies. The
-              second also inspects 29 transactions and runs unsigned simulations. Neither submits a
-              transaction. See the{" "}
+              second also inspects 29 transactions and runs unsigned simulations. Once Testnet’s public
+              history drops a transaction, it checks the contract’s own record and lists the hashes it
+              could not check. Neither submits a transaction. See the{" "}
               <a href="https://github.com/dadadave80/steed/actions/workflows/checks.yml">
                 build and test results
               </a>
@@ -163,9 +508,9 @@ export default function Guide() {
           <section id="examples">
             <h2>Testnet examples</h2>
             <p>
-              Open a saved run and choose <strong>Verify independently</strong>. Compare revisions to see
-              where the money went. These public examples require no account and use valueless Testnet
-              XLM.
+              Open a saved run. The page checks its proof and settlement, and{" "}
+              <strong>Verify again</strong> repeats the check. Compare revisions to see where the money
+              went. These public examples require no account and use valueless Testnet XLM.
             </p>
             <div className="guide-samples">
               {examples.map(([name, title, amount, detail]) => {
@@ -191,7 +536,9 @@ export default function Guide() {
               claim. Compare the first claims for{" "}
               <Link href="/examples/partial-refund?revision=1">three stipends</Link> and the{" "}
               <Link href="/examples/unfiled-correction?revision=1">unfiled correction</Link>. Historic
-              Testnet data can expire. You can still verify the proofs offline.
+              transactions leave Testnet’s public history after about seven days. A receipt is then
+              checked against the contract’s own record, which also expires unless someone extends it.
+              You can always verify the proofs offline.
             </p>
           </section>
           <section id="local">
@@ -291,11 +638,12 @@ export default function Guide() {
               <div>
                 <dt>Expiry</dt>
                 <dd>
-                  The standard rehearsal allows ten minutes to work and five more to file. The expiry
-                  examples use shorter deadlines, shown on each receipt. At or after the agreement’s
-                  claim deadline in ledger time, anyone can submit <code>close(id)</code> directly to the
-                  contract. The sponsor gets the unspent principal and unearned fee. Closing requires a
-                  transaction. Completed transfers stay paid.
+                  A flight allows {FLIGHT_WINDOWS.work} seconds to work and {FLIGHT_WINDOWS.filing} more
+                  to file. A payment run allows {TERMS.workSeconds / 60} minutes and{" "}
+                  {TERMS.filingSeconds / 60} more. Saved examples can use other deadlines, shown on each
+                  receipt. At or after the agreement’s claim deadline in ledger time, anyone can submit{" "}
+                  <code>close(id)</code> directly to the contract. The sponsor gets the unspent principal
+                  and unearned fee. Closing requires a transaction. Completed transfers stay paid.
                 </dd>
               </div>
             </dl>
@@ -523,9 +871,11 @@ console.log(before.balance, request.summary, request.hash);`}</Snippet>
               releases clears previous checks. You can also verify an example on its own page.
             </p>
             <p>
-              A saved proof does not establish finality. If the RPC is unavailable or its history has
-              expired, ledger status stays unconfirmed. If the release or amounts conflict, stop and
-              obtain an independent copy.
+              A saved proof does not establish finality. If the transaction has left Testnet’s public
+              history, the SDK compares the receipt with the contract’s stored record and reports{" "}
+              <code>recorded</code>. That record cannot show the transaction hash or which proof was
+              submitted. If the RPC or the record is unavailable, ledger status stays unconfirmed. If the
+              release or amounts conflict, stop and obtain an independent copy.
             </p>
           </section>
           <section id="sdk">
@@ -540,7 +890,8 @@ console.log(before.balance, request.summary, request.hash);`}</Snippet>
             <p>
               A rehearsal reports a local ledger. A Testnet pin enables read-only RPC checks. Both paths
               report claim proofs as unavailable until you supply a <code>proof</code> callback. The CLI
-              in <code>examples/verify-receipt</code> includes that verifier.
+              in <code>examples/verify-receipt</code> includes that verifier. A <code>recorded</code>{" "}
+              ledger says nothing about the proof in the file, so supply the callback.
             </p>
             <h3>Integrate an executor</h3>
             <p>

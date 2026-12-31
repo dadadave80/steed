@@ -39,8 +39,8 @@ test("full runs partition the entire Bun suite without overlap", () => {
 });
 
 test("receipt documentation and individual test edits stay isolated", () => {
-  expect(files(["README.md"])).toEqual(["./scripts/quality/judge/readme.test.ts"]);
-  expect(plan(["README.md"])).toMatchObject({
+  expect(files(["EARLIER-DEMOS.md"])).toEqual(["./scripts/quality/judge/readme.test.ts"]);
+  expect(plan(["EARLIER-DEMOS.md"])).toMatchObject({
     build: false,
     postgres: false,
     quality: true,
@@ -59,7 +59,12 @@ test("receipt documentation and individual test edits stay isolated", () => {
 });
 
 test("standalone Markdown changes still run Biome without exercising their owners", () => {
-  for (const file of ["scripts/quality/browser/README.md", "packages/db/README.md", "infra/README.md"]) {
+  for (const file of [
+    "README.md",
+    "scripts/quality/browser/README.md",
+    "packages/db/README.md",
+    "infra/README.md",
+  ]) {
     expect(plan([file])).toEqual({ ...plan([]), lint: true, quality: true });
   }
   expect(plan([".gitignore"])).toEqual(plan([]));
@@ -239,7 +244,9 @@ test("native checks include every Wasm reader and keep test vectors local to the
     "gateway",
     "settlement",
     "verifier",
+    "waybill",
   ]);
+  expect(targets("contracts/waybill/src/lib.rs")).toEqual(["waybill"]);
   expect(targets("contracts/settlement/src/lib.rs", "tools/host/src/main.rs")).toEqual([
     "dispatch",
     "gateway",

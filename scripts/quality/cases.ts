@@ -241,8 +241,9 @@ export async function fund(host: Host, spec: Scenario, key: string, audit: Recei
   assert(s && s.stage === "executing" && !s.request);
   assert.equal(s.agreement.network, "local");
   assert.equal(s.agreement.kind, spec.input.kind);
-  assert.equal(s.agreement.workEnd, host.clock.now + 600);
-  assert.equal(s.agreement.claimEnd, host.clock.now + 900);
+  const [work, filing] = spec.input.kind === "mission" ? [90, 150] : [600, 300];
+  assert.equal(s.agreement.workEnd, host.clock.now + work);
+  assert.equal(s.agreement.claimEnd, host.clock.now + work + filing);
   assert.deepEqual(
     s.history.map((h) => h.method),
     ["fund"],

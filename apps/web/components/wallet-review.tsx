@@ -244,6 +244,26 @@ export function WalletPanel({ review, locked = false }: { review: Review; locked
         lock={!!step}
         onClose={review.cancel}
         wide
+        footer={
+          approval && (
+            <>
+              {step && (
+                <p role="status" className="feedback">
+                  <Spinner />
+                  {step}
+                </p>
+              )}
+              <div className="direct-actions">
+                <button type="button" className="btn ghost" disabled={!!step} onClick={review.cancel}>
+                  Cancel
+                </button>
+                <button type="button" className="btn primary" disabled={!!step} onClick={review.approve}>
+                  Sign and submit <ArrowRight size={16} />
+                </button>
+              </div>
+            </>
+          )
+        }
       >
         {approval && (
           <div className="direct-review">
@@ -290,20 +310,6 @@ export function WalletPanel({ review, locked = false }: { review: Review; locked
               Approval in Varial submits this exact transaction. Addresses, amounts and contract
               arguments will be public.
             </p>
-            {step && (
-              <p role="status">
-                <Spinner />
-                {step}
-              </p>
-            )}
-            <div className="direct-actions">
-              <button type="button" className="btn ghost" disabled={!!step} onClick={review.cancel}>
-                Cancel
-              </button>
-              <button type="button" className="btn primary" disabled={!!step} onClick={review.approve}>
-                Sign and submit <ArrowRight size={16} />
-              </button>
-            </div>
           </div>
         )}
       </Drawer>

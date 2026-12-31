@@ -194,6 +194,7 @@ export type FixtureOptions = {
     | "key"
     | "code"
     | "job"
+    | "payout"
     | "network"
     | "head"
     | "root";
@@ -303,6 +304,24 @@ export function releaseEntries(d: Deployment = pin, mutation?: FixtureOptions["m
     code(verifierCode),
   ];
   return asEntries(values, mutation);
+}
+
+/** An RPC whose history starts after the fixture's settlement. A ledger closes every five seconds. */
+export function forget(
+  oldestLedger = 51,
+  latestLedger = 55,
+  settled = 50,
+): LedgerReader["getTransaction"] {
+  // The SDK types close times as numbers but passes on the strings that Stellar's RPC sends.
+  const closeTime = (ledger: number) => String(300 + (ledger - settled) * 5) as unknown as number;
+  return async (txHash) => ({
+    status: rpc.Api.GetTransactionStatus.NOT_FOUND,
+    txHash,
+    latestLedger,
+    latestLedgerCloseTime: closeTime(latestLedger),
+    oldestLedger,
+    oldestLedgerCloseTime: closeTime(oldestLedger),
+  });
 }
 
 export function fixture({
@@ -434,6 +453,7 @@ export function fixture({
   if (historical) Object.assign(head, { revision: 2, returned: cap - paid, closed: true });
   if (mutation === "head") head.paid += 1n;
   if (mutation === "job") head.terms = raw(45);
+  if (mutation === "payout") head.paid -= TERMS.commission;
   if (mutation === "root") head.root = raw(38);
   const rowValue = (r: ChainRow) => coreABI.nativeToScVal(r, typeDef("ResultRow"));
   const asJob = (j: ChainJob) => data(pin.core, jobKey(id), coreABI.nativeToScVal(j, typeDef("Job")));
@@ -525,7 +545,12 @@ export function fixture({
     confirmed,
     settledAt: at,
   });
-  const values = [asJob(head), asRow(row)];
+  // The settlement wrote both entries at ledger 50. A stale node has not reached it.
+  const written = mutation === "stale" ? 48 : confirmed.ledger;
+  const entries = asEntries([asJob(head), asRow(row)]).map((item) => ({
+    ...item,
+    lastModifiedLedgerSeq: written,
+  }));
   const reader: LedgerReader = {
     async getNetwork() {
       return { passphrase: mutation === "network" ? "other" : TESTNET, protocolVersion: "30" };
@@ -534,10 +559,10 @@ export function fixture({
       return transaction;
     },
     async getLedgerEntries(...keys) {
-      const entries = [...releaseEntries(pin, mutation), ...asEntries(values)]
+      const found = [...releaseEntries(pin, mutation), ...entries]
         .filter(({ key }) => keys.some((k) => k.equals(key)))
         .filter(({ key }) => mutation !== "missing" || !key.equals(dataKey(pin.core, jobKey(id))));
-      return { entries, latestLedger: mutation === "stale" ? 49 : 55 };
+      return { entries: found, latestLedger: mutation === "stale" ? 49 : 55 };
     },
   };
   return { bundle, reader, transaction, action, row, before, head, plan, confirmed };

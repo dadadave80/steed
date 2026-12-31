@@ -7,7 +7,7 @@ import { savedTransfers } from "../../../apps/web/lib/sample-transfers";
 import { sampleDigest, sampleLink, samplePin, sampleReceipts } from "../../../apps/web/lib/samples";
 import budget from "../../../examples/dispatch-budget/report.json";
 
-const readme = readFileSync(new URL("../../../README.md", import.meta.url), "utf8");
+const readme = readFileSync(new URL("../../../EARLIER-DEMOS.md", import.meta.url), "utf8");
 const explorer = "https://stellar.expert/explorer/testnet/";
 const lines = readme.split("\n");
 const plain = (s: string) =>

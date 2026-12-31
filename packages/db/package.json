@@ -5,7 +5,9 @@
   "type": "module",
   "license": "Apache-2.0",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./connection": "./src/connection.ts",
+    "./private": "./src/private.ts"
   },
   "scripts": {
     "typecheck": "bun run --bun tsc --noEmit --project tsconfig.json"

@@ -4,6 +4,7 @@ import { createServiceClient, type PublicSession } from "@steed/api/client";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { passkeyRecovery } from "../lib/access";
+import { PASSKEY_REMOVED } from "../lib/ship/private/words";
 import { caseAccess } from "./cases";
 import {
   AccessProgress,
@@ -306,6 +307,10 @@ test("owners know which passkey to use before consenting and at each handoff", (
   expect(preview("replace")).toContain("replacement to remove owner 7");
   expect(preview("revoke")).toContain("current passkey");
   expect(preview("revoke")).not.toContain("new");
+  // A passkey that accepted private orders as a stop is the only one that signs them.
+  expect(preview("replace")).toContain(PASSKEY_REMOVED);
+  expect(preview("revoke")).toContain(PASSKEY_REMOVED);
+  expect(preview("add")).not.toContain(PASSKEY_REMOVED);
   const progress = (step: AccountStep, active = true) =>
     renderToStaticMarkup(createElement(AccessProgress, { active, step }));
   for (const [step, phrase] of [

@@ -46,7 +46,10 @@ async function read(path: string): Promise<unknown> {
   return f.json();
 }
 
-function exitCode(result: CheckedReceipt, online: boolean) {
+const recordNote =
+  "A transaction has left this RPC's history, so its hash and event were not checked. The contract's stored record matches the receipt.";
+
+export function exitCode(result: CheckedReceipt, online: boolean) {
   if (
     result.source !== "pinned" ||
     result.proof === "invalid" ||
@@ -57,7 +60,9 @@ function exitCode(result: CheckedReceipt, online: boolean) {
   if (
     result.economics !== "valid" ||
     result.proof === "unavailable" ||
-    (online && (result.ledger !== "confirmed" || result.freshness === "unknown"))
+    (online &&
+      ((result.ledger !== "confirmed" && result.ledger !== "recorded") ||
+        result.freshness === "unknown"))
   )
     return 2;
   return 0;
@@ -88,6 +93,7 @@ export async function run(args: string[]) {
       feeStroops: receipt.fees,
       deltaStroops: receipt.delta,
       checks: result,
+      ...(result.ledger === "recorded" ? { note: recordNote } : {}),
     },
     code: exitCode(result, !!opts.rpc),
   };

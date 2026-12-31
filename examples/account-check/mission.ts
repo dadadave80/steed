@@ -2,7 +2,7 @@
 import { ClientError, type createServiceClient, type Operation, type Run } from "@steed/api/client";
 import { asHex, jobId } from "@steed/chain";
 import { errors, type FundingApproval, type OwnerAuthorization } from "@steed/db";
-import type { DeskState, Draft } from "@steed/engine/desk";
+import { type DeskState, type Draft, FLIGHT_WINDOWS } from "@steed/engine/desk";
 import {
   agreement,
   confirmation,
@@ -47,6 +47,8 @@ export type Server = LedgerReader & Pick<rpc.Server, "getLatestLedger">;
 type Options = { wait: (ms: number) => Promise<void>; log: (message: string) => void };
 
 const budget = feeCap("mission").toString();
+// A flight signed before the windows were shortened keeps the longer ones.
+const windows = [FLIGHT_WINDOWS, { work: TERMS.workSeconds, filing: TERMS.filingSeconds }];
 
 export function confirmed(run: Run<DeskState>, mission: Mission) {
   const { progress, deployment: d } = mission;
@@ -72,8 +74,9 @@ export function confirmed(run: Run<DeskState>, mission: Mission) {
       a.network === "testnet" &&
       a.verifier === d.mission.verifier &&
       a.asset === d.asset &&
-      a.workEnd - a.openedAt === TERMS.workSeconds &&
-      a.claimEnd - a.workEnd === TERMS.filingSeconds &&
+      windows.some(
+        ({ work, filing }) => a.workEnd - a.openedAt === work && a.claimEnd - a.workEnd === filing,
+      ) &&
       s.fees.funded === budget &&
       s.fees.paid === "0" &&
       !s.principal,

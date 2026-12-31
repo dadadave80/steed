@@ -89,7 +89,7 @@ async function offlineRpc(page: Page) {
   const replay = {
     calls: [] as string[],
     failures: [] as unknown[],
-    mode: "idle" as "idle" | "read" | "outage" | "mismatch" | "verify",
+    mode: "idle" as "idle" | "read" | "outage" | "mismatch" | "forgotten" | "verify",
   };
   await page.route(/^https:\/\/soroban-testnet\.stellar\.org\/?$/, async (route) => {
     const request = route.request();
@@ -105,9 +105,11 @@ async function offlineRpc(page: Page) {
       const { id, method } = body;
       replay.calls.push(method);
       assert.notEqual(replay.mode, "idle", "RPC without user action");
-      if (method === "getEvents" || method === "getTransaction")
-        assert(replay.mode === "verify" || replay.mode === "mismatch", "Unexpected historical lookup");
-      const result = testnetRead(body, replay.mode === "mismatch");
+      const { mode } = replay;
+      const historical = method === "getEvents" || method === "getTransaction";
+      if (historical && !(mode === "forgotten" && method === "getTransaction"))
+        assert(mode === "verify" || mode === "mismatch", "Unexpected historical lookup");
+      const result = testnetRead(body, mode === "mismatch" || mode === "forgotten" ? mode : undefined);
       const payload =
         replay.mode === "outage" ? { error: { code: -32603, message: "Offline" } } : { result };
       return route.fulfill({ headers, json: { jsonrpc: "2.0", id, ...payload } });
@@ -155,16 +157,34 @@ export async function publicPages(page: Page, touch: boolean) {
   await expect(page.locator("form").filter({ has: id }).getByRole("alert")).toBeInViewport();
   await id.fill(new URL(path, page.url()).href);
   assert.deepEqual(rpc.calls, [], "Pasting a receipt link must not trigger a ledger read");
-  rpc.mode = "read";
+  rpc.mode = "forgotten";
   await button(page, "Open receipt").click();
   await expect(page.locator("#transactions")).toBeInViewport();
   assert.equal(new URL(page.url()).hash, "#transactions");
-  // Opening a public example checks supersession. Wait for this read before
+  // Opening a public example checks supersession and settlement once. Wait for both before
   // navigating so an unloaded receipt cannot race the next page's network guard.
   await expect(
     page.getByText("Stellar lists revision 2. The amounts below are historical."),
   ).toBeVisible();
-  assert.deepEqual(rpc.calls, ["getNetwork", "getLedgerEntries"]);
+  const checks = page.getByRole("region", { name: "Settlement checks" });
+  await expect(checks).toContainText("Proof valid · matches contract record, hash not checked", {
+    timeout: 45000,
+  });
+  await expect(checks).toContainText("so its hash was not checked");
+  await expect(checks).toContainText("Superseded");
+  await expect(checks).not.toContainText(/confirmed/i);
+  await expect(checks.locator(":focus")).toHaveCount(0);
+  assert.deepEqual(rpc.calls.toSorted(), [
+    "getLedgerEntries",
+    "getLedgerEntries",
+    "getNetwork",
+    "getNetwork",
+    "getTransaction",
+  ]);
+  rpc.mode = "outage";
+  await button(checks, "Verify again").click();
+  await expect(checks).toContainText("Proof valid · ledger unavailable", { timeout: 45000 });
+  await expect(checks).not.toContainText("Matches contract record");
   const afterReceipt = rpc.calls.length;
   rpc.mode = "idle";
   await budgetTimeline(page, touch);

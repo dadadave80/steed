@@ -15,9 +15,13 @@ import {
   MemoryStorage,
   SmartAccountKit,
 } from "smart-account-kit";
-import { deploymentFor, verifyOwnerAuthorization } from "./owner";
+import { compact, deploymentFor, verifyAssertion, verifyOwnerAuthorization } from "./owner";
 import {
+  AccountError,
+  accountError,
   assertAuthorizedCall,
+  type Enrollment,
+  loginChallenge,
   MAX_AUTH_LEDGERS,
   OWNER_RULE_NAME,
   type RelayPayload,
@@ -42,7 +46,15 @@ export const browserPasskeys: BrowserPasskeys = {
 
 export type EnrollmentChallenge = Extract<ChallengeResponse, { registration: unknown }>;
 export type EnrollmentStep = "verify-new" | "approve-add";
+/** A new passkey, and the request for its account that Steed was too busy to send. */
+export type UnsentPasskey = { made: Enrollment; payload: RelayPayload };
 type Connected = { kit: SmartAccountKit; owner: VerifiedOwner };
+
+/**
+ * How often each browser has ended a request for a passkey with a secret answer. A plain refusal counts twice, and a
+ * closed window once, because a browser can call its own refusal that. From two on, it is asked for a passkey alone.
+ */
+const refusals = new WeakMap<BrowserPasskeys, number>();
 
 function url64(value: Uint8Array) {
   return Buffer.from(value)
@@ -96,6 +108,38 @@ export class Passkeys {
     return result;
   }
 
+  /** Proves who holds the passkey. The device signs the bound challenge, never the server's own bytes. */
+  prove(options: PublicKeyCredentialRequestOptionsJSON, id?: string) {
+    const challenge = loginChallenge(this.origin, options.challenge);
+    return this.authenticate({ ...options, challenge }, id);
+  }
+
+  /**
+   * Checks here that the key a server names for an account is the one that has just answered. The account's address says
+   * nothing of the key, so without this a server could name an account that somebody else's key opens. made: the
+   * passkey as this browser's own registration returned it.
+   */
+  async verify(
+    options: PublicKeyCredentialRequestOptionsJSON,
+    { id, response }: AuthenticationResponseJSON,
+    owner: Enrollment,
+    made?: Enrollment,
+  ) {
+    const from = (text: string) => Uint8Array.from(Buffer.from(text, "base64"));
+    const said = {
+      authData: from(response.authenticatorData),
+      clientData: from(response.clientDataJSON),
+      signature: compact(from(response.signature)),
+    };
+    const challenge = loginChallenge(this.origin, options.challenge);
+    try {
+      requireAccount(owner.credentialId === id && (!made || owner.publicKey === made.publicKey));
+      await verifyAssertion(said, challenge, owner.publicKey, this.origin);
+    } catch {
+      throw new AccountError("WRONG_OWNER");
+    }
+  }
+
   async connect(owner: VerifiedOwner) {
     // Only the signed-in credential is hydrated, after server verification.
     // The Kit independently checks immutable birth and the active signer on Stellar.
@@ -137,10 +181,29 @@ export class Passkeys {
     await current?.kit.disconnect();
   }
 
+  /**
+   * Asks for the new passkey, and for one that can give a secret answer later (WebAuthn's PRF extension). Some devices
+   * give that only to a passkey that was made with it. Nothing is asked of the secret here, and none comes back.
+   */
+  private async enroll(options: PublicKeyCredentialCreationOptionsJSON) {
+    const ended = refusals.get(this.browser) ?? 0;
+    if (ended > 1) return this.browser.register(options);
+    const extensions = { ...options.extensions, prf: {} };
+    try {
+      return await this.browser.register({ ...options, extensions });
+    } catch (error) {
+      const { code } = accountError(error);
+      // A passkey that is there already, or a wrong web address, says nothing about the extension.
+      if (code === "CANCELLED") refusals.set(this.browser, ended + 1);
+      else if (code === "UNAVAILABLE") refusals.set(this.browser, 2);
+      throw error;
+    }
+  }
+
   async register(
     challenge: EnrollmentChallenge,
     onStep?: (step: EnrollmentStep) => void,
-  ): Promise<RelayRequest> {
+  ): Promise<{ request: RelayRequest; made: Enrollment }> {
     requireAccount(this.browser.supported(), "UNSUPPORTED");
     const { registration: options } = challenge;
     requireAccount(
@@ -153,7 +216,7 @@ export class Passkeys {
     );
     let registration: RegistrationResponseJSON | undefined;
     const enrollmentKit = this.createKit(new MemoryStorage(), async () => {
-      registration = await this.browser.register(options);
+      registration = await this.enroll(options);
       onStep?.("verify-new");
       return registration;
     });
@@ -165,7 +228,8 @@ export class Passkeys {
         authenticatorSelection: { residentKey: "required" },
       });
       const { relayerPayload, credentialId } = wallet;
-      const { address, func } = deploymentFor({ credentialId, publicKey: url64(wallet.publicKey) });
+      const made = { credentialId, publicKey: url64(wallet.publicKey) };
+      const { address, func } = deploymentFor(made);
       requireAccount(
         wallet.contractId === address &&
           relayerPayload?.func === func.toXdr("base64") &&
@@ -174,10 +238,13 @@ export class Passkeys {
         "SCOPE",
       );
       return {
-        challengeId,
-        registration: wallet.rawResponse,
-        possession: await this.authenticate(challenge.possession, credentialId),
-        payload: { func: relayerPayload.func, auth: [relayerPayload.auth[0]] },
+        request: {
+          challengeId,
+          registration: wallet.rawResponse,
+          possession: await this.prove(challenge.possession, credentialId),
+          payload: { func: relayerPayload.func, auth: [relayerPayload.auth[0]] },
+        },
+        made,
       };
     }
     const { owner, kit } = this.active;
@@ -191,7 +258,7 @@ export class Passkeys {
         owner.publicKey !== url64(key.publicKey),
       "DUPLICATE",
     );
-    const possession = await this.authenticate(challenge.possession, key.credentialId);
+    const possession = await this.prove(challenge.possession, key.credentialId);
     onStep?.("approve-add");
     const signer = createWebAuthnSigner(
       TESTNET.webauthnVerifierAddress,
@@ -199,7 +266,21 @@ export class Passkeys {
       key.credentialId,
     );
     const tx = await kit.rules.add(createDefaultContext(), OWNER_RULE_NAME, [signer], new Map());
-    return { challengeId, registration, possession, payload: await this.admin(tx) };
+    return {
+      request: { challengeId, registration, possession, payload: await this.admin(tx) },
+      made: { credentialId: key.credentialId, publicKey: url64(key.publicKey) },
+    };
+  }
+
+  /** Asks again for the account of a passkey that is on the device already, with one prompt and nothing new made. */
+  async again(
+    challenge: EnrollmentChallenge,
+    { made, payload }: UnsentPasskey,
+    onStep?: (step: EnrollmentStep) => void,
+  ): Promise<{ request: RelayRequest; made: Enrollment }> {
+    onStep?.("verify-new");
+    const possession = await this.prove(challenge.possession, made.credentialId);
+    return { request: { challengeId: challenge.challengeId, possession, payload }, made };
   }
 
   async remove(targetRuleId: number) {

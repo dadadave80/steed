@@ -48,6 +48,10 @@ export interface ApiOptions<
   /** Machine-paid routes provide their own service authentication and payment checks. */
   paid?: Hono<P>;
   mount?: (router: Hono<ServiceEnv>) => void;
+  /** Routes for a reader with a shared link. They see no session and must check the link themselves. */
+  shared?: Hono;
+  /** Workspace ids with an unfinished passkey action. Without it, no old account is cleaned up when auth is on. */
+  unfinishedAccounts?: () => Promise<string[]>;
   draft?: (actor: Actor, input: StartInput) => MaybePromise<unknown>;
   networkStatus?: (actor?: Actor) => MaybePromise<unknown>;
   /** Reflect a runtime pause in the health response even while the store is available. */
@@ -90,6 +94,13 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
   }
   const cookie = secure ? "__Host-steed" : store.network === "testnet" ? "steed_testnet" : "steed_local";
   const cookieOptions = { secure, path: "/", httpOnly: true, sameSite: "Strict" as const };
+  // A browser may hold one more session per seat. Each seat signs in through the same routes.
+  const jar = (c: Context) => {
+    const seat = c.req.header("steed-seat");
+    if (seat === undefined) return cookie;
+    if (!/^[1-9]$/.test(seat)) throw new ServiceError("BAD_REQUEST");
+    return cookie + "-" + seat;
+  };
   const worker = execute ? createWorker({ store, execute }) : null;
   // An API retry can arrive before the first hosted delivery acquires a worker lease.
   // Coalesce only concurrent notifications. The outbox remains the source of truth.
@@ -111,12 +122,25 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
   }
   const app = new Hono<ServiceEnv>().basePath("/api/v1");
   const writeCookie = (c: Context, session: Session) => {
-    setCookie(c, cookie, session.token, {
+    setCookie(c, jar(c), session.token, {
       ...cookieOptions,
       maxAge: Math.max(0, session.actor.expiresAt - store.now()),
     });
   };
-  const getSession = (c: Context) => store.getSession(getCookie(c, cookie));
+  // The worker can be asleep while people make accounts, so the API cleans up as well.
+  const unfinished = options.unfinishedAccounts ?? (auth ? undefined : async () => []);
+  let nextCleanup = 0;
+  async function cleanUp() {
+    const now = store.now();
+    if (now < nextCleanup) return;
+    nextCleanup = now + 60;
+    try {
+      await store.purge(unfinished);
+    } catch {
+      // The account is already made. The next one tries again.
+    }
+  }
+  const getSession = (c: Context) => store.getSession(getCookie(c, jar(c)));
   function requireCapacity(c: Context) {
     if (!store.saturated()) return;
     c.header("Retry-After", "1");
@@ -187,6 +211,7 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
     });
   }
   if (paid) app.route("/paid", paid);
+  if (options.shared) app.route("/public/shipments", options.shared);
 
   // Restore an existing workspace without starting a guest session on a passive page visit.
   app.get("/session", async (c) => {
@@ -200,6 +225,7 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
     const current = await getSession(c);
     if (!current) requireCapacity(c);
     const session = current ?? (await store.createSession());
+    if (!current) await cleanUp();
     writeCookie(c, session);
     return c.json(session.view);
   });
@@ -225,13 +251,14 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
     c.set("actor", session.actor);
     c.set("upgradeSession", async (principalId) => {
       const fresh = await store.upgradeSession(session.actor, principalId);
+      await cleanUp();
       writeCookie(c, fresh);
       c.header("X-CSRF-Token", fresh.view.csrfToken);
       return fresh.view;
     });
     c.set("revokeSessions", async (principalId) => {
       await store.revokeSessions(principalId);
-      if (principalId === session.actor.principalId) deleteCookie(c, cookie, cookieOptions);
+      if (principalId === session.actor.principalId) deleteCookie(c, jar(c), cookieOptions);
     });
     await next();
   });
@@ -243,7 +270,7 @@ export function createApi<State = unknown, Bundle = unknown, A extends Env = Env
   app.post("/guest-sessions/logout", async (c) => {
     await parseBody(c, empty);
     await store.logout(c.get("actor"));
-    deleteCookie(c, cookie, cookieOptions);
+    deleteCookie(c, jar(c), cookieOptions);
     return c.json({ ok: true });
   });
   if (auth) app.route("/auth", auth);

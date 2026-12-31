@@ -1,0 +1,250 @@
+/* The live map of the bay. Until its first frame is drawn the still picture or the strip map stands in its place. */
+.ship {
+  & .live-map {
+    position: relative;
+    min-width: 0;
+  }
+  & .live-map:is([data-state="still"], [data-state="off"]) {
+    display: contents;
+  }
+  /* The picture, the buttons over its lower right corner, and the caption under it. */
+  & .live-map-scene {
+    display: grid;
+    grid-template: "view" auto "said" auto / minmax(0, 1fr);
+    margin: 0;
+  }
+  & .live-map:not([data-full])[data-state="trying"] .live-map-scene {
+    position: absolute;
+    inset: 0 0 auto;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  /* A map that keeps its place is as tall before the first frame, and where it cannot run, as it is when it is on. */
+  & .live-map[data-place]:is([data-state="still"], [data-state="off"]) {
+    display: block;
+  }
+  & .live-map[data-place]:not([data-full])[data-state="trying"] .live-map-scene {
+    position: static;
+    visibility: visible;
+    pointer-events: auto;
+  }
+  & .live-map[data-place]:not([data-state="on"]) :is(canvas, .live-map-tags, .live-map-keys) {
+    visibility: hidden;
+  }
+  & .live-map-view {
+    grid-area: view;
+    position: relative;
+    aspect-ratio: var(--map-shape, 2 / 1);
+    overflow: hidden;
+  }
+  & .live-map-view canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    /* A swipe up or down scrolls the page. A swipe sideways turns the map. */
+    touch-action: pan-y;
+    cursor: grab;
+  }
+  & .live-map-view canvas:active {
+    cursor: grabbing;
+  }
+  & .live-map-tags {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+
+    /* The thin post a name stands on */
+    & i {
+      position: absolute;
+      top: 0;
+      left: 0;
+      visibility: hidden;
+      width: 1px;
+      background: var(--ink);
+    }
+  }
+  & .live-map-tag {
+    position: absolute;
+    top: 0;
+    left: 0;
+    visibility: hidden;
+    margin: 0;
+    color: var(--soft);
+    font-size: var(--t-tag);
+    line-height: 1.35;
+    white-space: nowrap;
+    /* The words sit on the drawing itself. An edge of ground cuts a route's line where it passes, and a soft one round it
+       keeps every contour off them. */
+    text-shadow:
+      2px 0 var(--ground),
+      -2px 0 var(--ground),
+      0 2px var(--ground),
+      0 -2px var(--ground),
+      1.5px 1.5px var(--ground),
+      -1.5px 1.5px var(--ground),
+      1.5px -1.5px var(--ground),
+      -1.5px -1.5px var(--ground),
+      0 0 2px var(--ground),
+      0 0 2px var(--ground),
+      0 0 3px var(--ground),
+      0 0 3px var(--ground),
+      0 0 5px var(--ground),
+      0 0 5px var(--ground),
+      0 0 7px var(--ground),
+      0 0 7px var(--ground);
+
+    & b {
+      display: block;
+      color: var(--ink);
+      font-size: var(--t-small);
+      font-weight: var(--w-strong);
+    }
+    &.stop:not(.box) b {
+      color: var(--soft);
+      font-size: var(--t-tag);
+      font-weight: var(--w-text);
+    }
+    &.answer b {
+      font-size: var(--t-head);
+      line-height: 1.2;
+      letter-spacing: -0.025em;
+    }
+    &.answer span {
+      color: var(--ink);
+    }
+  }
+  /* Named with its element, so a page's own rule for a fieldset does not space these buttons apart. */
+  & .live-map fieldset.live-map-keys {
+    grid-area: view;
+    place-self: end;
+    position: relative;
+    display: flex;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: var(--hush);
+  }
+  & .live-map-keys button {
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    height: 44px;
+    margin: 0;
+    padding: 0;
+    border-radius: var(--r-chip);
+    font-size: var(--t-small);
+    line-height: 1;
+    cursor: pointer;
+
+    & svg {
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+  }
+  & .live-map-keys button:hover {
+    background: var(--hush-lift);
+  }
+  & .live-map-keys .live-map-back {
+    padding: 0 14px;
+  }
+  /* A mouse or a finger turns the map by dragging. The two turn buttons show once the keyboard is in the group.
+     A tap or a click on Reset view is not the keyboard, and opens nothing. */
+  & .live-map-keys:not(:has(:focus-visible)) .live-map-turn {
+    position: absolute;
+    width: 1px;
+    min-width: 0;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  & .live-map-scene figcaption {
+    grid-area: said;
+    margin-top: 8px;
+    color: var(--quiet);
+    font-size: var(--t-tag);
+    line-height: 1.35;
+  }
+  & .live-map-said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    list-style: none;
+  }
+}
+@media (max-width: 759px) {
+  .ship {
+    /* On a phone the one button stands beside the caption, so it never covers a stop. */
+    & .live-map-scene {
+      grid-template: "view view" auto "said keys" auto / minmax(0, 1fr) auto;
+    }
+    & .live-map fieldset.live-map-keys {
+      grid-area: keys;
+      place-self: start end;
+      margin: 8px 0 0 10px;
+    }
+    & .live-map-view {
+      aspect-ratio: var(--map-shape-small, 4 / 3);
+    }
+    /* Two fingers zoom on a phone. Its two zoom buttons show once the keyboard is in the group, like the turn buttons. */
+    & .live-map-keys:not(:has(:focus-visible)) .live-map-zoom {
+      position: absolute;
+      width: 1px;
+      min-width: 0;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+}
+/* A map that fills what it stands in, with the page's words over it. Its parent has a place and a size of its own. */
+.ship .live-map[data-full] {
+  position: absolute;
+  inset: 0;
+
+  &:is([data-state="still"], [data-state="off"], [data-state="trying"]) {
+    display: block;
+  }
+  & .live-map-scene,
+  & .live-map-view {
+    position: absolute;
+    inset: 0;
+    display: block;
+    aspect-ratio: auto;
+  }
+  & :is(canvas, .live-map-tags) {
+    transition: opacity 500ms;
+  }
+  &:not([data-state="on"]) :is(canvas, .live-map-tags) {
+    opacity: 0;
+  }
+  & figcaption {
+    position: absolute;
+    z-index: 2;
+    right: var(--pad);
+    bottom: 28px;
+    margin: 0;
+    text-align: right;
+    pointer-events: none;
+  }
+  & fieldset.live-map-keys {
+    position: absolute;
+    z-index: 2;
+    right: var(--pad);
+    bottom: 84px;
+    margin: 0;
+  }
+}

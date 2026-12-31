@@ -1,13 +1,22 @@
 import { rpc, StrKey } from "@stellar/stellar-sdk";
 import { type AccountTransport, SessionApi, type SessionScope } from "./http";
-import { type BrowserPasskeys, browserPasskeys, type EnrollmentStep, Passkeys } from "./passkey";
+import {
+  type BrowserPasskeys,
+  browserPasskeys,
+  type EnrollmentStep,
+  Passkeys,
+  type UnsentPasskey,
+} from "./passkey";
 import {
   type Account,
   AccountError,
   type ApprovalIntent,
+  accountError,
   assertApproval,
   assertRevocation,
+  type Enrollment,
   MAX_AUTH_LEDGERS,
+  type PasskeyOwner,
   type RelayPayload,
   type RevocationIntent,
   relyingParty,
@@ -54,6 +63,16 @@ export type AccountOptions = {
   wallet?: StellarWallet;
   passkeys?: BrowserPasskeys;
   latestLedger?: () => Promise<number>;
+  /**
+   * Asked at every sign-in with a passkey, before the account counts as signed in: whether this very passkey opens it.
+   * "no" and "silent" both end the session, and only "silent" is worth another try.
+   */
+  owns?: (owner: PasskeyOwner) => Promise<"yes" | "no" | "silent">;
+  /**
+   * Holds a new passkey that Steed was too busy to use, for the next createPasskey(). Pass the same object to several
+   * instances to share it. It is kept in memory only.
+   */
+  unsent?: { passkey?: UnsentPasskey };
   /** Optional, tab-local operation markers. Never persist a session or signed request. */
   recovery?: {
     read(scope: SessionScope): string | null;
@@ -67,22 +86,6 @@ async function latestLedger() {
   const [network, ledger] = await Promise.all([server.getNetwork(), server.getLatestLedger()]);
   requireAccount(network.passphrase === TESTNET.networkPassphrase, "WRONG_NETWORK");
   return ledger.sequence;
-}
-
-function normalize(error: unknown) {
-  if (error instanceof AccountError) return error;
-  if (error instanceof Error && error.cause instanceof DOMException) return normalize(error.cause);
-  if (
-    error instanceof Error &&
-    (error.name === "NotAllowedError" ||
-      error.name === "AbortError" ||
-      (error instanceof DOMException && error.name === "TimeoutError") ||
-      ("code" in error && String(error.code) === "ERROR_CEREMONY_ABORTED"))
-  )
-    return new AccountError("CANCELLED");
-  if (error instanceof Error && error.name === "InvalidStateError") return new AccountError("DUPLICATE");
-  if (error instanceof Error && error.name === "SecurityError") return new AccountError("ORIGIN");
-  return new AccountError("UNAVAILABLE");
 }
 
 type Change = { type: "create" } | { type: "add" | "remove"; address: string; ruleId: number };
@@ -127,7 +130,9 @@ export class SteedAccounts {
   private extension?: StellarWallet;
   private pending?: PendingChange;
   private completed?: Pick<ConfirmedChange, "type" | "ruleId">;
+  private made?: Enrollment;
   private busy = false;
+  private readonly unsent: NonNullable<AccountOptions["unsent"]>;
 
   constructor(private readonly options: AccountOptions) {
     const origin = options.origin ?? globalThis.location?.origin;
@@ -135,6 +140,7 @@ export class SteedAccounts {
     relyingParty(origin);
     this.origin = origin;
     this.core = options.core;
+    this.unsent = options.unsent ?? {};
     this.api = new SessionApi(
       origin,
       options.fetch ?? ((url, init) => fetch(url, init)),
@@ -146,6 +152,10 @@ export class SteedAccounts {
 
   get account() {
     return this.current ? structuredClone(this.current) : null;
+  }
+  /** The public facts of the passkey that signed in. Throws when none did. */
+  get owner() {
+    return { ...this.passkeys.active.owner };
   }
   get pendingOperationId() {
     return this.pending?.id ?? null;
@@ -192,6 +202,12 @@ export class SteedAccounts {
   get confirmedChange() {
     return this.completed && { ...this.completed };
   }
+  /** The passkey that this operation made for a confirmed change. It stays when the login after it is cancelled. */
+  get addedPasskey() {
+    return this.completed?.type === "add" && this.made
+      ? { ...this.made, ruleId: this.completed.ruleId }
+      : undefined;
+  }
   get isBusy() {
     return this.busy;
   }
@@ -215,10 +231,11 @@ export class SteedAccounts {
     requireAccount(!this.busy, "BUSY");
     this.busy = true;
     this.completed = undefined;
+    this.made = undefined;
     try {
       return await fn();
     } catch (error) {
-      const failure = normalize(error);
+      const failure = accountError(error);
       if (["ACCOUNT_CHANGED", "WRONG_NETWORK", "REVOKED", "SIGN_IN"].includes(failure.code)) {
         if (this.current) await this.endSession().catch(() => {});
         else {
@@ -253,18 +270,14 @@ export class SteedAccounts {
     });
   }
 
-  private async login(
-    { address, ruleId }: SignInOptions,
-    credentialId?: string,
-    recovery?: SessionScope,
-  ) {
+  private async login({ address, ruleId }: SignInOptions, made?: Enrollment, recovery?: SessionScope) {
     requireAccount(this.passkeys.browser.supported(), "UNSUPPORTED");
     this.options.onStep?.("sign-in");
-    if (credentialId)
+    if (made)
       this.options.onStep?.(this.completed?.type === "remove" ? "sign-in-remaining" : "sign-in-new");
     const challenge = await this.api.challenge({ purpose: "login", address, ruleId }, recovery);
     requireAccount(challenge.purpose === "login", "SCOPE");
-    const assertion = await this.passkeys.authenticate(challenge.authentication, credentialId);
+    const assertion = await this.passkeys.prove(challenge.authentication, made?.credentialId);
     const { account, binding, session } = await this.api.verify({
       challengeId: challenge.challengeId,
       assertion,
@@ -272,8 +285,7 @@ export class SteedAccounts {
     requireAccount(
       (!recovery || recovery.workspaceId === session.workspaceId) &&
         account.mode === "passkey" &&
-        binding?.credentialId === assertion.id &&
-        binding.address === account.address &&
+        binding?.address === account.address &&
         binding.ruleId === account.ruleId &&
         (!address || address === account.address) &&
         (ruleId === undefined || ruleId === account.ruleId),
@@ -281,9 +293,14 @@ export class SteedAccounts {
     );
     await this.clearLocal();
     try {
+      await this.passkeys.verify(challenge.authentication, assertion, binding, made);
+      const owns = (await this.options.owns?.(binding)) ?? "yes";
+      requireAccount(owns !== "no", "WRONG_OWNER");
+      requireAccount(owns === "yes", "UNAVAILABLE");
       await this.passkeys.connect(binding);
     } catch (error) {
-      await this.api.logout();
+      // Why it stopped counts, also when Steed does not answer the sign-out.
+      await this.api.logout().catch(() => {});
       throw error;
     }
     this.current = account;
@@ -297,10 +314,19 @@ export class SteedAccounts {
       requireAccount(!this.pending, "PENDING");
       const challenge = await this.api.challenge({ purpose: "create" });
       requireAccount(challenge.purpose === "create", "SCOPE");
-      this.options.onStep?.("enroll");
-      const request = await this.passkeys.register(challenge, this.options.onStep);
-      const result = await this.relay(request, { type: "create" });
-      return this.login({ address: result.address, ruleId: 0 }, request.registration?.id);
+      const { passkey } = this.unsent;
+      // Used once. Only another "busy" keeps it, so a passkey that the device has lost is not asked for again.
+      this.unsent.passkey = undefined;
+      if (!passkey) this.options.onStep?.("enroll");
+      const { request, made } = passkey
+        ? await this.passkeys.again(challenge, passkey, this.options.onStep)
+        : await this.passkeys.register(challenge, this.options.onStep);
+      const result = await this.relay(request, { type: "create" }).catch((error) => {
+        if (error instanceof AccountError && error.code === "BUSY")
+          this.unsent.passkey = { made, payload: request.payload };
+        throw error;
+      });
+      return this.login({ address: result.address, ruleId: 0 }, made);
     });
   }
 
@@ -381,12 +407,13 @@ export class SteedAccounts {
     const challenge = await this.api.challenge({ purpose, address, ruleId });
     requireAccount(challenge.purpose === purpose, "SCOPE");
     this.options.onStep?.("enroll");
-    const request = await this.passkeys.register(challenge, this.options.onStep);
+    const { request, made } = await this.passkeys.register(challenge, this.options.onStep);
+    this.made = made;
     const result = await this.relay(request, { type: "add", address, ruleId });
     await this.clearLocal();
     this.api.forget();
     // Fresh session and fresh proof with the new credential, independent of the first one.
-    return this.login({ address, ruleId: result.ruleId }, request.registration?.id);
+    return this.login({ address, ruleId: result.ruleId }, made);
   }
 
   async replacePasskey(lostRuleId: number, consent: ConfirmOwnership) {
@@ -425,7 +452,8 @@ export class SteedAccounts {
   private async remove(targetRuleId: number) {
     requireAccount(!this.pending, "PENDING");
     this.requireRemovable(targetRuleId);
-    const { address, ruleId, credentialId } = this.passkeys.active.owner;
+    const { owner } = this.passkeys.active;
+    const { address, ruleId } = owner;
     const challenge = await this.api.challenge({ purpose: "remove", address, ruleId, targetRuleId });
     requireAccount(challenge.purpose === "remove", "SCOPE");
     this.options.onStep?.(this.completed?.type === "add" ? "revoke-replaced" : "revoke");
@@ -436,7 +464,7 @@ export class SteedAccounts {
     );
     await this.clearLocal();
     this.api.forget();
-    return this.login({ address, ruleId }, credentialId);
+    return this.login({ address, ruleId }, owner);
   }
 
   /** Check an existing connection without an access prompt. A confirmed change ends the session. */

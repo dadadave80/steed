@@ -1,6 +1,6 @@
 # Offline browser journeys
 
-Run from the repository root with the [local toolchain](../../../README.md#run-both-applications-locally) and Bun 1.5.0. The runner uses the locked Playwright library directly. The full journeys need browser binaries and a local build. Wallet-only checks need just the installed dependencies and the selected browser.
+Run from the repository root with the [local toolchain](../../../EARLIER-DEMOS.md#run-both-applications-locally) and Bun 1.5.0. The runner uses the locked Playwright library directly. The full journeys need browser binaries and a local build. Wallet-only checks need just the installed dependencies and the selected browser.
 
 ## Prepare once
 
@@ -35,7 +35,7 @@ Both full journeys also run the wallet check. Bun bundles Steed’s transaction 
 
 ## Public examples
 
-Both browsers delay the app scripts and check that interactive controls remain disabled until their event handlers are ready. They generate four synthetic proofs at 50 and 51 metres and with three and four recorded payments. The runner downloads each proof, checks it against the pinned verification key, changes the public result and checks that verification fails. It also checks all ten budget balances and spending limits, an RPC outage, and the 25, 11, 100 and 1 XLM refund examples. A different signed transaction substituted for the first refund must fail before a retry succeeds.
+Both browsers delay the app scripts and check that interactive controls remain disabled until their event handlers are ready. They generate four synthetic proofs at 50 and 51 metres and with three and four recorded payments. The runner downloads each proof, checks it against the pinned verification key, changes the public result and checks that verification fails. It also checks all ten budget balances and spending limits, an RPC outage, and the 25, 11, 100 and 1 XLM refund examples. A different signed transaction substituted for the first refund must fail before a retry succeeds. A saved receipt must check itself once, match the contract record when the RPC has dropped its transaction, and say that the hash was not checked.
 
 `testnet-read.json` contains public responses for the saved examples at Stellar Testnet ledger 6421463 and the four historical closes. It includes the contract code and records used by the SDK. The latest ledger metadata keeps its public header with empty transaction, upgrade and consensus lists to exclude unrelated activity. Historical transfer verification uses the actual signed envelopes and committed effects. The fixture omits diagnostic events. Only the listed reads are replayed in memory. Unknown methods, ledger keys, event filters and transaction hashes fail the test. The fixture never contacts Stellar or requires a wallet.
 

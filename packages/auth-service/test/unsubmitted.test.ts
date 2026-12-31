@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createSteedAccounts, PROBLEMS } from "@steed/accounts";
 import type { Ceremony } from "@steed/accounts/wire";
-import { rpc as sdkRpc, type xdr } from "@stellar/stellar-sdk";
+import { Address, rpc as sdkRpc, type xdr } from "@stellar/stellar-sdk";
 import { SQL } from "bun";
 import { testDatabase } from "../../db/test/database";
 import { AccountStore, testnetLedger } from "../src";
@@ -171,7 +171,7 @@ test.serial(
 );
 
 test.serial(
-  "a saved hash with uncertain finality stays pending until Testnet proves it expired unused",
+  "a saved hash with uncertain finality stays pending until Testnet proves it expired unused or never made",
   async () => {
     await using fixture = database();
     const rpc = simulatedRpc();
@@ -223,7 +223,14 @@ test.serial(
       rpc.state.ledger = action.expiryLedger + 1;
       let sequence = BigInt(prepared.sequence) - 1n;
       let latestLedger = missing.latestLedger;
+      /** Whether Testnet holds the company's own contract. null: it does not say. */
+      let there: boolean | null = null;
       rpc.server.getLedgerEntries = async (key) => {
+        if (key?.type === "contractData") {
+          if (there === null) throw Error("No answer");
+          expect(Address.fromScAddress(key.contractData.contract).toString()).toBe(action.contractId);
+          return { entries: there ? [{ key } as sdkRpc.Api.LedgerEntryResult] : [], latestLedger };
+        }
         if (key?.type !== "account") throw Error("Expected payer");
         const entry = {
           key,
@@ -252,8 +259,18 @@ test.serial(
       await expect(ledger.confirm({ ...action, hash, prepared: undefined })).rejects.toThrow(
         PROBLEMS.PENDING,
       );
+      // Another transaction took its number. Then only the company itself says whether it was made.
       sequence++;
       await pending();
+      there = true;
+      await pending();
+      there = false;
+      latestLedger--;
+      await pending();
+      latestLedger++;
+      await expect(ledger.confirm({ ...action, type: "add", hash })).rejects.toThrow(PROBLEMS.PENDING);
+      await expect(ledger.confirm({ ...action, hash })).rejects.toThrow(PROBLEMS.INVALID);
+      there = null;
       sequence--;
       latestLedger--;
       await pending();

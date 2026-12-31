@@ -1,0 +1,978 @@
+/*
+ * What every shipment screen shares: type, header, menus, buttons, fields, choices, windows, the foot and the money line.
+ * Every rule sits inside .ship.
+ */
+.ship {
+  --font: var(--mona-more, "Mona Sans"), var(--mona, "Mona Sans"), "Helvetica Neue", Arial, sans-serif;
+  position: relative;
+  background: var(--ground);
+  color: var(--ink);
+  font: var(--w-text) var(--t-body) / 1.45 var(--font);
+  font-stretch: var(--plain);
+  letter-spacing: -0.005em;
+
+  /* Around a page with a look of its own, only the header and what lies over the page are the shipments'. */
+  &:not(.over) {
+    display: flex;
+    flex-direction: column;
+    min-height: 100svh;
+
+    /* On a short page the foot stands at the bottom of the window. */
+    & > main {
+      flex: 1 0 auto;
+      width: 100%;
+      min-width: 0;
+    }
+  }
+  & h1,
+  & h2,
+  & h3 {
+    font-weight: var(--w-large);
+    font-stretch: var(--wide);
+    line-height: 1.08;
+    letter-spacing: -0.032em;
+  }
+  & h1 {
+    font-size: var(--t-title);
+  }
+  & h2,
+  & h3 {
+    font-size: var(--t-head);
+  }
+  & button,
+  & input,
+  & select,
+  & textarea {
+    font-stretch: inherit;
+  }
+  & ::selection {
+    background: var(--pick);
+    color: var(--ink);
+  }
+  & :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 3px;
+  }
+  /* It takes the focus when the button that had it is gone. It is no control, so nothing marks it. */
+  & main [tabindex="-1"]:focus {
+    outline: none;
+  }
+  & h1 {
+    scroll-margin-top: 110px;
+  }
+  & [id^="trip-"],
+  & [id^="report-"] {
+    scroll-margin-top: 110px;
+  }
+  & .vh {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* .lg is for a wide screen and .sh is its short form for a phone. */
+  & .sh {
+    display: none;
+  }
+
+  /* Header */
+  & .top {
+    position: relative;
+    z-index: 5;
+    height: var(--bar);
+    display: flex;
+    align-items: center;
+    gap: var(--s5);
+    padding: 0 var(--pad);
+  }
+  /* Says it over whatever the page shows, wherever the reader has scrolled to. */
+  & .outlived {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s3) var(--s5);
+    padding: var(--s3) var(--pad);
+    border-block: 1px solid var(--line);
+    background: var(--paper);
+
+    & p {
+      font-weight: var(--w-strong);
+    }
+  }
+  & a.home {
+    flex: none;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    gap: 11px;
+    font-size: 1.25rem;
+    font-weight: 580;
+    font-stretch: 114%;
+    letter-spacing: -0.03em;
+    text-decoration: none;
+
+    & img {
+      flex: none;
+      width: 32px;
+      height: 32px;
+    }
+  }
+  & .network {
+    margin-right: auto;
+    padding-left: var(--s5);
+    border-left: 1px solid var(--line);
+    color: var(--quiet);
+    font-size: var(--t-small);
+    white-space: nowrap;
+
+    &[data-silent] {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  & .bar {
+    display: flex;
+    align-self: stretch;
+    gap: var(--s5);
+
+    & a {
+      position: relative;
+      display: flex;
+      align-items: center;
+      color: var(--quiet);
+      font-size: 0.9375rem;
+      font-weight: 500;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    & a:hover,
+    & a[aria-current] {
+      color: var(--ink);
+    }
+    & a[aria-current]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 calc(50% - 17px);
+      height: 1.5px;
+      background: currentColor;
+    }
+    /* The mark is the way to Home. */
+    & a[href="/"] {
+      display: none;
+    }
+  }
+  & .top sup {
+    position: static;
+    display: inline-block;
+    min-width: 20px;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: var(--r-press);
+    background: var(--ink);
+    color: var(--ground);
+    font-size: var(--t-tag);
+    font-weight: var(--w-strong);
+    line-height: 1.4;
+    text-align: center;
+    vertical-align: baseline;
+  }
+  & .chip {
+    display: flex;
+    gap: var(--s3);
+    min-width: 0;
+
+    &:not([data-ready]) {
+      visibility: hidden;
+    }
+  }
+  /* The header's own buttons */
+  & .seat,
+  & .chip-press {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--s2);
+    max-width: 100%;
+    min-width: 0;
+    height: 44px;
+    padding: 0 16px;
+    border-radius: var(--r-chip);
+    background: var(--hush);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.2;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color 160ms;
+
+    &:hover,
+    &:has(+ :popover-open) {
+      background: var(--hush-lift);
+    }
+    & svg {
+      flex: none;
+      width: 16px;
+      height: 16px;
+    }
+  }
+  & .seat {
+    & span {
+      color: var(--quiet);
+    }
+    & b,
+    & b span {
+      overflow: hidden;
+      color: var(--ink);
+      font-weight: 500;
+      text-overflow: ellipsis;
+    }
+  }
+  & .chip-press.round {
+    flex: none;
+    width: 44px;
+    padding: 0;
+
+    & svg {
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.5;
+    }
+    & path {
+      fill: currentColor;
+      stroke: none;
+    }
+  }
+  & .menu {
+    display: none;
+
+    & svg {
+      width: 22px;
+      height: 22px;
+    }
+  }
+  & .menu.round path {
+    fill: none;
+    stroke: currentColor;
+  }
+
+  /* Popovers sit in the top layer, and hang from the header by its height. */
+  & .pop {
+    /* Fixed: a press of Tab inside the menu must scroll the menu, never carry it away with the page under it. */
+    position: fixed;
+    inset: calc(var(--bar) - 6px) var(--pad) auto auto;
+    width: min(280px, calc(100vw - 24px));
+    max-height: calc(100svh - var(--bar) - 4px);
+    margin: 0;
+    overflow-y: auto;
+    padding: var(--s5);
+    border: 0;
+    border-radius: var(--r-menu);
+    /* More below shows as a shade on the lower edge. The first layer moves with the words and covers it at the end. */
+    background:
+      linear-gradient(transparent, var(--paper) 60%) bottom / 100% 72px no-repeat local,
+      linear-gradient(transparent, color-mix(in srgb, var(--ink) 16%, transparent)) bottom / 100% 28px
+      no-repeat scroll,
+      var(--paper);
+    color: var(--ink);
+    font-size: 0.9375rem;
+    box-shadow: var(--shadow);
+
+    & nav a {
+      display: flex;
+      align-items: center;
+      min-height: 48px;
+      border-bottom: 1px solid var(--line);
+      font-weight: 500;
+      text-decoration: none;
+    }
+    & nav a:first-child {
+      margin-top: -12px;
+    }
+    & .into {
+      width: 100%;
+      min-height: 48px;
+      border-bottom: 1px solid var(--line);
+      font-weight: 500;
+      text-align: left;
+    }
+    & nav a[aria-current] {
+      font-weight: var(--w-strong);
+      text-decoration: underline;
+      text-decoration-thickness: 1.5px;
+    }
+    & nav + .choose {
+      margin-top: 18px;
+    }
+  }
+  & .seats {
+    width: min(360px, calc(100vw - 24px));
+
+    & .me {
+      display: grid;
+      color: var(--soft);
+      line-height: 1.4;
+
+      & b {
+        color: var(--ink);
+        font-size: 1rem;
+        font-weight: var(--w-strong);
+        overflow-wrap: anywhere;
+      }
+    }
+    & .me + .choose,
+    & ul + h2,
+    & .choose + h2,
+    & ul + .choose,
+    & .note + .choose {
+      margin-top: 18px;
+    }
+    & h2 {
+      font-size: var(--t-small);
+      font-weight: var(--w-strong);
+      font-stretch: var(--plain);
+      letter-spacing: -0.005em;
+    }
+    & ul {
+      margin-top: 6px;
+      border-top: 1px solid var(--line);
+    }
+    & li {
+      border-bottom: 1px solid var(--line);
+    }
+    & li button {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0 14px;
+      align-items: baseline;
+      width: 100%;
+      min-height: 44px;
+      padding: 8px 0 9px;
+      font-size: var(--t-small);
+      line-height: 1.35;
+      text-align: left;
+    }
+    & b {
+      font-weight: 500;
+      overflow-wrap: anywhere;
+    }
+    & li button:hover b {
+      text-decoration: underline;
+    }
+    & li span {
+      text-align: right;
+    }
+    & small {
+      grid-column: 1;
+      color: var(--quiet);
+      font-size: var(--t-tag);
+    }
+    & [data-idle] span {
+      color: var(--quiet);
+    }
+    & li:has([aria-current]) {
+      border-color: transparent;
+    }
+    /* The company you are now: filled, and it says so in words. */
+    & [aria-current] {
+      width: calc(100% + 20px);
+      margin: 0 -10px;
+      padding: 8px 10px 9px;
+      border-radius: 10px;
+      background: var(--hush);
+
+      & b,
+      & span {
+        font-weight: var(--w-strong);
+      }
+      & small {
+        color: var(--soft);
+      }
+    }
+    & .note {
+      margin-top: 12px;
+      color: var(--quiet);
+      font-size: var(--t-tag);
+      line-height: 1.4;
+    }
+    & .note:only-child {
+      margin: 0;
+    }
+    & .links {
+      display: grid;
+      margin-top: 18px;
+
+      & > * {
+        min-height: 44px;
+        border-top: 1px solid var(--line);
+        text-align: left;
+        text-decoration: underline;
+        text-decoration-color: var(--edge);
+        text-decoration-thickness: 1px;
+      }
+      & > :hover {
+        text-decoration-color: currentColor;
+      }
+      & > :last-child {
+        margin-bottom: -12px;
+      }
+    }
+  }
+
+  /* Buttons. A screen has one .press.main: the next thing to do. Everything beside it is a plain .press or a .link. */
+  & .press {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: var(--press-wide);
+    max-width: 100%;
+    min-height: var(--press);
+    padding: 8px var(--s5);
+    border-radius: var(--r-press);
+    background: var(--hush);
+    color: var(--ink);
+    font-size: 1.0625rem;
+    font-weight: 520;
+    line-height: 1.2;
+    letter-spacing: -0.012em;
+    text-align: center;
+    text-decoration: none;
+    transition:
+      background-color 160ms,
+      scale 160ms var(--ease);
+
+    &:hover {
+      background: var(--hush-lift);
+    }
+    & svg {
+      flex: none;
+      width: 20px;
+      height: 20px;
+      stroke-width: 1.6;
+    }
+    &.main {
+      background: var(--ink);
+      color: var(--ground);
+    }
+    &.main:hover {
+      background: var(--ink-lift);
+    }
+    /* It works, or it cannot be pressed yet. The words on it say which. */
+    &[aria-disabled="true"],
+    &.main[aria-disabled="true"]:hover {
+      opacity: 1;
+      background: var(--hush);
+      color: var(--quiet);
+    }
+    &[aria-busy="true"] {
+      cursor: progress;
+    }
+    &.main[aria-busy="true"] {
+      background: var(--ink-lift);
+      color: var(--ground);
+    }
+  }
+  & .link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--soft);
+    text-decoration: underline;
+    text-decoration-color: var(--edge);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.22em;
+
+    &:hover {
+      color: var(--ink);
+      text-decoration-color: currentColor;
+    }
+  }
+  & .wait {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+  }
+
+  /* A field: its name over it, and what is wrong or what it is for under it. */
+  & .entry {
+    display: grid;
+    gap: var(--s2);
+    font-size: var(--t-small);
+
+    & > label,
+    & > span:first-child {
+      font-weight: var(--w-strong);
+    }
+    & :is(input, select, textarea) {
+      width: 100%;
+      min-height: 52px;
+      padding: 8px 18px;
+      border: 1px solid var(--edge);
+      border-radius: var(--r-press);
+      background: var(--paper);
+      color: var(--ink);
+      caret-color: var(--ink);
+      font-size: 1.125rem;
+      font-weight: var(--w-text);
+      letter-spacing: -0.012em;
+    }
+    & :is(input, select, textarea):focus {
+      border-color: var(--ink);
+      outline: 1px solid var(--ink);
+      outline-offset: 0;
+    }
+    & ::placeholder {
+      color: var(--quiet);
+      opacity: 1;
+    }
+    & .hint {
+      color: var(--quiet);
+    }
+    & [role="alert"] {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+
+  /* One choice out of a few. */
+  & .choose {
+    display: flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+
+    & legend {
+      float: left;
+      width: 100%;
+      margin-bottom: var(--s2);
+      padding: 0;
+      font-size: var(--t-small);
+      font-weight: var(--w-strong);
+    }
+    & label {
+      position: relative;
+      flex: 1 1 0;
+      display: grid;
+      place-items: center;
+      min-height: 44px;
+      padding: 0 var(--s2);
+      border: 1px solid var(--edge);
+      border-left-width: 0;
+      background: var(--paper);
+      color: var(--soft);
+      font-size: var(--t-small);
+      line-height: 1.2;
+      text-align: center;
+      cursor: pointer;
+    }
+    & label:first-of-type {
+      border-left-width: 1px;
+      border-radius: var(--r-chip) 0 0 var(--r-chip);
+    }
+    & label:last-of-type {
+      border-radius: 0 var(--r-chip) var(--r-chip) 0;
+    }
+    & label:only-of-type {
+      border-radius: var(--r-chip);
+    }
+    & label:hover {
+      background: var(--hush);
+    }
+    & input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: 0;
+      opacity: 0;
+    }
+    & label:has(:checked) {
+      border-color: var(--ink);
+      background: var(--ink);
+      color: var(--ground);
+      font-weight: var(--w-strong);
+    }
+    & label:has(:focus-visible) {
+      z-index: 1;
+      outline: 2px solid var(--focus);
+      outline-offset: 3px;
+    }
+  }
+
+  /* A window over the page, and a sheet from the bottom on a phone. Put it on a dialog. */
+  & .window {
+    position: fixed;
+    width: min(420px, calc(100vw - 32px));
+    max-width: none;
+    max-height: calc(100svh - 32px);
+    margin: auto;
+    padding: 36px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 0;
+    border-radius: var(--r-window);
+    background: var(--paper);
+    color: var(--ink);
+    box-shadow: var(--shadow);
+
+    &::backdrop {
+      background: color-mix(in srgb, var(--ground) 62%, transparent);
+    }
+    & h2 {
+      padding-right: 40px;
+      font-size: 1.75rem;
+      line-height: 1.1;
+      overflow-wrap: anywhere;
+
+      &:focus {
+        outline: none;
+      }
+    }
+    & .press {
+      width: 100%;
+    }
+  }
+  & .shut {
+    position: absolute;
+    top: 24px;
+    right: 24px;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--r-chip);
+
+    & svg {
+      width: 20px;
+      height: 20px;
+    }
+    &:hover {
+      background: var(--hush);
+    }
+  }
+
+  /* A piece of the line on the map, beside the words that explain it. */
+  & .way {
+    display: inline-block;
+    flex: none;
+    width: 22px;
+    height: 8px;
+    border: 1.5px solid var(--ink);
+    border-radius: 3px;
+    background: var(--paper);
+
+    &.cold {
+      border-color: var(--rim);
+      background: var(--lime);
+    }
+    &.warm {
+      border-color: var(--rim);
+      background: var(--orange);
+    }
+    &.unproven {
+      background: var(--back);
+    }
+    &.plan {
+      height: 0;
+      border: 0;
+      border-top: 1.5px dashed var(--ink);
+      border-radius: 0;
+    }
+  }
+
+  /* It goes to the next line as one piece, and breaks inside only where it is longer than a line. */
+  & .unbroken {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  /* An address in groups of four, so that two people can read it to each other. */
+  & .whole {
+    display: block;
+    color: var(--soft);
+    font-size: var(--t-tag);
+    line-height: 1.5;
+    text-wrap: balance;
+
+    & span {
+      display: inline-block;
+      margin-right: 0.45em;
+    }
+  }
+  /* A link with a logger's key. The address says who may have it, so it reads as well as the words above it. */
+  & .logger-link {
+    & .whole {
+      margin-top: var(--s2);
+      color: var(--ink);
+    }
+    & .renamed {
+      margin-top: var(--s2);
+      font-weight: var(--w-strong);
+    }
+    & .copy {
+      margin-top: var(--s3);
+    }
+    & .press {
+      text-wrap: balance;
+    }
+  }
+  /* The foot of every screen: the theme, and what this place is. */
+  & .ship-foot {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s5) 56px;
+    align-items: start;
+    margin: 0 var(--pad);
+    padding: var(--s6) 0;
+    border-top: 1px solid var(--line);
+    color: var(--quiet);
+    font-size: var(--t-small);
+
+    & div {
+      display: grid;
+      gap: 6px;
+      max-width: 62ch;
+    }
+    & nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 var(--s5);
+      margin-top: 6px;
+    }
+    & .choose {
+      width: 250px;
+      color: var(--ink);
+    }
+  }
+
+  & .tally {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 12px;
+    min-height: 40px;
+    padding: 4px 0;
+    color: var(--soft);
+    font-size: var(--t-small);
+    font-weight: 560;
+
+    & div {
+      display: flex;
+      gap: 7px;
+      white-space: nowrap;
+    }
+    & dt {
+      display: flex;
+      gap: 12px;
+    }
+    & dt > [aria-hidden] {
+      color: var(--quiet);
+    }
+    & dd {
+      color: var(--ink);
+      font-weight: 740;
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ship {
+    & .wait {
+      animation: ship-turn 800ms linear infinite;
+    }
+    & .press:active {
+      scale: 0.985;
+    }
+    & .window[open] {
+      animation: ship-rise 420ms var(--ease);
+    }
+  }
+}
+@keyframes ship-turn {
+  to {
+    rotate: 1turn;
+  }
+}
+@keyframes ship-rise {
+  from {
+    opacity: 0;
+    translate: 0 18px;
+  }
+}
+@keyframes ship-sheet {
+  from {
+    translate: 0 100%;
+  }
+}
+
+@media (max-width: 1160px) {
+  .ship {
+    & .bar,
+    & .chip > .chip-press {
+      display: none;
+    }
+    & .menu {
+      display: inline-flex;
+    }
+    & .chip + .menu {
+      margin-left: calc(var(--s3) - var(--s5));
+    }
+  }
+}
+@media (max-width: 759px) {
+  .ship {
+    & .lg {
+      display: none;
+    }
+    & .sh {
+      display: inline;
+    }
+    & .top {
+      gap: var(--s3);
+    }
+    /* The mark stands without its word, so that the chip has room for the company's name. */
+    & .top:has(.seat > .own) a.home span {
+      display: none;
+    }
+    & .network:not([data-silent]) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    & .chip {
+      margin-left: auto;
+    }
+    & .chip + .menu {
+      margin-left: 0;
+    }
+    & .seat {
+      padding: 0 12px;
+    }
+    & .beside {
+      display: none;
+    }
+    /* The words take a line of their own under the header. */
+    & .top:has([data-silent]) {
+      flex-wrap: wrap;
+      height: auto;
+      min-height: var(--bar);
+      padding-block: 10px;
+
+      /* A long name is cut, and the menu stays beside it. */
+      & .chip {
+        flex: 1 1 0;
+        justify-content: flex-end;
+      }
+    }
+    & .network[data-silent] {
+      order: 1;
+      flex-basis: 100%;
+      padding: 0;
+      border: 0;
+      font-size: var(--t-tag);
+    }
+    & .pop {
+      right: 12px;
+      padding: 20px;
+    }
+    & .ship-foot {
+      grid-template-columns: minmax(0, 1fr);
+      padding: var(--s5) 0 calc(var(--s6) + env(safe-area-inset-bottom));
+
+      & .choose {
+        width: auto;
+      }
+    }
+    /* Five answers in one row: each takes the room of its own word. */
+    & .choose:has(label:nth-of-type(5)) label {
+      flex: 1 1 auto;
+      padding-inline: 5px;
+    }
+    /* A window is a sheet from the bottom, with a bar that says so. */
+    & .window {
+      width: 100%;
+      max-height: calc(100svh - 12px);
+      margin: auto 0 0;
+      padding: 34px var(--pad) calc(16px + env(safe-area-inset-bottom));
+      border-radius: var(--r-window) var(--r-window) 0 0;
+
+      &::before {
+        content: "";
+        position: absolute;
+        top: 10px;
+        left: calc(50% - 18px);
+        width: 36px;
+        height: 4px;
+        border-radius: 2px;
+        background: var(--line);
+      }
+      &[open] {
+        animation-name: ship-sheet;
+      }
+    }
+    & .shut {
+      top: 20px;
+      right: 12px;
+    }
+
+    & .tally {
+      gap: 0 7px;
+      min-height: 34px;
+      font-size: var(--t-tag);
+    }
+    & .tally div {
+      gap: 5px;
+    }
+    & .tally dt {
+      gap: 7px;
+    }
+  }
+}
+/* So does the chip that says "Demo" and the company. */
+@media (max-width: 379px) {
+  .ship a.home span {
+    display: none;
+  }
+}
+@media print {
+  .ship :is(.top :is(.bar, .chip, .menu), .ship-foot) {
+    display: none;
+  }
+}
+@media (max-width: 359px) {
+  .ship {
+    & .top {
+      gap: 6px;
+    }
+  }
+}
+
+/* Who is next, over a list that has nothing for the company itself. */
+.ship .nextstep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  margin-top: 16px;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+}
+.ship .nextstep p {
+  flex: 1 1 28ch;
+  max-width: 62ch;
+  font-size: var(--t-lead);
+  font-weight: 660;
+  line-height: 1.25;
+}

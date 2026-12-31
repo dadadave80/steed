@@ -32,6 +32,7 @@ export const PROBLEMS = {
   WRONG_NETWORK: "Switch your wallet to Stellar Testnet and try again.",
   ACCOUNT_CHANGED: "The active wallet changed. Reconnect before approving anything.",
   SIGN_IN: "Sign in again with an active owner credential.",
+  WRONG_OWNER: "Steed answered with an account that this passkey does not own. Do not send it anything.",
   SCOPE: "The request differs from the approved Testnet action.",
   EXPIRED: "This request expired. Start a fresh request.",
   REVOKED: "That owner credential is no longer active.",
@@ -44,7 +45,7 @@ export const PROBLEMS = {
   UNSUBMITTED:
     "The passkey request expired before submission. Review your passkeys before trying again.",
   UNAVAILABLE: "Account verification is unavailable. Try again or continue as a guest.",
-  BUSY: "Finish the current account action first.",
+  BUSY: "Steed is busy with another account action. Nothing was sent. Try again in a minute.",
 } as const;
 export type AccountErrorCode = keyof typeof PROBLEMS;
 export class AccountError extends Error {
@@ -56,6 +57,23 @@ export class AccountError extends Error {
 
 export function requireAccount(value: unknown, code: AccountErrorCode = "INVALID"): asserts value {
   if (!value) throw new AccountError(code);
+}
+
+/** What went wrong while a device or a wallet was asked, as one of Steed's own codes. */
+export function accountError(error: unknown): AccountError {
+  if (error instanceof AccountError) return error;
+  if (error instanceof Error && error.cause instanceof DOMException) return accountError(error.cause);
+  if (
+    error instanceof Error &&
+    (error.name === "NotAllowedError" ||
+      error.name === "AbortError" ||
+      (error instanceof DOMException && error.name === "TimeoutError") ||
+      ("code" in error && String(error.code) === "ERROR_CEREMONY_ABORTED"))
+  )
+    return new AccountError("CANCELLED");
+  if (error instanceof Error && error.name === "InvalidStateError") return new AccountError("DUPLICATE");
+  if (error instanceof Error && error.name === "SecurityError") return new AccountError("ORIGIN");
+  return new AccountError("UNAVAILABLE");
 }
 
 /** Configure a single RP host per deployment. The origin is never derived from request headers. */
@@ -94,7 +112,9 @@ export type Birth = {
   creationLedger: number;
   birthConstructorArgsHash: string;
 };
-export type VerifiedOwner = Enrollment & Birth & { address: string; ruleId: number };
+/** The passkey that signs for an account, and the account's own rule for it. All of it is public. */
+export type PasskeyOwner = Enrollment & { address: string; ruleId: number };
+export type VerifiedOwner = PasskeyOwner & Birth;
 export type AccountResult = {
   account: Account;
   session: Session;
@@ -114,6 +134,19 @@ export function walletMessage(origin: string, address: string, challenge: string
     "Challenge " + challenge,
     "Expires " + new Date(expires * 1000).toISOString(),
   ].join("\n");
+}
+
+/**
+ * What a passkey signs to sign in, in place of the challenge the server sent. The account's money is moved by a
+ * signature over a hash too, so a server that sent the hash of a transfer as its challenge would have got that
+ * transfer signed. No hash of a transfer starts from these words.
+ */
+export function loginChallenge(origin: string, challenge: string) {
+  const bytes = hash(new TextEncoder().encode(`steed/passkey/login/1\n${origin}\n${challenge}`));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
 }
 
 export function hostInvocation(address: string, method: string, args: xdr.ScVal[]) {

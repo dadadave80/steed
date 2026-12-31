@@ -62,14 +62,14 @@ function fakeAuthorization(func: xdr.HostFunction) {
 }
 
 /** Simulated contract reads and confirmations. No RPC, browser, or real wallet writes. */
-export function simulatedRpc() {
+export function simulatedRpc(source = Keypair.random()) {
   const rules = new Map<number, xdr.ScVal>();
   const txs = new Map<string, rpc.Api.GetTransactionResponse>();
-  const source = Keypair.random();
   const state = {
     ledger: 4500000,
     next: 1,
     accountCode: String(TESTNET.accountWasmHash),
+    verifierCode: String(TESTNET.verifierWasmHash),
     delayed: false,
   };
   const server = new rpc.Server("https://offline.invalid");
@@ -90,6 +90,7 @@ export function simulatedRpc() {
     }
     if (func.type !== "hostFunctionTypeInvokeContract") throw Error("Unexpected call");
     const { args, functionName } = func.invokeContract;
+    if (functionName.toString() === "get_context_rules_count") return xdr.ScVal.scvU32(rules.size);
     if (functionName.toString() === "add_context_rule") {
       const keys = args[3];
       if (keys?.type !== "scvVec" || !keys.vec?.[0]) throw Error("Missing backup");
@@ -122,7 +123,7 @@ export function simulatedRpc() {
     spyOn(contract.Spec, "fromWasm").mockReturnValue(spec),
     spyOn(rpc.Server.prototype, "getContractData").mockImplementation(async (id) => {
       const code =
-        String(id) === TESTNET.webauthnVerifierAddress ? TESTNET.verifierWasmHash : state.accountCode;
+        String(id) === TESTNET.webauthnVerifierAddress ? state.verifierCode : state.accountCode;
       const executable = xdr.ContractExecutable.contractExecutableWasm(xdr.decodeBytes(code, "hex"));
       return {
         val: {
@@ -151,10 +152,10 @@ export function simulatedRpc() {
       const { func, auth } = operation;
       const retval = execute(func, false);
       const base = { _parsed: true, events: [], latestLedger: state.ledger, id: "test" };
-      if (!retval) return { ...base, error: "ContextRuleNotFound" };
+      if (!retval) return { ...base, error: "HostError: Error(Contract, #3000)" };
       const read =
         func.type === "hostFunctionTypeInvokeContract" &&
-        func.invokeContract.functionName.toString() === "get_context_rule";
+        func.invokeContract.functionName.toString().startsWith("get_context_rule");
       if (mode === "enforce" && auth?.length !== 1) throw Error("Unsigned operation");
       return {
         ...base,

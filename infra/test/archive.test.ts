@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -146,6 +148,88 @@ test("archive packet allows reviewed files and dynamic page directories only", a
     rmSync(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+function packet() {
+  const dir = mkdtempSync(join(tmpdir(), "steed-archive-home-"));
+  for (const path of previewFiles) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    copyFileSync(join(root, path), join(dir, path));
+  }
+  return { dir, list: preparePacket(dir) };
+}
+
+test("the archive keeps v1's home page", () => {
+  expect(previewFiles).toContain("apps/web/archive/home.tsx");
+  expect(previewFiles).not.toContain("apps/web/app/page.tsx");
+  expect(previewFiles).not.toContain("apps/web/app/not-found.tsx");
+  const { dir, list } = packet();
+  try {
+    const home = readFileSync(join(dir, "apps/web/app/page.tsx"), "utf8");
+    expect(home).toContain("<Exhibits />");
+    expect(home).toContain('from "../components/exhibits"');
+    expect(list).toContain("apps/web/app/page.tsx");
+    expect(list).not.toContain("apps/web/archive/home.tsx");
+    // Its lost page leads to the desk, because it has no shipments.
+    const lost = readFileSync(join(dir, "apps/web/app/not-found.tsx"), "utf8");
+    expect(lost).toContain('href="/app"');
+    expect(lost).not.toContain("components/ship");
+    expect(list).toContain("apps/web/components/shell.tsx");
+    expect(list).toContain("apps/web/lib/ship-paths.ts");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("every file that the archive's code imports is in it", () => {
+  const { dir, list } = packet();
+  try {
+    const code = new Bun.Transpiler({ loader: "tsx" });
+    const lost = list
+      .filter((path) => /\.tsx?$/.test(path))
+      .flatMap((path) =>
+        code
+          .scanImports(readFileSync(join(dir, path), "utf8"))
+          .filter(({ path: asked }) => asked.startsWith("."))
+          .filter(
+            ({ path: asked }) =>
+              !["", ".ts", ".tsx", "/index.ts"].some((end) => {
+                const at = join(dir, dirname(path), asked + end);
+                return existsSync(at) && statSync(at).isFile();
+              }),
+          )
+          .map(({ path: asked }) => `${path} asks for ${asked}`),
+      );
+    expect(lost).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("no shipment screen enters the archive", () => {
+  for (const path of previewFiles) expect(path).not.toMatch(/components\/ship\/|lib\/ship\/|\(ship\)/);
+  const { dir, list } = packet();
+  try {
+    for (const path of list)
+      expect(path).not.toMatch(/components\/ship\/|lib\/ship\/|\(ship\)|shipment|waybill/);
+    const sdk = JSON.parse(read("packages/sdk/package.json")).exports;
+    const mission = JSON.parse(read("packages/mission/package.json")).exports;
+    const packed = (path: string) => JSON.parse(readFileSync(join(dir, path), "utf8")).exports;
+    for (const name of [
+      "./waybill",
+      "./waybill-types",
+      "./shipment",
+      "./shipment-wire",
+      "./shipment-check",
+    ]) {
+      expect(sdk[name], name).toBe(`./src/${name.slice(2)}.ts`);
+      expect(packed("packages/sdk/package.json")[name], name).toBeUndefined();
+    }
+    expect(mission).toEqual({ ".": "./src/index.ts", "./waybill": "./src/waybill.ts" });
+    expect(packed("packages/mission/package.json")).toEqual({ ".": "./src/index.ts" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("diagnostics stay disabled on hosted and archive pages even when requested", () => {
   expect(previewFiles).toContain("apps/web/components/diagnostics.tsx");

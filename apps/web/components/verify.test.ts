@@ -9,9 +9,10 @@ import {
 } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
+import { ON } from "../lib/private-orders";
 import { example, sampleDigest, sampleLink, samplePin } from "../lib/samples";
 import { revisionStatus } from "./receipt-checks";
-import { ImportedReceipt, importRelease, VerifyReceipt } from "./verify";
+import { ImportedReceipt, importRelease, ownPage, shipmentHref, VerifyReceipt } from "./verify";
 
 const active = { ...samplePin, epoch: "testnet-v1-" + "a".repeat(32) };
 const pins = { pin: active, examplePin: samplePin };
@@ -231,4 +232,42 @@ test("a single mismatched pin offers recovery without a misleading manifest, loo
   expect(html).not.toContain('type="radio"');
   expect(html).not.toContain(explorer);
   expect(html).not.toContain("Download release manifest");
+});
+
+test("the address of a company's own page is refused with the reason", () => {
+  const site = "https://steed.test";
+  expect(ownPage(`${site}/shipments/${"ab".repeat(32)}/trips/1`, site)).toContain("opens only for them");
+  expect(ownPage(`${site}/board?seat=9`, site)).toContain("Ask that company for the shipment link.");
+  expect(ownPage(`${site}/invite#i1.abc`, site)).toContain("This is an invitation.");
+  for (const other of ["https://other.test/board", `${site}/shipment/zz`, "STEED-2026-0001", "http://"])
+    expect(ownPage(other, site)).toBeNull();
+});
+
+test("a shipment link or a waybill link leads to its own page", () => {
+  // The field asks in the signed words.
+  expect(form(active)).toContain("Paste a shipment link, a waybill link or a receipt.");
+  const site = "https://steed.test";
+  const id = "ab".repeat(32);
+  expect(shipmentHref(` ${site}/shipment/${id}#s1.abc `, site)).toBe(`/shipment/${id}#s1.abc`);
+  // A link that lost its key still goes there. That page says what is missing.
+  expect(shipmentHref(`${site}/shipment/${id}`, site)).toBe(`/shipment/${id}`);
+  expect(shipmentHref(`${site}/waybill/${id}`, site)).toBe(`/waybill/${id}`);
+  // The proof is after the "#".
+  expect(shipmentHref(`${site}/waybill/${id}#w1.abc.def`, site)).toBe(`/waybill/${id}#w1.abc.def`);
+  // The result page has no id in its address. All of its link is after the "#".
+  expect(shipmentHref(`${site}/result#r1.abc`, site)).toBe(ON.result ? "/result#r1.abc" : null);
+  expect(shipmentHref(`${site}/result`, site)).toBe(ON.result ? "/result" : null);
+  for (const other of [
+    `https://other.test/shipment/${id}#s1.abc`,
+    "https://other.test/result#r1.abc",
+    `${site}/result/${id}`,
+    `${site}/results#r1.abc`,
+    `${site}/shipments/${id}`,
+    `${site}/shipment/zz`,
+    `${site}/r/${id}`,
+    "javascript:alert(1)",
+    id,
+    "",
+  ])
+    expect(shipmentHref(other, site)).toBeNull();
 });

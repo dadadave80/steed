@@ -316,7 +316,26 @@ function Share({
   };
   const rehearsal = r.agreement.network === "local";
   return (
-    <Drawer open title={sharing.title} onClose={close}>
+    <Drawer
+      open
+      title={sharing.title}
+      onClose={close}
+      footer={
+        <button type="button" className="btn primary" onClick={copy}>
+          {copied ? (
+            <>
+              <Check />
+              Link copied
+            </>
+          ) : (
+            <>
+              <Link2 />
+              Copy {sharing.label.toLowerCase()}
+            </>
+          )}
+        </button>
+      }
+    >
       <div className="stack">
         <p>
           {sharing.access} The receipt shows amounts, agreement terms and any claim proofs. Private
@@ -340,19 +359,6 @@ function Share({
             onFocus={(e) => e.target.select()}
           />
         )}
-        <button type="button" className="btn primary" onClick={copy}>
-          {copied ? (
-            <>
-              <Check />
-              Link copied
-            </>
-          ) : (
-            <>
-              <Link2 />
-              Copy {sharing.label.toLowerCase()}
-            </>
-          )}
-        </button>
         <span role="status" className="sr-only">
           {copied ? `${sharing.label} copied` : manual ? "Copy the selected link manually." : ""}
         </span>

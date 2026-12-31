@@ -1,0 +1,206 @@
+/* The sign-in over the page. It is a .window like every other, with what only signing in has. */
+.ship dialog.signin {
+  padding: 0;
+
+  & .sheet {
+    position: relative;
+    padding: 36px;
+  }
+  & .sheet > .wait {
+    display: block;
+    width: 22px;
+    height: 22px;
+    margin-bottom: var(--s4);
+  }
+  & .lead {
+    margin-top: var(--s3);
+    color: var(--soft);
+
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  & .does {
+    display: grid;
+    gap: 10px;
+    margin-top: 28px;
+  }
+  & .hint {
+    margin-top: 2px;
+    color: var(--quiet);
+    font-size: var(--t-small);
+
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  /* Something to read before going on */
+  & .note {
+    margin-top: var(--s4);
+    padding: 14px 16px;
+    border-radius: var(--r-press);
+    background: var(--hush);
+    font-size: var(--t-small);
+
+    & b {
+      font-weight: var(--w-strong);
+    }
+  }
+  & :is(.hint, .note, .demo, dd) :is(a, button) {
+    /* The whole height of a finger can be pressed. The line of words keeps its own. */
+    position: relative;
+    min-height: 24px;
+    color: var(--ink);
+    text-align: left;
+    text-decoration: underline;
+    text-decoration-color: var(--edge);
+    text-decoration-thickness: 1px;
+  }
+  & :is(.hint, .note, .demo, dd) :is(a, button)::after {
+    content: "";
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 44px;
+    translate: 0 -50%;
+  }
+  & :is(.hint, .note, .demo, dd) :is(a, button):hover {
+    text-decoration-color: currentColor;
+  }
+
+  /* The other ways in, quieter */
+  & .other {
+    display: grid;
+    justify-items: center;
+    gap: 2px;
+    margin-top: var(--s5);
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    color: var(--quiet);
+    font-size: var(--t-small);
+    text-align: center;
+    text-wrap: balance;
+  }
+  & .other .press + .varial {
+    margin-top: 10px;
+  }
+  & .demo {
+    margin-top: 10px;
+
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+    & :is(a, button) {
+      min-height: 32px;
+    }
+  }
+  & .varial-phone {
+    display: none;
+  }
+
+  & .steps {
+    margin-top: var(--s5);
+    border-top: 1px solid var(--line);
+
+    & li {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 44px;
+      border-bottom: 1px solid var(--line);
+      color: var(--quiet);
+      font-size: var(--t-small);
+    }
+    & li[data-done] {
+      color: var(--soft);
+    }
+    & li[aria-current] {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+    & svg,
+    & i {
+      flex: none;
+      width: 16px;
+      height: 16px;
+    }
+    & svg {
+      stroke-width: 2.4;
+    }
+    & i::before {
+      content: "";
+      display: block;
+      width: 8px;
+      height: 8px;
+      margin: 4px;
+      border: 1px solid var(--edge);
+      border-radius: 50%;
+    }
+    & [aria-current] i::before {
+      border-color: var(--ink);
+      background: var(--ink);
+    }
+  }
+
+  & .entry {
+    margin-top: 28px;
+  }
+  & dl {
+    margin-top: var(--s5);
+    border-top: 1px solid var(--line);
+
+    & div {
+      display: grid;
+      grid-template-columns: 72px minmax(0, 1fr);
+      gap: 0 14px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--line);
+      font-size: var(--t-small);
+    }
+    & dt {
+      color: var(--quiet);
+    }
+    & dd b {
+      font-weight: var(--w-strong);
+    }
+    & dd button {
+      min-height: 32px;
+    }
+  }
+  & dl + .hint {
+    margin-top: var(--s4);
+  }
+  & .hint + .choose {
+    margin-top: var(--s5);
+  }
+}
+
+@media (max-width: 759px) {
+  .ship dialog.signin .sheet {
+    padding: 34px var(--pad) calc(16px + env(safe-area-inset-bottom));
+  }
+  .ship dialog.signin .does {
+    margin-top: var(--s5);
+  }
+  .ship dialog.signin .other {
+    margin-top: var(--s4);
+    padding-top: 10px;
+  }
+  html:has(.ship .window[open]) {
+    overflow: hidden;
+  }
+}
+/* A phone has no browser extension, and its own line says so. Without passkeys the button is the only way, so it stays. */
+@media (max-width: 759px) and (hover: none) and (pointer: coarse) {
+  .ship dialog.signin .other:has(> .link) {
+    & .varial,
+    & .link {
+      display: none;
+    }
+    & .varial-phone {
+      display: block;
+    }
+  }
+}

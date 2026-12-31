@@ -20,6 +20,7 @@ const groups: Record<string, string> = {
   "packages/accounts": "Accounts",
   "packages/auth-service": "Accounts",
   "packages/db": "Storage",
+  "packages/shipments": "Storage",
   "packages/engine": "Execution",
   "packages/mission": "Execution",
   "packages/telemetry": "Execution",
@@ -98,7 +99,7 @@ export function router(tracked: string[]) {
   const consumers = imports(tracked);
   const tests = new Set(tracked.filter((p) => test.test(p)));
   return (paths: string[] | null) => {
-    // The README, notices and archived documentation have explicit readers below.
+    // The earlier demos' page, notices and archived documentation have explicit readers below.
     const changed = (paths ?? []).filter((p) => !p.endsWith(".md"));
     const full = paths === null || changed.some(unknown);
     const has = (re: RegExp) => full || changed.some((p) => re.test(p));
@@ -166,7 +167,7 @@ export function router(tracked: string[]) {
           /^(packages\/(prover|prover-worker|sdk)\/|examples\/|scripts\/quality\/)/.test(file)) ||
         (file === "scripts/quality/judge/readme.test.ts" &&
           (samples ||
-            paths?.includes("README.md") ||
+            paths?.includes("EARLIER-DEMOS.md") ||
             has(/^examples\/dispatch-budget\/report\.json$/))) ||
         (file.startsWith("art/") && has(/^apps\/web\/public\/exhibits\//)) ||
         (file === "infra/test/config.test.ts" && (config || context || notices || proofs)) ||

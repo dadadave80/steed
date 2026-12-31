@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type Ref, useEffect, useId, useRef, useState } from "react";
 import { archiveOnly } from "../lib/mode";
+import { ON } from "../lib/private-orders";
 import { receiptLink, type SavedLink } from "../lib/receipts";
 import { FeeExample, type FeeExamples } from "./fee-example";
 import { FreshImport } from "./fresh-import";
@@ -14,6 +15,37 @@ import { CopyValue, Details, Spinner, useInteractive } from "./parts";
 import { Statement } from "./receipt";
 import "./paper.css";
 import "./receipt-index.css";
+
+/** Where a shipment link, a waybill link or a result link of this site leads. That page checks the link itself. */
+export function shipmentHref(raw: string, origin: string) {
+  let link: URL;
+  try {
+    link = new URL(raw.trim(), origin);
+  } catch {
+    return null;
+  }
+  if (link.origin !== origin) return null;
+  // What each page checks is after the "#".
+  if (ON.result && /^\/result\/?$/.test(link.pathname)) return `/result${link.hash}`;
+  return /^\/(shipment|waybill)\/[0-9a-f]{64}\/?$/.test(link.pathname)
+    ? link.pathname + link.hash
+    : null;
+}
+
+/** What an address of this site is that nobody can check, or null. It is a page of the company that is signed in. */
+export function ownPage(raw: string, origin: string) {
+  try {
+    const { origin: from, pathname } = new URL(raw.trim(), origin);
+    if (from !== origin) return null;
+    const root = pathname.split("/")[1] ?? "";
+    if (root === "invite") return "This is an invitation. Open it in your browser to read it.";
+    return ["shipments", "orders", "board", "work", "arrivals"].includes(root)
+      ? "This is a page of one of the companies, and opens only for them. Ask that company for the shipment link."
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 type Input = "link" | "file" | "paste";
 
@@ -178,11 +210,16 @@ export function VerifyReceipt({
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const shipment = archiveOnly ? null : shipmentHref(raw, window.location.origin);
+    if (shipment) return router.push(shipment);
     const link = receiptLink(raw, window.location.origin, saved);
     if (!link)
       return fail({
         field: "link",
-        message: "Enter a public receipt ID or a receipt link from this Steed site.",
+        message: archiveOnly
+          ? "Enter a public receipt ID or a receipt link from this Steed site."
+          : (ownPage(raw, window.location.origin) ??
+            "Enter a shipment link, a waybill link, or a receipt link or ID from this Steed site."),
       });
     if (archiveOnly && !link.saved)
       return fail({ field: "link", message: "The archive can only open saved Testnet examples." });
@@ -211,7 +248,7 @@ export function VerifyReceipt({
   return (
     <div className="paper verification">
       <div className="intro-copy">
-        <h1>Verify a receipt</h1>
+        <h1>{archiveOnly ? "Verify a receipt" : "Check a link"}</h1>
         <p>
           Check which terms were met, how much was released and whether the ledger confirms the payment.
         </p>
@@ -220,7 +257,8 @@ export function VerifyReceipt({
         <div>
           <form onSubmit={submit}>
             <label className="form-label">
-              Public link or receipt ID
+              {!archiveOnly && "Paste a shipment link, a waybill link or a receipt. "}
+              <span className={archiveOnly ? undefined : "sr-only"}>Public link or receipt ID</span>
               <input
                 ref={linkInput}
                 disabled={!ready}

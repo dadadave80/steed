@@ -29,6 +29,7 @@
     "build": "bun scripts/local.ts build",
     "start": "bun scripts/local.ts start",
     "demo": "bun scripts/local.ts demo",
+    "shipments": "STEED_API_PORT=${STEED_API_PORT:-4571} bun --no-env-file scripts/local.ts build && bun --no-env-file scripts/quality/ship/serve.ts",
     "test:host": "bun scripts/local.ts check",
     "stage": "bun run proofs:build && bun scripts/stage.ts",
     "testnet:provision": "bun packages/provision/src/cli.ts",

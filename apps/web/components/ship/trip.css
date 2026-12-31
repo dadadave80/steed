@@ -1,0 +1,1141 @@
+/*
+ * The screens of a trip and after it. Words, money and the one press stand in a column on the left, and the way of the
+ * box fills the rest. On a phone the way stands between the words and the money, and the press stays at the foot.
+ */
+.ship {
+  & .journey {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: max(560px, calc(100svh - var(--bar)));
+    padding: clamp(8px, 4svh, 40px) var(--pad) var(--s6);
+  }
+  & .journey > * {
+    width: var(--column);
+    max-width: 100%;
+  }
+
+  /* Who is acting */
+  & .journey .role {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: var(--s4);
+    color: var(--soft);
+    font-size: var(--t-small);
+
+    & svg {
+      flex: none;
+      width: 22px;
+      height: 14px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.4;
+    }
+  }
+  & .journey .say h1 {
+    line-height: 1.04;
+    text-wrap: balance;
+    overflow-wrap: break-word;
+  }
+  & .journey .say .lead {
+    margin-top: var(--s4);
+    color: var(--soft);
+    font-size: var(--t-lead);
+    line-height: 1.42;
+    text-wrap: pretty;
+  }
+  /* What has to be known before the button is pressed */
+  & .journey .say :is(.logger-key, .logger-on, .vouched, .no-stop, .logger-link) {
+    margin-top: var(--s4);
+    font-size: var(--t-small);
+    line-height: 1.45;
+  }
+  & .journey .say .logger-key,
+  & .journey .act .device,
+  & .journey .say .no-stop {
+    color: var(--ink);
+    font-weight: var(--w-strong);
+  }
+  & .journey .say :is(.logger-on, .vouched) {
+    color: var(--soft);
+  }
+  & .journey .act .logger-link {
+    margin-top: var(--s2);
+    font-size: var(--t-small);
+    line-height: 1.45;
+  }
+  & .journey .logger-link {
+    & > summary {
+      width: fit-content;
+      font-size: inherit;
+      list-style: none;
+    }
+    & > summary::-webkit-details-marker {
+      display: none;
+    }
+    & > summary + p {
+      margin-top: var(--s2);
+    }
+    & .press {
+      width: auto;
+      margin-top: var(--s3);
+    }
+  }
+
+  /* The way of the box */
+  & .journey > .chart {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: calc(var(--pad) + var(--column) + var(--apart));
+    width: auto;
+    max-width: none;
+
+    & > div {
+      position: sticky;
+      top: 0;
+      height: min(100svh, 1100px);
+      max-height: 100%;
+    }
+    & canvas {
+      mask-image: linear-gradient(90deg, transparent, #000 88px);
+    }
+    /* It turns by hand. Its buttons come for the keyboard, and once somebody has turned it. */
+    & .live-map:not([data-turned]) .live-map-keys:not(:has(:focus-visible)) {
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    & .live-map-scene figcaption {
+      text-shadow:
+        0 0 3px var(--ground),
+        0 0 3px var(--ground),
+        0 0 6px var(--ground),
+        0 0 6px var(--ground);
+    }
+    /* Under the map the drawing waits for a browser that cannot show it. */
+    & .live-map:not([data-state="off"]) .drawn {
+      visibility: hidden;
+    }
+  }
+  /* A place the map does not know is drawn, and the list beside it is for whoever cannot see the drawing. */
+  & .journey .drawn {
+    position: relative;
+    /* Its words stand in the window from the start. The column begins under the header. */
+    height: calc(100% - var(--bar));
+  }
+  /* The stops in order, on a phone and for a screen reader */
+  & .journey .route {
+    display: flex;
+    flex-direction: column;
+    width: min(420px, 100%);
+    height: min(100%, 640px);
+    margin: 0 auto;
+    padding: 48px 0 72px;
+
+    & li {
+      --way: 1.5px dashed var(--ink);
+      position: relative;
+      flex: 1 1 104px;
+      padding-left: 44px;
+    }
+    & li:last-child {
+      flex: none;
+    }
+    & li[data-way]::before {
+      content: "";
+      position: absolute;
+      top: 6px;
+      bottom: -6px;
+      left: 8px;
+      border-left: var(--way);
+    }
+    & li[data-way="cold"]::before,
+    & li[data-way="warm"]::before,
+    & li[data-way="unproven"]::before {
+      left: 5px;
+      width: 8px;
+      border: 1.5px solid var(--rim);
+      background: var(--back);
+    }
+    & li[data-way="cold"]::before {
+      background: var(--lime);
+    }
+    & li[data-way="warm"]::before {
+      background: var(--orange);
+    }
+    & li[data-way="moving"] {
+      --way: 1.5px solid var(--ink);
+    }
+    & .dot {
+      position: absolute;
+      top: 3px;
+      left: 0;
+      width: 17px;
+      height: 17px;
+      border: 1.5px solid var(--ink);
+      border-radius: 50%;
+      background: var(--ground);
+    }
+    /* The box is lime, wherever it is. */
+    & [data-here] .dot,
+    & .box {
+      border: 1.5px solid var(--rim);
+      background: var(--lime);
+    }
+    & .box {
+      position: absolute;
+      top: calc(50% + 4px);
+      left: 0;
+      width: 17px;
+      height: 17px;
+      border-radius: 4px;
+    }
+    & :is(.stop, .leg) :is(b, span) {
+      display: block;
+    }
+    & .stop b {
+      font-size: var(--t-lead);
+      font-weight: var(--w-strong);
+      line-height: 1.25;
+    }
+    & :is(.stop, .leg) span,
+    & .leg {
+      color: var(--quiet);
+      font-size: var(--t-small);
+    }
+    & .leg {
+      margin: 14px 0 22px;
+    }
+    & .leg b {
+      color: var(--soft);
+      font-weight: var(--w-strong);
+    }
+    & .is {
+      color: var(--ink);
+    }
+  }
+
+  /* The seal and the temperature. Only the carrier's screen has them. */
+  & .journey .cold-box {
+    margin-top: var(--s6);
+    padding-top: var(--s4);
+    border-top: 1px solid var(--line);
+
+    & dl {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      justify-content: space-between;
+      gap: var(--s2) var(--s5);
+    }
+    /* The seal is read first and stands second. */
+    & .seal {
+      order: 1;
+    }
+    & dt {
+      color: var(--soft);
+      font-size: var(--t-small);
+    }
+    & dd {
+      font-size: var(--t-figure);
+      font-weight: var(--w-large);
+      font-stretch: var(--wide);
+      line-height: 1.1;
+      letter-spacing: -0.032em;
+      white-space: nowrap;
+    }
+    & dd small {
+      font-size: var(--t-small);
+      font-weight: var(--w-strong);
+      font-stretch: var(--plain);
+      letter-spacing: 0;
+    }
+    & .seal dd {
+      display: flex;
+      align-items: center;
+      gap: var(--s2);
+      font-size: var(--t-lead);
+      font-weight: var(--w-strong);
+      font-stretch: var(--plain);
+      line-height: 1.6;
+      letter-spacing: -0.012em;
+    }
+    & dd.bad {
+      color: var(--bad);
+    }
+    & .seal svg {
+      width: 20px;
+      height: 20px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    & .readings {
+      display: block;
+      width: 100%;
+      height: 74px;
+      margin-top: var(--s3);
+      overflow: visible;
+
+      & .band {
+        fill: var(--hush);
+      }
+      & line {
+        stroke: var(--edge);
+        stroke-width: 1;
+        stroke-dasharray: 3 5;
+        vector-effect: non-scaling-stroke;
+      }
+      & circle {
+        fill: var(--lime);
+        stroke: var(--rim);
+        vector-effect: non-scaling-stroke;
+      }
+      & circle.bad {
+        fill: var(--orange);
+      }
+    }
+    & > p {
+      margin-top: var(--s2);
+      color: var(--quiet);
+      font-size: var(--t-tag);
+      line-height: 1.4;
+    }
+  }
+
+  /* What one trip pays: a coin for each of the three parts, with a line from one to the next */
+  & .journey .pay {
+    margin-top: 40px;
+
+    & h2 {
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
+      font-stretch: var(--plain);
+      line-height: 1.35;
+      letter-spacing: -0.012em;
+    }
+    & .state {
+      display: flex;
+      gap: 10px;
+      align-items: baseline;
+      margin-top: 6px;
+      color: var(--soft);
+      font-size: var(--t-small);
+      font-weight: var(--w-text);
+    }
+  }
+  & .journey .now[data-tone="orange"] {
+    color: var(--bad);
+  }
+  & :is(.journey, .doc) .parts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0 var(--s3);
+    margin-top: 22px;
+
+    & li {
+      position: relative;
+      color: var(--soft);
+      font-size: var(--t-small);
+      line-height: 1.35;
+    }
+    & li:not(:last-child)::before {
+      content: "";
+      position: absolute;
+      top: 10px;
+      left: 30px;
+      right: -4px;
+      border-top: 1.5px solid var(--edge);
+    }
+    & i {
+      display: grid;
+      place-items: center;
+      width: 22px;
+      height: 22px;
+      margin-bottom: var(--s3);
+      border: 1.5px solid var(--edge);
+      border-radius: 50%;
+    }
+    & b {
+      display: block;
+      margin-bottom: 4px;
+      color: var(--ink);
+      font-size: var(--t-figure);
+      font-weight: var(--w-large);
+      font-stretch: var(--wide);
+      line-height: 1.05;
+      letter-spacing: -0.032em;
+    }
+    & b[data-long] {
+      font-size: var(--t-lead);
+      line-height: 2;
+      letter-spacing: -0.02em;
+      overflow-wrap: anywhere;
+    }
+    & small {
+      display: block;
+      color: var(--quiet);
+      font-size: var(--t-tag);
+      font-variant-numeric: tabular-nums;
+    }
+    & [data-is="paid"] i {
+      border-color: var(--ink);
+      background: var(--ink);
+      color: var(--ground);
+    }
+    & [data-is="paid"] svg {
+      width: 13px;
+      height: 13px;
+      stroke-width: 2.6;
+    }
+    & [data-is="back"] i {
+      border-color: var(--rim);
+      background: var(--back);
+    }
+    & :is([data-is="late"], [data-is="plan"]) i {
+      border: 1.5px dashed var(--quiet);
+    }
+    & :is([data-is="late"], [data-is="back"]) b {
+      color: var(--quiet);
+    }
+  }
+
+  /* The money of the whole order, or of a carrier's own trips. It always adds up. */
+  & .journey > .tally {
+    gap: 0 10px;
+    margin-top: var(--s4);
+    color: var(--quiet);
+    font-size: var(--t-tag);
+    font-weight: var(--w-text);
+
+    & dt {
+      gap: 10px;
+    }
+    & dt > [aria-hidden] {
+      color: inherit;
+    }
+    & dd {
+      color: var(--soft);
+      font-weight: var(--w-strong);
+    }
+  }
+
+  /* The one thing to do. It stays in the window while the column is longer than it. */
+  & .journey .act {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s3);
+    margin-top: var(--s4);
+    padding: var(--s3) 0 var(--s4);
+    background: var(--ground);
+    /* It covers the ring of a field that lies under it too, and the last line of the window. */
+    box-shadow: 0 0 0 4px var(--ground);
+
+    /* What it lies over fades, so nobody takes it for the end. */
+    &::before {
+      content: "";
+      position: absolute;
+      inset: auto 0 100%;
+      height: 28px;
+      background: linear-gradient(transparent, var(--ground));
+      pointer-events: none;
+    }
+    & .press.main {
+      width: 100%;
+    }
+    & .done {
+      display: flex;
+      gap: 10px;
+      padding: 0;
+      border: 0;
+      font-size: var(--t-small);
+      font-weight: var(--w-strong);
+      line-height: 1.4;
+
+      & svg {
+        flex: none;
+        width: 20px;
+        height: 1.4em;
+        stroke-width: 1.8;
+      }
+    }
+    & .who {
+      color: var(--ink);
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
+    }
+    & :is(.device, .before) {
+      font-size: var(--t-small);
+      line-height: 1.45;
+    }
+    & .before {
+      color: var(--soft);
+
+      & strong {
+        color: var(--ink);
+        font-weight: var(--w-strong);
+      }
+    }
+    & .fine {
+      margin: 0;
+      color: var(--quiet);
+      font-size: var(--t-small);
+      font-weight: var(--w-text);
+      line-height: 1.45;
+    }
+    & .ways {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 var(--s5);
+      margin-block: -6px;
+    }
+  }
+  & .journey .simulated {
+    margin-top: var(--s3);
+    color: var(--quiet);
+    font-size: var(--t-small);
+    line-height: 1.45;
+  }
+
+  /* An address to copy */
+  & .journey .copy {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s3);
+    width: 100%;
+
+    & input {
+      flex: 1 1 200px;
+      min-width: 0;
+      min-height: var(--press);
+      padding: 6px 14px;
+      border: 1px solid var(--edge);
+      border-radius: var(--r-press);
+      background: var(--paper);
+      color: var(--soft);
+      font: inherit;
+      font-size: var(--t-small);
+      text-overflow: ellipsis;
+    }
+    & .press {
+      flex: 1 0 auto;
+      width: auto;
+    }
+    & small {
+      font-size: var(--t-small);
+    }
+  }
+
+  /* Trips in a list: a piece of the line, the words, the money */
+  & .journey .rest {
+    margin-top: var(--s6);
+  }
+  & .journey .rest h2 {
+    font-size: var(--t-body);
+    font-weight: var(--w-strong);
+    font-stretch: var(--plain);
+    letter-spacing: -0.012em;
+  }
+  & .journey .rows {
+    margin-top: var(--s3);
+    border-bottom: 1px solid var(--line);
+
+    & > li {
+      display: grid;
+      grid-template-columns: 22px minmax(0, 1fr) auto;
+      gap: 0 var(--s4);
+      padding: 14px 0;
+      border-top: 1px solid var(--line);
+    }
+    & .way {
+      margin-top: 8px;
+    }
+    & .way.plan {
+      margin-top: 11px;
+    }
+    & .what {
+      color: var(--soft);
+      font-size: var(--t-small);
+      line-height: 1.45;
+    }
+    & .what b {
+      display: block;
+      color: var(--ink);
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
+    }
+    & .sum {
+      color: var(--quiet);
+      font-size: var(--t-small);
+      line-height: 1.45;
+      text-align: right;
+    }
+    & .sum b {
+      display: block;
+      color: var(--ink);
+      font-size: var(--t-lead);
+      font-weight: var(--w-strong);
+      line-height: 1.24;
+    }
+  }
+
+  /* The cheat: the record as it was signed, and the two lies about it, where the map is on every other screen */
+  & .journey > .lies {
+    position: absolute;
+    top: 0;
+    right: var(--pad);
+    left: calc(var(--pad) + var(--column) + 2 * var(--apart));
+    width: auto;
+    max-width: 720px;
+    padding-top: clamp(8px, 4svh, 40px);
+  }
+  & .journey[data-lies] {
+    min-height: max(700px, calc(100svh - var(--bar)));
+  }
+  & .journey .signed {
+    margin: 0;
+
+    & figcaption {
+      color: var(--soft);
+      font-size: var(--t-small);
+    }
+    & p {
+      display: flex;
+      gap: 4px;
+      margin-top: var(--s3);
+    }
+    & i {
+      flex: 1;
+      height: 28px;
+      border: 1px solid var(--rim);
+      border-radius: 5px;
+      background: var(--lime);
+    }
+    & i[data-bad] {
+      background: var(--orange);
+    }
+  }
+  & .journey .moves {
+    margin-top: var(--s5);
+
+    & > li {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0 var(--s5);
+      align-items: start;
+      padding: var(--s5) 0;
+      border-top: 1px solid var(--line);
+    }
+    & > li > * {
+      grid-column: 1;
+    }
+    & p {
+      margin-top: var(--s2);
+      color: var(--soft);
+      line-height: 1.45;
+      text-wrap: pretty;
+    }
+    & .forged {
+      color: var(--ink);
+      font-size: var(--t-lead);
+
+      & b {
+        font-weight: var(--w-strong);
+      }
+      & s {
+        color: var(--quiet);
+      }
+      &[data-asking] {
+        color: var(--quiet);
+      }
+    }
+    & .led {
+      color: var(--quiet);
+      font-size: var(--t-small);
+
+      & a {
+        color: var(--ink);
+        white-space: nowrap;
+      }
+    }
+    & .stamp {
+      grid-column: 2;
+      grid-row: 1 / span 3;
+      display: grid;
+      padding: 10px 14px;
+      border-radius: var(--r-chip);
+      background: var(--ink);
+      color: var(--ground);
+      font-size: var(--t-lead);
+      font-weight: var(--w-strong);
+      line-height: 1.2;
+
+      & em {
+        font-size: var(--t-tag);
+        font-style: normal;
+        font-weight: var(--w-text);
+      }
+    }
+  }
+  & .journey .or {
+    padding-top: var(--s4);
+    border-top: 1px solid var(--line);
+    color: var(--quiet);
+    font-size: var(--t-small);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ship {
+    & .journey .parts i {
+      transition:
+        background-color 300ms,
+        border-color 300ms;
+    }
+    & .journey .stamp {
+      animation: ship-rise 420ms var(--ease);
+    }
+  }
+}
+/* A private order's two links, one under the other, and the button a stop presses for its address. */
+.ship .journey {
+  /* Both classes, so that it wins over the quiet heading that a section has elsewhere. */
+  & .more.parts-of h3 {
+    margin-top: var(--s5);
+    color: var(--ink);
+    font-size: var(--t-small);
+    font-weight: var(--w-strong);
+  }
+  & .resign {
+    margin-top: var(--s3);
+  }
+}
+/* No room for two columns: the way of the box stands between the words and the money. */
+@media (min-width: 940px) {
+  .ship .journey {
+    & .drawn .route {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      padding: 0;
+      clip-path: inset(50%);
+    }
+    & .live-map[data-state="off"] .live-map-scene > figcaption {
+      display: none;
+    }
+  }
+}
+@media (max-width: 939px) {
+  .ship {
+    & .journey {
+      padding-top: var(--s3);
+    }
+    & .journey .drawn .route-art {
+      display: none;
+    }
+    & .journey > * {
+      width: min(560px, 100%);
+    }
+    & .journey .role {
+      margin-bottom: var(--s3);
+    }
+    & .journey > .chart {
+      position: relative;
+      left: auto;
+      width: auto;
+      margin: var(--s4) calc(-1 * var(--pad)) 0;
+
+      & > div {
+        position: relative;
+        height: auto;
+        max-height: none;
+      }
+      & > div:has(> .live-map) {
+        height: clamp(196px, 34svh, 340px);
+        margin-bottom: 40px;
+      }
+      & canvas {
+        mask-image: linear-gradient(transparent, #000 24px calc(100% - 24px), transparent);
+      }
+      & .live-map-scene figcaption {
+        top: 100%;
+        right: var(--pad);
+        bottom: auto;
+        left: var(--pad);
+        text-align: left;
+      }
+      & .live-map-scene fieldset.live-map-keys {
+        bottom: 12px;
+      }
+      /* Two fingers zoom and one turns. */
+      & .live-map:has([data-state="off"]),
+      &:has(.live-map[data-state="off"]) > div {
+        height: auto;
+        margin: 0;
+      }
+    }
+    & .journey .chart .live-map[data-state="off"] {
+      position: static;
+
+      & :is(.live-map-scene, .live-map-view) {
+        position: static;
+      }
+      & .live-map-keys {
+        display: none;
+      }
+      & figcaption {
+        position: static;
+        padding: 0 var(--pad);
+      }
+    }
+    & .journey .route {
+      width: auto;
+      height: auto;
+      padding: var(--s2) var(--pad) 0;
+
+      & li {
+        flex-basis: auto;
+      }
+      & .leg {
+        margin: 6px 0 14px;
+      }
+    }
+    & .journey .cold-box {
+      margin-top: var(--s5);
+    }
+    & .journey .pay {
+      margin-top: var(--s5);
+    }
+    & .journey .act {
+      align-items: stretch;
+      width: auto;
+      max-width: none;
+      margin-inline: calc(-1 * var(--pad));
+      padding: var(--s3) var(--pad) calc(var(--s3) + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line);
+
+      & .fine {
+        font-size: var(--t-tag);
+      }
+    }
+    & .journey[data-lies] {
+      min-height: calc(100svh - var(--bar));
+    }
+    & .journey > .lies {
+      position: static;
+      padding-top: var(--s5);
+    }
+    & .journey .moves {
+      margin-top: var(--s4);
+    }
+    & .journey .moves > li {
+      padding: var(--s4) 0;
+    }
+    & .journey .moves .stamp {
+      grid-column: 1;
+      grid-row: auto;
+      justify-self: start;
+      margin-top: var(--s3);
+    }
+  }
+}
+/* A short window, or a page at 200%: the button scrolls with the rest, so it never covers it. */
+@media (max-height: 599px) {
+  .ship .journey .act {
+    position: static;
+  }
+}
+@media (scripting: none) {
+  .ship .journey .chart .drawn {
+    visibility: visible;
+  }
+}
+@media print {
+  .ship .journey .act {
+    position: static;
+  }
+}
+/* Sign for the box and report a problem: how it is, how many, and what the signature does. */
+.ship .journey {
+  /* The question, the count and the warning are read on the way to the button. Nothing here lies over another. */
+  &[data-read] > .form {
+    gap: var(--s4);
+    margin-top: var(--s5);
+  }
+  &[data-read] > .act {
+    position: static;
+    margin-top: var(--s2);
+    padding-bottom: 0;
+
+    &::before {
+      display: none;
+    }
+  }
+  & .stale,
+  & .saved {
+    margin-top: var(--s4);
+    font-size: var(--t-small);
+    line-height: 1.45;
+  }
+  & .stale {
+    color: var(--bad);
+  }
+  & .stale:first-child {
+    margin: 0 0 var(--s4);
+  }
+  & .saved {
+    font-weight: var(--w-strong);
+    scroll-margin: 120px;
+
+    &:empty {
+      display: none;
+    }
+    & p + p {
+      margin-top: 6px;
+      font-weight: var(--w-text);
+    }
+  }
+  & .form {
+    display: grid;
+    gap: var(--s5);
+    margin-top: var(--s6);
+  }
+  & .form .hint {
+    color: var(--quiet);
+    font-size: var(--t-small);
+    line-height: 1.45;
+
+    & b {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+  }
+  & .choose .hint {
+    flex: 1 0 100%;
+    margin-bottom: var(--s3);
+  }
+  & .choose legend {
+    margin-bottom: 4px;
+  }
+  & .count {
+    display: flex;
+    align-items: center;
+    gap: var(--s4);
+    color: var(--soft);
+    font-size: var(--t-lead);
+
+    & input {
+      width: 5.4em;
+      min-height: 60px;
+      font-size: 1.75rem;
+      font-stretch: var(--wide);
+      letter-spacing: -0.02em;
+    }
+  }
+  & .over {
+    color: var(--bad);
+    font-weight: var(--w-strong);
+
+    &:empty {
+      display: none;
+    }
+  }
+  & .entry textarea {
+    padding-block: 12px;
+    font-size: var(--t-body);
+    line-height: 1.4;
+    resize: vertical;
+  }
+  & .after {
+    margin-top: var(--s6);
+
+    & .lines {
+      margin-top: var(--s2);
+    }
+  }
+  & :is(.does, .after) h2 {
+    color: var(--ink);
+    font-size: var(--t-body);
+    font-weight: var(--w-strong);
+    font-stretch: var(--plain);
+    letter-spacing: -0.012em;
+  }
+  & .does {
+    margin-top: var(--s6);
+    padding-top: var(--s4);
+    border-top: 1px solid var(--line);
+    color: var(--soft);
+    font-size: var(--t-small);
+    line-height: 1.5;
+
+    & p + h2 {
+      margin-top: var(--s5);
+    }
+    & li,
+    & li + li {
+      margin-top: var(--s2);
+    }
+    & strong {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+    & p {
+      margin-top: var(--s3);
+    }
+    & pre {
+      margin: var(--s3) 0 var(--s2);
+      padding: 14px 18px;
+      border: 1px solid var(--line);
+      border-radius: var(--r-press);
+      background: var(--paper);
+      color: var(--ink);
+      font: inherit;
+      font-size: var(--t-tag);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+@media (max-width: 939px) {
+  /* Here the count is the subject, and the map would stand between it and the button. */
+  .ship .signing > .chart {
+    display: none;
+  }
+  .ship .journey :is(.form, .does, .after) {
+    margin-top: var(--s5);
+  }
+  /* Five choices fit in one row. */
+  .ship .journey .choose label {
+    padding: 0 2px;
+    font-size: var(--t-tag);
+  }
+}
+/* The whole shipment: its trips in a list, and under the money what else is known of it */
+.ship .journey {
+  & .saved.hot,
+  & .rows .hot,
+  & [data-hot] summary {
+    color: var(--bad);
+  }
+  & .say .lead strong {
+    color: var(--ink);
+    font-weight: var(--w-strong);
+  }
+  & .aside {
+    margin-top: var(--s3);
+    color: var(--soft);
+    font-size: var(--t-small);
+    line-height: 1.5;
+  }
+  & .rows .old {
+    & .what b,
+    & .sum b {
+      color: var(--soft);
+      font-weight: var(--w-text);
+    }
+  }
+  & :is(.rows, .does) .ways {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--s5);
+  }
+  & .more {
+    margin-top: var(--s6);
+    padding-top: var(--s5);
+    border-top: 1px solid var(--line);
+    color: var(--soft);
+    font-size: var(--t-small);
+    line-height: 1.5;
+
+    & :is(h2, h3) {
+      color: var(--ink);
+      font-size: var(--t-body);
+      font-weight: var(--w-strong);
+      font-stretch: var(--plain);
+      letter-spacing: -0.012em;
+    }
+    & h3 {
+      margin-top: var(--s4);
+      color: var(--quiet);
+      font-size: inherit;
+      font-weight: var(--w-text);
+    }
+    & :is(p, ul, ol, .copy) {
+      margin-top: var(--s2);
+    }
+    & .copy {
+      margin-top: var(--s4);
+    }
+    & .quiet {
+      color: var(--quiet);
+    }
+    & :is(b, summary) {
+      color: var(--ink);
+      font-weight: var(--w-strong);
+    }
+    & summary {
+      display: flex;
+      align-items: center;
+      gap: var(--s2);
+      min-height: 44px;
+      cursor: pointer;
+    }
+    & summary::before {
+      content: "";
+      flex: none;
+      width: 7px;
+      height: 7px;
+      margin: 0 3px;
+      border: solid currentColor;
+      border-width: 0 1.5px 1.5px 0;
+      rotate: -45deg;
+    }
+    & [open] > summary::before {
+      rotate: 45deg;
+    }
+    & pre {
+      margin: var(--s2) 0;
+      padding: 14px 18px;
+      border: 1px solid var(--line);
+      border-radius: var(--r-press);
+      background: var(--paper);
+      color: var(--ink);
+      font: inherit;
+      font-size: var(--t-tag);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    & :target {
+      background: var(--hush);
+    }
+    & .lines > li {
+      display: grid;
+      grid-template-columns: 3.4em minmax(0, 1fr);
+      gap: 0 var(--s3);
+      padding: 7px 0;
+    }
+    & time {
+      color: var(--quiet);
+    }
+    & em {
+      margin-left: 4px;
+      padding: 1px 7px;
+      border-radius: 6px;
+      background: var(--hush);
+      color: var(--ink);
+      font-size: var(--t-tag);
+      font-style: normal;
+    }
+  }
+}

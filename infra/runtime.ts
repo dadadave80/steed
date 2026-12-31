@@ -17,6 +17,7 @@ export const noticeFiles = [
   "LICENSES/Apache-2.0.txt",
   "LICENSES/GPL-3.0-only.txt",
   "LICENSES/DM-Sans.txt",
+  "LICENSES/Mona-Sans.txt",
   "LICENSES/Newsreader.txt",
   "LICENSES/IBM-Plex-Mono.txt",
   "LICENSES/Dependencies.txt",

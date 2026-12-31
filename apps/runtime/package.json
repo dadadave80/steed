@@ -21,6 +21,7 @@
     "@steed/payment-agent": "workspace:*",
     "@steed/paid-service": "workspace:*",
     "@steed/provision": "workspace:*",
-    "@steed/testnet": "workspace:*"
+    "@steed/testnet": "workspace:*",
+    "@steed/shipments": "workspace:*"
   }
 }

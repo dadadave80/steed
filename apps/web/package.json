@@ -28,7 +28,8 @@
     "zustand": "5.1.1",
     "@base-ui/react": "1.10.0",
     "motion": "15.0.3",
-    "@steed/bay-scene": "workspace:*"
+    "@steed/bay-scene": "workspace:*",
+    "@stellar/stellar-sdk": "17.5.0"
   },
   "devDependencies": {
     "@types/three": "0.188.0",
