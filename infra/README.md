@@ -40,11 +40,19 @@ Run the following from a committed revision with a warm Bun dependency cache.
 bun --no-env-file --no-install infra/test/preflight.ts --offline
 ```
 
-Omit `--offline` to allow dependency installation on a new machine. The command archives only the tracked build inputs selected by the committed `.dockerignore`. It runs the pinned MPP postinstall, validates the proof release and rebuilds Next.js in a fresh temporary directory. Bun may report a blocked `@stellar/mpp` prepare script. The workspace verifies that dependency’s source hash and compiles its Charge exports in `packages/paid-service/scripts/build-mpp.ts`. Keep the upstream script blocked. The isolated build path provides Bun and shell utilities. Local databases, credentials and uncommitted changes stay outside the build. The command removes its own temporary files when it exits.
+Omit `--offline` to allow dependency installation on a new machine. The command archives only the tracked build inputs selected by the committed `infra/build-inputs.txt`. It runs the pinned MPP postinstall, validates the proof release and rebuilds Next.js in a fresh temporary directory. Bun may report a blocked `@stellar/mpp` prepare script. The workspace verifies that dependency’s source hash and compiles its Charge exports in `packages/paid-service/scripts/build-mpp.ts`. Keep the upstream script blocked. The isolated build path provides Bun and shell utilities. Local databases, credentials and uncommitted changes stay outside the build. The command removes its own temporary files when it exits.
 
 The check runs standalone Next.js on a loopback port, confirms the public deployment is rendered, reassembles the split payment proving key and verifies image and model downloads. It follows the guide links to all six saved Testnet examples and their earlier revisions, confirms each public receipt ID and compares the license notices served by Next.js and included in the runtime to the originals. It checks browser assets for server configuration references and enforces a 4 MiB budget per static file to stay under the [buffered response limit](https://vercel.com/docs/errors/function_response_payload_too_large).
 
 The API, worker and paid service share one runtime image. The check imports the Testnet entry point outside the build tree, creates synthetic Testnet settings and exercises these roles using in-memory SQLite with outbound HTTP blocked. It verifies the read-only guard, public release and private worker and report routes. Run `bun test apps/runtime/test/paid-recovery.test.ts` to exercise both payment rails across separate Hono instances with mocked ledger access and lost responses. These checks exclude PostgreSQL, Linux binaries, Docker's ignore parser, Vercel ingress and the live Stellar ledger. Native contract builds belong to provisioning. The runtime loads the public proof manifest and both verifier keys.
+
+### Files that enter the build
+
+`infra/build-inputs.txt` holds the rules. `.dockerignore` is written from it and names every file, because Vercel's builder skips folders that only a wildcard reaches. After you add, rename or remove a file that belongs in the build, write it again. A test fails when it is out of date.
+
+```sh
+bun --no-env-file infra/dockerignore.ts
+```
 
 ### Export the four services for Vercel
 
