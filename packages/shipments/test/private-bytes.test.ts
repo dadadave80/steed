@@ -254,6 +254,17 @@ test("nothing of a private order leaves the browser as it is, and nothing of it 
   expect(found(dearer, `${sent.join("\n")}${await rows(w)}`)).toEqual([]);
   expect(await press(desk, replanned)).toMatchObject({ answer: { kind: "ok" }, locked: [2] });
   w.wait(5);
+  // The next stop refuses the box that the second carrier brings.
+  const third = live(await shipper.api.get(id), 2).waybillId as string;
+  w.chain.set(third, { state: "moving", picked: w.now() });
+  w.wait(5);
+  const no = await count(side, "depot", third, {
+    ...{ condition: "refused", counted: 0, note: word("the note of a refusal", "Zerquetschte Kiste") },
+  });
+  await of("depot").api.report(id, no);
+  word("the text of a refusal", no.text);
+  word("the signature of a refusal", no.signature);
+  expect((await shipper.api.get(id)).reports.map((r) => r.note)).toEqual([said.note, no.note]);
   for (const who of ["shipper", ...EVERYBODY.map(([, who]) => who), "carrier2b"] as Who[]) {
     const seen = await of(who).api.get(id);
     expect([who, seen.privacy, seen.badReports]).toEqual([who, "open", undefined]);
