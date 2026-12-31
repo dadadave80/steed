@@ -30,6 +30,7 @@ import { BoardView } from "./board";
 import { useVouched, vouchedAs } from "./company";
 import { CopyLink, type PlanProps, PlanView, planLinks, signTogether } from "./plan";
 import { ARRIVED, closed, LOCKED, PLANNED, PRIVATE_TEXT } from "./private-samples";
+import { Replace } from "./replace";
 import { keptHere } from "./seat";
 import {
   ClosedOrder,
@@ -483,8 +484,12 @@ test("the check is asked about each place by itself, and its answer is kept unde
   ]) as never);
   const effect = spyOn(React, "useEffect").mockImplementation(((run: () => void) => run()) as never);
   let calls: unknown[] = [];
-  try {
+  function Probe() {
     useVouched("the ref", places);
+    return null;
+  }
+  try {
+    renderToStaticMarkup(createElement(Probe));
     await Bun.sleep(0);
     // Read before the restore, which forgets them.
     calls = asked.mock.calls.map(([ref, of]) => [ref, of.length]);
@@ -500,4 +505,35 @@ test("the check is asked about each place by itself, and its answer is kept unde
     [vouchedAs("stop:1", company), "ok"],
     [vouchedAs("stop:2", company), "bad"],
   ]);
+});
+
+test("the company that still has the box is known by its usual address, so it is not offered as the spare", () => {
+  const usual = `G${"U".repeat(55)}`;
+  const spare = { n: 9, name: "Harbor Spare", address: usual, taken: undefined };
+  const kept = {
+    ...PLANNED.trips[0]!,
+    status: "refunded" as const,
+    live: false,
+    pickedAt: START,
+    carrier: { address: "made", usual, name: "Harbor Spare" },
+  };
+  const next = { ...PLANNED.trips[0]!, attempt: 1, status: "planned" as const, carrier: null };
+  const panel = (before: typeof kept) =>
+    renderToStaticMarkup(
+      createElement(Replace, {
+        shipment: { ...PLANNED, trips: [before, next] },
+        trip: next,
+        now: START,
+        spare: spare as never,
+        busy: false,
+        returning: false,
+        onTakeBack() {},
+        onAgain: async () => true,
+        onSpare() {},
+      }),
+    );
+  expect(panel(kept)).not.toContain("Let this browser play Harbor Spare");
+  expect(panel({ ...kept, carrier: { address: "made", name: "Harbor Spare" } as never })).toContain(
+    "Let this browser play Harbor Spare",
+  );
 });
