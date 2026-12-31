@@ -21,60 +21,83 @@ import {
   EVERYBODY,
   facts,
   fault,
+  heldBy,
   invite,
   keptKey,
   REFUSED,
   served,
   started,
-  taking,
   termsFor,
   waybillOf,
   whole,
 } from "./private-world.ts";
-import { address, sql, world } from "./world.ts";
+import { address, pair, sql, world } from "./world.ts";
 
-/** The server as every release so far opens it. */
-const asReleased = () => world({ madeAddresses: undefined });
+/** The server as a release opens it. */
+const asReleased = () => world();
 
-test("a stop cannot name an address of its own choice, so it learns nothing and keeps nobody out", async () => {
-  await using w = await asReleased();
-  const side = served(w);
-  const { shipper, id } = await written(side);
-  const links = await shipper.api.invite(id, [
-    { slot: "stop:2", label: "depot" },
-    { slot: "stop:0", label: "factory" },
-    { slot: "carrier:3", label: "carrier 3" },
-  ]);
-  const link = (slot: string) => links.find((l) => l.slot === slot)?.token as string;
-  const depot = browserOf(side, "depot");
-  await depot.api.nameCompany(nameOf("depot"));
-  await depot.api.accept(link("stop:2"), "usual");
-  const factory = browserOf(side, "factory");
-  await factory.api.nameCompany(nameOf("factory"));
-  await factory.api.accept(link("stop:0"), "usual");
-  // By hand, with the depot's own link: its answer again, and somebody else's address beside it.
-  const mine = (await side.wire("depot").get(id)).mine[0];
-  const claim = async (signs: string) =>
-    fault(
-      side.wire("depot").accept({
-        token: tokenOf(readPart("i2", link("stop:2")) as string),
-        reply: mine?.reply as string,
-        signs,
-        kept: await keptKey({ ref: id } as Parameters<typeof keptKey>[0]),
-      }),
+for (const madeAddresses of [undefined, false])
+  test(`a stop cannot name an address that is not its own, so it learns nothing and keeps nobody out (made addresses ${madeAddresses === false ? "off" : "on"})`, async () => {
+    await using w = await world({ madeAddresses });
+    const side = served(w);
+    const { shipper, id } = await written(side);
+    const links = await shipper.api.invite(id, [
+      { slot: "stop:2", label: "depot" },
+      { slot: "stop:0", label: "factory" },
+      { slot: "carrier:3", label: "carrier 3" },
+    ]);
+    const link = (slot: string) => links.find((l) => l.slot === slot)?.token as string;
+    const depot = browserOf(side, "depot");
+    await depot.api.nameCompany(nameOf("depot"));
+    await depot.api.accept(link("stop:2"), "usual");
+    const factory = browserOf(side, "factory");
+    await factory.api.nameCompany(nameOf("factory"));
+    await factory.api.accept(link("stop:0"), "usual");
+    // By hand, with the depot's own link: its answer again, and somebody else's address beside it.
+    const mine = (await side.wire("depot").get(id)).mine[0];
+    const at = { ref: id, slot: "stop:2", round: 1, company: address("depot") };
+    const claim = async (signs: string, held?: string) =>
+      fault(
+        side.wire("depot").accept({
+          token: tokenOf(readPart("i2", link("stop:2")) as string),
+          reply: mine?.reply as string,
+          signs,
+          kept: await keptKey({ ref: id } as Parameters<typeof keptKey>[0]),
+          held,
+        }),
+      );
+    // One that is in the order, one that is invited and one that has nothing to do with it: the same answer for all.
+    for (const who of ["factory", "carrier3", "carrier2b"] as const) {
+      const theirs = pair(who);
+      for (const held of [
+        undefined,
+        // Signed by the depot itself, and by a key that it made.
+        heldBy(pair("depot"), at, address(who)),
+        heldBy(Keypair.random(), at, address(who)),
+        // The address did say whose it is: another company's, or this one's at another place, invitation and order.
+        heldBy(theirs, { ...at, company: address("hub") }),
+        heldBy(theirs, { ...at, slot: "stop:1" }),
+        heldBy(theirs, { ...at, round: 2 }),
+        heldBy(theirs, { ...at, ref: `p${"0".repeat(32)}` }),
+        // What its owner signed for something else.
+        Buffer.from(theirs.signMessage(`Steed ${id}`)).toString("base64"),
+      ])
+        expect([who, held, await claim(address(who), held)]).toEqual([who, held, REFUSED.bad]);
+    }
+    expect(await claim(Keypair.random().publicKey())).toBe(REFUSED.bad);
+    const third = browserOf(side, "carrier3");
+    await third.api.nameCompany(nameOf("carrier3"));
+    await third.api.accept(link("carrier:3"), "usual");
+    expect((await side.wire("carrier3").get(id)).mine).toMatchObject([{ slot: "carrier:3" }]);
+    // An address whose key the depot has is taken where made addresses are on, and nowhere else.
+    const made = Keypair.random();
+    expect(await claim(made.publicKey(), heldBy(made, at))).toBe(
+      madeAddresses === false ? REFUSED.bad : "done",
     );
-  // One that is in the order, one that is invited and one that has nothing to do with it: the same answer for all.
-  for (const who of ["factory", "carrier3", "carrier2b"] as const)
-    expect([who, await claim(address(who))]).toEqual([who, REFUSED.bad]);
-  expect(await claim(Keypair.random().publicKey())).toBe(REFUSED.bad);
-  const third = browserOf(side, "carrier3");
-  await third.api.nameCompany(nameOf("carrier3"));
-  await third.api.accept(link("carrier:3"), "usual");
-  expect((await side.wire("carrier3").get(id)).mine).toMatchObject([{ slot: "carrier:3" }]);
-});
+  });
 
 test("a stop that was taken off keeps no company out with the address it had named", async () => {
-  await using w = await world();
+  await using w = await asReleased();
   const side = served(w);
   const o = await started(side);
   await invite(
@@ -82,8 +105,8 @@ test("a stop that was taken off keeps no company out with the address it had nam
     o,
     EVERYBODY.map(([slot]) => slot),
   );
-  const lie = { ...(await taking(o, "stop:2")), signs: address("carrier3"), kept: await keptKey(o) };
-  await side.wire("depot").accept(lie);
+  // It needs that company's own key for this, and still keeps nobody out.
+  await accept(side, o, "stop:2", "depot", { signs: pair("carrier3") });
   await side.wire("shipper").uninvite(o.ref, "stop:2", 1);
   await accept(side, o, "carrier:3", "carrier3");
   // Nobody else can name it for a place of theirs: it may stand on a waybill that the removed stop signed.

@@ -14,6 +14,7 @@ import type {
   TripFacts,
 } from "@steed/sdk/private-wire";
 import type { Ledger, Terms } from "@steed/sdk/shipment-wire";
+import { isHeld } from "@steed/sdk/stop-address";
 import type { Chain, Waybill } from "@steed/sdk/waybill-types";
 import { StrKey } from "@stellar/stellar-sdk";
 import type { Held } from "../agreed";
@@ -690,13 +691,14 @@ export function fakeWire(
       if (!filed) throw bad();
       return structuredClone(filed);
     },
-    async accept({ token, reply, signs, kept }) {
+    async accept({ token, reply, signs, kept, held }) {
       must(
         isHex(token) &&
           isBox("reply", reply) &&
           (signs === undefined) === (kept === undefined) &&
           (signs === undefined || StrKey.isValidEd25519PublicKey(signs)) &&
           (kept === undefined || (kept.length <= 2_000 && isKept(kept))) &&
+          (held === undefined || (signs !== undefined && /^[A-Za-z0-9+/]{86}==$/.test(held))) &&
           (signs === undefined || made),
       );
       const found = invitation(token);
@@ -708,6 +710,14 @@ export function fakeWire(
         if (!seat) throw none();
         if (seat.reply === reply && seat.signs === (signs ?? null) && seat.kept === (kept ?? null))
           return "same";
+        if (signs !== undefined && signs !== seat.signs)
+          must(
+            isHeld(
+              { ref: o.ref, slot: seat.slot },
+              { round: seat.round, company: me, address: signs },
+              held,
+            ),
+          );
         if (clashes(o, seat, me, signs)) throw bad();
         const old = seat.company && (seat.signs ?? seat.company);
         if (

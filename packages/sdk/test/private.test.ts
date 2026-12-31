@@ -27,6 +27,8 @@ import { carrierSeed, decodeLink, encodeLink, loggerSeed, orderHash, shipmentId 
 import { readStatement, statementChallenge } from "../src/statement";
 import {
   checkStatement,
+  heldText,
+  isHeld,
   plainName,
   plainText,
   STOP_ADDRESS_TAG,
@@ -145,6 +147,23 @@ test("a statement checks for its own order and place, and for nothing else", asy
     null,
     null,
   ]);
+});
+
+test("an address says for one company at one place that this company has its key, and for nothing else", () => {
+  const [key, other] = [Keypair.random(), Keypair.random()];
+  const at = { ref, slot };
+  const words = { round: 1, company: v.logger.carrierG, address: key.publicKey() };
+  const sign = (by: Keypair, text: string) => Buffer.from(by.signMessage(text)).toString("base64");
+  const held = sign(key, heldText(at, words));
+  expect(isHeld(at, words, held)).toBe(true);
+  expect(isHeld({ ref: `p${"0".repeat(32)}`, slot }, words, held)).toBe(false);
+  expect(isHeld({ ref, slot: "stop:2" }, words, held)).toBe(false);
+  for (const change of [{ round: 2 }, { company: v.logger.carrierC }, { address: other.publicKey() }])
+    expect(isHeld(at, { ...words, ...change }, held)).toBe(false);
+  // Another key, no signature at all, and the one under the statement, which the server never sees.
+  const statement = sign(key, stopAddressText(at, { ...words, name: null }));
+  for (const wrong of [sign(other, heldText(at, words)), "", undefined, statement])
+    expect(isHeld(at, words, wrong)).toBe(false);
 });
 
 test("what somebody typed holds no sign that turns the words round it or starts a line unseen", () => {

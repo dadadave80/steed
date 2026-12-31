@@ -21,7 +21,8 @@ export class StopFault extends Error {
     super(kind);
   }
 }
-export type Made = { address: string; statement: Statement; kept: Kept };
+/** held: what the address says to the server itself, see heldText. */
+export type Made = { address: string; statement: Statement; kept: Kept; held: string };
 /** What asking a passkey needs from the browser. A test brings its own. */
 export type StopGround = {
   origin(): string;
@@ -116,7 +117,7 @@ async function make(
   const passkey = ground.passkeyFor(company);
   // The device would answer for a passkey that did not lock the box, so nobody is asked.
   if (had && had.kept.credentialId !== (passkey?.credentialId ?? null)) throw new StopFault("other");
-  const [{ keySigner }, { checkStatement, plainName, STOP_ADDRESS_TAG, stopAddressText }] =
+  const [{ keySigner }, { checkStatement, heldText, plainName, STOP_ADDRESS_TAG, stopAddressText }] =
     await Promise.all([import("@steed/sdk/waybill"), import("@steed/sdk/stop-address")]);
   const seed = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
     b.toString(16).padStart(2, "0"),
@@ -144,7 +145,12 @@ async function make(
   };
   const again = await openKept(answer, at, kept, address);
   if (again?.inside.seed !== own || again.inside.seat !== secret) throw new StopFault("unable");
-  return { address, statement, kept };
+  return {
+    address,
+    statement,
+    kept,
+    held: await keySigner(own).message(heldText({ ref, slot }, words)),
+  };
 }
 /** One prompt: the passkey signs the text, and the device gives its secret answer for this order. */
 async function askDevice(

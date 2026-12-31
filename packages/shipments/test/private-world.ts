@@ -11,6 +11,7 @@ import {
 } from "@steed/sdk/private";
 import type { MySeat, OrderFacts, PrivateReader, PrivateWire } from "@steed/sdk/private-wire";
 import { orderHash, shipmentId, tripNonce } from "@steed/sdk/shipment";
+import { heldText } from "@steed/sdk/stop-address";
 import type { WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
 import { fakeChain, silence } from "../../../apps/web/lib/ship/fake.ts";
@@ -199,15 +200,25 @@ export const invite = async (side: Side, o: Order, slots: readonly string[], rou
   side.wire("shipper").invite(o.ref, await Promise.all(slots.map((slot) => invitation(o, slot, round))));
 export const keptKey = async (o: Order, mark = "0011223344556677") =>
   JSON.stringify({ credentialId: null, mark, box: await locked(`kept|${o.ref}|C|${mark}`) });
-/** What a company sends to take a place. signs is the key of an address that it made for this order. */
+/** What a made address signs for the server: that this company has its key. */
+export const heldBy = (
+  key: Keypair,
+  at: { ref: string; slot: string; round: number; company: string },
+  address = key.publicKey(),
+) => Buffer.from(key.signMessage(heldText(at, { ...at, address }))).toString("base64");
+/** What a company sends to take a place. signs is the key of an address that it made for this order, by the company. */
 export const taking = async (
   o: Order,
   slot: string,
-  { round = 1, signs = null as Keypair | null } = {},
+  { round = 1, signs = null as Keypair | null, by = "" } = {},
 ) => ({
   token: o.token(slot, round),
   reply: await locked(`reply|${o.ref}|${slot}|${round}`),
-  ...(signs && { signs: signs.publicKey(), kept: await keptKey(o) }),
+  ...(signs && {
+    signs: signs.publicKey(),
+    kept: await keptKey(o),
+    held: heldBy(signs, { ref: o.ref, slot, round, company: by }),
+  }),
 });
 export async function accept(
   side: Side,
@@ -216,7 +227,7 @@ export async function accept(
   who: Who,
   how: { round?: number; signs?: Keypair | null } = {},
 ): Promise<MySeat> {
-  const { ref, seat } = await side.wire(who).accept(await taking(o, slot, how));
+  const { ref, seat } = await side.wire(who).accept(await taking(o, slot, { ...how, by: address(who) }));
   if (ref !== o.ref) throw Error("Another order");
   o.places.set(slot, { slot, who, round: how.round ?? 1, signs: how.signs ?? null });
   return seat;

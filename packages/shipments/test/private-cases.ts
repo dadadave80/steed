@@ -27,7 +27,7 @@ import {
   waybillOf,
   whole,
 } from "./private-world.ts";
-import { address } from "./world.ts";
+import { address, pair } from "./world.ts";
 
 const seatIn = (f: OrderFacts, slot: string, round = 1) =>
   f.seats?.find((s) => s.slot === slot && s.round === round);
@@ -179,7 +179,7 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       const sent = await invitation(o, "stop:1");
       await side.wire("shipper").invite(o.ref, [sent]);
       const made = Keypair.random();
-      const answer = await taking(o, "stop:1", { signs: made });
+      const answer = await taking(o, "stop:1", { signs: made, by: address("hub") });
       const { seat } = await side.wire("hub").accept(answer);
       expect(seat).toEqual({
         slot: "stop:1",
@@ -201,7 +201,10 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       expect(anew).toEqual({ ...seat, reply, acceptedAt: side.now() + 1 });
       const news = await side.wire("shipper").get(o.ref, anew.acceptedAt);
       expect(seatIn(news, "stop:1")?.reply).toBe(reply);
-      const nothing = await side.wire("shipper").get(o.ref, anew.acceptedAt + 1);
+      // The address has said whose it is, so signing again needs no word of its key.
+      const { held: _, ...later } = { ...answer, reply: await locked(`reply|${o.ref}|stop:1|1`) };
+      expect((await side.wire("hub").accept(later)).seat).toMatchObject({ signs: made.publicKey() });
+      const nothing = await side.wire("shipper").get(o.ref, anew.acceptedAt + 2);
       expect(seatIn(nothing, "stop:1")?.reply).toBeNull();
       expect(seatIn(nothing, "stop:1")?.signs).toBe(made.publicKey());
       // Back to the usual address, while no waybill names the other one.
@@ -240,9 +243,9 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       await no("stop:2", "hub", twin);
       // Another company with that address, and a company's own address as a made one.
       await no("stop:2", "depot", mine);
-      await no("stop:2", "depot", { publicKey: () => address("depot") } as Keypair);
-      await no("stop:2", "depot", { publicKey: () => address("hub") } as Keypair);
-      await no("stop:2", "depot", { publicKey: () => address("shipper") } as Keypair);
+      await no("stop:2", "depot", pair("depot"));
+      await no("stop:2", "depot", pair("hub"));
+      await no("stop:2", "depot", pair("shipper"));
       // The shipper always signs as itself, and so does a carrier.
       await no("stop:2", "shipper", twin);
       await no("carrier:1", "carrier1", twin);
@@ -282,12 +285,18 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       const o = await started(side);
       await invite(side, o, ["stop:1"]);
       const made = Keypair.random();
-      const whole = await taking(o, "stop:1", { signs: made });
-      const { signs, kept = "", ...plain } = whole;
+      const whole = await taking(o, "stop:1", { signs: made, by: address("hub") });
+      const { signs, kept = "", held = "", ...plain } = whole;
       const change = (edit: object) => JSON.stringify({ ...JSON.parse(kept), ...edit });
       for (const wrong of [
         { ...plain, signs },
         { ...plain, kept },
+        { ...plain, held },
+        { ...plain, signs, held },
+        { ...plain, kept, held },
+        { ...plain, signs, kept },
+        { ...whole, held: ` ${held}` },
+        { ...whole, held: held.slice(0, -2) },
         { ...whole, signs: "CCHE6UQZ24HFSLAEAYQRMA443DEI3HPB6757HGCXQLD4T7CWFLKDAFGJ" },
         { ...whole, kept: "{" },
         { ...whole, kept: ` ${kept}` },
@@ -578,10 +587,10 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       const o = await whole(side, ["stop:1"]);
       const hub = side.wire("hub");
       const signs = o.places.get("stop:1")?.signs ?? null;
-      const answer = await taking(o, "stop:1", { signs });
+      const taken = async (signs: Keypair | null) => taking(o, "stop:1", { signs, by: address("hub") });
+      const answer = await taken(signs);
       await lock(side, o, { position: 1, attempt: 0 });
-      const other = { ...answer, signs: Keypair.random().publicKey() };
-      expect(await fault(hub.accept(other))).toBe(REFUSED.already);
+      expect(await fault(hub.accept(await taken(Keypair.random())))).toBe(REFUSED.already);
       expect(await fault(hub.accept({ token: answer.token, reply: answer.reply }))).toBe(
         REFUSED.already,
       );
@@ -589,7 +598,7 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
       const kept = await keptKey(o, "8899aabbccddeeff");
       expect((await hub.accept({ ...answer, kept })).seat).toMatchObject({ signs: answer.signs, kept });
       // A usual address is on the waybill just the same.
-      const from = await taking(o, "stop:0", { signs: Keypair.random() });
+      const from = await taking(o, "stop:0", { signs: Keypair.random(), by: address("factory") });
       expect(await fault(side.wire("factory").accept(from))).toBe(REFUSED.already);
     },
   ],
@@ -618,7 +627,7 @@ export const cases: [string, (side: Side) => Promise<void>][] = [
         expect(still(await facts(side, o))).toEqual(before);
         // The same address again: signed for anew, and with its key locked anew.
         const answer = {
-          ...(await taking(o, slot, { signs: one })),
+          ...(await taking(o, slot, { signs: one, by: address(who) })),
           kept: await keptKey(o, "8899aabbccddeeff"),
         };
         const { seat } = await side.wire(who).accept(answer);

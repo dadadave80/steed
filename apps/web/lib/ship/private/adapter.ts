@@ -1319,7 +1319,7 @@ export function withPrivate(
         answer = await wire.accept({
           token: tokenOf(secret),
           reply: box,
-          ...(made && own && { signs: made.address, kept: own }),
+          ...(made && own && { signs: made.address, kept: own, held: made.held }),
         });
       } catch (error) {
         // The server said no, so this press took nothing. After silence it may have: the next press finds out.

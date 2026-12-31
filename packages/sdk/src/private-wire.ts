@@ -144,11 +144,13 @@ export interface PrivateWire {
     ref: string,
     report: Pick<ReportFacts, "position" | "attempt" | "waybillId" | "box">,
   ): Promise<ReportFacts>;
+  /** held: what the address in signs says itself (heldText). An address that this place has already needs none. */
   accept(answer: {
     token: string;
     reply: string;
     signs?: string;
     kept?: string;
+    held?: string;
   }): Promise<{ ref: string; seat: MySeat }>;
   /** Only for the company that accepted. It does not run out. */
   open(token: string): Promise<{ ref: string; seat: MySeat }>;

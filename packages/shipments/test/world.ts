@@ -52,8 +52,6 @@ export async function world(
     clock: now,
     rpc: chain.source,
     contract,
-    // Off in every release so far. A test of that says madeAddresses: undefined, as the callers of openShipments do.
-    madeAddresses: true,
     ...given,
   });
   const accounts = new SQL(place.postgresUrl ?? "sqlite://:memory:", { max: 1 });
