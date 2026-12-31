@@ -1072,7 +1072,7 @@ async function back(a: Person, b: Person, origin: string) {
   // The backup is asked for once, so the trip itself is next.
   await approve(a, "80 XLM");
   await moves(shipper, start, -80n);
-  await a.page.goto(plan);
+  await hands(a, plan, 1, b, "Night Boats");
   await on(a, "Replace this trip").click();
   const words = "Your device does not show the amount. It is here: 80 XLM, back to you.";
   await dialog(a).getByText(words).waitFor();
