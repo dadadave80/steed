@@ -149,6 +149,7 @@ export function SignForm({
           {entry.counted > expected ? "That is more than the order says. Check the number." : ""}
         </p>
         <p className="hint" id="sim">
+          {refusal && "0 says that you did not take the box, or did not open it. "}
           This box is simulated. A real stop signs for the sealed box, then opens it and counts.
         </p>
       </div>

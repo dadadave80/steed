@@ -159,7 +159,7 @@ const list = (names: string[]) =>
 export function degrees(centi: number): string {
   const one = (centi / 100).toFixed(1);
   const wrong = (centi > 800 && Number(one) <= 8) || (centi < 200 && Number(one) >= 2);
-  return `${wrong ? (centi / 100).toFixed(2) : one} °C`;
+  return `${wrong ? (centi / 100).toFixed(2) : one}\u00a0°C`;
 }
 const limitWord = (centi: number) =>
   centi > 800 ? "Too warm" : centi < 200 ? "Too cold" : "Inside the limit";

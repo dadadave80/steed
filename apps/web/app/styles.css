@@ -38,6 +38,11 @@ body {
   font-variant-numeric: tabular-nums;
   isolation: isolate;
 }
+/* The line over a light page stands outside it, so it is told that page's colours here. */
+body:has(.paper) .earlier {
+  --text: #111510;
+  --muted: #51564e;
+}
 body:has(.paper) {
   background: var(--paper);
 }

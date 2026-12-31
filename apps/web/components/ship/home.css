@@ -73,10 +73,18 @@
   font-size: var(--t-small);
 }
 .home-fine :is(button, a) {
+  position: relative;
   color: var(--ink);
   text-decoration: underline;
   text-decoration-color: var(--edge);
   text-decoration-thickness: 1px;
+}
+.home-fine :is(button, a)::after {
+  content: "";
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 44px;
+  translate: 0 -50%;
 }
 .home-fine :is(button, a):hover {
   text-decoration-color: currentColor;

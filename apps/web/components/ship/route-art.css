@@ -192,6 +192,10 @@
     & .tag {
       max-width: 136px;
     }
+    /* The first name stands beside the second stop, so it ends before that. */
+    & .tag:first-of-type {
+      max-width: 96px;
+    }
     /* There is no room here for the trips as well as the stops. The words beside the drawing name them. */
     &:has(.leg ~ .leg) .leg {
       display: none;

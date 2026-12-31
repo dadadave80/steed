@@ -24,6 +24,17 @@
   & :is(b, strong) {
     font-weight: var(--w-strong);
   }
+  & .doc-place a {
+    position: relative;
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 50% 0 auto;
+      height: 44px;
+      translate: 0 -50%;
+    }
+  }
   & :is(.doc-place, .doc-list) a {
     color: inherit;
     text-decoration: underline;

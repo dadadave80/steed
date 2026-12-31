@@ -274,7 +274,12 @@
     padding: var(--s5);
     border: 0;
     border-radius: var(--r-menu);
-    background: var(--paper);
+    /* More below shows as a shade on the lower edge. The first layer moves with the words and covers it at the end. */
+    background:
+      linear-gradient(transparent, var(--paper) 60%) bottom / 100% 72px no-repeat local,
+      linear-gradient(transparent, color-mix(in srgb, var(--ink) 16%, transparent)) bottom / 100% 28px
+      no-repeat scroll,
+      var(--paper);
     color: var(--ink);
     font-size: 0.9375rem;
     box-shadow: var(--shadow);
@@ -893,6 +898,11 @@
       & .choose {
         width: auto;
       }
+    }
+    /* Five answers in one row: each takes the room of its own word. */
+    & .choose:has(label:nth-of-type(5)) label {
+      flex: 1 1 auto;
+      padding-inline: 5px;
     }
     /* A window is a sheet from the bottom, with a bar that says so. */
     & .window {
