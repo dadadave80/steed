@@ -1,6 +1,6 @@
 // "Delete the keys": what goes, what the browser refuses to let go, and who would write it back.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { Chain } from "@steed/sdk/waybill-types";
+import type { Chain, Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import { fakeSeats } from "./fake";
 import { invitation } from "./invitation";
 import { storeKept } from "./play";
@@ -229,7 +229,20 @@ test("a stale page keeps no receipt either, and what was sent before goes on", a
     return { kind: "ok", value: { hash, at: 1, ledger: 1 } };
   };
   const by = { payer: fakeSeats()[0]!.signer, signers: [] };
-  await noting({ send }, () => hash).send({ kind: "refund", id: hash }, by);
+  const [carrier, giver, receiver] = fakeSeats()
+    .slice(1)
+    .map((seat) => seat.signer.address) as [string, string, string];
+  // Only a company of the waybill sends for it.
+  const terms: WaybillTerms = {
+    ...{ nonce: hash, sponsor: by.payer.address, carrier, giver, receiver, logger: hash },
+    ...{ pickup_fee: 1n, delivery_fee: 1n, bonus: 1n, pickup_by: 1n, deliver_by: 61n, prove_secs: 60 },
+  };
+  const waybill: Waybill = {
+    ...{ id: hash, terms, state: "Open", root: null },
+    ...{ picked_at: 0, delivered_at: 0, closed_at: 0 },
+  };
+  const read: Chain["read"] = async () => ({ kind: "ok", value: [waybill] });
+  await noting({ read, send }, () => hash).send({ kind: "refund", id: hash }, by);
   expect([sent, left()]).toEqual([1, []]);
 });
 

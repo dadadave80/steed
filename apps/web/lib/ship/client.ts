@@ -7,7 +7,8 @@ import type { ShipmentLink } from "@steed/sdk/shipment";
 import type { Company, Report, SharedShipment, ShipError, Shipment } from "@steed/sdk/shipment-wire";
 import { about, asOf } from "./asked";
 import type { FakeApi } from "./fake";
-import { withPrivate, withPrivateReader } from "./private/adapter";
+import { type Ground, withPrivate, withPrivateReader } from "./private/adapter";
+import { browserShelf } from "./private/book";
 import { privateReader, privateWire } from "./private/wire";
 import { StoreFault } from "./store";
 import { type Seat, type ShipApi, ShipFault } from "./types";
@@ -18,6 +19,8 @@ type Net = {
   wait(ms: number): Promise<void>;
   /** Whether this browser made the seat's company, so it can sign in by itself. */
   own(seat: Seat): boolean | Promise<boolean>;
+  /** What makes and checks an address for an order. Left out: this browser's own passkeys. */
+  stops?: Ground;
 };
 type Way = { headers?: Record<string, string>; body?: unknown; credentials?: RequestCredentials };
 type Open = { address: string; csrf: string };
@@ -255,7 +258,8 @@ export function shipClient(net: Net) {
       report: (id, report) =>
         mine(seat, call<Report>(seat, `${at(id)}/reports`, report), (r) => r?.signer?.address),
     };
-    return withPrivate(seat, old, privateWire(call, seat), privateReader(ask, seated(seat)));
+    const wire = privateWire(call, seat);
+    return withPrivate(seat, old, wire, privateReader(ask, seated(seat)), browserShelf, net.stops);
   }
   /** close: from then on no company signs in or asks for anything here. Only signOut still works. */
   const publicApi = withPrivateReader(reader({}), privateReader(ask, {}));
