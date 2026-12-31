@@ -40,13 +40,13 @@ export async function makeStop(_asked: {
 }): Promise<Made> {
   throw new StopFault("unable");
 }
-/** One prompt: the company signs the same words again, with a passkey that opens it now. */
+/** One prompt: the company signs the same words again, with a passkey that opens it now. Throws StopFault. */
 export async function signAgain(
   _seat: Seat,
   _at: { ref: string; slot: string },
-  statement: Statement,
+  _statement: Statement,
 ): Promise<Statement> {
-  return statement;
+  throw new StopFault("unable");
 }
 /** Signs as the made address. Each method is one prompt. open is one prompt too, and what it gives asks no more. */
 export type StopSigner = Signer & { open(): Promise<Signer> };

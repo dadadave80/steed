@@ -205,7 +205,8 @@ function boxWords(box: LivePlay["boxes"][number] | undefined): NonNullable<TripW
 
 const LOGGER_RUNS = "The simulated logger runs until the stop signs, also when this page is closed.";
 /** What the play says when signing in would not help. */
-const BROKEN = /^(Steed is not answering|Something broke on this page)/;
+const BROKEN =
+  /^(Steed is not answering|Something broke on this page|This browser did not keep|The keys were deleted)/;
 /** The page plays a trip only with the demo's own eight companies. It never signs as a person's own. */
 const pagePlayable = ({ giver, carrier, receiver }: Trip) =>
   [giver, carrier, receiver].every((c) => SEATS.some((s) => s.n !== 9 && s.name === c?.name));

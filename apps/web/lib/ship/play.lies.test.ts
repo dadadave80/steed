@@ -521,6 +521,17 @@ test("the single trip's key and box are kept before its lock is sent, and withou
   expect([opens(chain), chain.held()]).toEqual([1, 80n * XLM]);
 });
 
+test("an order that this browser could not keep says so in the store's own words, and not that the page broke", async () => {
+  const { tab, world } = await browser();
+  const api: PlayWorld["api"] = (seat) => ({
+    ...world.api.as(seat.signer.address),
+    get: () => Promise.reject(new StoreFault()),
+  });
+  const play = tab(false, { api });
+  await play.ready;
+  expect(play.get().fault).toBe("This browser did not keep the change. Nothing was sent.");
+});
+
 test("a new try whose giver is the carrier before it is dated and locked", async () => {
   const { world, chain, seats, told, tab, pass } = await browser();
   const shipper = world.api.as((seats[0] as Seat).signer.address);

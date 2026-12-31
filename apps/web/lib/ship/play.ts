@@ -61,7 +61,7 @@ import { LOGGER } from "./private/words";
 import { ORDER_FILE, SEATS, SHIPMENT } from "./sample";
 import { noting } from "./sent";
 import { SOLO } from "./setup";
-import { change, stored } from "./store";
+import { change, StoreFault, stored } from "./store";
 import { useOfTurn, useTurn } from "./turn";
 import {
   type Play,
@@ -508,10 +508,12 @@ const calm = [0, 6, -4, 9, -7, 3];
 const short = (seats: readonly Seat[], company: Company | null) =>
   seats.find((s) => s.signer.address === company?.address)?.short ?? company?.name ?? "The carrier";
 const and = (names: (string | null | undefined)[]) => [...new Set(names.filter(Boolean))].join(" and ");
-const faultLine = (error: unknown) =>
-  error instanceof ShipFault
+const faultLine = (error: unknown) => {
+  if (error instanceof StoreFault) return `${error.message} Nothing was sent.`;
+  return error instanceof ShipFault
     ? error.message || "Steed is not answering."
     : "Something broke on this page. Nothing was sent. Load it again.";
+};
 
 /** Plays one shipment in a world. solo plays the sample's first trip alone and calls no server. */
 export function makePlay(world: PlayWorld, id: string, solo = false) {

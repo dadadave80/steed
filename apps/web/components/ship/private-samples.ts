@@ -1,4 +1,4 @@
-// Typed samples of private orders, until the pretend world can make one. Only tests read them.
+// Typed samples of private orders, each in one state that a test names. Only tests read them.
 import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { SHIPMENT, START, TRIPS } from "../../lib/ship/sample";
 
