@@ -663,6 +663,11 @@
     & .led {
       color: var(--quiet);
       font-size: var(--t-small);
+
+      & a {
+        color: var(--ink);
+        white-space: nowrap;
+      }
     }
     & .stamp {
       grid-column: 2;

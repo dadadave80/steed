@@ -7,7 +7,7 @@ import Link from "next/link";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { EXAMPLE_RECEIPT, EXAMPLE_RECEIPTS } from "../../lib/ship/release";
 import { fragmentOf } from "../../lib/ship/sent";
-import { hours, SIMULATED, STATE_WORDS, xlm } from "../../lib/ship/words";
+import { EXPLORER, hours, SIMULATED, STATE_WORDS, xlm } from "../../lib/ship/words";
 import { Coins } from "./coins";
 import {
   Claims,
@@ -305,7 +305,6 @@ export function receiptClaims({ id, reading, link, proof, limit }: ReceiptView) 
   return rows.map(([claim, verdict, why]) => ({ claim, verdict, why }));
 }
 
-const explorer = "https://stellar.expert/explorer/testnet/tx/";
 const seconds = (time: number) => new Date(time * 1000).toISOString().slice(11, 19);
 
 const UNNAMED = "A proof the contract did not accept";
@@ -374,7 +373,7 @@ function Transactions({ reading, link, proof, seen }: ReceiptView) {
               <p>
                 {!row.landed && <strong>Refused.</strong>} {words}
               </p>
-              <a href={explorer + row.hash} target="_blank" rel="noreferrer">
+              <a href={EXPLORER + row.hash} target="_blank" rel="noreferrer">
                 <span className="vh">Ledger </span>
                 {row.ledger.toLocaleString("en-US")}
               </a>

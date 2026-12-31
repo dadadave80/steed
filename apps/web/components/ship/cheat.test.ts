@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { fakeWorld, playWorld } from "../../lib/ship/fake";
 import { makePlay, type PlayWorld } from "../../lib/ship/play";
 import { START } from "../../lib/ship/sample";
-import { Cheat, cheatWords } from "./cheat";
+import { Cheat, type CheatWords, cheatWords } from "./cheat";
 import { TripView, tripWords } from "./trip";
 
 const XLM = 10_000_000n;
@@ -144,6 +144,11 @@ test("a lie that is asked, refused and recorded says each of those and no more",
     why: "That proof is real, but the logger never signed those readings.",
     ledger: "It failed on the public ledger too, in transaction cdcdcdcd.",
   });
+  // Each lie that failed there has its own way to it. A lie that is not there has none.
+  const links = (words: CheatWords) =>
+    renderToStaticMarkup(createElement(Cheat, { words })).match(/tx\/[0-9a-f]{64}/g);
+  expect(links(both)).toEqual([`tx/${"ab".repeat(32)}`, `tx/${"cd".repeat(32)}`]);
+  expect(links(at([{ press: "changeAnswer", hash: "" }]))).toBeNull();
   expect(both.note).toBe(
     "“Proof” is all the contract says. The ledger shows only that the call failed. The reasons here are ours.",
   );

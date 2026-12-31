@@ -134,3 +134,6 @@ export const wrongLogger = (shipper: string) =>
 /** What a carrier is told whose browser holds no key for its trip's logger. It may sign the pickup all the same. */
 export const noLogger = (bonus: string, shipper: string) =>
   `This browser has no key for this trip's logger. Without it you cannot earn the ${xlm(BigInt(bonus))} XLM. Ask ${shipper} for the logger link.`;
+
+/** A transaction on a public explorer that has nothing to do with Steed. */
+export const EXPLORER = "https://stellar.expert/explorer/testnet/tx/";

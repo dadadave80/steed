@@ -1,6 +1,6 @@
 import type { Run } from "../../lib/ship/play";
 import type { Press } from "../../lib/ship/types";
-import { STATE_WORDS, xlm } from "../../lib/ship/words";
+import { EXPLORER, STATE_WORDS, xlm } from "../../lib/ship/words";
 
 type Lie = Run["refusals"][number]["press"];
 export type Move = {
@@ -16,6 +16,8 @@ export type Move = {
   asking: boolean;
   /** Where the same lie stands on the public ledger. */
   ledger: string | null;
+  /** Its transaction there, once there is one. */
+  tx: string | null;
 };
 export type CheatWords = {
   opened: boolean;
@@ -66,6 +68,7 @@ export function cheatWords(p: {
               : lie.ended === "no"
                 ? "This lie was not recorded on the public ledger."
                 : "This page does not know if it is on the public ledger.",
+      tx: lie?.hash || null,
     };
   };
   return {
@@ -137,7 +140,19 @@ export function Cheat({ words }: { words: CheatWords }) {
                 <p className="why">{move.why}</p>
               </>
             )}
-            {move.ledger && <p className="led">{move.ledger}</p>}
+            {move.ledger && (
+              <p className="led">
+                {move.ledger}
+                {move.tx && (
+                  <>
+                    {" "}
+                    <a href={`${EXPLORER}${move.tx}`} target="_blank" rel="noopener noreferrer">
+                      See it on Stellar
+                    </a>
+                  </>
+                )}
+              </p>
+            )}
           </li>
         ))}
       </ol>
