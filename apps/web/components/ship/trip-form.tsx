@@ -70,6 +70,10 @@ export function Field(props: {
   focus?: boolean;
   /** The label is only read aloud, because the words over the field say the same. What it is for stands in it. */
   inside?: string;
+  /** An example of an answer, in the empty field. */
+  like?: string;
+  /** Answers to choose from. Anything else can be typed. */
+  offers?: readonly string[];
 }) {
   const id = useId();
   const { label, value, onChange, fault, hint, unit, max, type = "text", numeric, focus } = props;
@@ -82,7 +86,8 @@ export function Field(props: {
       maxLength={max}
       inputMode={numeric ? "decimal" : undefined}
       autoComplete="off"
-      placeholder={props.inside}
+      placeholder={props.inside ?? props.like}
+      list={props.offers && `${id}-offers`}
       // biome-ignore lint/a11y/noAutofocus: the order form opens with the cursor in its first field
       autoFocus={focus}
       aria-invalid={fault ? true : undefined}
@@ -102,6 +107,13 @@ export function Field(props: {
         </span>
       ) : (
         input
+      )}
+      {props.offers && (
+        <datalist id={`${id}-offers`}>
+          {props.offers.map((offer) => (
+            <option key={offer} value={offer} />
+          ))}
+        </datalist>
       )}
       {hint && (
         <small id={`${id}-hint`} className="hint">

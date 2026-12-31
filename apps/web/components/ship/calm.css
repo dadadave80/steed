@@ -461,6 +461,134 @@
   & .entry input[type="datetime-local"] {
     color: CanvasText;
   }
+  & .entry :is(input, textarea)::placeholder {
+    color: var(--quiet);
+    opacity: 1;
+  }
+  /* The offers open with the first letter or the arrow keys. Their mark would cover the words of a small field. */
+  & .entry input[list]::-webkit-calendar-picker-indicator {
+    display: none !important;
+  }
+  /* Answers that one press gives */
+  & .quick {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: var(--s2);
+
+    & button {
+      min-height: 32px;
+      padding: 4px 11px;
+      border-radius: var(--r-chip);
+      background: var(--hush);
+      color: var(--ink);
+      font-size: var(--t-tag);
+      white-space: nowrap;
+
+      &:hover {
+        background: var(--hush-lift);
+      }
+    }
+  }
+  & p.quick {
+    margin-top: var(--s4);
+  }
+  /* A day and a time: the field, a button in it, and a month that hangs from it */
+  & .when {
+    position: relative;
+    min-width: 0;
+
+    & input {
+      padding-right: 46px;
+    }
+    & input::-webkit-calendar-picker-indicator {
+      display: none;
+    }
+    & .cal {
+      position: absolute;
+      top: 27px;
+      right: 4px;
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 50px;
+      color: var(--soft);
+
+      &:hover {
+        color: var(--ink);
+      }
+    }
+    & svg {
+      width: 20px;
+      height: 20px;
+    }
+  }
+  & .pop.days {
+    inset: auto;
+    width: 332px;
+    max-width: calc(100vw - 16px);
+    max-height: none;
+    padding: var(--s4);
+    background: var(--paper);
+
+    & .turn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: var(--w-strong);
+    }
+    & .turn button {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      border-radius: var(--r-chip);
+    }
+    & [aria-disabled="true"] {
+      opacity: 0.35;
+    }
+    & .month {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      margin-top: 4px;
+      text-align: center;
+    }
+    & .month i {
+      padding: 6px 0;
+      color: var(--quiet);
+      font-size: var(--t-tag);
+      font-style: normal;
+    }
+    & .month button {
+      height: 42px;
+      border-radius: var(--r-chip);
+    }
+    & button:not(:disabled, [aria-disabled="true"], [aria-pressed="true"]):hover {
+      background: var(--hush);
+    }
+    & .month button:disabled {
+      color: var(--quiet);
+      opacity: 0.5;
+    }
+    & .month [aria-pressed="true"] {
+      background: var(--ink);
+      color: var(--ground);
+    }
+    & .hour {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: var(--s3);
+      padding-top: var(--s3);
+      border-top: 1px solid var(--line);
+      font-size: var(--t-small);
+    }
+    & select {
+      width: auto;
+      min-height: 44px;
+      padding: 6px 10px;
+    }
+  }
   & .entry .fault {
     font-size: var(--t-tag);
     font-weight: var(--w-strong);

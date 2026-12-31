@@ -35,6 +35,7 @@ import { writeOrder } from "./order-text";
 import { addTrip, deadlineWords, mostTrips, mostWords, NEW_STOP } from "./plan";
 import { BESIDE, byWords, Disc, RouteArt } from "./route-art";
 import { Field, TripForm } from "./trip-form";
+import { inDays, When } from "./when";
 
 type Line = { id: number; name: string; quantity: string; unit: string };
 export type TypedOrder = {
@@ -144,6 +145,24 @@ export function readTyped(
 }
 /** What the first step has nothing to say about: the stops of the second one. */
 const ofRoute = (fault: string) => /^(stop|place)\d+$/.test(fault);
+
+const GOODS = ["Insulin pens", "HPV vaccine", "Measles vaccine", "Blood samples", "Eye drops"];
+const UNITS = ["doses", "vials", "pens", "packs", "boxes", "bags"];
+/** A number nobody has to think up: the day and the time, as 1231-1318. */
+export const suggested = (now: number) =>
+  new Date(now).toISOString().slice(5, 16).replace(/[-:]/g, "").replace("T", "-");
+/** An order to try the form with. The names are the demo's, and nobody's. */
+export const example = (now: number): { typed: TypedOrder; from: Route["stops"][number] } => ({
+  typed: {
+    number: suggested(now),
+    goods: [{ name: "HPV vaccine", quantity: "400", unit: "doses" }],
+    to: "Harbor Street Clinic",
+    town: "North point",
+    needBy: inDays(now, 7),
+    note: "",
+  },
+  from: { name: "Sorrel Biologics", place: "West pier" },
+});
 
 const empty = { number: "", to: "", town: "", needBy: "", note: "" };
 const blank = (id: number): Line => ({ id, name: "", quantity: "", unit: "" });
@@ -264,6 +283,25 @@ export function OrderView(props: {
     }));
   };
 
+  /** Nothing is written yet, so an example takes nobody's words away. */
+  const untouched =
+    !start &&
+    !Object.values(typed).some(Boolean) &&
+    !goods.some((g) => g.name || g.quantity || g.unit) &&
+    !route.stops.some((stop) => stop.name || stop.place);
+  function fill() {
+    const { typed: whole, from } = example(Date.now());
+    const { goods: some, ...rest } = whole;
+    setFaults({});
+    setTyped(rest);
+    setGoods(some.map((g) => ({ ...g, id: next.current++ })));
+    setRoute((last) => ({ ...last, stops: last.stops.map((stop, n) => (n ? stop : from)) }));
+    // The button goes with the press, and what comes next is the way on.
+    requestAnimationFrame(() =>
+      page.current?.querySelector<HTMLElement>(".press.main")?.focus({ preventScroll: true }),
+    );
+  }
+
   const copied = start ? (
     <p className="note copied">
       Copied from order {start.number}, with its goods, its stops and its prices. No company comes with
@@ -306,6 +344,13 @@ export function OrderView(props: {
               It travels sealed, at 2 to 8&nbsp;°C. Each carrier proves that for its own trip.
             </p>
             {copied}
+            {untouched && (
+              <p className="quick">
+                <button type="button" onClick={fill}>
+                  Fill in an example
+                </button>
+              </p>
+            )}
             <form className="steps" onSubmit={toRoute} noValidate>
               <fieldset className="goods">
                 <legend className="vh">Goods</legend>
@@ -317,6 +362,8 @@ export function OrderView(props: {
                       onChange={line(g.id, "name")}
                       fault={faults[`name${n}`]}
                       max={60}
+                      like="Insulin"
+                      offers={GOODS}
                       focus={n === 0 || g.id >= (start?.typed.goods.length || 1)}
                     />
                     <Field
@@ -325,6 +372,7 @@ export function OrderView(props: {
                       onChange={line(g.id, "quantity")}
                       fault={faults[`quantity${n}`]}
                       max={9}
+                      like="400"
                       numeric
                     />
                     <Field
@@ -333,6 +381,8 @@ export function OrderView(props: {
                       onChange={line(g.id, "unit")}
                       fault={faults[`unit${n}`]}
                       max={20}
+                      like="doses"
+                      offers={UNITS}
                     />
                     {goods.length > 1 && (
                       <button
@@ -368,6 +418,7 @@ export function OrderView(props: {
                   onChange={set("to")}
                   fault={faults.to}
                   max={60}
+                  like="City Clinic"
                 />
                 <Field
                   label="Town or place"
@@ -375,24 +426,32 @@ export function OrderView(props: {
                   onChange={set("town")}
                   fault={faults.town}
                   max={80}
+                  like="Leeds"
                 />
               </div>
               <div className="duo dated">
-                <Field
+                <When
                   label="Needed by, in UTC"
-                  type="datetime-local"
                   value={typed.needBy}
                   onChange={set("needBy")}
                   fault={faults.needBy}
                 />
-                <Field
-                  label="Order number"
-                  value={typed.number}
-                  onChange={set("number")}
-                  fault={faults.number}
-                  hint={start ? "The copy needs a number of its own." : undefined}
-                  max={20}
-                />
+                <div>
+                  <Field
+                    label="Order number"
+                    value={typed.number}
+                    onChange={set("number")}
+                    fault={faults.number}
+                    hint={start ? "The copy needs a number of its own." : undefined}
+                    max={20}
+                    like="A-1042"
+                  />
+                  <div className="quick">
+                    <button type="button" onClick={() => set("number")(suggested(Date.now()))}>
+                      Suggest one
+                    </button>
+                  </div>
+                </div>
               </div>
               {noted ? (
                 <div className="entry">
