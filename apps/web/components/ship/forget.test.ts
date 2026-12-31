@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createApi } from "@steed/api";
 import { SQL } from "bun";
-import { createElement } from "react";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { createAuthRouter } from "../../../../packages/auth-service/src/index";
 import { openStore } from "../../../../packages/db/src/index";
@@ -95,9 +95,40 @@ test("where the browser refuses a removal, the page says so and never that it de
     createElement(ForgetView, { left: "kept", onRetry() {}, onDelete() {}, onKeep() {} }),
   ).replaceAll("&#x27;", "'");
   for (const words of [...NOT_DELETED, "Try again"]) expect(html).toContain(words);
+  expect(NOT_DELETED.join(" ")).toBe(
+    "This browser did not delete everything. Try again, or clear this site's data in the browser's settings.",
+  );
   // Nothing on the page may say that nothing is gone, or offer to keep what may be half gone.
   for (const words of ["Nothing was deleted", "Keep them", "Delete the keys anyway"])
     expect(html).not.toContain(words);
+});
+
+test("after a refused removal, trying again deletes again, and signs nobody out a second time", () => {
+  type Any = ReactElement<{ children?: ReactNode; onClick?: () => void }>;
+  const find = (node: ReactNode, out: Any[] = []): Any[] => {
+    if (Array.isArray(node)) for (const n of node) find(n, out);
+    else if (isValidElement(node)) {
+      out.push(node as Any);
+      find((node as Any).props.children, out);
+    }
+    return out;
+  };
+  const pressed: string[] = [];
+  const tryAgain = (left: string[] | "kept") => {
+    const view = ForgetView({
+      left,
+      onRetry: () => pressed.push("sign out"),
+      onDelete: () => pressed.push("delete"),
+      onKeep() {},
+    });
+    find(view)
+      .find((e) => e.props.children === "Try again")!
+      .props.onClick!();
+  };
+  // With Steed down, a second sign-out would end in "Nothing was deleted", which is untrue after half a deletion.
+  tryAgain("kept");
+  tryAgain([seats[0]!.name]);
+  expect(pressed).toEqual(["delete", "sign out"]);
 });
 
 test("a link on the Forget page loads its page anew", () => {

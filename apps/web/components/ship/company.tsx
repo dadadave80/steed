@@ -186,7 +186,8 @@ export function ForgetView({
       </div>
       {left && (
         <div className="ways">
-          <button type="button" className="press main" onClick={onRetry}>
+          {/* After a refused removal everyone is signed out, or was not asked to be. Only the deleting is left. */}
+          <button type="button" className="press main" onClick={left === "kept" ? onDelete : onRetry}>
             Try again
           </button>
           {left !== "kept" && (
