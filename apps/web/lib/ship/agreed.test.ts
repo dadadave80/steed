@@ -241,7 +241,11 @@ test("a logger's key is for the company that the shipper locked for, by the name
   expect(hand()).toEqual({ seed: seedG, address: carrierG, name: undefined, here: false });
   // A person's own company that is open in this browser may drive with another device. One of the demo cannot.
   expect(hand("x", [shipperSeat, seated(carrierG)])).toMatchObject({ seed: seedG, here: true });
-  expect(hand("x", [shipperSeat, seated(carrierG, 2, "Brine Line Marine")])).toBeNull();
+  for (const [n, name] of [
+    [2, "Brine Line Marine"],
+    [9, "Marlow Haulage"],
+  ] as const)
+    expect(hand("x", [shipperSeat, seated(carrierG, n, name)])).toBeNull();
 });
 
 test("a server's answer must be the plan the shipper saw", () => {

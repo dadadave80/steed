@@ -7,8 +7,9 @@ import type { Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { waybillId } from "@steed/sdk/waybill";
 import type { Waybill, WaybillTerms } from "@steed/sdk/waybill-types";
 import { Keypair } from "@stellar/stellar-sdk";
+import { isDemo } from "./acting";
 import { StoreFault } from "./store";
-import type { Stored } from "./types";
+import type { Seat, Stored } from "./types";
 
 /** What the page says when a server answer is not the plan the shipper pressed on. */
 export const NOT_THE_PLAN =
@@ -191,7 +192,7 @@ export function seedToHand(
   trip: Trip,
   w: Waybill | null | undefined,
   held: Pick<Held, "box" | "order"> | undefined,
-  seats: readonly { n: number; signer: { address: string } }[],
+  seats: readonly (Pick<Seat, "n" | "name"> & { signer: { address: string } })[],
   called?: string,
 ): ToHand | null {
   if (!held?.order || !running(trip) || !w || w.id !== trip.waybillId) return null;
@@ -200,7 +201,7 @@ export function seedToHand(
   const seatOf = (address: string) => seats.find((seat) => seat.signer.address === address);
   if (carrier !== trip.carrier?.address || !seatOf(sponsor)) return null;
   const own = seatOf(carrier);
-  if (own && own.n !== 9) return null;
+  if (own && isDemo(own)) return null;
   const seed = seedFor(held.box, trip, carrier, logger);
   return seed ? { seed, address: carrier, name: called, here: !!own } : null;
 }
