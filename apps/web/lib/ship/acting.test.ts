@@ -249,6 +249,11 @@ test("at a pickup the seat in the address wins over the company the trip screen 
   expect(await shown?.signer.message("x").catch((e: Error) => e.message)).toContain("signs nothing");
   // The other way round too.
   expect(askedAtPickup({ n: 5, name: name(5) as string }, carrier.address, trip)?.n).toBe(5);
+  // A stop that signs this order with an address made for it is named by its usual one, as the header does.
+  const made = { ...trip, giver: { address: "GMADE", usual: giver.address, name: giver.name } };
+  expect(askedAtPickup(brine, giver.address, made)?.signer.address).toBe("GCARRIER");
+  const stop = askedAtPickup({ n: 5, name: name(5) as string }, carrier.address, made);
+  expect(stop?.signer.address).toBe("GGIVER");
   // The screen names the asked company already.
   expect(askedAtPickup(brine, carrier.address, trip)).toBeNull();
   // No seat in the address, or one this browser does not hold.

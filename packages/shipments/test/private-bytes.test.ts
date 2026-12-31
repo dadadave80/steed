@@ -2,23 +2,40 @@
 // own client writes, fills, locks, counts and shares an order over the real server. None of its words, keys and prices
 // may be found on the way or in the database, however they are written down.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { pageKey, readPart, replyKey, reportKey, resultSecret, seatSecret } from "@steed/sdk/private";
+import {
+  browserAnswer,
+  deviceKeys,
+  openBox,
+  pageKey,
+  readPart,
+  replyKey,
+  reportKey,
+  resultSecret,
+  seatSecret,
+} from "@steed/sdk/private";
 import { encodeLink, orderHash, type ShipmentLink } from "@steed/sdk/shipment";
 import type { Draft, Shipment, Trip } from "@steed/sdk/shipment-wire";
+import { keySigner } from "@steed/sdk/waybill";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
 import { origin } from "../../../apps/api/test/browser.ts";
 import { type Held, seedFor, wholeId } from "../../../apps/web/lib/ship/agreed.ts";
 import { shipClient } from "../../../apps/web/lib/ship/client.ts";
 import { planAgain } from "../../../apps/web/lib/ship/office.ts";
-import { browserShelf } from "../../../apps/web/lib/ship/private/book.ts";
+import { browserShelf, type Taken } from "../../../apps/web/lib/ship/private/book.ts";
+import { ON } from "../../../apps/web/lib/ship/private/on.ts";
+import { seatIn } from "../../../apps/web/lib/ship/private/stop.ts";
 import { DRAFT, SEATS } from "../../../apps/web/lib/ship/sample.ts";
+import { change } from "../../../apps/web/lib/ship/store.ts";
+import type { Seat } from "../../../apps/web/lib/ship/types.ts";
 import { type Browser, count, deskChain, deskOf, press, seatOf } from "./private-desk.ts";
 import { DAY, EVERYBODY, fault, served } from "./private-world.ts";
 import { found, utf8 } from "./shapes.ts";
 import { address, sql, vectors, type Who, type World, world } from "./world.ts";
 
 const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+const { stops } = ON;
 beforeAll(() => {
+  Object.assign(ON, { stops: true });
   const kept = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
@@ -30,6 +47,7 @@ beforeAll(() => {
   });
 });
 afterAll(() => {
+  Object.assign(ON, { stops });
   if (before) Object.defineProperty(globalThis, "localStorage", before);
   else Reflect.deleteProperty(globalThis, "localStorage");
 });
@@ -147,6 +165,12 @@ test("nothing of a private order leaves the browser as it is, and nothing of it 
     })),
   };
 
+  // The browser made its companies, so each stop can make an address for the order.
+  change((store) => {
+    store.companies = SEATS.map(({ key: who }, n) => ({
+      ...{ seat: (n + 1) as Seat["n"], secret: vectors.parties[who as Who].seed },
+    })) as never;
+  });
   // Every company names itself. The shipper writes the order, changes its plan and invites everybody.
   const shipper = of("shipper");
   for (const { key } of SEATS)
@@ -167,7 +191,7 @@ test("nothing of a private order leaves the browser as it is, and nothing of it 
   for (const [slot, who] of EVERYBODY) {
     const token = links.get(slot) as string;
     expect((await client.publicApi.preview(token)).shipper.name).toBe("Zacke shipper Handelshaus");
-    await of(who).api.accept(token);
+    await of(who).api.accept(token, slot.startsWith("stop:") ? "made" : "usual");
     expect(await fault(client.publicApi.preview(token))).toBe("409 ACCEPTED");
   }
   // One company leaves, and comes back by another link.
@@ -209,7 +233,14 @@ test("nothing of a private order leaves the browser as it is, and nothing of it 
   w.wait(5);
   w.chain.set(first, { state: "delivered", delivered: w.now() });
   w.wait(5);
-  const said = await count(side, "hub", first, {
+  /** A count under the address that the stop made for this order. */
+  const counted = async (who: Who, waybill: string, given: Parameters<typeof count>[3]) => {
+    const { signer } = seatIn(seatOf(who), id);
+    expect(signer.address).not.toBe(address(who));
+    const it = await count(side, who, waybill, { stop: signer.address, ...given });
+    return { ...it, signature: await signer.message(it.text) };
+  };
+  const said = await counted("hub", first, {
     note: word("the note of a count", "Zwei Ampullen zerbrochen"),
   });
   await of("hub").api.report(id, said);
@@ -235,7 +266,7 @@ test("nothing of a private order leaves the browser as it is, and nothing of it 
   const third = live(await shipper.api.get(id), 2).waybillId as string;
   w.chain.set(third, { state: "moving", picked: w.now() });
   w.wait(5);
-  const no = await count(side, "depot", third, {
+  const no = await counted("depot", third, {
     ...{ condition: "refused", counted: 0, note: word("the note of a refusal", "Zerquetschte Kiste") },
   });
   await of("depot").api.report(id, no);
@@ -250,9 +281,10 @@ test("nothing of a private order leaves the browser as it is, and nothing of it 
   // Shared: the full link and the result link, each opened by somebody without a company.
   const whole = await shipper.api.get(id);
   const { key, box } = browserShelf.held(id) as Held;
+  const signs = (who: Who) => seatIn(seatOf(who), id).signer.address;
   const link: ShipmentLink = {
     ...{ contract: WAYBILL_PIN.contract, key, private: true, waybillIds: [first] },
-    ...{ sponsor: address("shipper"), origin: address("factory"), destination: address("clinic") },
+    ...{ sponsor: address("shipper"), origin: signs("factory"), destination: signs("clinic") },
     orderHash: orderHash(utf8(whole.orderFile as string)),
   };
   expect((await client.publicApi.full(link)).stops.map((s) => s.name)).toEqual(
@@ -267,6 +299,23 @@ test("nothing of a private order leaves the browser as it is, and nothing of it 
 
   // The words of the order, its links, and every key that opens or signs something of it.
   for (const { key: who } of SEATS) word(`the key of ${who}`, vectors.parties[who as Who].seed);
+  for (const [slot, who] of EVERYBODY.filter(([slot]) => slot.startsWith("stop:"))) {
+    const { kept, address: made } = (browserShelf.book().taken[id] ?? []).find(
+      (t) => t.slot === slot,
+    ) as Taken;
+    const { mark, kept: opens } = deviceKeys(browserAnswer(vectors.parties[who].seed, `stop|${id}`));
+    const about = `kept|${id}|${address(who)}|${mark}`;
+    const { seed, seat } = (await openBox(opens, about, kept?.box as string)) as {
+      seed: string;
+      seat: string;
+    };
+    expect([keySigner(seed).address, seat]).toEqual([
+      made,
+      readPart("i2", links.get(slot) as string) as string,
+    ]);
+    word(`the key of the address made at ${slot}`, seed);
+    word(`what opens it at ${slot}`, opens);
+  }
   word("the full link", encodeLink(link));
   word("the result link", part);
   word("R", box);
