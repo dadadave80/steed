@@ -15,6 +15,8 @@ import type { Office } from "../../../apps/web/lib/ship/office.ts";
 import { type Ground, withPrivate } from "../../../apps/web/lib/ship/private/adapter.ts";
 import type { Shelf } from "../../../apps/web/lib/ship/private/book.ts";
 import { memoryShelf } from "../../../apps/web/lib/ship/private/fake-wire.ts";
+import { readyToLock } from "../../../apps/web/lib/ship/private/ready.ts";
+import { vouch } from "../../../apps/web/lib/ship/private/vouch.ts";
 import { DRAFT, SEATS } from "../../../apps/web/lib/ship/sample.ts";
 import type { Seat, ShipApi } from "../../../apps/web/lib/ship/types.ts";
 import type { ChainTerms } from "./ledger.ts";
@@ -104,6 +106,7 @@ export function browserOf(
     owns: async () => "yes",
     makeStop: never,
     signAgain: never,
+    fill: async () => {},
     ...ground,
   });
   return { who, api, shelf, asked };
@@ -141,6 +144,12 @@ export function deskOf(browser: Browser, ledger: ReturnType<typeof deskChain>): 
       },
     }),
     sealed: sealedOf({ shipment: shelf.held, saveShipment: shelf.hold }),
+    // No test asks Stellar or its faucet. Here every address has its test money, and every passkey is its company's.
+    ready: (trips, shipment) =>
+      readyToLock(trips, shipment, undefined, {
+        vouch: (ref, places) => vouch(ref, places, async () => "yes"),
+        short: async () => [],
+      }),
   };
 }
 /** most: how many trips the person says yes to, one after another. Left out: all in one press. */

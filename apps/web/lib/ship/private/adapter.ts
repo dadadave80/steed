@@ -284,8 +284,14 @@ function packed<T extends { box: string }>(all: readonly T[]): T[][] {
   return batches;
 }
 /** What Stellar and the person's own device are asked. A test brings its own. */
-export type Ground = { owns: Owns; makeStop: typeof makeStop; signAgain: typeof signAgain };
-const browser: Ground = { owns: ownsOnStellar, makeStop, signAgain };
+export type Ground = {
+  owns: Owns;
+  makeStop: typeof makeStop;
+  signAgain: typeof signAgain;
+  /** Asks for test money for an address that was just made. */
+  fill(address: string): Promise<void>;
+};
+const browser: Ground = { owns: ownsOnStellar, makeStop, signAgain, fill };
 /** One place of a company in this browser, as it was opened. */
 type Opened = { entry: Taken; page: SeatPage; own: Statement | null };
 
@@ -299,7 +305,7 @@ export function withPrivate(
   routes: PrivateWire,
   asked: PrivateReader,
   shelf: Shelf = browserShelf,
-  { owns, makeStop, signAgain }: Ground = browser,
+  { owns, makeStop, signAgain, fill }: Ground = browser,
 ): ShipApi {
   const me = seat.signer.address;
   const [given, reader] = [plainly(routes), plainly(asked)];

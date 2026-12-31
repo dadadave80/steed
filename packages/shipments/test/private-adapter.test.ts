@@ -637,7 +637,7 @@ test("a name that only the server has comes home, and the server lets go of it",
       },
       side.reader,
       on,
-      { owns: async () => "yes", makeStop: refuse, signAgain: refuse },
+      { owns: async () => "yes", makeStop: refuse, signAgain: refuse, fill: refuse },
     );
   // A browser that keeps nothing leaves the name where it is.
   const full = memoryShelf({}, { keeps: () => false });

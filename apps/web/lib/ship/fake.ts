@@ -743,7 +743,7 @@ export function fakeApi(chain: FakeChain, keep: Keep<ApiState> = {}, shelf?: She
   function as(me: string, seat = nameless(me)): ShipApi {
     if (!shelf) return older(me);
     // No passkey of this world is on the real ledger. The signature itself is still checked.
-    const ground = { owns: async () => "yes" as const, makeStop, signAgain };
+    const ground = { owns: async () => "yes" as const, makeStop, signAgain, fill: async () => {} };
     return withPrivate(seat, older(me), wire.as(me), wire.reader, shelf, ground);
   }
   /** Every route tells the keeper afterwards, whether it changed anything or not. */
