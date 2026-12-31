@@ -437,22 +437,28 @@ both(
 );
 
 both(
-  "one browser keeps every place of its companies apart, through a lock and a second try",
+  "one browser keeps every place of its companies apart, through a refusal and a lock",
   async (side) => {
     const { shipper, id } = await written(side);
     const links = await shipper.api.invite(
       id,
       EVERYBODY.map(([slot, who]) => ({ slot, label: who })),
     );
-    // One carrier for trips 1 and 3, and in the same browser the carrier of trip 2 and two of the stops.
+    // One carrier for trips 1 and 3, and in the same browser the carrier of trip 2 and every stop.
     const shelf = memoryShelf();
     const who = (slot: string, own: Who): Who => (slot === "carrier:3" ? "carrier1" : own);
-    for (const [slot, own] of EVERYBODY)
-      await browserOf(side, who(slot, own), { shelf }).api.accept(
-        links.find((l) => l.slot === slot)?.token as string,
-      );
+    const token = (slot: string) => links.find((l) => l.slot === slot)?.token as string;
     const kept = () =>
       (shelf.book().taken[id] ?? []).map((t) => `${t.slot} ${t.company === address("carrier1")}`).sort();
+    for (const [slot, own] of EVERYBODY) {
+      await browserOf(side, who(slot, own), { shelf }).api.accept(token(slot));
+      if (slot !== "stop:3") continue;
+      // A company cannot carry a box to itself. What it had before stays as it was.
+      const before = structuredClone(shelf.book().taken);
+      const depot = browserOf(side, "depot", { shelf }).api;
+      expect(await fault(depot.accept(token("carrier:2")))).toBe(REFUSED.bad);
+      expect(shelf.book().taken).toEqual(before);
+    }
     const all = EVERYBODY.map(([slot, own]) => `${slot} ${who(slot, own) === "carrier1"}`).sort();
     expect(kept()).toEqual(all);
     const carrier = browserOf(side, "carrier1", { shelf }).api;

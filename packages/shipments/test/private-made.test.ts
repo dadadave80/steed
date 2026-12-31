@@ -15,6 +15,7 @@ import type { Taken } from "../../../apps/web/lib/ship/private/book.ts";
 import { emptyBook, fakeWire, memoryShelf } from "../../../apps/web/lib/ship/private/fake-wire.ts";
 import { ON } from "../../../apps/web/lib/ship/private/on.ts";
 import { StopFault } from "../../../apps/web/lib/ship/private/stop.ts";
+import { ShipFault } from "../../../apps/web/lib/ship/types.ts";
 import {
   answer,
   between,
@@ -500,6 +501,25 @@ both("an address whose two signatures do not check is sent to nobody", async (si
   });
   await expect(off.api.vouchAgain?.(id)).rejects.toEqual(new StopFault("unable"));
   expect((await side.wire("hub").get(id)).mine[0]?.reply).toBe(before);
+});
+
+both("no address is made while Steed does not say whether the company has one already", async (side) => {
+  const { shipper, id } = await written(side);
+  const [link] = await shipper.api.invite(id, [{ slot: "stop:1", label: "x" }]);
+  const silent = new ShipFault(503, "PENDING_CHAIN", "Nobody answered.", true);
+  const away = between(side, "hub", () => ({ get: () => Promise.reject(silent) }));
+  let pressed = 0;
+  const ground = making("hub", Keypair.random());
+  const counted: Partial<Ground> = {
+    ...ground,
+    makeStop: (given) => {
+      pressed++;
+      return (ground.makeStop as Ground["makeStop"])(given);
+    },
+  };
+  const { api, shelf } = browserOf(away, "hub", { ground: counted });
+  await expect(api.accept(link?.token as string, "made")).rejects.toEqual(silent);
+  expect([pressed, shelf.book().taken]).toEqual([0, {}]);
 });
 
 both("nobody else can tell a company which address is its own", async (side) => {
