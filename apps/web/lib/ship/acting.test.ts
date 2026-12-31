@@ -20,10 +20,13 @@ import {
 } from "./acting";
 import { invitation } from "./invitation";
 import { SEATS } from "./sample";
-import { forget, stored } from "./store";
+import { stored } from "./store";
 import { ShipFault } from "./types";
 
 const kept = new Map<string, string>();
+/** Another page of this browser. The page that deletes the keys writes nothing any more, so it is never this one. */
+const page = async (): Promise<typeof import("./store")> =>
+  import(`${"./store"}.ts?page=${crypto.randomUUID()}`);
 Object.assign(globalThis, {
   localStorage: {
     getItem: (key: string) => kept.get(key) ?? null,
@@ -75,7 +78,7 @@ test("one table says who acts", () => {
     expect([what, whoActs(seats, asked, remembered)?.name ?? null]).toEqual([what, who]);
 });
 
-test("a seat in the address is remembered, and another tab reads the same one", () => {
+test("a seat in the address is remembered, and another tab reads the same one", async () => {
   expect(actingNow(both, 0)?.name).toBe(wallet.name);
   expect(stored().acting).toBeNull();
   expect(actingNow(both, 2)?.name).toBe(name(2) as string);
@@ -97,16 +100,16 @@ test("a seat in the address is remembered, and another tab reads the same one", 
   expect(actingNow(demo, 9)).toBeNull();
   expect(stored().acting).toBe(1);
   expect(actingNow(demo, 0)?.name).toBe(name(1) as string);
-  forget();
+  (await page()).forget();
   expect(stored().acting).toBeNull();
   expect(actingNow(demo, 0)?.name).toBe(name(1) as string);
 });
 
-test("deleting the keys drops the invitation that this tab has open", () => {
+test("deleting the keys drops the invitation that this tab has open", async () => {
   let left = 0;
   const stop = invitation.watch(() => left++);
   invitation.keep("#token.seed", "GAAA");
-  forget();
+  (await page()).forget();
   stop();
   expect([invitation.link(), left]).toEqual([null, 1]);
 });

@@ -1,6 +1,5 @@
 // The one place that reads and writes this browser's storage. Everything sits under one key, for Testnet only.
 // A company's secret is its 32-byte ed25519 seed as 64 lower-case hex digits.
-import { isRef } from "@steed/sdk/private";
 import type { Trip } from "@steed/sdk/shipment-wire";
 import type { LinkedProof } from "../../components/ship/receipt-link";
 import { invitation } from "./invitation";
@@ -47,10 +46,12 @@ export type Unread = { shared: boolean | null; late?: true };
 export const SOLO = "solo";
 /** Whether an entry is a single trip: the one going on now, or an older one kept as "solo:<n>". */
 export const isSolo = (id: string) => id === SOLO || id.startsWith(`${SOLO}:`);
+/** What a page says that is older than the last "Delete the keys". */
+export const KEYS_DELETED = "The keys were deleted in this browser. Load the page again.";
 /** Thrown when this browser did not keep a change. Stop before any money moves. */
 export class StoreFault extends Error {
   constructor() {
-    super("This browser did not keep the change.");
+    super(outlived() ? KEYS_DELETED : "This browser did not keep the change.");
   }
 }
 
@@ -118,8 +119,7 @@ function read(): string | null {
 export const RESULT_KEY = "steed.result";
 /** The only thing that a deletion leaves: a random mark that is another one after each deletion. */
 const DELETED_KEY = "steed.ship.deleted";
-/** The mark of the last deletion. A change asks for it first, and writeText looks at it again. */
-export function lastDeletion(): string | null {
+function lastDeletion(): string | null {
   try {
     return localStorage.getItem(DELETED_KEY);
   } catch {
@@ -127,18 +127,29 @@ export function lastDeletion(): string | null {
   }
 }
 const loaded = lastDeletion();
+/** The storage that this page itself deleted the keys from. It counts also where the browser would not keep the mark. */
+let emptied: Storage | undefined;
+function storage(): Storage | undefined {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
 /**
  * Whether the keys were deleted, here or in another tab, since this page was loaded. Such a page may still show an
- * order, or wait for an answer about one. It keeps nothing of a private order any more. Loading it anew ends that.
+ * order, or wait for an answer about one. It writes nothing any more, so it signs nothing either: a note always comes
+ * before a signature. Loading the page anew ends that.
  */
-export const outlived = () => lastDeletion() !== loaded;
-/** Writes a key and reads it back. since: the last deletion when this change began. One in between wins. */
-export function writeText(key: string, text: string, since: string | null) {
+export const outlived = () => (!!emptied && emptied === storage()) || lastDeletion() !== loaded;
+/** Writes a key and reads it back. Throws StoreFault when it was not kept. A deletion always wins, also one in between. */
+export function writeText(key: string, text: string) {
+  if (outlived()) throw new StoreFault();
   let kept: string | null;
   try {
     localStorage.setItem(key, text);
     kept = localStorage.getItem(key);
-    if (lastDeletion() !== since) {
+    if (outlived()) {
       localStorage.removeItem(key);
       kept = null;
     }
@@ -227,45 +238,41 @@ export function saidNothing({ waybillId }: Trip): boolean {
   const run = waybillId ? runs()[waybillId] : undefined;
   return !!run && "unsaid" in run && run.unsaid === true;
 }
-/** What the store has of private orders: "<part>/<ref>", and "/<trip number>" for a logger. */
-const ofPrivate = (store: Store) =>
-  (["shipments", "links", "loggers"] as const).flatMap((part) =>
-    Object.keys(store[part]).flatMap((id) => (isRef(id.split("/")[0] ?? "") ? [`${part}/${id}`] : [])),
-  );
-/** Reads the newest store, edits it and writes it back. Throws StoreFault if the browser did not keep it. */
+/**
+ * Reads the newest store, edits it and writes it back. Throws StoreFault if the browser did not keep it, and always in a
+ * page from before the last "Delete the keys".
+ */
 export function change(edit: (store: Store) => void): Store {
-  const since = lastDeletion();
   const store = parse(read());
-  const there = ofPrivate(store);
   edit(store);
-  if (since !== loaded && ofPrivate(store).some((one) => !there.includes(one))) throw new StoreFault();
-  writeText(STORE_KEY, JSON.stringify(store), since);
+  writeText(STORE_KEY, JSON.stringify(store));
   tell();
   return stored();
 }
 /** Whether this browser keeps what it is given, with room for a whole shipment. Leaves the store as it was. */
 export function canStore(): boolean {
-  const since = lastDeletion();
   const text = read();
   try {
     // Spaces after JSON are harmless, so a tab closed halfway loses nothing.
-    writeText(STORE_KEY, (text ?? "{}") + " ".repeat(32_768), since);
+    writeText(STORE_KEY, (text ?? "{}") + " ".repeat(32_768));
     return true;
   } catch {
     return false;
   } finally {
     try {
       if (text === null) localStorage.removeItem(STORE_KEY);
-      else writeText(STORE_KEY, text, since);
+      else writeText(STORE_KEY, text);
     } catch {}
   }
 }
 /**
  * Deletes every key and record, the private orders and the links that this tab has open. Locked money can still go back
- * to the shipper's address after its deadline. Answers whether all of it is gone. After a false, say that this browser
- * did not delete it, and never that it did.
+ * to the shipper's address after its deadline. From here on this page writes nothing, so load it anew. Answers whether
+ * all of it is gone and every other open page of this browser can see that. After a false, say that this browser did
+ * not delete everything, and never that it did.
  */
 export function forget(): boolean {
+  emptied = storage();
   invitation.leave();
   const wipe = () =>
     [
@@ -276,12 +283,21 @@ export function forget(): boolean {
     ].every(Boolean);
   // Once before the mark, so that a full browser has room for it, and once after it, for what a tab wrote until then.
   wipe();
+  const last = lastDeletion();
   try {
     localStorage.setItem(DELETED_KEY, crypto.randomUUID());
   } catch {}
-  const gone = wipe();
+  const gone = wipe() && (lastDeletion() !== last || !hasStorage());
   tell();
   return gone;
+}
+/** false: there is no storage here at all, so nothing can be in it. A browser that blocks its storage has one. */
+function hasStorage(): boolean {
+  try {
+    return globalThis.localStorage !== undefined;
+  } catch {
+    return true;
+  }
 }
 /** Calls back after a change in this tab or another one. Answers the way to stop. */
 export function watchStore(heard: () => void): () => void {

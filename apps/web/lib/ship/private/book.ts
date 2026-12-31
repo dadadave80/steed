@@ -5,7 +5,7 @@ import type { From, Kept, Reply, SeatPage } from "@steed/sdk/private-wire";
 import type { Mode, Terms } from "@steed/sdk/shipment-wire";
 import { Keypair } from "@stellar/stellar-sdk";
 import type { Held } from "../agreed";
-import { change, lastDeletion, outlived, StoreFault, stored, takeOut, writeText } from "../store";
+import { change, stored, takeOut, writeText } from "../store";
 
 /** Local storage has this second key. Only this file reads or writes it. */
 export const BOOK_KEY = "steed.ship.private.1";
@@ -135,11 +135,9 @@ export const browserShelf: Shelf = {
   },
   book,
   change(edit) {
-    const since = lastDeletion();
-    if (outlived()) throw new StoreFault();
     const next = book();
     edit(next);
-    writeText(BOOK_KEY, JSON.stringify(next), since);
+    writeText(BOOK_KEY, JSON.stringify(next));
     return next;
   },
   secret: (address) =>

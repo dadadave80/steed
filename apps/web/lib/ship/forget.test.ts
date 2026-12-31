@@ -1,12 +1,19 @@
 // "Delete the keys": what goes, what the browser refuses to let go, and who would write it back.
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { Chain } from "@steed/sdk/waybill-types";
+import { fakeSeats } from "./fake";
 import { invitation } from "./invitation";
+import { storeKept } from "./play";
 import { BOOK_KEY, browserShelf, type Taken, type Written } from "./private/book";
+import { noting } from "./sent";
 import {
+  askedForBackup,
   canStore,
   change,
-  forget,
+  forget as forgetHere,
+  KEYS_DELETED,
   keepLinks,
+  knowPasskeys,
   linksOf,
   outlived,
   RESULT_KEY,
@@ -93,11 +100,41 @@ function filled() {
 /** What is left anywhere, but for the mark of the deletion itself. */
 const left = () =>
   [...local.held.keys(), ...tab.held.keys()].filter((key) => key !== "steed.ship.deleted");
+const forget = async () => (await page()).forget();
+const hash = "ab".repeat(32);
+/** Everything that writes to this browser, as the pages call it. true: it says so when nothing was kept. */
+const WRITES: [string, boolean, () => unknown][] = [
+  [
+    "a place",
+    true,
+    () => browserShelf.change((book) => void Object.assign(book.taken, { [ref]: [taken] })),
+  ],
+  [
+    "a plan",
+    true,
+    () => browserShelf.change((book) => void Object.assign(book.written, { [ref]: written })),
+  ],
+  ["an order", true, () => browserShelf.hold(ref, held)],
+  ["a logger", true, () => browserShelf.logger(ref, 1, "5e".repeat(32))],
+  ["an older order", true, () => storeKept.saveShipment("0f8b6c1e", held)],
+  ["an older logger", true, () => storeKept.saveSeed("0f8b6c1e", 1, "5e".repeat(32))],
+  ["a note", true, () => storeKept.saveRun(hash, { readings: [], salt: "", refusals: [] })],
+  [
+    "a company",
+    true,
+    () => change((store) => void store.companies.push({ seat: 9, secret: "cd".repeat(32) })),
+  ],
+  // These have a page to go on with, so they do not throw.
+  ["links", false, () => keepLinks(ref, { "stop:1": "https://steed.test/invite#a" })],
+  ["known passkeys", false, () => knowPasskeys("CA", ["mark"])],
+  ["a question asked", false, () => askedForBackup("CA", true)],
+  ["room", false, () => expect(canStore()).toBe(false)],
+];
 
-test("the store, the book of private orders and what the tab has open all go", () => {
+test("the store, the book of private orders and what the tab has open all go", async () => {
   filled();
   expect(left().sort()).toEqual(["steed.invitation", RESULT_KEY, BOOK_KEY, STORE_KEY].sort());
-  expect(forget()).toBe(true);
+  expect(await forget()).toBe(true);
   expect(left()).toEqual([]);
   expect(invitation.link()).toBeNull();
   // The mark that stays says nothing but that there was a deletion.
@@ -105,14 +142,14 @@ test("the store, the book of private orders and what the tab has open all go", (
   expect(tab.held.size).toBe(0);
 });
 
-test("forgetting an empty browser works, also where there is no storage at all", () => {
-  expect(forget()).toBe(true);
+test("forgetting an empty browser works, also where there is no storage at all", async () => {
+  expect(await forget()).toBe(true);
   put("localStorage", { value: undefined });
   put("sessionStorage", { value: undefined });
-  expect(forget()).toBe(true);
+  expect(await forget()).toBe(true);
 });
 
-test("a browser that does not let go of something is never said to have deleted it", () => {
+test("a browser that does not let go of something is never said to have deleted it", async () => {
   for (const [storage, key] of [
     [() => local, STORE_KEY],
     [() => local, BOOK_KEY],
@@ -127,11 +164,11 @@ test("a browser that does not let go of something is never said to have deleted 
         if (one !== key) return removeItem(one);
         if (way === "throws") throw new DOMException("no", "SecurityError");
       };
-      expect([key, way, forget()]).toEqual([key, way, false]);
+      expect([key, way, await forget()]).toEqual([key, way, false]);
       // Everything else goes all the same.
       expect(left()).toEqual([key]);
       storage().removeItem = removeItem;
-      expect([key, forget(), left()]).toEqual([key, true, []]);
+      expect([key, await forget(), left()]).toEqual([key, true, []]);
     }
   // It does not even let anybody look.
   put("localStorage", {
@@ -139,10 +176,10 @@ test("a browser that does not let go of something is never said to have deleted 
       throw new DOMException("blocked", "SecurityError");
     },
   });
-  expect(forget()).toBe(false);
+  expect(await forget()).toBe(false);
 });
 
-test("a full browser can still delete, and the mark finds room then", () => {
+test("a full browser can still delete, and the mark finds room then", async () => {
   filled();
   const { setItem } = local;
   local.setItem = (key, value) => {
@@ -153,38 +190,47 @@ test("a full browser can still delete, and the mark finds room then", () => {
     if (used + value.length > 60) throw new DOMException("full", "QuotaExceededError");
     setItem(key, value);
   };
-  expect(forget()).toBe(true);
+  expect(await forget()).toBe(true);
   expect(local.held.has("steed.ship.deleted")).toBe(true);
 });
 
-test("another tab that saves right after the deletion does not bring anything back", async () => {
+test("a page from before the deletion writes nothing any more, whatever it is", async () => {
+  // Each of them keeps something before the deletion, so that none of them is refused for another reason.
+  for (const [what, , write] of WRITES.filter(([name]) => name !== "room")) {
+    local.held.clear();
+    write();
+    expect([what, local.held.size]).toEqual([what, 1]);
+  }
   filled();
   expect(outlived()).toBe(false);
-  // This page was loaded before. The deletion happens in another one.
-  expect((await page()).forget()).toBe(true);
+  expect(await forget()).toBe(true);
   expect(outlived()).toBe(true);
-  const late = [
-    () => browserShelf.change((book) => void book.taken[ref]?.push(taken)),
-    () =>
-      browserShelf.change((book) => {
-        book.written[ref] = written;
-      }),
-    () => browserShelf.hold(ref, held),
-    () => browserShelf.logger(ref, 1, "5e".repeat(32)),
-    () =>
-      change((store) => {
-        store.shipments[ref] ??= held;
-      }),
-    () =>
-      change((store) => {
-        store.links[ref] = { "stop:1": "https://steed.test/invite#a" };
-      }),
-  ];
-  for (const write of late) expect(write).toThrow(StoreFault);
-  // The page's own way to keep links never throws, and keeps none.
-  keepLinks(ref, { "stop:1": "https://steed.test/invite#a" });
+  for (const [what, throws, write] of WRITES) {
+    let fault: unknown;
+    try {
+      write();
+    } catch (error) {
+      fault = error;
+    }
+    expect([what, fault instanceof StoreFault]).toEqual([what, throws]);
+    if (throws) expect((fault as Error).message).toBe(KEYS_DELETED);
+    expect([what, left()]).toEqual([what, []]);
+  }
   expect(linksOf(ref)).toEqual({});
-  expect(left()).toEqual([]);
+});
+
+test("a stale page keeps no receipt either, and what was sent before goes on", async () => {
+  filled();
+  expect(await forget()).toBe(true);
+  // A receipt's note is a courtesy: the transaction that it is about was sent before.
+  let sent = 0;
+  const send: Chain["send"] = async () => {
+    sent++;
+    return { kind: "ok", value: { hash, at: 1, ledger: 1 } };
+  };
+  const by = { payer: fakeSeats()[0]!.signer, signers: [] };
+  await noting({ send }, () => hash).send({ kind: "refund", id: hash }, by);
+  expect([sent, left()]).toEqual([1, []]);
 });
 
 test("an answer that arrives after the deletion, in the same page, is not kept", async () => {
@@ -198,7 +244,7 @@ test("an answer that arrives after the deletion, in the same page, is not kept",
       book.taken[ref] = [taken];
     }),
   );
-  expect(forget()).toBe(true);
+  expect(await forget()).toBe(true);
   answer();
   expect(await accepting.catch((error) => error)).toBeInstanceOf(StoreFault);
   expect(left()).toEqual([]);
@@ -243,27 +289,30 @@ test("a deletion while this page asks for room is not undone when the page puts 
       setItem(name, value);
     };
     canStore();
-    expect([nth, writes, left()]).toEqual([nth, 2, []]);
+    expect([nth, writes, left()]).toEqual([nth, nth, []]);
   }
 });
 
 test("a page that is loaded after the deletion keeps its orders again", async () => {
   filled();
-  forget();
+  expect(await forget()).toBe(true);
   const fresh = await page();
   expect(fresh.outlived()).toBe(false);
   fresh.change((store) => {
     store.shipments[other] = held;
   });
-  // The page from before still adds nothing, and takes nothing away from the new one.
-  expect(() => browserShelf.hold(ref, held)).toThrow(StoreFault);
-  expect(Object.keys(stored().shipments)).toEqual([other]);
-  // What is not of a private order goes on as before in every open tab: a new company, an open order.
-  change((store) => {
-    store.companies.push({ seat: 9, secret: "cd".repeat(32) });
-    store.shipments["0f8b6c1e"] = held;
+  // Somebody signs in again there, or makes a company.
+  const signedIn = { address: `G${"A".repeat(55)}`, name: "North Pier Foods" };
+  fresh.change((store) => {
+    store.wallet = signedIn;
+    store.companies.push({ seat: 1, secret: "cd".repeat(32) });
   });
-  expect(Object.keys(stored().shipments)).toEqual([other, "0f8b6c1e"]);
+  expect(fresh.canStore()).toBe(true);
+  // The page from before still adds nothing, and takes nothing away from the new one.
+  const now = local.held.get(STORE_KEY);
+  for (const [, throws, write] of WRITES) if (throws) expect(write).toThrow(StoreFault);
+  expect(local.held.get(STORE_KEY)).toBe(now as string);
+  expect([Object.keys(stored().shipments), stored().wallet]).toEqual([[other], signedIn]);
 });
 
 test("an open tab hears that the keys were deleted elsewhere", () => {
@@ -288,5 +337,31 @@ test("an open tab hears that the keys were deleted elsewhere", () => {
   } finally {
     if (was) Object.defineProperty(globalThis, "window", was);
     else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("a mark that cannot be written is said, and the page that deleted remembers it by itself", async () => {
+  for (const way of ["throws", "silent"]) {
+    local = memory();
+    put("localStorage", { value: local });
+    filled();
+    const { setItem } = local;
+    local.setItem = (key, value) => {
+      if (key !== "steed.ship.deleted") return setItem(key, value);
+      if (way === "throws") throw new DOMException("full", "QuotaExceededError");
+    };
+    // Everything is gone. But another open tab cannot know of it, so this is not a whole deletion.
+    expect([way, forgetHere(), left()]).toEqual([way, false, []]);
+    expect(outlived()).toBe(true);
+    for (const [what, throws, write] of WRITES) {
+      if (throws) expect(write).toThrow(KEYS_DELETED);
+      else write();
+      expect([way, what, left()]).toEqual([way, what, []]);
+    }
+    // An older mark does not count as this one's.
+    local.held.set("steed.ship.deleted", "older");
+    expect((await page()).forget()).toBe(false);
+    local.setItem = setItem;
+    expect(forgetHere()).toBe(true);
   }
 });

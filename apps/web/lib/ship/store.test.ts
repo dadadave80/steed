@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { invitation } from "./invitation";
-import { canStore, change, forget, keepLinks, linksOf, StoreFault, stored, watchStore } from "./store";
+import { canStore, change, keepLinks, linksOf, StoreFault, stored, watchStore } from "./store";
 import { STORE_KEY } from "./types";
 
 /** Storage that holds at most room characters, as a browser with little space left does. */
@@ -160,7 +160,11 @@ test("an invitation link can be copied again after a reload, until its place is 
   expect(linksOf("id-1")).toEqual({});
 });
 
-test("a watcher hears a change and a forget, and an unchanged store is the same object", () => {
+test("a watcher hears a change and a forget, and an unchanged store is the same object", async () => {
+  // The page that deletes the keys writes nothing any more, so it is one of its own.
+  const { change, forget, stored, watchStore }: typeof import("./store") = await import(
+    `${"./store"}.ts?page=${crypto.randomUUID()}`
+  );
   let heard = 0;
   const stop = watchStore(() => heard++);
   change((s) => s.companies.push({ seat: 1, secret }));
@@ -175,7 +179,7 @@ test("a watcher hears a change and a forget, and an unchanged store is the same 
   expect([...storage.held.keys()]).toEqual(["steed.ship.deleted"]);
   expect(stored().companies).toEqual([]);
   stop();
-  change(() => {});
+  expect(() => change(() => {})).toThrow("The keys were deleted in this browser. Load the page again.");
   expect(heard).toBe(2);
 });
 
