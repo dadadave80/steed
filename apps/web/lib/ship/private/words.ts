@@ -99,6 +99,8 @@ export const REMOVED_KEEPS = "A company that you remove keeps what it has alread
 export const BAD_REPLY =
   "Somebody accepted with an answer that does not check. Remove them and invite again.";
 export const signsHere = (address: string) => `Signs this order with ${address}, made for it.`;
+/** Beside such a company until Stellar has said whose the address is. FULL.bad, again and silent say the rest. */
+export const NOT_CHECKED = "The company behind this address was not checked yet.";
 
 // Before a lock (the shipper) and before a pickup (the carrier).
 export const beforeLock = {

@@ -3,7 +3,7 @@
 import { type Money, moneyOf } from "@steed/sdk/shipment";
 import type { Company, Shipment, Trip } from "@steed/sdk/shipment-wire";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isDemo } from "../../lib/ship/acting";
 import { isOffset, type ToHand } from "../../lib/ship/agreed";
 import {
@@ -17,7 +17,7 @@ import {
 } from "../../lib/ship/board";
 import { loggerIn, loggerLink } from "../../lib/ship/office";
 import { type LivePlay, usePlay } from "../../lib/ship/play";
-import { vouch } from "../../lib/ship/private/vouch";
+import type { Vouched } from "../../lib/ship/private/vouch";
 import { beforePickup, KEEP_BOX, LOGGER, readyWords } from "../../lib/ship/private/words";
 import { SEATS } from "../../lib/ship/sample";
 import { proven, receiptHref } from "../../lib/ship/sent";
@@ -35,6 +35,7 @@ import {
 } from "../../lib/ship/words";
 import { amountsFor, promptsFor, SIGN_APART } from "./apart";
 import { Cheat, type CheatWords, cheatWords } from "./cheat";
+import { useVouched, vouchedAs } from "./company";
 import { MoneyLine, useWait } from "./desk";
 import { holdFocus } from "./focus";
 import { useSay, useShipHeader } from "./frame";
@@ -82,8 +83,8 @@ export type Apart = {
   own?: boolean;
   /** The link this page made for a company that has to come here, so that it can be copied by hand too. */
   called?: { name: string; link: string };
-  /** The made addresses that were checked and hold, each under vouchedAs. */
-  vouched?: ReadonlySet<string>;
+  /** What the check said about each made address, under vouchedAs. */
+  vouched?: ReadonlyMap<string, Vouched["kind"]>;
 };
 type Way = { label: string; does: Does };
 type Slip = {
@@ -214,9 +215,6 @@ const madeStops = ({ stops }: Pick<Shipment, "stops">, { position, giver, receiv
     const at = stops.find((s) => s.company?.address === company?.address)?.position;
     return company?.usual ? [{ slot: `stop:${at ?? position - 1 + end}`, company }] : [];
   });
-/** A yes about a made address is a yes about every value that was checked, and about no other. */
-export const vouchedAs = (slot: string, { address, usual, name, statement }: Company) =>
-  JSON.stringify([slot, address, usual, name, statement]);
 
 /** Everything the trip screen says for one trip of a play, as the company whose turn it is. */
 export function tripWords(play: LivePlay, position: number, solo = false, apart: Apart = {}): TripWords {
@@ -319,7 +317,7 @@ export function tripWords(play: LivePlay, position: number, solo = false, apart:
   const vouched =
     is(trip.carrier) && ["planned", "waiting", "open"].includes(status)
       ? madeStops(shipment, trip).flatMap(({ slot, company }) =>
-          apart.vouched?.has(vouchedAs(slot, company))
+          apart.vouched?.get(vouchedAs(slot, company)) === "ok"
             ? [beforePickup.ok(shortAddress(company.usual as string), company.name)]
             : [],
         )
@@ -1156,22 +1154,14 @@ export const TripScreen = eachTurn(function TripScreen(props: TripScreenProps) {
     setSeedLink("");
     play.told(linkWords[kept](position), kept !== "kept");
   }, [seedLink, play, position, solo]);
-  // Each made address of the carrier's stops is checked before its pickup. Only a yes is kept, under all it was about.
-  const [vouched, setVouched] = useState<ReadonlySet<string>>(new Set());
-  useEffect(() => {
-    const { shipment, me, ready } = play;
-    const trip = shipment.trips.find((t) => t.live && t.position === position);
-    if (!ready || !shipment.privacy || trip?.carrier?.address !== me.signer.address) return;
-    for (const place of madeStops(shipment, trip)) {
-      const as = vouchedAs(place.slot, place.company);
-      if (vouched.has(as)) continue;
-      // Silence and a no show nothing here. The press asks again and says why.
-      void vouch(shipment.id, [place]).then(
-        ({ kind }) => kind === "ok" && setVouched((last) => new Set(last).add(as)),
-        () => {},
-      );
-    }
-  }, [play, position, vouched]);
+  // Each made address of the carrier's stops is checked before its pickup, and only a yes is shown.
+  const places = useMemo(() => {
+    const trip = play.shipment.trips.find((t) => t.live && t.position === position);
+    const carries =
+      play.ready && play.shipment.privacy && trip?.carrier?.address === play.me.signer.address;
+    return trip && carries ? madeStops(play.shipment, trip) : [];
+  }, [play, position]);
+  const vouched = useVouched(play.shipment.id, places);
   const apart: Apart = {
     vouched,
     called: called?.position === position ? called : undefined,

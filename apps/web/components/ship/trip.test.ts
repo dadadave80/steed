@@ -8,8 +8,9 @@ import { fakeWorld, playWorld, silence } from "../../lib/ship/fake";
 import { type LivePlay, makePlay, type PlayWorld, type Run } from "../../lib/ship/play";
 import { beforePickup, KEEP_BOX, LOGGER, readyWords } from "../../lib/ship/private/words";
 import { START } from "../../lib/ship/sample";
+import { vouchedAs } from "./company";
 import { spoken } from "./desk";
-import { type Apart, TripView, tripWords, vouchedAs } from "./trip";
+import { type Apart, TripView, tripWords } from "./trip";
 
 /** The money line as it stands on the page: each label with its amount, then the sum. */
 const tally = (play: LivePlay, position: number) =>
@@ -1191,12 +1192,14 @@ test("a carrier reads who signed for a made address, and only once that was chec
   const trip = play.get().shipment.trips[0]!;
   const usual = `C${"A".repeat(55)}`;
   const giver = { ...trip.giver!, usual };
-  const words = (me: typeof factory, vouched: Set<string>, change: Partial<Trip> = { giver }) =>
+  const words = (me: typeof factory, vouched: Apart["vouched"], change: Partial<Trip> = { giver }) =>
     tripWords(seen(play, { me }, change), 1, false, { vouched }).vouched;
-  const checked = new Set([vouchedAs("stop:0", giver)]);
+  const checked = new Map([[vouchedAs("stop:0", giver), "ok" as const]]);
   const line = beforePickup.ok("CAAA…AAAA", giver.name);
   expect(words(carrier, checked)).toEqual([line]);
-  expect(words(carrier, new Set())).toEqual([]);
+  expect(words(carrier, new Map())).toEqual([]);
+  for (const said of ["bad", "again", "silent"] as const)
+    expect(words(carrier, new Map([[vouchedAs("stop:0", giver), said]]))).toEqual([]);
   // A yes is about every value it was given for.
   for (const other of [{ name: "Another" }, { usual: `C${"B".repeat(55)}` }])
     expect(words(carrier, checked, { giver: { ...giver, ...other } })).toEqual([]);

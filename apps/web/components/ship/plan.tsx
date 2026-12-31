@@ -62,10 +62,13 @@ import {
   waybillsOf,
 } from "../../lib/ship/office";
 import { seatIn } from "../../lib/ship/private/stop";
+import type { Vouched } from "../../lib/ship/private/vouch";
 import {
   ALL_PASSKEYS_LOST,
   BAD_REPLY,
+  FULL,
   LINK_AGAIN,
+  NOT_CHECKED,
   ONE_LINK,
   REMOVED_KEEPS,
   signsHere,
@@ -76,6 +79,7 @@ import { type Seat, ShipFault, type SlipProps } from "../../lib/ship/types";
 import { clock, day, hours, statusTone, statusWords, xlm } from "../../lib/ship/words";
 import { promptsFor, SIGN_APART } from "./apart";
 import { MoneyBar } from "./board";
+import { useVouched, vouchedAs } from "./company";
 import { useWait } from "./desk";
 import { useFits } from "./live-map";
 import { keptName, LoggerLink } from "./logger-link";
@@ -365,6 +369,8 @@ export type PlanProps = PlanActions & {
   at: PlanState;
   /** The invitation link of each place: planLinks. */
   links: Record<string, string>;
+  /** What the check said about each made address, under vouchedAs. */
+  vouched?: ReadonlyMap<string, Vouched["kind"]>;
   stale?: string;
   /** What a pickup between two devices takes (signTogether). */
   together?: string | null;
@@ -436,6 +442,8 @@ function Place(props: {
   link?: string;
   /** The link that lets the company in this place back in. A private order's. */
   back?: string;
+  /** What the check said about each made address, under vouchedAs. */
+  vouched?: ReadonlyMap<string, Vouched["kind"]>;
   now: number;
   busy: boolean;
   /** Undefined in a browser that cannot invite. */
@@ -462,17 +470,23 @@ function Place(props: {
     );
   if (company) {
     const name = company.name ?? shown ?? shortAddress(company.address);
+    // An address made for this order says nothing of who is behind it, until Stellar said that this company signed for
+    // it. Only then is the company known by its own address. Until then the one that signs stands here.
+    const said = company.usual ? props.vouched?.get(vouchedAs(slot, company)) : undefined;
+    const usual = said === "ok" ? company.usual : undefined;
     return (
       <>
         <p className="holder">
           <Who company={company} here={shown} />{" "}
-          {/* Where the address was made for this order, the company is known by its own. */}
-          <Address company={company.usual ? { ...company, address: company.usual } : company} />
+          <Address company={usual ? { ...company, address: usual } : company} />
         </p>
-        {company.usual && (
+        {company.usual && !usual && (
+          <p className="note">{said && said !== "ok" ? FULL[said] : NOT_CHECKED}</p>
+        )}
+        {usual && (
           <>
             <CopyLink
-              link={company.usual}
+              link={usual}
               name={`The address of ${name}`}
               label={
                 <>
@@ -860,6 +874,7 @@ export function PlanView(props: PlanProps) {
                     invite={invite(here)}
                     link={links[here]}
                     back={back(here)}
+                    vouched={props.vouched}
                     now={now}
                     busy={at.busy}
                     onInvite={onInvite}
@@ -920,6 +935,7 @@ export function PlanView(props: PlanProps) {
                       invite={invite(there)}
                       link={links[there]}
                       back={back(there)}
+                      vouched={props.vouched}
                       now={now}
                       busy={at.busy}
                       onInvite={onInvite}
@@ -1330,6 +1346,15 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
     [locking],
   );
   const { data, fault, reload } = usePolled(read, every);
+  // Each made address of a stop is asked about after each read, so that the plan can say whose it is.
+  const places = useMemo(
+    () =>
+      (data?.stops ?? []).flatMap(({ position, company }) =>
+        company?.usual ? [{ slot: `stop:${position}`, company }] : [],
+      ),
+    [data],
+  );
+  const vouched = useVouched(id, places);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [wrong, setWrong] = useState(false);
@@ -1468,6 +1493,7 @@ export const Plan = eachTurn(function Plan({ id }: { id: string }) {
         now={now}
         at={at}
         links={planLinks(location.origin, shipment, { ...linksOf(id), ...made })}
+        vouched={vouched}
         stale={shipment.ledger.stale ? staleWords(shipment.ledger) : undefined}
         together={elsewhere ? null : signTogether(shipment, office.seats)}
         elsewhere={elsewhere}

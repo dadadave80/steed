@@ -18,6 +18,7 @@ import { span } from "../../lib/ship/board";
 import { faultWords as clientWords, shipApi } from "../../lib/ship/client";
 import { owes, type Step, stepOf } from "../../lib/ship/next";
 import { seatIn } from "../../lib/ship/private/stop";
+import { type Vouched, vouch } from "../../lib/ship/private/vouch";
 import { NOT_DELETED } from "../../lib/ship/private/words";
 import type { Kind, Session } from "../../lib/ship/session";
 import { SIGN_IN } from "../../lib/ship/sign-in-types";
@@ -492,6 +493,25 @@ export function useTrip(id: string, position: number, roles: readonly Role[] | u
   }, [session, id, position, which]);
   const { data, fault, reload } = useRead(session && which ? read : null, 5000);
   return { session, data, fault, reload };
+}
+
+type Place = { slot: string; company: Company };
+/** An answer about a made address is an answer about every value that was checked, and about no other. */
+export const vouchedAs = (slot: string, { address, usual, name, statement }: Company) =>
+  JSON.stringify([slot, address, usual, name, statement]);
+/** What the check says about each made address. places: new after each read, and vouch remembers a yes for a minute. */
+export function useVouched(ref: string, places: readonly Place[]) {
+  const [said, setSaid] = useState<ReadonlyMap<string, Vouched["kind"]>>(() => new Map());
+  useEffect(() => {
+    for (const place of places) {
+      const as = vouchedAs(place.slot, place.company);
+      void vouch(ref, [place]).then(
+        ({ kind }) => setSaid((last) => (last.get(as) === kind ? last : new Map(last).set(as, kind))),
+        () => {},
+      );
+    }
+  }, [ref, places]);
+  return said;
 }
 
 /**

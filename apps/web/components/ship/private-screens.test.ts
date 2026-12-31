@@ -8,13 +8,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import Guide from "../../app/docs/page";
 import { shortAddress } from "../../lib/ship/board";
 import * as stopAddress from "../../lib/ship/private/stop";
+import * as checks from "../../lib/ship/private/vouch";
 import {
   AGAIN,
   ALL_PASSKEYS_LOST,
   BAD_REPLY,
   badReports,
   CLOSED,
+  FULL,
   LINK_AGAIN,
+  NOT_CHECKED,
   OLD_ORDER,
   REMOVED_KEEPS,
   SHARE,
@@ -24,6 +27,7 @@ import {
 import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
 import { ArrivalsView, arrivalRows } from "./arrivals";
 import { BoardView } from "./board";
+import { useVouched, vouchedAs } from "./company";
 import { CopyLink, type PlanProps, PlanView, planLinks, signTogether } from "./plan";
 import { ARRIVED, closed, LOCKED, PLANNED, PRIVATE_TEXT } from "./private-samples";
 import { keptHere } from "./seat";
@@ -384,20 +388,37 @@ test("an answer that does not check leaves its place empty and can be removed", 
   expect(html).toContain('aria-label="Remove Pier 9 Cold Store from stop 2"');
 });
 
-test("a stop with an address made for the order shows who it is and what will sign", () => {
+test("a company is named beside its made address only once the check said yes, and about these very values", () => {
   const usual = `C${"A".repeat(55)}`;
   const made = PLANNED.stops[1]!.company!;
+  const company = { ...made, name: "Pier Nine Ltd", usual };
   const shipment: Shipment = {
     ...PLANNED,
-    stops: PLANNED.stops.map((s) =>
-      s.position === 1 ? { ...s, company: { ...made, name: "Pier Nine Ltd", usual } } : s,
-    ),
+    stops: PLANNED.stops.map((s) => (s.position === 1 ? { ...s, company } : s)),
   };
-  const text = planPage(shipment);
-  expect(text).toContain(`Pier Nine Ltd ${shortAddress(usual)}`);
-  expect(text).toContain(signsHere(shortAddress(made.address)));
-  expect(text).toContain("Copy");
-  expect(planPage(PLANNED)).not.toContain("made for it.");
+  const shown = (said?: "ok" | "bad" | "again" | "silent", asked = company) =>
+    planPage(shipment, { vouched: new Map(said ? [[vouchedAs("stop:1", asked), said]] : []) });
+  const ok = shown("ok");
+  expect(ok).toContain(`Pier Nine Ltd ${shortAddress(usual)}`);
+  expect(ok).toContain(signsHere(shortAddress(made.address)));
+  expect(ok).toContain("Copy the address of Pier Nine Ltd");
+  expect(ok).not.toContain(NOT_CHECKED);
+  for (const [said, line] of [
+    [undefined, NOT_CHECKED],
+    ["bad", FULL.bad],
+    ["again", FULL.again],
+    ["silent", FULL.silent],
+  ] as const) {
+    const text = shown(said);
+    // The address that signs stands there, and the company's usual one does not.
+    expect(text).toContain(`Pier Nine Ltd ${shortAddress(made.address)}`);
+    expect(text).toContain(line);
+    expect(text).not.toContain(shortAddress(usual));
+    expect(text).not.toContain("made for it.");
+  }
+  for (const other of [{ name: "Another" }, { usual: `C${"B".repeat(55)}` }])
+    expect(shown("ok", { ...company, ...other })).toContain(NOT_CHECKED);
+  expect(planPage(PLANNED)).not.toContain(NOT_CHECKED);
 });
 
 test("a shipper with a passkey reads before the lock what losing every passkey costs", () => {
@@ -442,4 +463,41 @@ test("whether a pickup takes two devices is asked of the address each company ac
   } finally {
     spy.mockRestore();
   }
+});
+
+test("the check is asked about each place by itself, and its answer is kept under all that it was about", async () => {
+  const company = { address: "made", name: "Pier Nine Ltd", usual: "usual" };
+  const places = ["stop:1", "stop:2", "stop:3"].map((slot) => ({ slot, company }));
+  const answers: Record<string, () => Promise<checks.Vouched>> = {
+    "stop:1": async () => ({ kind: "ok" }),
+    "stop:2": async () => ({ kind: "bad", company }),
+    "stop:3": async () => Promise.reject(new Error("no answer")),
+  };
+  const asked = spyOn(checks, "vouch").mockImplementation((_, [place]) => answers[place!.slot]!());
+  let said: ReadonlyMap<string, string> = new Map();
+  const state = spyOn(React, "useState").mockImplementation((() => [
+    said,
+    (next: (last: typeof said) => typeof said) => {
+      said = next(said);
+    },
+  ]) as never);
+  const effect = spyOn(React, "useEffect").mockImplementation(((run: () => void) => run()) as never);
+  let calls: unknown[] = [];
+  try {
+    useVouched("the ref", places);
+    await Bun.sleep(0);
+    // Read before the restore, which forgets them.
+    calls = asked.mock.calls.map(([ref, of]) => [ref, of.length]);
+  } finally {
+    for (const spy of [asked, state, effect]) spy.mockRestore();
+  }
+  expect(calls).toEqual([
+    ["the ref", 1],
+    ["the ref", 1],
+    ["the ref", 1],
+  ]);
+  expect([...said]).toEqual([
+    [vouchedAs("stop:1", company), "ok"],
+    [vouchedAs("stop:2", company), "bad"],
+  ]);
 });
