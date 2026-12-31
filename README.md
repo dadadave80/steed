@@ -252,7 +252,7 @@ This build implements the Steed contracts, proof policies, execution services, S
 
 ## Continuous integration
 
-[Verify Steed](https://github.com/dadadave80/steed/actions/workflows/checks.yml) runs on pushes, pull requests and merge queue entries. It compares Git trees and follows workspace imports, shared assets and contracts loaded by other tests. Independent checks run in parallel. The final **CI** check fails if a selected job fails, gets cancelled or unexpectedly skips.
+[Verify Steed](https://github.com/dadadave80/steed/actions/workflows/checks.yml) runs on pull requests, merge queue entries and pushes to `main`. It compares Git trees and follows workspace imports, shared assets and contracts loaded by other tests. Independent checks run in parallel. The final **CI** check fails if a selected job fails, gets cancelled or unexpectedly skips.
 
 To see which checks a change selects, pass repository paths from the project root. The first example selects one web test. The second also checks the contracts that use the verifier.
 
