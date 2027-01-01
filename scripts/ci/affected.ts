@@ -137,6 +137,11 @@ export function router(tracked: string[]) {
     const web = bun || app("apps/web") || app("packages/bay-scene") || app("packages/prover-worker");
     const browser =
       web || has(/^scripts\/quality\/browser\//) || uses("scripts/quality/browser/check.ts");
+    const ship =
+      web ||
+      proofs ||
+      uses("scripts/quality/ship/index.ts", "scripts/local.ts", "scripts/stage.ts") ||
+      has(/^apps\/web\/public\/ship\//);
     const demo =
       core ||
       web ||
@@ -208,6 +213,7 @@ export function router(tracked: string[]) {
       browser,
       judge,
       postgres,
+      ship,
       apple,
       rust: native.rust,
       cargoArgs: native.cargoArgs,

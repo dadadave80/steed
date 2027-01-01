@@ -203,11 +203,18 @@ const readKept = (text: string | null): Kept | null => {
 const turns = new Map<string, Promise<unknown>>();
 async function inTurn<T>(ref: string, work: () => Promise<T>): Promise<T> {
   const { locks } = globalThis.navigator ?? {};
-  const alone = async () =>
-    locks ? await locks.request(`steed.ship/${ref}/pages`, async () => ({ got: await work() })) : null;
+  // A fault goes out of the lock as an answer. Firefox reports one that is thrown in there, also when it is caught here.
+  const held = () =>
+    work().then(
+      (got) => ({ got }),
+      (fault: unknown) => ({ fault }),
+    );
+  const alone = async () => (locks ? await locks.request(`steed.ship/${ref}/pages`, held) : null);
   const turn = (turns.get(ref) ?? Promise.resolve()).then(async () => {
     const one = await alone();
-    return one ? one.got : work();
+    if (!one) return work();
+    if ("fault" in one) throw one.fault;
+    return one.got;
   });
   const over = turn.catch(() => {});
   turns.set(ref, over);

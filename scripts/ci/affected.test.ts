@@ -25,6 +25,7 @@ test("full runs partition the entire Bun suite without overlap", () => {
     judge: true,
     apple: true,
     postgres: true,
+    ship: true,
   });
   for (const path of [".github/workflows/checks.yml", "scripts/ci/changes.ts", "new-tool.config"]) {
     expect(plan([path])).toEqual(plan(null));
@@ -125,6 +126,24 @@ test("web art, styles, samples and archives include their non-imported readers",
     postgres: false,
     demo: false,
   });
+});
+
+test("the shipments' pages are played in a browser when they or their runner change", () => {
+  for (const path of [
+    "apps/web/components/ship/foot.tsx",
+    "apps/web/components/ship/foot.css",
+    "apps/web/public/ship/box.webp",
+    "packages/sdk/src/shipment.ts",
+    "scripts/quality/ship/index.ts",
+    "scripts/quality/ship/says.ts",
+  ])
+    expect(plan([path]).ship, path).toBe(true);
+  for (const path of [
+    "README.md",
+    "apps/web/components/ship/seat.test.ts",
+    "contracts/waybill/src/lib.rs",
+  ])
+    expect(plan([path]).ship, path).toBe(false);
 });
 
 test("release checks follow each package's own build inputs", () => {

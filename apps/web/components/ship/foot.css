@@ -24,8 +24,16 @@
       display: block;
     }
   }
-  & .home {
+  & .foot-name {
+    display: flex;
+    gap: 11px;
+    align-items: center;
+    min-height: 44px;
     color: var(--ink);
+    font-size: 1.25rem;
+    font-weight: 580;
+    font-stretch: 114%;
+    letter-spacing: -0.03em;
   }
   & .foot-marks {
     display: flex;

@@ -9,9 +9,49 @@ A box of medicine can pass through several carriers before it reaches a clinic. 
 
 **Steed gives every trip its own locked money, its own signed record and its own result.** A contract on Stellar pays each carrier at the handoff. If the box was opened or got warm, one trip answers for it, and the other carriers keep their pay.
 
+**Open the box, lie about it, and watch Stellar refuse you.** It takes about two minutes, with no wallet and no account.
+
 **[Open Steed](https://usesteed.vercel.app)** · **[Cheat it in two minutes](#try-to-cheat-it)** · **[How to run](#how-to-run)** · [Check it on Stellar](#check-it-yourself) · [What stays private](#what-stays-private) · [What it does not prove](#what-it-does-not-prove)
 
 [![Verify Steed](https://github.com/dadadave80/steed/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/dadadave80/steed/actions/workflows/checks.yml?query=branch%3Amain) Runs on Stellar Testnet, with test money. The trips, the seal and the logger are simulated.
+
+## Try to cheat it
+
+Open [Steed](https://usesteed.vercel.app). The demo needs no wallet, account or money. You play all eight companies, and their keys stay in your browser. The transactions are real, on Stellar Testnet.
+
+**Browsers.** On 1 January 2027 a script played this cheat on the live site in Firefox and in WebKit, the engine of Safari. Each took about 103 seconds. We have not tried it in Safari itself, on a Mac or an iPhone.
+
+[![The cheat's screen: You opened the box on trip 2. Now say you didn't. The changed answer was refused with error 307.](.github/readme/refused.webp)](https://usesteed.vercel.app)
+
+| Press                          | What happens                                                                                         |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| **Try the demo**               | Eight companies get Testnet accounts. The order is 400 vaccine doses, in three trips                 |
+| **Lock 235 XLM**               | The shipper locks the money, one waybill for each trip. Then press **Go to the next step**           |
+| **Sign the pickup**            | The factory and the carrier sign. The carrier gets 10                                                |
+| **Open the box**               | You have about 15 seconds. The seal breaks and warm air gets in                                      |
+| **Sign for 400 doses, opened** | The next stop's screen opens by itself. The port hub signs, and the carrier gets 50                  |
+| **Change the answer**          | You send the real proof with "sealed and cold" written over the answer. **REFUSED Proof, error 307** |
+| **Swap the readings**          | You send a real proof of 16 invented readings. **REFUSED** again                                     |
+| **Settle with the real proof** | The carrier keeps 60. The shipper gets 20 back                                                       |
+
+<details>
+<summary>Missed the 15 seconds, or want to play trips 2 and 3?</summary>
+
+**If you miss the 15 seconds,** the box stays shut and cannot be opened on that trip. The button then reads **Sign for 400 doses, intact**. The cheat is now the shipper's, who says that the box was opened. The contract refuses that too, and the real proof pays the carrier all 80. Either way, the real proof has to come within five minutes of the delivery.
+
+**You can also say nothing.** After you open the box, the cheat's screen offers **Or say nothing.** Nothing is signed or sent. When the five minutes are over, anyone can send the 20 XLM back to the shipper, and the trip then reads **No proof filed**.
+
+**Trips 2 and 3.** Press **Go to the next step**, then **Sign the pickup**. Leave the box shut. On the next stop's screen press **Sign for 400 doses, intact**, then **File the proof**. After both trips, if you opened the box on trip 1, the carriers have 215 XLM and the shipper has 20 back. If you never opened it, they have all 235.
+
+Then press **Open the shipment page**. **Copy the full link** gives you a link that opens everything, and **Open the shared page** shows what anyone with that link can read and check. For a customer there is **Copy the result link for your customer**: it opens only the goods and the result. Its reader has to trust the shipper and Steed, because that page cannot check the trips by itself.
+
+**If this browser has an order under way,** the first button reads **Carry on with Order 204**. Press **or start again** for a new shipment.
+
+**How long it takes.** In a scripted walk on Testnet on 29 December 2026, the first **REFUSED** stamp came 56 seconds after the first press. A person needs longer.
+
+</details>
+
+**With your own company.** Press **Get started** instead. Your device makes a passkey, with no seed phrase. Then write an order and send each company its link. To try it alone, use another browser or device for each company.
 
 ## The problem
 
@@ -49,42 +89,6 @@ We chose this user by reasoning. We have not interviewed a customer yet, and we 
 A box that arrives ends in one of **three** ways: **Proven sealed and cold**, **Proven opened or out of range**, or **No proof filed**. If a proof shows that the box was opened or out of range, the last 20 XLM goes back to the shipper at once. If no proof comes in time, anyone can send it back.
 
 [![The shared page of a finished order. Its headline says: Order 204 arrived. Trip 2 was proven opened or out of range. Under it are three trips, with what each carrier was paid.](.github/readme/result.webp)](https://usesteed.vercel.app)
-
-## Try to cheat it
-
-Open [Steed](https://usesteed.vercel.app). The demo needs no wallet, account or money. You play all eight companies, and their keys stay in your browser. The transactions are real, on Stellar Testnet.
-
-[![The cheat's screen: You opened the box on trip 2. Now say you didn't. The changed answer was refused with error 307.](.github/readme/refused.webp)](https://usesteed.vercel.app)
-
-| Press                          | What happens                                                                                         |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| **Try the demo**               | Eight companies get Testnet accounts. The order is 400 vaccine doses, in three trips                 |
-| **Lock 235 XLM**               | The shipper locks the money, one waybill for each trip. Then press **Go to the next step**           |
-| **Sign the pickup**            | The factory and the carrier sign. The carrier gets 10                                                |
-| **Open the box**               | You have about 15 seconds. The seal breaks and warm air gets in                                      |
-| **Sign for 400 doses, opened** | The next stop's screen opens by itself. The port hub signs, and the carrier gets 50                  |
-| **Change the answer**          | You send the real proof with "sealed and cold" written over the answer. **REFUSED Proof, error 307** |
-| **Swap the readings**          | You send a real proof of 16 invented readings. **REFUSED** again                                     |
-| **Settle with the real proof** | The carrier keeps 60. The shipper gets 20 back                                                       |
-
-<details>
-<summary>Missed the 15 seconds, or want to play trips 2 and 3?</summary>
-
-**If you miss the 15 seconds,** the box stays shut and cannot be opened on that trip. The button then reads **Sign for 400 doses, intact**. The cheat is now the shipper's, who says that the box was opened. The contract refuses that too, and the real proof pays the carrier all 80. Either way, the real proof has to come within five minutes of the delivery.
-
-**You can also say nothing.** After you open the box, the cheat's screen offers **Or say nothing.** Nothing is signed or sent. When the five minutes are over, anyone can send the 20 XLM back to the shipper, and the trip then reads **No proof filed**.
-
-**Trips 2 and 3.** Press **Go to the next step**, then **Sign the pickup**. Leave the box shut. On the next stop's screen press **Sign for 400 doses, intact**, then **File the proof**. After both trips, if you opened the box on trip 1, the carriers have 215 XLM and the shipper has 20 back. If you never opened it, they have all 235.
-
-Then press **Open the shipment page**. **Copy the full link** gives you a link that opens everything, and **Open the shared page** shows what anyone with that link can read and check. For a customer there is **Copy the result link for your customer**: it opens only the goods and the result. Its reader has to trust the shipper and Steed, because that page cannot check the trips by itself.
-
-**If this browser has an order under way,** the first button reads **Carry on with Order 204**. Press **or start again** for a new shipment.
-
-**How long it takes.** In a scripted walk on Testnet on 29 December 2026, the first **REFUSED** stamp came 56 seconds after the first press. A person needs longer.
-
-</details>
-
-**With your own company.** Press **Get started** instead. Your device makes a passkey, with no seed phrase. Then write an order and send each company its link. To try it alone, use another browser or device for each company.
 
 ## How to run
 
@@ -267,12 +271,13 @@ Omit the paths to see every check. Select **Run workflow** in GitHub Actions to 
 
 ## Reproduce the checks
 
-| Command                                                               | Scope                                                                                                                |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `bun run typecheck` · `bun run lint` · `bun test`                     | TypeScript, Biome and workspace tests                                                                                |
-| `bun run contracts:test`                                              | Rust unit tests, and the compiled Wasm against proof vectors. Needs Rust and Stellar CLI                             |
-| `bun --no-env-file scripts/quality/ship/passkey-browser.ts --testnet` | Plays companies with passkeys in Chromium, on Stellar Testnet. Run `bun run shipments` once before it, for the build |
-| `bun run judge`                                                       | Checks ten saved receipts of the earlier demos offline. No key, no network                                           |
+| Command                                                               | Scope                                                                                                                                                                                                                                              |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run typecheck` · `bun run lint` · `bun test`                     | TypeScript, Biome and workspace tests                                                                                                                                                                                                              |
+| `bun run contracts:test`                                              | Rust unit tests, and the compiled Wasm against proof vectors. Needs Rust and Stellar CLI                                                                                                                                                           |
+| `bun --no-env-file scripts/quality/ship/index.ts --fake`              | Plays every shipment page in Chromium with a fake ledger, on wide windows and phones, by mouse, touch and keyboard. Add `--webkit` or `--firefox` for those engines. Build first with `STEED_SHIP_FAKE=1 bun --no-env-file scripts/local.ts build` |
+| `bun --no-env-file scripts/quality/ship/passkey-browser.ts --testnet` | Plays companies with passkeys in Chromium, on Stellar Testnet. Run `bun run shipments` once before it, for the build                                                                                                                               |
+| `bun run judge`                                                       | Checks ten saved receipts of the earlier demos offline. No key, no network                                                                                                                                                                         |
 
 The [checks of the earlier demos](EARLIER-DEMOS.md#reproduce-the-checks-of-these-demos) are on their own page. See the [hosting guide](infra/README.md) for the separate read-only web build, PostgreSQL service configuration and worker delivery.
 

@@ -121,14 +121,14 @@ export function Story() {
           <li>
             <Picture name="box-sealed" />
             <p>{STATE_WORDS.cold}.</p>
-          </li>
+          </li>{" "}
           <li>
             <div className="story-turn">
               <Picture name="box-four-warm" />
               <Picture name="box" className="before" />
             </div>
             <p>{STATE_WORDS.warm}.</p>
-          </li>
+          </li>{" "}
           <li className="silent">
             <Picture name="box" />
             <p>{STATE_WORDS.noProof}.</p>

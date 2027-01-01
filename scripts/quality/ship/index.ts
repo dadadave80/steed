@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import { type Browser, chromium, type Locator, type Page, webkit } from "@playwright/test";
+import { type Browser, chromium, firefox, type Locator, type Page, webkit } from "@playwright/test";
 import { readPart, resultSecret } from "@steed/sdk/private";
 import type { Outcome } from "@steed/sdk/private-wire";
 import { WAYBILL_PIN } from "@steed/sdk/waybill-types";
@@ -51,7 +52,7 @@ type Way = {
 };
 
 const usage =
-  "Usage: bun --no-env-file scripts/quality/ship/index.ts --fake | --testnet [--solo] | --build [--webkit] [--shots <folder>]";
+  "Usage: bun --no-env-file scripts/quality/ship/index.ts --fake | --testnet [--solo] | --build [--webkit | --firefox] [--shots <folder>]";
 const LIES = ["Change the answer", "Swap the readings"];
 const CHEAT = [...LIES, "Settle with the real proof"];
 const NEXT = "Go to the next step";
@@ -350,8 +351,17 @@ class Visitor {
       for (let tabs = 0; ; tabs++) {
         if (await target.evaluate(at, mark)) break;
         assert(tabs < 90, "The Tab key does not reach the button");
-        // On a Mac, Safari passes over links and buttons with Tab alone.
-        await this.page.keyboard.press(engine === webkit ? "Alt+Tab" : "Tab");
+        // On a Mac, Safari passes over links and buttons with Tab alone. Firefox without a window does not start at the
+        // top when Tab comes round, so there a button that lies behind is reached with Shift.
+        const behind =
+          engine === firefox &&
+          (await target.evaluate(
+            (one) =>
+              !!document.activeElement &&
+              !document.activeElement.contains(one) &&
+              !!(document.activeElement.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_PRECEDING),
+          ));
+        await this.page.keyboard.press(engine === webkit ? "Alt+Tab" : behind ? "Shift+Tab" : "Tab");
         assert.equal(await covered(this.page), null, "The focus is hidden under another part");
       }
       assert(await target.evaluate((one) => one.matches(":focus-visible")), "The focus cannot be seen");
@@ -822,7 +832,8 @@ async function profile(site: Site, name: string, way: Way, { steed, others, fake
     baseURL: site.origin,
     viewport: { width, height },
     hasTouch: way.touch,
-    isMobile: way.touch,
+    // Firefox has no phone to play. It gets the phone's window and its touch.
+    isMobile: way.touch && engine !== firefox,
     reducedMotion: way.still ? "reduce" : "no-preference",
     serviceWorkers: "block",
     locale: "en-US",
@@ -838,11 +849,11 @@ async function profile(site: Site, name: string, way: Way, { steed, others, fake
     return route.abort();
   });
   const page = await context.newPage();
-  if (engine === webkit) {
-    // Safari gives up on an address when the page goes on to its next screen at that very moment.
+  if (engine !== chromium) {
+    // Safari and Firefox give up on an address when the page goes on to its next screen at that very moment.
     const again = <T>(load: () => Promise<T>) =>
       load().catch((error) => {
-        if (/interrupted/.test(String(error))) return load();
+        if (/interrupted|NS_BINDING_ABORTED/.test(String(error))) return load();
         throw error;
       });
     const [goto, reload] = [page.goto.bind(page), page.reload.bind(page)];
@@ -1010,7 +1021,8 @@ async function shipment(site: Site, v: Visitor, name: keyof typeof PLAY): Promis
   await v.must(
     `${last.button} copies the link of the shared page, and a quiet way opens it`,
     async () => {
-      assert.equal(await copied(v.button(last.button)), link);
+      const button = v.button(last.button);
+      assert.equal(await copied(button, () => v.press(button)), link);
       await v.until("No word about the copy", async () =>
         (await v.slip().innerText()).includes("The link is copied."),
       );
@@ -1854,7 +1866,8 @@ async function ownCompany(v: Visitor) {
       // A stop already has its name on the route.
       if (carrier) await places.nth(n).getByLabel("Carrier's name").fill(carrier);
       await v.press(places.nth(n).getByRole("button", { name: /^Make link/ }));
-      links.push(await copied(places.nth(n).getByRole("button", { name: "Copy link" })));
+      const copy = places.nth(n).getByRole("button", { name: "Copy link" });
+      links.push(await copied(copy, () => v.press(copy)));
     }
     assert.equal(new Set(links).size, 5);
     await v.check("the layout with every link", () => v.layout());
@@ -2454,7 +2467,7 @@ async function deletesKeys(v: Visitor) {
 
 async function fake(site: Site) {
   // Forty pages that all draw at once keep each other waiting, so a journey begins when there is room for it.
-  let room = 16;
+  let room = Math.min(16, Math.max(2, availableParallelism() >> 1));
   const waiting: (() => void)[] = [];
   const open = async (name: string, way: Way) => {
     if (room) room--;
@@ -2733,9 +2746,8 @@ if (folder >= 0) {
   assert(shots, usage);
   mkdirSync(shots, { recursive: true });
 }
-const safari = args.indexOf("--webkit");
-if (safari >= 0) args.splice(safari, 1);
-const engine = safari >= 0 ? webkit : chromium;
+const other = args.findIndex((one) => one === "--webkit" || one === "--firefox");
+const engine = other < 0 ? chromium : args.splice(other, 1)[0] === "--webkit" ? webkit : firefox;
 const mode = args.join(" ");
 let browser: Browser;
 try {
