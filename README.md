@@ -209,6 +209,28 @@ flowchart LR
 | [packages/accounts](packages/accounts)                                                 | Passkey companies. They are **OpenZeppelin smart accounts**, made with Stellar's Smart Account Kit |
 | [apps/web](apps/web)                                                                   | The site, in Next.js, with a live 3D map in Three.js                                               |
 
+### Where things are
+
+The repository holds two products. **Shipments** is the main one. The **earlier demos**, a drone delivery and a payment agent, came first, and some packages serve both. The folders keep the names they began with, so this table says which is which.
+
+| Folder                 | Shipments                                   | Both                                                                                                          | Earlier demos only                                                                                  |
+| ---------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| [contracts](contracts) | `waybill`                                   | `verifier`                                                                                                    | `settlement`, `gateway`, `admission`, `admission-v2`, `dispatch`                                    |
+| [packages](packages)   | `shipments`                                 | `sdk`, `accounts`, `auth-service`, `mission`, `prover`, `prover-worker`, `db`, `schema`, `chain`, `provision` | `engine`, `testnet`, `relay`, `payment-agent`, `paid-service`, `telemetry`, `bay-scene`, `observer` |
+| [apps](apps)           |                                             | `web`, `api`, `runtime`                                                                                       | `worker`                                                                                            |
+| [apps/web](apps/web)   | `app/(ship)`, `components/ship`, `lib/ship` | `app/docs`, `app/verify`                                                                                      | The other folders of `app`, and most files right in `components` and `lib`                          |
+
+Each package says in the `description` of its `package.json` what it does. **To read the main product,** start at [contracts/waybill](contracts/waybill/src/lib.rs), then [packages/mission/src/waybill.ts](packages/mission/src/waybill.ts) for what the logger signs, [packages/shipments](packages/shipments/src/index.ts) for the server and [apps/web/components/ship](apps/web/components/ship) for the screens.
+
+| Folder               | What is in it                                                             |
+| -------------------- | ------------------------------------------------------------------------- |
+| [circuits](circuits) | The rules that the proofs check, in Circom, and the released proving keys |
+| [examples](examples) | Small programs that use the SDK. `shipment` is the one for shipments      |
+| [scripts](scripts)   | Running it locally, Testnet set-up, and the checks in `quality` and `ci`  |
+| [infra](infra)       | The hosted build, and the PostgreSQL tests                                |
+| [tools](tools)       | The local Soroban host for the tests, and a planner for Apple devices     |
+| [art](art)           | The scripts behind the pictures                                           |
+
 The waybill contract uses no OpenZeppelin code. It issues no token and has no roles and no pause, so there was nothing to take from it.
 
 ## What it does not prove
