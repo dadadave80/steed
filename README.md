@@ -271,13 +271,13 @@ Omit the paths to see every check. Select **Run workflow** in GitHub Actions to 
 
 ## Reproduce the checks
 
-| Command                                                               | Scope                                                                                                                |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `bun run typecheck` · `bun run lint` · `bun test`                     | TypeScript, Biome and workspace tests                                                                                |
-| `bun run contracts:test`                                              | Rust unit tests, and the compiled Wasm against proof vectors. Needs Rust and Stellar CLI                             |
-| `bun --no-env-file scripts/quality/ship/index.ts --fake` | Plays every shipment page in Chromium with a fake ledger, on wide windows and phones, by mouse, touch and keyboard. Add `--webkit` or `--firefox` for those engines. Build first with `STEED_SHIP_FAKE=1 bun --no-env-file scripts/local.ts build` |
-| `bun --no-env-file scripts/quality/ship/passkey-browser.ts --testnet` | Plays companies with passkeys in Chromium, on Stellar Testnet. Run `bun run shipments` once before it, for the build |
-| `bun run judge`                                                       | Checks ten saved receipts of the earlier demos offline. No key, no network                                           |
+| Command                                                               | Scope                                                                                                                                                                                                                                              |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run typecheck` · `bun run lint` · `bun test`                     | TypeScript, Biome and workspace tests                                                                                                                                                                                                              |
+| `bun run contracts:test`                                              | Rust unit tests, and the compiled Wasm against proof vectors. Needs Rust and Stellar CLI                                                                                                                                                           |
+| `bun --no-env-file scripts/quality/ship/index.ts --fake`              | Plays every shipment page in Chromium with a fake ledger, on wide windows and phones, by mouse, touch and keyboard. Add `--webkit` or `--firefox` for those engines. Build first with `STEED_SHIP_FAKE=1 bun --no-env-file scripts/local.ts build` |
+| `bun --no-env-file scripts/quality/ship/passkey-browser.ts --testnet` | Plays companies with passkeys in Chromium, on Stellar Testnet. Run `bun run shipments` once before it, for the build                                                                                                                               |
+| `bun run judge`                                                       | Checks ten saved receipts of the earlier demos offline. No key, no network                                                                                                                                                                         |
 
 The [checks of the earlier demos](EARLIER-DEMOS.md#reproduce-the-checks-of-these-demos) are on their own page. See the [hosting guide](infra/README.md) for the separate read-only web build, PostgreSQL service configuration and worker delivery.
 
