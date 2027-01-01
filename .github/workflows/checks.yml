@@ -117,6 +117,42 @@ jobs:
       - name: Start a disposable cluster on a private Unix socket
         run: bun run test:postgres "$(pg_config --bindir)"
 
+  # The shipments' pages with a fake ledger, in the browsers that people use. It needs no network and no key.
+  ship:
+    name: Shipment pages · ${{ matrix.browser }}
+    needs: changes
+    if: fromJSON(needs.changes.outputs.plan).ship
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: Chromium
+            engine: chromium
+            flag: ""
+          - browser: WebKit
+            engine: webkit
+            flag: --webkit
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      STEED_SHIP_FAKE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - name: Install the browser
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: bunx playwright install --with-deps "$ENGINE"
+      - name: Build the pages with the fake ledger
+        run: bun --no-env-file scripts/local.ts build
+      - name: Play every journey
+        env:
+          FLAG: ${{ matrix.flag }}
+        run: bun --no-env-file scripts/quality/ship/index.ts --fake $FLAG
+
   apple:
     name: Compile Apple planner
     needs: changes
@@ -148,7 +184,7 @@ jobs:
   # One stable check for branch rules, even when a matrix is intentionally empty.
   verify:
     name: CI
-    needs: [changes, quality, tests, packaging, postgres, apple, soroban]
+    needs: [changes, quality, tests, packaging, postgres, ship, apple, soroban]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -165,6 +201,7 @@ jobs:
             .tests.result == expected($p.matrix | length > 0) and
             .packaging.result == expected($p.packets | length > 0) and
             .postgres.result == expected($p.postgres) and
+            .ship.result == expected($p.ship) and
             .apple.result == expected($p.apple) and
             .soroban.result == expected($p.build)
           ' <<< "$JOBS"
