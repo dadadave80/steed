@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { appendFileSync } from "node:fs";
 import { previewFiles } from "../../infra/archive/inputs";
+import { postgresSuite } from "../../infra/postgres/suite";
 import { noticeFiles } from "../../infra/runtime";
 import { included } from "../../infra/test/context";
 import { changes, git } from "./changes";
