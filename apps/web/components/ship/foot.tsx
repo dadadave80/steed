@@ -66,11 +66,11 @@ export function Foot() {
     <footer className="ship-foot">
       <div className="foot-top">
         <div className="foot-who">
-          <Link className="home" href="/" aria-label="Steed, home">
+          <p className="foot-name">
             {/* biome-ignore lint/performance/noImgElement: a drawing of 600 bytes needs no other size */}
             <img src="/icon.svg" alt="" width="32" height="32" />
-            <span>Steed</span>
-          </Link>
+            Steed
+          </p>
           <p className="foot-promise">
             <span>Prove every trip.</span> <span>Pay every carrier.</span>
           </p>
