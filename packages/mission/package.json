@@ -1,5 +1,6 @@
 {
   "name": "@steed/mission",
+  "description": "What a trip's logger signs and how it becomes a proof, and the flight rule of the earlier drone demo.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

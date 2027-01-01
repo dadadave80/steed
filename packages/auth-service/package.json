@@ -1,5 +1,6 @@
 {
   "name": "@steed/auth-service",
+  "description": "The server's side of signing in with a passkey or a wallet, and of paying for new accounts.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

@@ -1,5 +1,6 @@
 {
   "name": "@steed/accounts",
+  "description": "Companies with a passkey: makes their smart account on Stellar, signs them in and signs for them.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

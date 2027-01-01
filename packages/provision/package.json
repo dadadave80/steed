@@ -1,5 +1,6 @@
 {
   "name": "@steed/provision",
+  "description": "Sets up accounts and contracts on Stellar Testnet and keeps their manifest.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

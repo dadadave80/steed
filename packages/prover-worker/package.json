@@ -1,5 +1,6 @@
 {
   "name": "@steed/prover-worker",
+  "description": "The same proofs in a browser worker, so the page stays free.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

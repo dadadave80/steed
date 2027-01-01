@@ -1,5 +1,6 @@
 {
   "name": "@steed/observer",
+  "description": "Watches Stellar payments and signs what it saw. Used by examples/observer-run.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

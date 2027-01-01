@@ -1,5 +1,6 @@
 {
   "name": "@steed/chain",
+  "description": "Calls and generated types of the settlement contract, and the encoding of a proof that every contract here reads.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

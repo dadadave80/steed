@@ -1,6 +1,6 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": { "types": ["bun"] },
-  "include": ["*.ts", "test/*.ts"],
+  "include": ["*.ts", "postgres/*.ts", "test/*.ts"],
   "exclude": [".work"]
 }

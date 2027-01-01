@@ -1,5 +1,6 @@
 {
   "name": "@steed/telemetry",
+  "description": "Reads a flight's positions for the earlier drone demo.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

@@ -1,5 +1,6 @@
 {
   "name": "@steed/bay-scene",
+  "description": "The 3D map of San Francisco Bay in the earlier drone demo.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

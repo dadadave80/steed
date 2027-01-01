@@ -35,7 +35,7 @@
     "testnet:provision": "bun packages/provision/src/cli.ts",
     "testnet:gateway": "bun --no-env-file packages/provision/src/gateway-cli.ts",
     "testnet:serve": "bun apps/runtime/src/testnet.ts",
-    "test:postgres": "bun infrastructure/services/test-postgres.ts",
+    "test:postgres": "bun infra/postgres/run.ts",
     "verify": "bun examples/verify-receipt/index.ts",
     "testnet:demo": "bun scripts/local.ts testnet",
     "testnet:web": "bun scripts/local.ts testnet-web",

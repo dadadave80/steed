@@ -1,5 +1,6 @@
 {
   "name": "@steed/schema",
+  "description": "Hashes, encodings and shared types that the contracts, the server and the browser agree on.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

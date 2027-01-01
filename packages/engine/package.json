@@ -1,5 +1,6 @@
 {
   "name": "@steed/engine",
+  "description": "Runs the jobs of the earlier demos from funding to settlement.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

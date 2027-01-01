@@ -1,5 +1,6 @@
 {
   "name": "@steed/sdk",
+  "description": "Reads, checks and builds calls for shipments and agreements. Needs no Steed server.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

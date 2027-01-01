@@ -1,5 +1,6 @@
 {
   "name": "@steed/prover",
+  "description": "Makes and checks the Groth16 proofs, and pins the files they need.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

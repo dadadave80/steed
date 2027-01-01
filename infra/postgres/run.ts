@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { postgresSuite } from "./postgres-suite";
+import { postgresSuite } from "./suite";
 
 // Run only an ephemeral cluster owned by this process. No TCP listener or application DB URL.
 const postgres = Bun.which("postgres");
@@ -10,7 +10,7 @@ const bin = roots.find(
 );
 if (!bin)
   throw new Error(
-    "Pass the path to a PostgreSQL bin directory, e.g. bun infrastructure/services/test-postgres.ts /path/to/bin",
+    "Pass the path to a PostgreSQL bin directory, e.g. bun infra/postgres/run.ts /path/to/bin",
   );
 const base = resolve(".steed");
 mkdirSync(base, { mode: 0o700, recursive: true });

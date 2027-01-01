@@ -1,5 +1,6 @@
 {
   "name": "@steed/testnet",
+  "description": "Settles the earlier demos' jobs on Stellar Testnet.",
   "version": "0.1.0",
   "private": true,
   "type": "module",
