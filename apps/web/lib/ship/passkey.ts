@@ -4,6 +4,7 @@
 import type { BrowserPasskeys } from "@steed/accounts/sign";
 import { parseReport } from "@steed/sdk/shipment";
 import type { Signer } from "@steed/sdk/waybill-types";
+import { withPress } from "./press-again";
 import { change, type Passkey, StoreFault, stored } from "./store";
 import { askFaucet, balanceOf } from "./testnet";
 
@@ -79,11 +80,11 @@ export function passkeySigner(
     async message(text) {
       // A report by this company, and nothing else: the words decide what the device's answer is good for.
       if (parseReport(text)?.stop !== address) return never();
-      const [{ signChallenge }, { packStatement, readStatement, statementChallenge }] =
+      const [{ browserPasskeys, signChallenge }, { packStatement, readStatement, statementChallenge }] =
         await Promise.all([import("@steed/accounts/sign"), import("@steed/sdk/statement")]);
       const said = await signChallenge(await statementChallenge(text), passkey, {
         origin: ground.origin(),
-        passkeys: ground.passkeys,
+        passkeys: ground.passkeys ?? withPress(browserPasskeys),
       });
       const signature = packStatement({ ...passkey, ...said });
       if (!(await readStatement(text, signature))) throw Error("The passkey's answer does not check.");
@@ -91,12 +92,12 @@ export function passkeySigner(
     },
     authorize: never,
     async entry(entry, until) {
-      const { signEntry } = await import("@steed/accounts/sign");
+      const { browserPasskeys, signEntry } = await import("@steed/accounts/sign");
       return signEntry(
         entry,
         until,
         { ...passkey, address },
-        { origin: ground.origin(), passkeys: ground.passkeys },
+        { origin: ground.origin(), passkeys: ground.passkeys ?? withPress(browserPasskeys) },
       );
     },
     feePayer: () => readyToPay(ground),

@@ -39,6 +39,7 @@ import type { Seat } from "../../lib/ship/types";
 import { HEADLINE, holdFocus, keepFocus } from "./focus";
 import { Foot } from "./foot";
 import { Forget, Forgetting } from "./forget";
+import { PressAgain } from "./press-again";
 import { partOf, type Role, SeatChip } from "./seat";
 import { SignInContext, SignInDialog } from "./sign-in";
 import { dropSeat, type Opening, signInFlow } from "./sign-in-flow";
@@ -431,6 +432,7 @@ export function ShipFrame(props: { children?: ReactNode; apart?: string; lost?: 
       <div className="vh" role="status">
         <span key={said.n}>{said.text}</span>
       </div>
+      <PressAgain />
       {used > 0 && <SignInDialog key={used} flow={flow} onDemo={again} />}
     </>
   );
