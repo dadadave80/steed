@@ -1,5 +1,5 @@
 /*
- * What every shipment screen shares: type, header, menus, buttons, fields, choices, windows, the foot and the money line.
+ * What every shipment screen shares: type, header, menus, buttons, fields, choices, windows and the money line.
  * Every rule sits inside .ship.
  */
 .ship {
@@ -727,35 +727,6 @@
       text-wrap: balance;
     }
   }
-  /* The foot of every screen: the theme, and what this place is. */
-  & .ship-foot {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--s5) 56px;
-    align-items: start;
-    margin: 0 var(--pad);
-    padding: var(--s6) 0;
-    border-top: 1px solid var(--line);
-    color: var(--quiet);
-    font-size: var(--t-small);
-
-    & div {
-      display: grid;
-      gap: 6px;
-      max-width: 62ch;
-    }
-    & nav {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0 var(--s5);
-      margin-top: 6px;
-    }
-    & .choose {
-      width: 250px;
-      color: var(--ink);
-    }
-  }
-
   & .tally {
     display: flex;
     flex-wrap: wrap;
@@ -887,14 +858,6 @@
       right: 12px;
       padding: 20px;
     }
-    & .ship-foot {
-      grid-template-columns: minmax(0, 1fr);
-      padding: var(--s5) 0 calc(var(--s6) + env(safe-area-inset-bottom));
-
-      & .choose {
-        width: auto;
-      }
-    }
     /* Five answers in one row: each takes the room of its own word. */
     & .choose:has(label:nth-of-type(5)) label {
       flex: 1 1 auto;
@@ -947,7 +910,7 @@
   }
 }
 @media print {
-  .ship :is(.top :is(.bar, .chip, .menu), .ship-foot) {
+  .ship .top :is(.bar, .chip, .menu) {
     display: none;
   }
 }

@@ -1,0 +1,402 @@
+/*
+ * What stands behind the promise on Home. Every part is whole and in its last state by itself. Where the browser can tie
+ * a change to the scroll, and the reader has not asked for less motion, the same parts come to that state as they pass.
+ */
+.ship .story {
+  display: grid;
+  gap: clamp(88px, 11vw, 176px);
+  padding: 0 var(--pad) clamp(72px, 8vw, 128px);
+
+  & h2 {
+    max-width: 15em;
+    font-size: clamp(1.875rem, 3.5vw, 3.5rem);
+    line-height: 1.04;
+    text-wrap: balance;
+  }
+  & p {
+    color: var(--soft);
+  }
+  & img {
+    display: block;
+    width: 100%;
+    max-width: none;
+    height: auto;
+  }
+  /* Two renders from one camera. The one in front goes, and only what changed on the box is seen to change. */
+  & .story-turn {
+    position: relative;
+  }
+  & .before {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+  }
+
+  /* The problem. The box stays beside both answers to it. */
+  & .story-open {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: clamp(32px, 5vw, 88px);
+    --tall: min(72svh, 640px);
+    view-timeline: --story-open;
+  }
+  & .story-words section {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: var(--tall);
+  }
+  & .story-words p {
+    max-width: 32em;
+    margin-top: var(--s5);
+    font-size: var(--t-lead);
+    line-height: 1.5;
+  }
+  & .story-seal {
+    position: sticky;
+    top: calc(50svh - var(--tall) / 2);
+    display: grid;
+    align-items: center;
+    align-self: start;
+    height: var(--tall);
+  }
+
+  /* The money, on one scale */
+  & .story-head {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: var(--s5) clamp(32px, 5vw, 88px);
+    align-items: end;
+
+    & p {
+      max-width: 38em;
+      font-size: var(--t-lead);
+      line-height: 1.5;
+    }
+  }
+  & .story-pay ol {
+    margin-top: clamp(32px, 4vw, 64px);
+    border-bottom: 1px solid var(--line);
+  }
+  & .story-pay ol > li {
+    display: grid;
+    grid-template:
+      "by bar paid" auto
+      "by end paid" auto / minmax(0, 2fr) minmax(0, 6fr) minmax(0, 2fr);
+    gap: var(--s3) clamp(24px, 3vw, 56px);
+    padding: clamp(24px, 2.4vw, 36px) 0;
+    border-top: 1px solid var(--line);
+  }
+  & .by {
+    grid-area: by;
+  }
+  & .end {
+    display: flex;
+    grid-area: end;
+    gap: 10px;
+    align-items: center;
+  }
+  & .paid {
+    grid-area: paid;
+    text-align: right;
+  }
+  & :is(.by, .paid) b {
+    display: block;
+    color: var(--ink);
+    font-size: var(--t-head);
+    font-weight: var(--w-large);
+    font-stretch: var(--wide);
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+  }
+  & .bar-of {
+    display: flex;
+    grid-area: bar;
+    gap: 3px;
+    height: 56px;
+
+    & span {
+      display: flex;
+      flex-basis: 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 0;
+      border-radius: 6px;
+      font-size: var(--t-small);
+      font-weight: var(--w-strong);
+    }
+  }
+  & .pickup {
+    --fill: var(--pick);
+    --on: var(--ink);
+  }
+  & .stop {
+    --fill: var(--ink);
+    --on: var(--ground);
+  }
+  & .proof {
+    --fill: var(--lime);
+    --on: var(--on-lime);
+    --round: var(--rim);
+  }
+  & .back {
+    --fill: transparent;
+    --on: var(--ink);
+    --round: var(--edge);
+  }
+  & .bar-of span,
+  & .story-sum li::before {
+    border: 1.5px solid var(--round, transparent);
+    background: var(--fill);
+    color: var(--on);
+  }
+  & .back:is(span, li)::before,
+  & .bar-of .back {
+    border-style: dashed;
+  }
+  & .story-sum {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s3) var(--s6);
+    justify-content: space-between;
+    margin-top: var(--s5);
+    font-size: var(--t-small);
+
+    & p {
+      color: var(--quiet);
+    }
+    & ul {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px var(--s5);
+      color: var(--soft);
+    }
+    & li {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    & li::before {
+      content: "";
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+    }
+  }
+
+  /* The three results, each on the box it is about */
+  & .story-ends {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s5) var(--s6);
+    align-items: end;
+
+    & > p {
+      grid-row: 1;
+      grid-column: 2;
+      font-size: var(--t-lead);
+    }
+    & ul {
+      display: grid;
+      grid-column: 1 / -1;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--s5) clamp(16px, 3vw, 56px);
+      margin-top: var(--s5);
+    }
+    & li p {
+      margin-top: var(--s3);
+      color: var(--ink);
+      font-size: var(--t-head);
+      font-weight: var(--w-large);
+      font-stretch: var(--wide);
+      line-height: 1.25;
+      letter-spacing: -0.025em;
+      text-align: center;
+    }
+    /* Nobody filed anything, so the lamps say nothing. */
+    & .silent img {
+      opacity: 0.5;
+      filter: grayscale(1);
+    }
+  }
+
+  & .story-edge {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: clamp(32px, 5vw, 88px);
+
+    & section {
+      padding-top: var(--s5);
+      border-top: 1px solid var(--edge);
+    }
+    & h2 {
+      font-size: clamp(1.5rem, 2.3vw, 2.25rem);
+      line-height: 1.1;
+    }
+    & p {
+      max-width: 36em;
+      margin-top: var(--s4);
+      font-size: var(--t-lead);
+      line-height: 1.5;
+    }
+  }
+}
+
+@media (max-width: 1000px) {
+  .ship .story {
+    & .story-pay ol > li {
+      grid-template:
+        "by paid" auto
+        "bar bar" auto
+        "end end" auto / minmax(0, 1fr) auto;
+    }
+    & .story-head,
+    & .story-ends {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    & .story-ends > p {
+      grid-row: auto;
+      grid-column: 1;
+    }
+  }
+}
+@media (max-width: 759px) {
+  .ship .story {
+    padding-top: var(--s6);
+
+    & .story-open {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+    /* The box stands between the two answers, and the words go on under it. */
+    & .story-words {
+      display: contents;
+    }
+    & .story-words section {
+      min-height: 0;
+    }
+    & .story-words section:first-child {
+      order: -1;
+    }
+    & .story-words p {
+      margin-top: var(--s4);
+    }
+    & .story-seal {
+      position: static;
+      order: 0;
+      height: auto;
+      margin: var(--s6) 0;
+    }
+    & .story-words section:last-child {
+      order: 1;
+    }
+    & .bar-of {
+      height: 48px;
+    }
+    & .story-ends ul {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--s6);
+    }
+    & .story-ends li {
+      display: grid;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+      gap: var(--s4);
+      align-items: center;
+    }
+    & .story-ends li p {
+      margin: 0;
+      text-align: left;
+    }
+    & .story-edge {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 40px;
+    }
+  }
+}
+
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .ship .story {
+      /* The seal breaks between the question and the answer. */
+      & .story-seal .before {
+        animation: story-gone linear both;
+        animation-timeline: --story-open;
+        animation-range: cover 40% cover 45%;
+      }
+      & .story-seal .story-turn {
+        animation: story-jolt linear both;
+        animation-timeline: --story-open;
+        animation-range: cover 39% cover 49%;
+      }
+      /* Money is paid from left to right, in the order it is paid. */
+      & .bar-of {
+        animation: story-pay linear both;
+        animation-timeline: view();
+        animation-range: entry 60% cover 42%;
+      }
+      & .story-ends li {
+        animation: story-lift linear both;
+        animation-timeline: view();
+        animation-range: entry 0% entry 90%;
+      }
+      & .story-ends li:nth-child(2) {
+        --from: 72px;
+      }
+      & .story-ends li:nth-child(3) {
+        --from: 112px;
+      }
+      & .story-ends .story-turn {
+        view-timeline: --story-warm;
+      }
+      & .story-ends .before {
+        animation: story-gone linear both;
+        animation-timeline: --story-warm;
+        animation-range: cover 40% cover 50%;
+      }
+      & .story-ends .silent img {
+        animation: story-dim linear both;
+        animation-timeline: view();
+        animation-range: cover 40% cover 50%;
+      }
+    }
+    @media (max-width: 759px) {
+      .ship .story .story-seal {
+        view-timeline: --story-open;
+      }
+    }
+  }
+}
+@keyframes story-gone {
+  from {
+    opacity: 1;
+  }
+}
+@keyframes story-jolt {
+  25% {
+    rotate: -1.6deg;
+    translate: -6px 4px;
+  }
+  60% {
+    rotate: 0.8deg;
+    translate: 3px 0;
+  }
+}
+@keyframes story-pay {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes story-lift {
+  from {
+    translate: 0 var(--from, 32px);
+  }
+}
+@keyframes story-dim {
+  from {
+    opacity: 1;
+    filter: grayscale(0);
+  }
+}

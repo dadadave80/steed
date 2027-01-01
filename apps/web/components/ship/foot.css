@@ -1,0 +1,200 @@
+/* The foot of every page. The words stand on the page's ground, and the bay lies under them from edge to edge. */
+.ship .ship-foot {
+  overflow: clip;
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+  font-size: var(--t-small);
+
+  & .foot-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+    gap: 48px clamp(40px, 6vw, 96px);
+    padding: 64px var(--pad) 56px;
+  }
+  & .foot-promise {
+    margin-top: var(--s4);
+    color: var(--ink);
+    font-size: var(--t-head);
+    font-weight: var(--w-large);
+    font-stretch: var(--wide);
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+
+    & span {
+      display: block;
+    }
+  }
+  & .home {
+    color: var(--ink);
+  }
+  & .foot-marks {
+    display: flex;
+    gap: 4px;
+    margin: var(--s5) 0 0 -12px;
+
+    & a {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      border-radius: var(--r-chip);
+      color: var(--ink);
+    }
+    & a:hover {
+      background: var(--hush);
+    }
+    & svg {
+      width: 20px;
+      height: 20px;
+      fill: currentColor;
+    }
+  }
+  & h2 {
+    margin-bottom: var(--s2);
+    color: var(--ink);
+    font-size: var(--t-body);
+    font-weight: var(--w-strong);
+    line-height: 1.5;
+    letter-spacing: -0.015em;
+  }
+  & nav a {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    white-space: nowrap;
+  }
+  & :is(nav, .foot-fine) a {
+    color: var(--soft);
+    text-decoration: none;
+    text-underline-offset: 0.22em;
+
+    &:hover {
+      color: var(--ink);
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+    }
+  }
+  & .foot-base {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    gap: var(--s5) 56px;
+    margin: 0 var(--pad);
+    padding: var(--s5) 0 var(--s6);
+    border-top: 1px solid var(--line);
+  }
+  & .foot-fine {
+    display: grid;
+    gap: var(--s2);
+    max-width: 74ch;
+    color: var(--quiet);
+
+    & a {
+      color: var(--ink);
+      text-decoration: underline;
+      text-decoration-color: var(--edge);
+      text-decoration-thickness: 1px;
+
+      &:hover {
+        text-decoration-color: currentColor;
+      }
+    }
+  }
+  & .choose {
+    flex: none;
+    width: 250px;
+    color: var(--ink);
+
+    /* Its name is for who cannot see that the three words are a choice of theme. */
+    & legend {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+
+  /* The picture ends in the air above the hills, so it needs no edge against the ground. */
+  & .foot-bay {
+    position: relative;
+    height: clamp(280px, 34.27vw, 620px);
+    margin-top: clamp(20px, 3vw, 48px);
+
+    /* The same light at night, only less. The sky is the ground, so the veil does not show on it. */
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: var(--night);
+    }
+  }
+  & .foot-land {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    object-fit: cover;
+    object-position: 30% top;
+  }
+  & .foot-drone {
+    position: absolute;
+    z-index: 1;
+    top: 4%;
+    left: 34%;
+    width: clamp(170px, 23vw, 400px);
+    max-width: none;
+    height: auto;
+  }
+}
+/* The box crosses the bay as the reader comes to the end of the page. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .ship .foot-drone {
+      animation: foot-cross linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 60%;
+    }
+  }
+}
+@keyframes foot-cross {
+  from {
+    translate: -9vw 14px;
+  }
+}
+@media (max-width: 1000px) {
+  .ship .ship-foot {
+    & .foot-top {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    & .foot-who {
+      grid-column: 1 / -1;
+    }
+  }
+}
+@media (max-width: 759px) {
+  .ship .ship-foot {
+    & .foot-top {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--s6) var(--s5);
+      padding-block: 40px var(--s6);
+    }
+    & nav a {
+      min-height: 44px;
+    }
+    & .foot-base {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    & .choose {
+      width: auto;
+    }
+    & .foot-drone {
+      left: 36%;
+    }
+  }
+}
+@media print {
+  .ship .ship-foot {
+    display: none;
+  }
+}

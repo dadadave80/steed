@@ -19,7 +19,7 @@ The drone, port, parcel, printer and output assemblies in `apps/web/public/exhib
 
 The pictures `hero`, `hero-small`, `box`, `box-lamps`, `box-four-warm`, `box-sealed`, `box-seal-broken`, `drone-open` and `drone-closed` in `apps/web/public/ship` are Steed’s own renders, made with the scripts in `art/shipments` and the studio in `art/exhibits`, and are `GPL-3.0-only`. `bay-wide`, `trip-map` and the four pictures `bay-light`, `bay-dark`, `bay-light-phone` and `bay-dark-phone` in the same folder are Steed’s views of the San Francisco Bay scene described below, under the same license. `trip-map` is cut from that scene.
 
-[Three.js](https://github.com/mrdoob/three.js) supplies rendering and glTF support. [Lucide](https://github.com/lucide-icons/lucide) supplies interface icons. Its package includes both an ISC notice and the MIT notice for icons derived from Feather. Both are preserved in the dependency notices.
+[Three.js](https://github.com/mrdoob/three.js) supplies rendering and glTF support. [Lucide](https://github.com/lucide-icons/lucide) supplies interface icons. Its package includes both an ISC notice and the MIT notice for icons derived from Feather. Both are preserved in the dependency notices. The GitHub, X, LinkedIn and Telegram marks in the page foot are from [Simple Icons](https://github.com/simple-icons/simple-icons) 13.21.0, under CC0 1.0. The marks belong to their owners.
 
 ## San Francisco Bay data
 

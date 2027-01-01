@@ -49,6 +49,9 @@
   /* The edge of what is lime or orange, and the strap on the box. It is dark on every ground. */
   --map-case: light-dark(#12150a, #0b0d08);
 
+  /* What lies over the picture of the bay in the foot, at night. */
+  --night: light-dark(transparent, rgb(18 20 15 / 0.45));
+
   /* Type: one family, a little wide, in two voices. Nothing on screen is smaller than --t-tag, 13 px. */
   --wide: 112%;
   --plain: 104%;

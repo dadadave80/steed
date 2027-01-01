@@ -13,20 +13,9 @@ import { CompanyList, Go, PLAYED, PLAYED_SOLO, useOnline, useSetUp } from "./com
 import { LiveMap } from "./live-map";
 import { exampleFacts } from "./map-facts";
 import { calledOwn, useOwn, useSignIn } from "./sign-in";
+import { Story } from "./story";
 import "./home.css";
 
-/** The finished example of Home: what each trip paid, and what it proved. The map above it draws the same three trips. */
-const trips = [
-  { by: "Brine Line Marine", how: "Boat", way: "cold", end: STATE_WORDS.cold, paid: "Paid 80 of 80" },
-  {
-    by: "Kestrel Freight",
-    how: "Truck",
-    way: "warm",
-    end: STATE_WORDS.warm,
-    paid: "Paid 85 of 115. 30 back to the shipper",
-  },
-  { by: "Swift Wing Air", how: "Drone", way: "cold", end: STATE_WORDS.cold, paid: "Paid 40 of 40" },
-] as const;
 const exampleMap = exampleFacts();
 /**
  * The example is drawn beside the words on a wide window, and between the words and the buttons on a phone. Its three
@@ -319,75 +308,6 @@ export function Slip({
 }
 const START = "Get started";
 
-function Below() {
-  return (
-    <>
-      <section>
-        <h2>One signature at the end cannot tell you.</h2>
-        <p>
-          Cold medicine can pass through several carriers before it reaches a clinic. If the box arrives
-          opened or warm, the last signature says only that it arrived. The shipper is left to hold back
-          everyone’s pay, or to pay for the trip that failed.
-        </p>
-      </section>
-      <section>
-        <h2>So every trip answers for itself.</h2>
-        <p>
-          Each trip has its own locked money, its own signed record and its own result. If something goes
-          wrong, it is about one trip. The other carriers keep their pay.
-        </p>
-      </section>
-      <section className="home-wide">
-        <h2>Each carrier is paid for its own trip.</h2>
-        <p>
-          The money is locked before the pickup. Part is paid at the pickup, part the moment the next
-          stop signs, and the rest when the proof passes. Nothing that happens on another trip can take
-          it back.
-        </p>
-        <ol className="home-trips" aria-label="What each trip of the example paid">
-          {trips.map(({ by, how, way, end, paid }) => (
-            <li key={by}>
-              <p>
-                <b>{by}</b> {how}
-              </p>
-              <p>
-                <i className={`way ${way}`} aria-hidden="true" />
-                {end}
-              </p>
-              <p>{paid}</p>
-            </li>
-          ))}
-        </ol>
-        <p className="home-total">
-          205 XLM to three carriers + 30 back to the shipper = 235 XLM. Example. Order 204, 400 vaccine
-          doses, 2 to 8&nbsp;°C.
-        </p>
-      </section>
-      <section>
-        <h2>Three results, never two.</h2>
-        <p>
-          {STATE_WORDS.cold}. {STATE_WORDS.warm}. {STATE_WORDS.noProof}. A missing proof is not called a
-          broken seal.
-        </p>
-      </section>
-      <section>
-        <h2>You get the answer, not the file.</h2>
-        <p>
-          A carrier keeps its temperature readings. The goods, names and places of your order are locked
-          in your browser before they are sent. Addresses, amounts and times are public on Stellar.
-        </p>
-      </section>
-      <section className="home-wide">
-        <h2>What nobody can check.</h2>
-        <p>
-          A proof covers the record, not the box. No seal and no record covers a box while it sits at a
-          stop. Fool the sensor, or cut into the box without opening the seal, and the proof still
-          passes. A seal says the box was opened. It does not say by whom, why, or what was taken.
-        </p>
-      </section>
-    </>
-  );
-}
 function BelowOne() {
   return (
     <>
@@ -497,16 +417,21 @@ export function Home({
             ? `Every company is set up. Opening the ${solo ? "trip" : "plan"}.`
             : ""}
       </p>
+      {!solo && <Story />}
       <div className="home-more">
-        {solo ? <BelowOne /> : <Below />}
+        {solo && <BelowOne />}
         <p className="home-links">
           {finished && (
             <span>
-              <a href={finished.href}>Read {finished.name}</a>
+              <a href={finished.href} className="press">
+                Read {finished.name}
+              </a>
               {finished.note && <small>{finished.note}</small>}
             </span>
           )}
-          <Link href="/docs">How the contract works</Link>
+          <Link href="/docs" className="press">
+            How the contract works
+          </Link>
         </p>
         <p className="home-limits">
           Stellar Testnet only, so the money is worthless. The contract is unaudited. Trips, seals and

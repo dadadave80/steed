@@ -111,6 +111,12 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
+/* The land runs out before the words under it begin. */
+@media (min-width: 760px) {
+  .ship .home-map[data-full] :is(canvas, .home-still) {
+    mask-image: linear-gradient(to top, transparent, #000 180px);
+  }
+}
 /* What the drawing looks like, for a browser that cannot draw it. It is fetched only there. */
 .home-still {
   position: absolute;
@@ -195,14 +201,17 @@ html[data-theme="dark"] {
   color: var(--ink);
 }
 
-/* What stands behind the promise */
+/* Where to read on, and the limits of all of it. The one-trip release has its own few words above them. */
 .home-more {
   position: relative;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 56px;
+  padding: 0 var(--pad) 72px;
+}
+.home-page[data-solo] .home-more {
   max-width: 1120px;
-  padding: 72px var(--pad) 56px;
+  padding-top: 72px;
 }
 .home-more h2 {
   max-width: 32ch;
@@ -217,45 +226,13 @@ html[data-theme="dark"] {
 .home-limits {
   grid-column: 1 / -1;
 }
-.home-trips {
-  margin-top: var(--s5);
-  border-top: 1px solid var(--line);
-}
-.home-trips li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.2fr);
-  gap: 2px var(--s5);
-  padding: 14px 0;
-  border-bottom: 1px solid var(--line);
-  color: var(--soft);
-}
-.home-trips b {
-  margin-right: 6px;
-  color: var(--ink);
-}
-.home-trips .way {
-  margin-right: 10px;
-  vertical-align: 1px;
-}
-.ship .home-more .home-total {
-  max-width: none;
-  color: var(--quiet);
-  font-size: var(--t-small);
-}
 .home-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px var(--s6);
+  gap: var(--s3);
 }
-.home-links :is(a, button) {
-  display: inline-block;
-  padding: 11px 0;
-  text-decoration: underline;
-  text-decoration-color: var(--edge);
-  text-decoration-thickness: 1px;
-}
-.home-links :is(a, button):hover {
-  text-decoration-color: currentColor;
+.ship .home-links .press {
+  width: auto;
 }
 .home-links small {
   color: var(--quiet);
@@ -265,6 +242,24 @@ html[data-theme="dark"] {
   max-width: 72ch;
   color: var(--quiet);
   font-size: var(--t-small);
+}
+
+@media (min-width: 760px) {
+  .home-page:not([data-solo]) {
+    /* In line with the two columns above it. */
+    & .home-more {
+      column-gap: clamp(32px, 5vw, 88px);
+    }
+    & .home-limits,
+    & .home-links {
+      grid-row: 1;
+      grid-column: 1;
+    }
+    & .home-links {
+      grid-column: 2;
+      align-self: start;
+    }
+  }
 }
 
 /* The companies as they are made */
@@ -406,10 +401,11 @@ html[data-theme="dark"] {
   .home-more {
     grid-template-columns: minmax(0, 1fr);
     gap: 40px;
-    padding-block: 40px;
+    padding-bottom: 40px;
   }
-  .home-trips li {
-    grid-template-columns: minmax(0, 1fr);
+  .home-links span,
+  .ship .home-links .press {
+    width: 100%;
   }
   .companies li p + p {
     justify-content: flex-end;
