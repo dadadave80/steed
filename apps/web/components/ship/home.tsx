@@ -223,7 +223,7 @@ export function Slip({
     who = "Getting Testnet XLM";
     action =
       state === "done" ? (solo ? "Opening the trip" : "Opening the plan") : "Setting up the companies";
-    fine = `${solo ? "Four" : "Eight"} new companies are being set up. This takes about 20 seconds.`;
+    fine = `The ${solo ? "trip" : "plan"} opens by itself.`;
   } else if (!online) {
     who = "You are offline.";
     action = "Needs a connection";
