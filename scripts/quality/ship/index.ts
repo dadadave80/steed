@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { type Browser, chromium, firefox, type Locator, type Page, webkit } from "@playwright/test";
 import { readPart, resultSecret } from "@steed/sdk/private";
@@ -2466,7 +2467,7 @@ async function deletesKeys(v: Visitor) {
 
 async function fake(site: Site) {
   // Forty pages that all draw at once keep each other waiting, so a journey begins when there is room for it.
-  let room = 16;
+  let room = Math.min(16, Math.max(2, availableParallelism() >> 1));
   const waiting: (() => void)[] = [];
   const open = async (name: string, way: Way) => {
     if (room) room--;
