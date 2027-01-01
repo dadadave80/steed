@@ -152,10 +152,7 @@ export function planHead(shipment: Shipment, locking: boolean): [string, string]
           "Invite the companies.",
           "Send each company its own link. Every company must accept before you can lock.",
         ]
-      : [
-          "Check it, then lock it.",
-          "Each trip is its own waybill with its own money. A trip that goes wrong cannot touch the others.",
-        ];
+      : ["Check it, then lock it.", ""];
   if (open.length === trips.length || locking) return plan;
   const fixed =
     "Locked terms cannot be edited. To change a trip that has not started, take its money back first.";
@@ -736,7 +733,7 @@ function Terms({ trips, now, locking }: { trips: Trip[]; now: number; locking: b
         </thead>
         <tbody>
           {trips.map(({ position, carrier, status, terms }) => [
-            <tr key={position}>
+            <tr key={position} data-locked={(locking && status === "open") || undefined}>
               <th scope="row">
                 <b>{carrier?.name ?? "No name given"}</b>
                 <small>
@@ -1096,14 +1093,19 @@ export function PlanView(props: PlanProps) {
         <h1>{head}</h1>
         {/* While the companies are invited, what to do comes before what is sent. */}
         <p className="lead order">{inviting ? line : order.join(" ")}</p>
-        {!ready && <p className="fine under">{inviting ? order.join(" ") : line}</p>}
-        {elsewhere && <p className="note elsewhere">{ELSEWHERE}</p>}
-        {!elsewhere && trips.some((t) => t.status === "open" || t.status === "waiting") && (
-          <p className="fine too-late">
-            It is too late to remove a company from a locked trip. Take back the trip's money before the
-            pickup to change its carrier.
-          </p>
+        {!ready && (inviting || line) && (
+          <p className="fine under">{inviting ? order.join(" ") : line}</p>
         )}
+        {elsewhere && <p className="note elsewhere">{ELSEWHERE}</p>}
+        {/* Not while the locks are on their way: it would push the table down as each trip locks. */}
+        {!elsewhere &&
+          !at.locking &&
+          trips.some((t) => t.status === "open" || t.status === "waiting") && (
+            <p className="fine too-late">
+              It is too late to remove a company from a locked trip. Take back the trip's money before
+              the pickup to change its carrier.
+            </p>
+          )}
         {ready ? (
           <>
             {locked && <MoneyBar shipments={[shipment]} now={now} />}
@@ -1119,7 +1121,7 @@ export function PlanView(props: PlanProps) {
                 <b>Until its pickup you can take a trip's money back.</b>{" "}
                 <span className="no-stop">{noStop}</span>
               </p>
-              <p>{line}</p>
+              {line && <p>{line}</p>}
               {together && <p>{together}</p>}
               {lost && <p>{lost}</p>}
               <details>

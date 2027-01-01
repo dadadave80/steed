@@ -242,6 +242,9 @@
     & .back {
       background: var(--back);
     }
+    & .locked {
+      background: repeating-linear-gradient(115deg, var(--edge) 0 2px, transparent 2px 7px);
+    }
   }
   & .money dl {
     display: flex;
@@ -932,8 +935,13 @@
     & tfoot :is(th, td) {
       border-top: 1.5px solid var(--ink);
     }
+    /* What the press is about, so it is the largest thing in the table. It stays on its line, above the button. */
     & tfoot b {
+      font-size: var(--t-head);
       font-weight: var(--w-strong);
+      line-height: 1;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
     }
   }
   & .signs {

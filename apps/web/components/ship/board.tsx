@@ -91,6 +91,7 @@ export function MoneyBar({
           {all ? `${xlm(all)} XLM in all` : balance ? `${xlm(balance)} test XLM` : "Nothing locked yet"}
         </span>
       </p>
+      {/* What is not locked yet is left empty, so the line fills up trip by trip. */}
       <div className="track" aria-hidden="true">
         {parts.map(
           ([label, look, stroops]) =>
@@ -98,7 +99,7 @@ export function MoneyBar({
               <i
                 key={label}
                 className={look}
-                style={{ "--part": Number(stroops) / Number(all) } as CSSProperties}
+                style={{ "--part": Number(stroops) / Number(all + money.toLock) } as CSSProperties}
               />
             ),
         )}

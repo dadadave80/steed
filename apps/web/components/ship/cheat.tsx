@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { Run } from "../../lib/ship/play";
 import type { Press } from "../../lib/ship/types";
 import { EXPLORER, STATE_WORDS, xlm } from "../../lib/ship/words";
@@ -114,7 +115,7 @@ export function Cheat({ words }: { words: CheatWords }) {
         <p aria-hidden="true">
           {words.lamps.map((fails, n) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: a mark is its reading's number
-            <i key={n} data-bad={fails || undefined} />
+            <i key={n} data-bad={fails || undefined} style={{ "--n": n } as CSSProperties} />
           ))}
         </p>
       </figure>
