@@ -268,9 +268,11 @@ export async function* setUp(
     ring();
   };
   const work = (async () => {
-    const create = await accounts(ground, seats, (seat) => tell({ seat, step: "account" }));
+    const accounted = accounts(ground, seats, (seat) => tell({ seat, step: "account" })).then((create) =>
+      create(),
+    );
     if (solo) {
-      await create();
+      await accounted;
       change((s) => {
         // An older trip's key and box still prove it and return its money.
         const old = s.shipments[SOLO];
@@ -279,8 +281,9 @@ export async function* setUp(
       });
       return SOLO;
     }
-    // The sign-ins do not need the accounts, so they use the wait for the ledger. Both end before a fault is shown.
-    const [made, ready] = await Promise.allSettled([create(), company(ground, seats, tell)]);
+    // The sign-ins do not need the accounts, so they use the wait for the faucet and for the ledger. Both end before a
+    // fault is shown.
+    const [made, ready] = await Promise.allSettled([accounted, company(ground, seats, tell)]);
     if (made.status === "rejected") throw made.reason;
     if (ready.status === "rejected") throw ready.reason;
     await openMade(ground, seats, ready.value);

@@ -583,7 +583,8 @@ test("a_dead_faucet_says_no_money_has_moved", async () => {
     "No money has moved.",
     "Try the faucet again",
   ]);
-  expect([count.signIn, count.api, count.created, chain.held()]).toEqual([0, 0, 0, 0n]);
+  // The companies sign in while the faucet is asked. No account is made and no money is held.
+  expect([count.signIn, count.created, chain.held()]).toEqual([8, 0, 0n]);
   // The keys are kept, so trying the faucet again goes on with the same companies.
   const keys = stored().companies;
   await all(setUp(false, async () => ground));

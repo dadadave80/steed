@@ -770,7 +770,7 @@ export function headOf(view: View, own: Store["wallet"]): string {
 
 const OFFLINE = "You are offline. Nothing is sent while you are.";
 const SETTING_UP =
-  "Eight new companies are being set up. This can take 10 seconds. The plan opens by itself.";
+  "Eight new companies are being set up. This takes about 20 seconds. The plan opens by itself.";
 /** onDemo: the demo's plan is open, so the dialog goes and its set-up can be used again. */
 export function SignInDialog({ flow, onDemo }: { flow: Flow; onDemo(): void }) {
   const { open, view, ways, last } = useSyncExternalStore(flow.watch, flow.now, flow.now);

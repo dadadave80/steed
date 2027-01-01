@@ -255,7 +255,7 @@ export function planSlip(
     return slip(
       `Locking ${xlm(moneyOf(open).toLock)} XLM`,
       open.length > 1
-        ? `${capital(number(open.length))} waybills, one after another. About ${5 * open.length} seconds.`
+        ? `${capital(number(open.length))} waybills, one after another. About ${5 * open.length + 5} seconds.`
         : `Waiting for the next Stellar ledger. About 5 seconds.`,
       null,
     );

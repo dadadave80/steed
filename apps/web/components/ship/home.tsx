@@ -9,7 +9,7 @@ import { EXAMPLE_LINK, EXAMPLE_RECEIPT, RELEASE } from "../../lib/ship/release";
 import { isSolo, SOLO, stored, watchStore } from "../../lib/ship/store";
 import { clock, STATE_WORDS, xlm } from "../../lib/ship/words";
 import type { Pose } from "./chart";
-import { CompanyList, Go, PLAYED, PLAYED_SOLO, useOnline, useSetUp } from "./companies";
+import { CompanyList, Go, PLAYED, PLAYED_SOLO, Progress, useOnline, useSetUp } from "./companies";
 import { LiveMap } from "./live-map";
 import { exampleFacts } from "./map-facts";
 import { calledOwn, useOwn, useSignIn } from "./sign-in";
@@ -223,7 +223,7 @@ export function Slip({
     who = "Getting Testnet XLM";
     action =
       state === "done" ? (solo ? "Opening the trip" : "Opening the plan") : "Setting up the companies";
-    fine = `${solo ? "Four" : "Eight"} new companies are being set up. This can take 10 seconds.`;
+    fine = `${solo ? "Four" : "Eight"} new companies are being set up. This takes about 20 seconds.`;
   } else if (!online) {
     who = "You are offline.";
     action = "Needs a connection";
@@ -364,6 +364,7 @@ export function Home({
                 This browser is setting up {solo ? "four" : "eight"} Testnet companies.
               </h1>
               <p className="home-lead">Their keys stay in this browser.</p>
+              <Progress setup={setup} seats={solo ? PLAYED_SOLO : PLAYED} solo={solo} />
               <CompanyList setup={setup} seats={solo ? PLAYED_SOLO : PLAYED} />
             </>
           ) : (
@@ -412,7 +413,7 @@ export function Home({
       </div>
       <p className="vh" role="status">
         {setup.state === "working"
-          ? "Getting Testnet XLM. The companies are being set up. This can take 10 seconds."
+          ? "Getting Testnet XLM. The companies are being set up. This takes about 20 seconds."
           : setup.state === "done"
             ? `Every company is set up. Opening the ${solo ? "trip" : "plan"}.`
             : ""}

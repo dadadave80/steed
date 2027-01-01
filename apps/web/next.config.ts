@@ -14,6 +14,10 @@ const pin = createHash("sha256")
 
 const hosted = process.env.STEED_HOSTED === "1";
 const archive = process.env.STEED_ARCHIVE_ONLY === "1";
+// Vercel keeps an answer with this header near the reader, for as long as this deployment is the live one.
+const near = { key: "Vercel-CDN-Cache-Control", value: "public, max-age=86400" };
+// These pages are the same for everybody. What is a person's own is read by the browser after they open.
+const same = ["/", "/docs", "/board", "/work", "/arrivals", "/start", "/invite", "/result"];
 const config: NextConfig = {
   ...(hosted ? { output: "standalone" as const } : {}),
   devIndicators: false,
@@ -55,9 +59,19 @@ const config: NextConfig = {
           },
         ],
       },
+      ...[...same, "/_next/static/:path*"].map((source) => ({ source, headers: [near] })),
+      ...["/ship/:path*", "/bay/:path*"].map((source) => ({
+        source,
+        headers: [{ key: "Cache-Control", value: "public, max-age=3600" }, near],
+      })),
       {
+        // One order makes up to five proofs from the same files. The worker checks every byte each time.
         source: "/proofs/:path*",
-        headers: [{ key: "Cache-Control", value: "public, max-age=0, must-revalidate" }],
+        headers: [{ key: "Cache-Control", value: "public, max-age=600" }, near],
+      },
+      {
+        source: "/proofs/manifest.json",
+        headers: [{ key: "Cache-Control", value: "public, max-age=0, must-revalidate" }, near],
       },
     ];
   },

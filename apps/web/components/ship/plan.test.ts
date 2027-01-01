@@ -325,7 +325,7 @@ test("a lock on its way counts down and never says a trip failed", async () => {
   expect(page(some, { at: locking })).toContain("Trip 2. Not locked yet.");
   expect(planSlip(shipment, me, START, locking)).toMatchObject({
     action: "Locking 235 XLM",
-    small: "Three waybills, one after another. About 15 seconds.",
+    small: "Three waybills, one after another. About 20 seconds.",
     busy: true,
     does: null,
   });
