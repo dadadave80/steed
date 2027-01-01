@@ -302,6 +302,8 @@ apps/web/components/ship/*
 !apps/web/components/ship/sign.test.ts
 !apps/web/components/ship/sign.tsx
 !apps/web/components/ship/stops.css
+!apps/web/components/ship/story.css
+!apps/web/components/ship/story.tsx
 !apps/web/components/ship/strip-map.tsx
 !apps/web/components/ship/theme-choice.tsx
 !apps/web/components/ship/theme.test.ts
