@@ -36,8 +36,8 @@ import { invitation, resultLink } from "../../lib/ship/invitation";
 import { RELEASE } from "../../lib/ship/release";
 import { DELETED_HERE, deletedElsewhere, type Store, stored, watchStore } from "../../lib/ship/store";
 import type { Seat } from "../../lib/ship/types";
-import { NOT_AUDITED, TEST_MONEY } from "../../lib/ship/words";
 import { HEADLINE, holdFocus, keepFocus } from "./focus";
+import { Foot } from "./foot";
 import { Forget, Forgetting } from "./forget";
 import { partOf, type Role, SeatChip } from "./seat";
 import { SignInContext, SignInDialog } from "./sign-in";
@@ -234,7 +234,6 @@ export const Outlived = () => (
 );
 type Kept = Pick<Store, "companies" | "wallet" | "acting">;
 const nothing: Kept = { companies: [], wallet: null, acting: null };
-const SOURCE = "https://github.com/dadadave80/steed";
 // The server draws no layout and says so when it is asked to.
 const useEarly = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
@@ -444,27 +443,15 @@ export function ShipFrame(props: { children?: ReactNode; apart?: string; lost?: 
                 </div>
               )}
             </main>
-            {apart === undefined && (
-              <footer className="ship-foot">
-                <div>
-                  <p>{TEST_MONEY}</p>
-                  <p>{NOT_AUDITED}</p>
-                  <nav aria-label="More">
-                    <Link className="link" href="/verify">
-                      Check a link
-                    </Link>
-                    <Link className="link" href="/docs">
-                      Docs
-                    </Link>
-                    <a className="link" href={SOURCE}>
-                      Source on GitHub
-                    </a>
-                  </nav>
-                </div>
-                <ThemeChoice />
-              </footer>
+            {apart === undefined && <Foot />}
+            {apart === undefined ? (
+              over
+            ) : (
+              <div className={`ship over ${apart}`}>
+                {over}
+                <Foot />
+              </div>
             )}
-            {apart === undefined ? over : <div className={`ship over ${apart}`}>{over}</div>}
           </OneLook>
         </SignInContext>
       </Forget>

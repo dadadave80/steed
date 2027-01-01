@@ -5,6 +5,7 @@ import { renderToStaticMarkup as render } from "react-dom/server";
 import { RELEASE } from "../../lib/ship/release";
 import { SEATS, SHIPMENT, START } from "../../lib/ship/sample";
 import type { Seat } from "../../lib/ship/types";
+import { NOT_AUDITED, TEST_MONEY } from "../../lib/ship/words";
 import { actingHere, Chip, current, destinations, ShipFrame } from "./frame";
 import { partOf, SeatChip, SeatMenu, seatKeys, seatsToggled } from "./seat";
 
@@ -284,6 +285,10 @@ test("a page with a look of its own gets the header and the sign-in around it", 
   const html = render(createElement(ShipFrame, { apart: "own" }, "words"));
   expect(html).toContain('</div><main id="main">words</main><div class="ship over own">');
   expect(html).toContain("Sign in");
+  // It ends as every page does, with what this place is.
+  expect(html.match(/<footer/g)?.length).toBe(1);
+  expect(html).toContain(TEST_MONEY);
+  expect(html).toContain(NOT_AUDITED);
   // That page is light whatever the visitor chose, so its header offers no choice that would change nothing.
   expect(html).not.toMatch(/Theme|type="radio"/);
   expect(render(createElement(ShipFrame, null, "words"))).toContain("Theme");
