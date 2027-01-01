@@ -126,10 +126,14 @@ export function actingHere(
  * The next press can stay at the foot of the window, over the rest of the page. No browser counts that as hidden, so a
  * field that the keyboard reaches under it is brought up here. A CSS margin does this in Chrome and not in Safari.
  */
-function clearOfFoot({ target }: FocusEvent) {
+function clearOfFoot(event: FocusEvent | KeyboardEvent) {
+  // Safari says nothing of the focus when the Tab key reaches a date field, so the key itself is heard too.
+  const tabbed = event instanceof KeyboardEvent;
+  if (tabbed && event.key !== "Tab") return;
+  const target = tabbed ? document.activeElement : event.target;
   requestAnimationFrame(() => {
-    if (!(target instanceof Element) || !target.matches(":focus-visible") || target.closest("dialog"))
-      return;
+    if (!(target instanceof Element) || target.closest("dialog")) return;
+    if (!tabbed && !target.matches(":focus-visible")) return;
     // A form inside the page has a foot of its own. One that stands where it belongs lies below the field.
     for (const foot of document.querySelectorAll("main .act")) {
       const [field, over] = [target.getBoundingClientRect(), foot.getBoundingClientRect()];
@@ -330,7 +334,11 @@ export function ShipFrame(props: { children?: ReactNode; apart?: string; lost?: 
   }, [signIn]);
   useEffect(() => {
     document.addEventListener("focusin", clearOfFoot);
-    return () => document.removeEventListener("focusin", clearOfFoot);
+    document.addEventListener("keyup", clearOfFoot);
+    return () => {
+      document.removeEventListener("focusin", clearOfFoot);
+      document.removeEventListener("keyup", clearOfFoot);
+    };
   }, []);
   useEffect(() => keepFocus(), []);
   // A new page starts at its headline, also for who does not see it. The browser does this only for a page of its own.
