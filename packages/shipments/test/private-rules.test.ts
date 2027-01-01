@@ -196,7 +196,7 @@ async function fixed(side: Side) {
 both("a waybill that never reached the ledger is let go of before its trip changes", async (side) => {
   const eye = watched(side);
   const { shipper, id, of } = await fixed(eye.side);
-  const [one, two] = ["1".repeat(64), "2".repeat(64)];
+  const [one, two] = ["1d".repeat(32), "2d".repeat(32)];
   // Only the live try, and only a waybill's id.
   for (const [attempt, waybill] of [
     [1, one],
