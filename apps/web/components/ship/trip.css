@@ -673,11 +673,12 @@
       grid-column: 2;
       grid-row: 1 / span 3;
       display: grid;
-      padding: 10px 14px;
+      padding: 12px 18px;
       border-radius: var(--r-chip);
       background: var(--ink);
       color: var(--ground);
-      font-size: var(--t-lead);
+      font-size: 1.625rem;
+      rotate: -3deg;
       font-weight: var(--w-strong);
       line-height: 1.2;
 
@@ -702,9 +703,85 @@
         background-color 300ms,
         border-color 300ms;
     }
+    /* The refusal comes down like a stamp, and the lie under it takes the hit. */
     & .journey .stamp {
-      animation: ship-rise 420ms var(--ease);
+      transform-origin: 100% 50%;
+      animation: ship-stamp 420ms var(--ease);
     }
+    & .journey [data-stamped] > :not(.stamp) {
+      animation: ship-hit 260ms 100ms;
+    }
+    & .journey .signed i {
+      animation: ship-lamp 300ms calc(var(--n) * 40ms) var(--ease) backwards;
+    }
+    /* A press that worked, and the newest payment. What was paid before is not news. */
+    & :is(.journey .parts [data-is="paid"]:not(:has(~ [data-is="paid"])) i, .done svg) {
+      border-radius: 50%;
+      animation: ship-pop 440ms var(--ease);
+    }
+    & .journey .parts [data-is="paid"]:not(:has(~ [data-is="paid"])) b {
+      transform-origin: 0 100%;
+      animation: ship-swell 440ms var(--ease);
+    }
+    & .terms [data-locked] > * {
+      animation: ship-lit 1400ms ease-out;
+    }
+    & .plan .track i {
+      transition: flex-grow 900ms var(--ease);
+      transform-origin: 0 50%;
+      animation: ship-fill 900ms var(--ease);
+    }
+  }
+}
+@keyframes ship-stamp {
+  from {
+    opacity: 0;
+    scale: 1.9;
+    rotate: -12deg;
+  }
+  35% {
+    opacity: 1;
+  }
+}
+@keyframes ship-hit {
+  25% {
+    translate: -3px 1px;
+  }
+  60% {
+    translate: 2px 0;
+  }
+}
+@keyframes ship-lamp {
+  from {
+    opacity: 0;
+    scale: 1 0.2;
+  }
+}
+@keyframes ship-pop {
+  from {
+    scale: 0.8;
+    box-shadow: 0 0 0 0 var(--ink);
+  }
+  35% {
+    scale: 1.2;
+  }
+  to {
+    box-shadow: 0 0 0 16px transparent;
+  }
+}
+@keyframes ship-swell {
+  35% {
+    scale: 1.16;
+  }
+}
+@keyframes ship-lit {
+  from {
+    background: color-mix(in srgb, var(--lime) 45%, transparent);
+  }
+}
+@keyframes ship-fill {
+  from {
+    scale: 0 1;
   }
 }
 /* A private order's two links, one under the other, and the button a stop presses for its address. */
@@ -847,6 +924,8 @@
       grid-row: auto;
       justify-self: start;
       margin-top: var(--s3);
+      padding: 10px 14px;
+      font-size: var(--t-lead);
     }
   }
 }

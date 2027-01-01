@@ -332,7 +332,7 @@
       & .bar-of {
         animation: story-pay linear both;
         animation-timeline: view();
-        animation-range: entry 60% cover 42%;
+        animation-range: entry 40% cover 30%;
       }
       & .story-ends li {
         animation: story-lift linear both;
@@ -351,12 +351,13 @@
       & .story-ends .before {
         animation: story-gone linear both;
         animation-timeline: --story-warm;
-        animation-range: cover 40% cover 50%;
+        /* Done before the reader gets to the words under the box. */
+        animation-range: cover 25% cover 35%;
       }
       & .story-ends .silent img {
         animation: story-dim linear both;
         animation-timeline: view();
-        animation-range: cover 40% cover 50%;
+        animation-range: cover 25% cover 35%;
       }
     }
     @media (max-width: 759px) {
