@@ -733,17 +733,6 @@
     }
   }
 }
-/* Less motion asked for: the same news, without the movement. */
-@media (prefers-reduced-motion: reduce) {
-  .ship :is(.journey .stamp, .done svg) {
-    animation: ship-fade 240ms var(--ease);
-  }
-}
-@keyframes ship-fade {
-  from {
-    opacity: 0;
-  }
-}
 @keyframes ship-stamp {
   from {
     opacity: 0;

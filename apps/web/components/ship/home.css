@@ -389,8 +389,10 @@ html[data-theme="dark"] {
     font-size: 1rem;
   }
   /* The words move with the map, though nobody sees them: it measures where they stand. */
-  .home-hero:has(> .home-map) {
-    transition: translate 520ms var(--ease);
+  @media (prefers-reduced-motion: no-preference) {
+    .home-hero:has(> .home-map) {
+      transition: translate 520ms var(--ease);
+    }
   }
   .ship:has(.window[open]) .home-hero:has(> .home-map) {
     translate: 0 -160px;

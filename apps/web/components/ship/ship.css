@@ -208,11 +208,18 @@
     line-height: 1.2;
     text-decoration: none;
     white-space: nowrap;
-    transition: background-color 160ms;
+    transition:
+      background-color 160ms,
+      scale 160ms var(--ease);
 
-    &:hover,
     &:has(+ :popover-open) {
       background: var(--hush-lift);
+    }
+    /* A tap leaves no hover behind on a phone. */
+    @media (hover: hover) {
+      &:hover {
+        background: var(--hush-lift);
+      }
     }
     & svg {
       flex: none;
@@ -444,12 +451,16 @@
     letter-spacing: -0.012em;
     text-align: center;
     text-decoration: none;
+    /* The words change with the ground under them, so they can be read all the way. */
     transition:
       background-color 160ms,
+      color 160ms,
       scale 160ms var(--ease);
 
-    &:hover {
-      background: var(--hush-lift);
+    @media (hover: hover) {
+      &:hover {
+        background: var(--hush-lift);
+      }
     }
     & svg {
       flex: none;
@@ -461,8 +472,10 @@
       background: var(--ink);
       color: var(--ground);
     }
-    &.main:hover {
-      background: var(--ink-lift);
+    @media (hover: hover) {
+      &.main:hover {
+        background: var(--ink-lift);
+      }
     }
     /* It works, or it cannot be pressed yet. The words on it say which. */
     &[aria-disabled="true"],
@@ -761,12 +774,33 @@
     & .wait {
       animation: ship-turn 800ms linear infinite;
     }
-    & .press:active {
-      scale: 0.985;
+    /* Every button gives way under the finger, unless it cannot be pressed now. */
+    & :is(.press, .seat, .chip-press):active:not([aria-disabled="true"], [aria-busy="true"]) {
+      scale: 0.97;
     }
     & .window[open] {
       animation: ship-rise 420ms var(--ease);
     }
+    /* A menu comes out of the button it hangs from. */
+    & .pop:not(.days) {
+      transform-origin: 100% 0;
+      transition: scale 180ms var(--ease);
+
+      @starting-style {
+        scale: 0.96;
+      }
+    }
+    & .pop:popover-open {
+      animation: ship-fade 180ms var(--ease);
+    }
+    & .window[open]::backdrop {
+      animation: ship-fade 260ms;
+    }
+  }
+}
+@keyframes ship-fade {
+  from {
+    opacity: 0;
   }
 }
 @keyframes ship-turn {
