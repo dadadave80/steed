@@ -245,6 +245,8 @@ apps/web/components/ship/*
 !apps/web/components/ship/focus.test.ts
 !apps/web/components/ship/focus.ts
 !apps/web/components/ship/fonts.ts
+!apps/web/components/ship/foot.css
+!apps/web/components/ship/foot.tsx
 !apps/web/components/ship/forget.test.ts
 !apps/web/components/ship/forget.tsx
 !apps/web/components/ship/frame.tsx
