@@ -706,22 +706,22 @@
     /* The refusal comes down like a stamp, and the lie under it takes the hit. */
     & .journey .stamp {
       transform-origin: 100% 50%;
-      animation: ship-stamp 460ms both;
+      animation: ship-stamp 420ms var(--ease);
     }
     & .journey [data-stamped] > :not(.stamp) {
-      animation: ship-hit 320ms 200ms;
+      animation: ship-hit 260ms 100ms;
     }
     & .journey .signed i {
-      animation: ship-lamp 380ms calc(var(--n) * 45ms) var(--ease) backwards;
+      animation: ship-lamp 300ms calc(var(--n) * 40ms) var(--ease) backwards;
     }
-    /* A payment, a lock and every other press that worked. */
-    & :is(.journey .parts [data-is="paid"] i, .done svg) {
+    /* A press that worked, and the newest payment. What was paid before is not news. */
+    & :is(.journey .parts [data-is="paid"]:not(:has(~ [data-is="paid"])) i, .done svg) {
       border-radius: 50%;
-      animation: ship-pop 620ms var(--ease);
+      animation: ship-pop 440ms var(--ease);
     }
-    & .journey .parts [data-is="paid"] b {
+    & .journey .parts [data-is="paid"]:not(:has(~ [data-is="paid"])) b {
       transform-origin: 0 100%;
-      animation: ship-swell 620ms var(--ease);
+      animation: ship-swell 440ms var(--ease);
     }
     & .terms [data-locked] > * {
       animation: ship-lit 1400ms ease-out;
@@ -733,31 +733,33 @@
     }
   }
 }
-@keyframes ship-stamp {
-  0% {
+/* Less motion asked for: the same news, without the movement. */
+@media (prefers-reduced-motion: reduce) {
+  .ship :is(.journey .stamp, .done svg) {
+    animation: ship-fade 240ms var(--ease);
+  }
+}
+@keyframes ship-fade {
+  from {
     opacity: 0;
-    scale: 2.2;
+  }
+}
+@keyframes ship-stamp {
+  from {
+    opacity: 0;
+    scale: 1.9;
     rotate: -12deg;
-    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.4);
   }
-  45% {
+  35% {
     opacity: 1;
-    scale: 0.92;
-    rotate: -2deg;
-  }
-  70% {
-    scale: 1.04;
   }
 }
 @keyframes ship-hit {
-  20% {
-    translate: -5px 2px;
+  25% {
+    translate: -3px 1px;
   }
-  45% {
-    translate: 4px -1px;
-  }
-  70% {
-    translate: -2px 0;
+  60% {
+    translate: 2px 0;
   }
 }
 @keyframes ship-lamp {
@@ -768,19 +770,19 @@
 }
 @keyframes ship-pop {
   from {
-    scale: 0.3;
+    scale: 0.8;
     box-shadow: 0 0 0 0 var(--ink);
   }
-  45% {
-    scale: 1.25;
+  35% {
+    scale: 1.2;
   }
   to {
     box-shadow: 0 0 0 16px transparent;
   }
 }
 @keyframes ship-swell {
-  40% {
-    scale: 1.22;
+  35% {
+    scale: 1.16;
   }
 }
 @keyframes ship-lit {
