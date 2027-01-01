@@ -1,5 +1,6 @@
 {
   "name": "@steed/paid-service",
+  "description": "The report service that the earlier payment agent pays by x402 or MPP.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

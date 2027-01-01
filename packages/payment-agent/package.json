@@ -1,5 +1,6 @@
 {
   "name": "@steed/payment-agent",
+  "description": "The planner of the earlier payment demo. It picks each transfer under a fixed mandate.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

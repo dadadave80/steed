@@ -1,5 +1,6 @@
 {
   "name": "@steed/shipments",
+  "description": "The server's part of shipments: orders, invitations, private orders and reports.",
   "private": true,
   "version": "0.1.0",
   "type": "module",
