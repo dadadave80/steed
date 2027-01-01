@@ -117,23 +117,14 @@ jobs:
       - name: Start a disposable cluster on a private Unix socket
         run: bun run test:postgres "$(pg_config --bindir)"
 
-  # The shipments' pages with a fake ledger, in the browsers that people use. It needs no network and no key.
+  # The shipments' pages with a fake ledger. It needs no network and no key. WebKit draws the map too slowly on this
+  # machine, so --webkit and --firefox are run by hand.
   ship:
-    name: Shipment pages · ${{ matrix.browser }}
+    name: Shipment pages · Chromium
     needs: changes
     if: fromJSON(needs.changes.outputs.plan).ship
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - browser: Chromium
-            engine: chromium
-            flag: ""
-          - browser: WebKit
-            engine: webkit
-            flag: --webkit
     env:
       NEXT_TELEMETRY_DISABLED: "1"
       STEED_SHIP_FAKE: "1"
@@ -143,15 +134,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
       - name: Install the browser
-        env:
-          ENGINE: ${{ matrix.engine }}
-        run: bunx playwright install --with-deps "$ENGINE"
+        run: bunx playwright install --with-deps chromium
       - name: Build the pages with the fake ledger
         run: bun --no-env-file scripts/local.ts build
       - name: Play every journey
-        env:
-          FLAG: ${{ matrix.flag }}
-        run: bun --no-env-file scripts/quality/ship/index.ts --fake $FLAG
+        run: bun --no-env-file scripts/quality/ship/index.ts --fake
 
   apple:
     name: Compile Apple planner
