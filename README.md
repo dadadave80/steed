@@ -19,7 +19,7 @@ A box of medicine can pass through several carriers before it reaches a clinic. 
 
 Open [Steed](https://usesteed.vercel.app). The demo needs no wallet, account or money. You play all eight companies, and their keys stay in your browser. The transactions are real, on Stellar Testnet.
 
-**Browsers.** On 1 January 2027 a script played this cheat on the live site in Firefox and in WebKit, the engine of Safari. Each took about 103 seconds. We have not tried it in Safari itself, on a Mac or an iPhone.
+**Browsers.** On 1 January 2027 a script played this cheat on the live site in Firefox and in WebKit, the engine of Safari. Each took about 103 seconds. The same day we made a company with a passkey in Safari on a Mac. Safari asks for one more press before each further passkey prompt. We have not tried an iPhone.
 
 [![The cheat's screen: You opened the box on trip 2. Now say you didn't. The changed answer was refused with error 307.](.github/readme/refused.webp)](https://usesteed.vercel.app)
 
