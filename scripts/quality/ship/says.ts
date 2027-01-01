@@ -105,13 +105,16 @@ export async function covered(page: Page): Promise<string | null> {
   }
 }
 
-/** What a button copies. A script stands in for the clipboard, because not every browser gives it the real one. */
-export async function copied(button: Locator): Promise<string> {
+/**
+ * What a button copies. A script stands in for the clipboard, because not every browser gives it the real one.
+ * press: how the visitor presses it. Safari takes the focus away with a click, and keeps it with a key.
+ */
+export async function copied(button: Locator, press = () => button.click()): Promise<string> {
   const page = button.page();
   await page.evaluate(() => {
     const writeText = async (text: string) => void Object.assign(window, { copied: text });
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   });
-  await button.click();
+  await press();
   return page.evaluate(() => (window as unknown as { copied: string }).copied);
 }
