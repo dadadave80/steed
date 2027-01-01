@@ -273,6 +273,7 @@ apps/web/components/ship/*
 !apps/web/components/ship/places.test.ts
 !apps/web/components/ship/plan.test.ts
 !apps/web/components/ship/plan.tsx
+!apps/web/components/ship/press-again.tsx
 !apps/web/components/ship/private-samples.ts
 !apps/web/components/ship/private-screens.test.ts
 !apps/web/components/ship/product-frame.tsx
@@ -403,6 +404,8 @@ apps/web/lib/ship/*
 !apps/web/lib/ship/play.lies.test.ts
 !apps/web/lib/ship/play.test.ts
 !apps/web/lib/ship/play.ts
+!apps/web/lib/ship/press-again.test.ts
+!apps/web/lib/ship/press-again.ts
 !apps/web/lib/ship/private
 apps/web/lib/ship/private/*
 !apps/web/lib/ship/private/adapter.ts

@@ -204,3 +204,7 @@
     }
   }
 }
+/* The press that a passkey's next prompt wants takes the place of the window that asked for it. */
+.ship:has(dialog.again[open]) .window:not(.again) {
+  opacity: 0;
+}

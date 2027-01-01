@@ -7,6 +7,7 @@ import type { InvitePreview } from "@steed/sdk/shipment-wire";
 import type { Statement } from "@steed/sdk/stop-address";
 import type { Signer } from "@steed/sdk/waybill-types";
 import { telling } from "../asking";
+import { withPress } from "../press-again";
 import { type Passkey, passkeyFor } from "../store";
 import type { Seat } from "../types";
 import { browserShelf, type Shelf, type Taken } from "./book";
@@ -160,17 +161,19 @@ async function askDevice(
   tag: string,
   { origin, passkeys }: StopGround,
 ) {
-  const [{ askSecret }, { statementChallenge }] = await Promise.all([
+  const [{ askSecret, browserPasskeys }, { statementChallenge }] = await Promise.all([
     import("@steed/accounts/sign"),
     import("@steed/sdk/statement"),
   ]);
   const challenge = await statementChallenge(text, tag);
   const input = prfInput(labelOf(ref));
-  const got = await askSecret(input, passkey, { origin: origin(), passkeys, challenge }).catch(
-    async (error) => {
-      throw await ended(error);
-    },
-  );
+  const got = await askSecret(input, passkey, {
+    origin: origin(),
+    passkeys: passkeys ?? withPress(browserPasskeys),
+    challenge,
+  }).catch(async (error) => {
+    throw await ended(error);
+  });
   if (!got.secret) throw new StopFault("unable");
   // On a phone that is reached through a QR code the answer can be another one than on the phone itself, and the
   // company would be locked out of its own stop.
@@ -199,10 +202,10 @@ export async function signAgain(
   const passkey = ground.passkeyFor(signer.address);
   let byCompany: string;
   if (passkey) {
-    const { signChallenge } = await import("@steed/accounts/sign");
+    const { browserPasskeys, signChallenge } = await import("@steed/accounts/sign");
     const said = await signChallenge(await statementChallenge(text, STOP_ADDRESS_TAG), passkey, {
       origin: ground.origin(),
-      passkeys: ground.passkeys,
+      passkeys: ground.passkeys ?? withPress(browserPasskeys),
     }).catch(async (error) => {
       throw await ended(error);
     });
@@ -240,9 +243,13 @@ async function openStop(
     answer = secret && browserAnswer(secret, labelOf(ref));
     if (!answer) throw new StopFault("unable");
   } else {
-    const { askSecret } = await import("@steed/accounts/sign");
+    const { askSecret, browserPasskeys } = await import("@steed/accounts/sign");
     const got = await telling("device", "signed", () =>
-      askSecret(prfInput(labelOf(ref)), { credentialId }, { origin: origin(), passkeys }),
+      askSecret(
+        prfInput(labelOf(ref)),
+        { credentialId },
+        { origin: origin(), passkeys: passkeys ?? withPress(browserPasskeys) },
+      ),
     )().catch(async (error) => {
       throw await ended(error);
     });

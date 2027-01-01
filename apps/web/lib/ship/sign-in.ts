@@ -16,6 +16,7 @@ import { afterSignIn, keepActing, keepWallet } from "./acting";
 import { faultWords, shipApi, signIn, signOut } from "./client";
 import { invitation } from "./invitation";
 import { namedPasskeys } from "./passkey-name";
+import { withPress } from "./press-again";
 import { onTestnet } from "./setup";
 import {
   type Others,
@@ -579,7 +580,7 @@ export function makeSignIn(ground: SignInGround): SignIn {
 
 /** Stellar Testnet, the Steed server and this browser. */
 const live = () => {
-  const named = namedPasskeys(browserPasskeys);
+  const named = namedPasskeys(withPress(browserPasskeys));
   return makeSignIn({
     origin: () => location.origin,
     fetch: (url, init) => fetch(url, init),
