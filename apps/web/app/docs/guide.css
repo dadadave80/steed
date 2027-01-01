@@ -1,5 +1,16 @@
+/* The shipments' type, on a page that has the rest of its look from the earlier demos. */
 .guide {
   max-width: 1450px;
+  font-family: var(--mona-more), var(--mona), sans-serif;
+  font-weight: 420;
+  font-stretch: 104%;
+}
+.guide :is(h1, h2) {
+  font-family: inherit;
+  font-weight: 480;
+  font-stretch: 112%;
+  line-height: 1.08;
+  letter-spacing: -0.032em;
 }
 .guide > header {
   padding-bottom: clamp(26px, 3vw, 58px);
