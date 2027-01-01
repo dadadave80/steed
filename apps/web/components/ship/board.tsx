@@ -190,7 +190,7 @@ function TryDemo({ online }: { online: boolean }) {
             <b>{stopped[0]}</b> {stopped[1]}
           </>
         ) : working ? (
-          "Eight new companies are being set up. This can take 10 seconds. The plan opens by itself."
+          "Eight new companies are being set up. This takes about 20 seconds. The plan opens by itself."
         ) : (
           "The demo plays Order 204 with eight companies that this browser makes. Yours stays as it is."
         )}

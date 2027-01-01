@@ -1,7 +1,7 @@
 "use client";
 // Setting up the browser's companies, as Home shows it and the sign-in starts it.
 import { useRouter } from "next/navigation";
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { keepActing } from "../../lib/ship/acting";
 import { SEATS } from "../../lib/ship/sample";
 import type { SetupRow } from "../../lib/ship/setup";
@@ -24,6 +24,65 @@ export function latest(rows: readonly SetupRow[]): Map<Seat["n"], SetupRow["step
     if (!now || order.indexOf(step) > order.indexOf(now)) far.set(seat, step);
   }
   return far;
+}
+
+/** What the set-up waits for now, and how much of it is done. Only steps that have landed count. */
+export function underWay(
+  rows: readonly SetupRow[],
+  seats: readonly Seat["n"][],
+  solo: boolean,
+): { now: string; part: number } {
+  const count = (step: SetupRow["step"]) =>
+    seats.filter((n) => rows.some((row) => row.seat === n && row.step === step)).length;
+  const steps = solo ? (["key", "account"] as const) : order;
+  const part = steps.reduce((sum, step) => sum + count(step), 0) / (steps.length * seats.length);
+  const [all, signed, accepted] = [seats.length, count("signed in"), count("accepted")];
+  // Every company but the shipper is invited.
+  const now = !count("account")
+    ? "Stellar's test faucet is sending the money."
+    : count("account") < all
+      ? "Stellar is opening the accounts."
+      : solo
+        ? "Opening the trip."
+        : signed < all
+          ? `Signing in the companies, ${signed} of ${all}.`
+          : accepted < all - 1
+            ? `The companies accept the order, ${accepted} of ${all - 1}.`
+            : "Opening the plan.";
+  return { now, part };
+}
+
+/** The wait, in words, in time and in length. The seconds are for the eye only. */
+export function Progress({
+  setup,
+  seats,
+  solo,
+}: {
+  setup: SetUp;
+  seats: readonly Seat["n"][];
+  solo: boolean;
+}) {
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    const from = performance.now();
+    const timer = setInterval(() => setSecs(Math.floor((performance.now() - from) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const { now, part } = underWay(setup.rows, seats, solo);
+  return (
+    <div className="under-way">
+      <p>
+        <b>{now}</b>
+        <span aria-hidden="true">{secs} s</span>
+      </p>
+      <progress value={part} max={1} aria-label="Setting up the companies" />
+      <p>
+        {secs < 30
+          ? "Usually about 20 seconds."
+          : "Slower than usual. The test faucet can take a minute. You do not have to do anything."}
+      </p>
+    </div>
+  );
 }
 
 export type SetUp = {
