@@ -3,7 +3,6 @@ import { appendFileSync } from "node:fs";
 import { previewFiles } from "../../infra/archive/inputs";
 import { noticeFiles } from "../../infra/runtime";
 import { included } from "../../infra/test/context";
-import { postgresSuite } from "../../infrastructure/services/postgres-suite";
 import { changes, git } from "./changes";
 import { imports } from "./imports";
 import { rustChecks } from "./rust";
@@ -79,7 +78,6 @@ const directories = new Set([
   "contracts",
   "tools",
   "scripts",
-  "infrastructure",
   "infra",
   "examples",
   "art",
@@ -113,7 +111,7 @@ export function router(tracked: string[]) {
     const samples = has(/^apps\/web\/lib\/samples\//);
     const notices = noticeFiles.some((p) => paths?.includes(p));
     const archive = paths?.some((p) => previewFiles.includes(p));
-    const config = has(/^(?:infra\/(?!test\/.*\.test\.)|vercel\.json$|\.dockerignore$)/);
+    const config = has(/^(?:infra\/(?!postgres\/|test\/.*\.test\.)|vercel\.json$|\.dockerignore$)/);
     const context = paths?.some((p) => !test.test(p) && included(p));
     const affected = consumers([
       ...changed,
@@ -187,7 +185,7 @@ export function router(tracked: string[]) {
     const matrix = Array.from(suites, ([name, files]) => ({ name, files }));
     const postgres =
       bun ||
-      has(/^infrastructure\/services\//) ||
+      has(/^infra\/postgres\//) ||
       [...affected].some((p) => postgresSuite.some((path) => p === path || p.startsWith(`${path}/`)));
     // Prose is excluded from executable dependencies, but Biome formats it.
     const lint =
@@ -198,7 +196,7 @@ export function router(tracked: string[]) {
       changed.some((p) => !p.startsWith("infra/") && code.test(p)) ||
       samples ||
       proofs;
-    const infra = bun || config || app("infra") || has(/^infra\/test\/.*\.ts$/);
+    const infra = bun || config || app("infra") || has(/^infra\/(?:postgres|test)\/.*\.ts$/);
     const judge = samples || proofs || uses("scripts/quality/judge/index.ts");
     const apple = has(
       /^(?:tools\/apple-planner\/|scripts\/build-apple-planner\.ts$|apps\/runtime\/src\/apple\.ts$)/,

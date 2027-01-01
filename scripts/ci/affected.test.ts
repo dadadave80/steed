@@ -195,7 +195,7 @@ test("shared logic follows workspace exports, relative imports and executable en
     rust: false,
   });
   expect(plan(["packages/db/src/index.ts"]).postgres).toBe(true);
-  expect(plan(["infrastructure/services/test-postgres.ts"]).postgres).toBe(true);
+  expect(plan(["infra/postgres/run.ts"])).toMatchObject({ postgres: true, infra: true, packets: [] });
   expect(plan(["packages/auth-service/test/startup.test.ts"])).toMatchObject({
     postgres: true,
     demo: false,
